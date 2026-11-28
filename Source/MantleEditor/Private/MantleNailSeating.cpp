@@ -671,7 +671,26 @@ bool FMantleNailSeating::ReshapeOntoFingertip(TArrayView<FVector3f> Points, cons
 		}
 		if (Nearest == TNumericLimits<double>::Max())
 		{
-			return false;
+			// Along an edge or through a gap: the skin closest to where the ray would meet it at the finger's radius.
+			const FVector Guess(ToOrigin + ToDirection * To.RadiusCm);
+			for (int32 Triangle = 0; Triangle < ToTriangles; ++Triangle)
+			{
+				const FVector A(To.SkinPositions[To.SkinIndices[Triangle * 3]]);
+				const FVector B(To.SkinPositions[To.SkinIndices[Triangle * 3 + 1]]);
+				const FVector C(To.SkinPositions[To.SkinIndices[Triangle * 3 + 2]]);
+				const FVector Point = FMath::ClosestPointOnTriangleToPoint(Guess, A, B, C);
+				const double Distance = FVector::DistSquared(Guess, Point);
+				if (Distance < Nearest)
+				{
+					Nearest = Distance;
+					Hit = Point;
+					HitNormal = ((B - A) ^ (C - A)).GetSafeNormal();
+				}
+			}
+			if (Nearest > FMath::Square(static_cast<double>(To.RadiusCm)))
+			{
+				return false;
+			}
 		}
 		FVector3f ToNormal(HitNormal.GetSafeNormal());
 		if (FVector3f::DotProduct(ToNormal, ToDirection) < 0.0f)
