@@ -6,7 +6,8 @@
 //   Writes the nails (LOD 0 of the skeletal mesh, already on the body's skeleton and pose: a ConvertCosmetic refit) piece by
 //   piece (FMantleNailSeating::FindIslands over its mesh description: each piece's vertices, triangles and strongest bone),
 //   the body's reference LOD (positions, triangles, one UV per triangle corner) and the component-space position of every
-//   finger bone of the body, all in Unreal's component space (cm).
+//   finger bone of the body, all in Unreal's component space (cm). Nails "none" writes the body alone; a 4th argument picks the
+//   body's LOD instead of its reference LOD (a detailed LOD, to see the nail beds by).
 //
 // Mantle.Dev.NailsApply <Nails> <Moves.json> <AssetName>
 //   Moves.json: {"pieces": {"<index>": [16 numbers, a row-major 4x4 matrix taking a point p (row vector, Unreal convention:
@@ -78,17 +79,20 @@ namespace MantleDevNailEditPrivate
 	{
 		if (Args.Num() < 3)
 		{
-			UE_LOG(LogMantleNailEdit, Error, TEXT("Usage: Mantle.Dev.NailsExport <Nails> <Body> <File.json>"));
+			UE_LOG(LogMantleNailEdit, Error, TEXT("Usage: Mantle.Dev.NailsExport <Nails|none> <Body> <File.json> [body LOD]"));
 			return;
 		}
 		USkeletalMesh* Nails = LoadObject<USkeletalMesh>(nullptr, *Args[0]);
 		USkeletalMesh* Body = LoadObject<USkeletalMesh>(nullptr, *Args[1]);
 		FString Error;
 		const FMantleAvatarContract* Contract = FMantleAvatarContract::Get(&Error);
-		const int32 BodyLOD = Body && Contract ? FMantleCosmeticExport::FindReferenceLOD(Body, *Contract) : INDEX_NONE;
+		// A 4th argument picks the body's LOD (a detailed LOD to see the nail beds by); otherwise its reference LOD.
+		const int32 BodyLOD = Args.IsValidIndex(3) ? FCString::Atoi(*Args[3])
+			: (Body && Contract ? FMantleCosmeticExport::FindReferenceLOD(Body, *Contract) : INDEX_NONE);
+		const bool bNails = !Args[0].Equals(TEXT("none"), ESearchCase::IgnoreCase);
 		const FMeshDescription* NailMesh = Nails && Nails->HasMeshDescription(0) ? Nails->GetMeshDescription(0) : nullptr;
 		const FMeshDescription* BodyMesh = Body && BodyLOD != INDEX_NONE && Body->HasMeshDescription(BodyLOD) ? Body->GetMeshDescription(BodyLOD) : nullptr;
-		if (!NailMesh || !BodyMesh)
+		if ((bNails && !NailMesh) || !BodyMesh)
 		{
 			UE_LOG(LogMantleNailEdit, Error, TEXT("MANTLE_NAILEDIT export: the nails or the body (reference LOD %d) have no mesh description"), BodyLOD);
 			return;
@@ -96,6 +100,7 @@ namespace MantleDevNailEditPrivate
 		TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
 
 		// The nails, piece by piece, with each piece's strongest bone.
+		if (bNails)
 		{
 			FSkeletalMeshConstAttributes Attributes(*NailMesh);
 			const TVertexAttributesConstRef<FVector3f> Positions = Attributes.GetVertexPositions();
