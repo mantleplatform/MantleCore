@@ -13,6 +13,8 @@
 //   p' = p * M) to its new place]}}. Writes a NEW skeletal mesh <AssetName> next to Nails (FMantleAvatarRepose::WriteWithPose, the
 //   same reference pose): every LOD's pieces moved by their matrix (pieces are found the same way on every LOD; LOD 0's indices),
 //   normals and tangents turned with them. Rigid moves and uniform scales only, so each nail keeps its shape, UVs and texture.
+//   Optional "points": {"<index>": [x, y, z, ...]} (cm, the export's vertex order): LOD 0's piece takes these places one by one (a
+//   nail bent lightly to the skin); its matrix still turns the normals.
 //   Pieces not named stay. Nothing is saved; the editor's save writes it (or a script's).
 #include "MantleAvatarReposeFixer.h"
 #include "MantleCosmeticExport.h"
@@ -257,6 +259,22 @@ namespace MantleDevNailEditPrivate
 				Moves.Add(FCString::Atoi(*Pair.Key), M);
 			}
 		}
+		// Optional: each piece's points placed one by one (a nail bent to the skin), in the export's order, cm; its matrix then only turns the normals.
+		TMap<int32, TArray<FVector3f>> Points;
+		const TSharedPtr<FJsonObject>* PointsObject = nullptr;
+		if (Root->TryGetObjectField(TEXT("points"), PointsObject))
+		{
+			for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : (*PointsObject)->Values)
+			{
+				const TArray<TSharedPtr<FJsonValue>>& Values = Pair.Value->AsArray();
+				TArray<FVector3f>& Out = Points.Add(FCString::Atoi(*Pair.Key));
+				for (int32 Index = 0; Index + 2 < Values.Num(); Index += 3)
+				{
+					Out.Add(FVector3f(static_cast<float>(Values[Index]->AsNumber()), static_cast<float>(Values[Index + 1]->AsNumber()),
+						static_cast<float>(Values[Index + 2]->AsNumber())));
+				}
+			}
+		}
 		TArray<FName> Names;
 		TArray<int32> Parents;
 		TArray<FTransform> Local;
@@ -264,9 +282,21 @@ namespace MantleDevNailEditPrivate
 		FString Error;
 		int32 Moved = 0;
 		USkeletalMesh* Made = FMantleAvatarRepose::WriteWithPose(Nails, Local, FPackageName::GetLongPackagePath(Nails->GetOutermost()->GetName()), Args[2],
-			[&Moves, &Moved](const int32 LOD, FMeshDescription& Description, FString& OutLODError)
+			[&Moves, &Points, &Moved](const int32 LOD, FMeshDescription& Description, FString& OutLODError)
 			{
 				const FPieces Pieces = FindPieces(Description);
+				// Each vertex's place in its piece's list, in the export's order (the piece's vertices in description order).
+				TArray<int32> Rank;
+				Rank.Init(INDEX_NONE, Pieces.Vertices.Num());
+				TArray<int32> Count;
+				Count.Init(0, Pieces.NumPieces);
+				for (int32 Index = 0; Index < Pieces.Vertices.Num(); ++Index)
+				{
+					if (Pieces.PieceOf[Index] != INDEX_NONE)
+					{
+						Rank[Index] = Count[Pieces.PieceOf[Index]]++;
+					}
+				}
 				FSkeletalMeshAttributes Attributes(Description);
 				TVertexAttributesRef<FVector3f> Positions = Attributes.GetVertexPositions();
 				TVertexInstanceAttributesRef<FVector3f> Normals = Attributes.GetVertexInstanceNormals();
@@ -279,7 +309,13 @@ namespace MantleDevNailEditPrivate
 						continue;
 					}
 					const FVertexID Vertex = Pieces.Vertices[Index];
-					Positions.Set(Vertex, M->TransformPosition(Positions.Get(Vertex)));
+					const TArray<FVector3f>* Placed = LOD == 0 ? Points.Find(Pieces.PieceOf[Index]) : nullptr;
+					if (Placed && Placed->Num() != Count[Pieces.PieceOf[Index]])
+					{
+						OutLODError = FString::Printf(TEXT("piece %d has %d vertices and %d placed points"), Pieces.PieceOf[Index], Count[Pieces.PieceOf[Index]], Placed->Num());
+						return false;
+					}
+					Positions.Set(Vertex, Placed ? (*Placed)[Rank[Index]] : M->TransformPosition(Positions.Get(Vertex)));
 					for (const FVertexInstanceID Instance : Description.GetVertexVertexInstanceIDs(Vertex))
 					{
 						if (Normals.IsValid())
