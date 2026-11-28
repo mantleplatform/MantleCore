@@ -13,6 +13,8 @@
 #include "MantleReferenceBodies.h"
 #include "MantleRuntime.h"
 
+#include "Animation/Skeleton.h"
+#include "AssetRegistry/AssetRegistryModule.h"
 #include "Async/ParallelFor.h"
 #include "AssetToolsModule.h"
 #include "Engine/SkeletalMesh.h"
@@ -28,6 +30,40 @@
 // Named, not anonymous: MantleEditor builds as a unity build.
 namespace MantleAvatarRefitPrivate
 {
+	/**
+	 * The hands a nail pack was authored on: the character's own body when it came with one, else a skeletal mesh beside the
+	 * nails, on the same skeleton, named for hands (a pack's "SK_Nails_Hands"). Null when there is none.
+	 */
+	USkeletalMesh* FindNailHands(const USkeletalMesh& Nails, USkeletalMesh* CharacterBody)
+	{
+		if (CharacterBody)
+		{
+			return CharacterBody;
+		}
+		const USkeleton* Skeleton = Nails.GetSkeleton();
+		if (!Skeleton)
+		{
+			return nullptr;
+		}
+		IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
+		TArray<FAssetData> Assets;
+		Registry.GetAssetsByPath(FName(*FPackageName::GetLongPackagePath(Nails.GetPackage()->GetName())), Assets, false);
+		for (const FAssetData& Asset : Assets)
+		{
+			if (Asset.AssetClassPath != USkeletalMesh::StaticClass()->GetClassPathName() || Asset.AssetName == Nails.GetFName()
+				|| !Asset.AssetName.ToString().Contains(TEXT("Hand")))
+			{
+				continue;
+			}
+			USkeletalMesh* Candidate = Cast<USkeletalMesh>(Asset.GetAsset());
+			if (Candidate && Candidate->GetSkeleton() == Skeleton)
+			{
+				return Candidate;
+			}
+		}
+		return nullptr;
+	}
+
 	/** A mesh's raw reference skeleton, bone and component space. */
 	struct FRefitSkeleton
 	{
@@ -1155,7 +1191,7 @@ int32 FMantleAvatarRefit::CoverSkin(FMantleSkinnedMeshLOD& Garment, const FMantl
 
 USkeletalMesh* FMantleAvatarRefit::WriteRefit(USkeletalMesh* Garment, const FMantleRefitPlan& InPlan, const FString& PackagePath, const FString& AssetName,
 	double& OutMaxMoveCm, FString& OutError, const FMantleSkinnedMeshLOD* SeatBody, FMantleNailSeatingResult* OutSeating,
-	const FMantleSkinnedMeshLOD* PushOutBody, FMantleRefitPushOut* OutPushOut)
+	const FMantleSkinnedMeshLOD* PushOutBody, FMantleRefitPushOut* OutPushOut, const FMantleNailFingertips* Fingertips, FMantleFingertipMatchResult* OutMatch)
 {
 	const FMantleRefitPlan& Refit = InPlan;
 	OutMaxMoveCm = 0.0;
@@ -1175,7 +1211,7 @@ USkeletalMesh* FMantleAvatarRefit::WriteRefit(USkeletalMesh* Garment, const FMan
 	}
 	double MaxMove = 0.0;
 	USkeletalMesh* Mesh = FMantleAvatarRepose::WriteWithPose(Garment, Refit.TargetLocal, PackagePath, AssetName,
-		[&Refit, &MaxMove, SeatBody, OutSeating, PushOutBody, OutPushOut](const int32 LOD, FMeshDescription& Description, FString& OutLODError)
+		[&Refit, &MaxMove, SeatBody, OutSeating, PushOutBody, OutPushOut, Fingertips, OutMatch, Garment](const int32 LOD, FMeshDescription& Description, FString& OutLODError)
 		{
 			double Move = 0.0;
 			if (!RefitMeshDescription(Description, Refit, Move, OutLODError))
@@ -1200,6 +1236,21 @@ USkeletalMesh* FMantleAvatarRefit::WriteRefit(USkeletalMesh* Garment, const FMan
 				if (OutPushOut && LOD == 0)
 				{
 					*OutPushOut = Pushed;
+				}
+			}
+			if (Fingertips)
+			{
+				// Off the joints and onto the fingertips: a nail keeps its place from the tip of the finger it was made on.
+				FMantleFingertipMatchResult Matched;
+				if (!FMantleNailSeating::MatchFingertipsMeshDescription(Description, Garment->GetRefSkeleton(), *Fingertips, Matched, OutLODError))
+				{
+					return false;
+				}
+				UE_LOG(LogMantle, Log, TEXT("MANTLE_AVATAR_REFIT nails LOD %d: %d of %d nails moved from %s's fingertips to the body's, by up to %.2f cm, scaled %.2f to %.2f"),
+					LOD, Matched.NumMatched, Matched.NumIslands, *Fingertips->FromName, Matched.MaxMoveCm, Matched.MinScale, Matched.MaxScale);
+				if (OutMatch && LOD == 0)
+				{
+					*OutMatch = Matched;
 				}
 			}
 			if (SeatBody)
@@ -1529,8 +1580,37 @@ bool FMantleAvatarRefitFixer::Apply(const FMantleConvertFix& Fix, FMantleConvert
 			return false;
 		}
 	}
+	// Nails sit by the fingertips of the hands they were made on, when those hands are known (MantleAvatarRefitPrivate::FindNailHands).
+	FMantleNailFingertips Fingertips;
+	FMantleFingertipMatchResult Matched;
+	bool bFingertips = false;
+	if (bSeat)
+	{
+		if (USkeletalMesh* Hands = MantleAvatarRefitPrivate::FindNailHands(*Mesh, Bodies.Source))
+		{
+			FString TipError;
+			const int32 BodyLOD = FMantleCosmeticExport::FindReferenceLOD(Bodies.Target, *Contract);
+			if (FMantleNailSeating::ReadFingertips(*Hands, 0, &Bodies.Target->GetRefSkeleton(), Fingertips.From, TipError)
+				&& FMantleNailSeating::ReadFingertips(*Bodies.Target, BodyLOD, nullptr, Fingertips.To, TipError)
+				&& Fingertips.From.Num() > 0 && Fingertips.To.Num() > 0)
+			{
+				Fingertips.FromName = Hands->GetName();
+				bFingertips = true;
+			}
+			else
+			{
+				Context.Notes.Add(FString::Printf(TEXT("%s: the fingertips of %s could not be measured (%s), so the nails follow their finger bones alone."),
+					*Part.Name, *Hands->GetName(), TipError.IsEmpty() ? TEXT("no distal finger skin") : *TipError));
+			}
+		}
+		else
+		{
+			Context.Notes.Add(FString::Printf(TEXT("%s: no hands were found beside it, so the nails follow their finger bones alone; on fingers of another length they may sit off the nail beds."),
+				*Part.Name));
+		}
+	}
 	USkeletalMesh* Refit = FMantleAvatarRefit::WriteRefit(Mesh, Plan, FPackageName::GetLongPackagePath(PackageName), AssetName, Moved, OutError,
-		bSeat ? &SeatBody : nullptr, &Seating, bSeat ? nullptr : &SeatBody, &PushOut);
+		bSeat ? &SeatBody : nullptr, &Seating, bSeat ? nullptr : &SeatBody, &PushOut, bFingertips ? &Fingertips : nullptr, &Matched);
 	if (!Refit)
 	{
 		return false;
@@ -1566,6 +1646,11 @@ bool FMantleAvatarRefitFixer::Apply(const FMantleConvertFix& Fix, FMantleConvert
 		}
 		Context.Notes.Add(FString::Printf(TEXT("%s: %d bone%s the body lacks moved with %s parent for the refit (%s); the upload merges them into it."),
 			*Part.Name, Folds.Num(), Folds.Num() == 1 ? TEXT("") : TEXT("s"), Folds.Num() == 1 ? TEXT("its") : TEXT("their"), *FString::Join(Folds, TEXT(", "))));
+	}
+	if (bFingertips)
+	{
+		Context.Notes.Add(FString::Printf(TEXT("%s: %d of %d nails moved from %s's fingertips to %s's (by up to %.1f cm), so each sits on its nail bed."),
+			*Part.Name, Matched.NumMatched, Matched.NumIslands, *Fingertips.FromName, *Bodies.Target->GetName(), Matched.MaxMoveCm));
 	}
 	if (bSeat)
 	{

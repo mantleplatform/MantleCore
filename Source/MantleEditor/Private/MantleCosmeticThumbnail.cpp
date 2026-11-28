@@ -1,7 +1,7 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleCosmeticThumbnail.h"
 #include "MantleMetaHumanConform.h"
-#include "MantleOverlayFit.h"
+#include "MantleNailSeating.h"
 #include "MantleSkinnedMesh.h"
 #include "MantleRuntime.h"
 
@@ -331,7 +331,7 @@ FMantleThumbnailSubject FMantleCosmeticThumbnail::NailsSubject(USkeletalMesh* Na
 	const FReferenceSkeleton& Reference = Nails->GetRefSkeleton();
 	const FMantleSkinnedMeshLOD& LOD = Mesh.LODs[0];
 	TArray<int32> Piece;
-	const int32 NumPieces = FMantleOverlayFit::FindPieces(LOD.Positions, LOD.Indices, Piece);
+	const int32 NumPieces = FMantleNailSeating::FindIslands(LOD.Indices, LOD.Positions.Num(), Piece);
 
 	// Per piece: its middle, and the bone that carries most of it (a nail is weighted to its fingertip's bone).
 	TArray<FVector> Centers;

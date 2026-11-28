@@ -1,27 +1,26 @@
 // Copyright Joshua Eger. All Rights Reserved.
 //
-// Maintainer command: Mantle.Dev.NailFit <Nails> <AuthoringBody> <Directory> <avatar item id>... [quit]
-// Measures and pictures nails on catalog avatars as the client fits them. Each avatar is resolved and downloaded through the
-// fit preview (FMantleCosmeticPreviewSession::RequestAvatar: the creator's sign-in, the asset store), then the nails are fitted
-// twice from the shape of AuthoringBody: the warp alone (what clients did before FMantleOverlayFit) and the warp followed by
-// FMantleOverlayFit::Place (what they do now). For each, every piece's gap to the wearer's skin is measured (the lowest of its
-// vertices' distances along the skin normal of the nearest wearer vertex; the authoring body's own gap is the baseline), logged as
+// Maintainer command: Mantle.Dev.NailFit <Nails> <AuthoringBody> <Directory> [avatar item id...] [quit]
+// Measures and pictures nails as uploaded (on AuthoringBody) and on catalog avatars as the client fits them. Each avatar is
+// resolved and downloaded through the fit preview (FMantleCosmeticPreviewSession::RequestAvatar: the creator's sign-in, the asset
+// store) and the nails are fitted the client's way (FMantleCatalogGarmentFit::ComputeField and Fit). For each nail: where it sits
+// along its finger, measured from the fingertip (FMantleNailSeating::MeasureFingertip on the skin bound to the nail's bone): how
+// far its base is behind the tip and how far its free edge reaches past it, and its lowest gap to the skin. Logged as
 // MANTLE_NAILFIT lines and written to <Directory>/nailfit.json. Pictures go through the catalog capture (FMantleCosmeticThumbnail,
-// NailsSubject's framing, 30 settle frames): <avatar>_<before|after>_<view>.png, and the item's own catalog thumbnail,
-// <Nails>_thumbnail.png. Saves and uploads nothing. With quit, the editor exits when done.
+// NailsSubject's framing, 30 settle frames): <Nails>_thumbnail.png (the item's catalog thumbnail), authored_<view>.png and
+// <avatar>_<view>.png. Saves and uploads nothing. With quit, the editor exits when done.
 #include "MantleAvatarContract.h"
 #include "MantleCatalogGarmentFit.h"
 #include "MantleCosmeticItem.h"
 #include "MantleCosmeticPreview.h"
 #include "MantleCosmeticThumbnail.h"
 #include "MantleGarmentFitter.h"
-#include "MantleOverlayFit.h"
+#include "MantleNailSeating.h"
 #include "MantlePng.h"
 #include "MantleRuntimeSkeletalMeshBuilder.h"
 #include "MantleSkinnedMesh.h"
 #include "MantleAssetStore.h"
 
-#include "Async/ParallelFor.h"
 #include "Containers/Ticker.h"
 #include "Dom/JsonObject.h"
 #include "Engine/SkeletalMesh.h"
@@ -39,88 +38,145 @@ DEFINE_LOG_CATEGORY_STATIC(LogMantleNailFit, Log, All);
 // Named, not anonymous: MantleEditor builds as a unity build.
 namespace MantleDevNailFitPrivate
 {
-	/** Per piece of a fitted LOD: the lowest gap of its vertices to the skin (cm, negative under it) and its middle. */
-	struct FPieceGap
+	/** Each bone's component-space reference transform. */
+	TArray<FTransform> ComponentPose(const FMantleSkinnedMesh& Mesh)
 	{
-		float LowestCm = 0.0f;
-		float HighestCm = 0.0f;
-		FVector3f Center = FVector3f::ZeroVector;
-	};
-
-	TArray<FPieceGap> MeasureGaps(const FMantleSkinnedMeshLOD& Nails, TConstArrayView<FVector3f> SkinPositions, TConstArrayView<FVector3f> SkinNormals,
-		TConstArrayView<int32> Piece, const int32 NumPieces)
-	{
-		TArray<FPieceGap> Gaps;
-		Gaps.SetNum(NumPieces);
-		TArray<int32> Counts;
-		Counts.Init(0, NumPieces);
-		for (FPieceGap& Gap : Gaps)
+		TArray<FTransform> Out;
+		Out.SetNum(Mesh.Bones.Num());
+		for (int32 Bone = 0; Bone < Mesh.Bones.Num(); ++Bone)
 		{
-			Gap.LowestCm = TNumericLimits<float>::Max();
-			Gap.HighestCm = -TNumericLimits<float>::Max();
+			const FTransform Local = Mesh.ReferencePose.IsValidIndex(Bone) ? Mesh.ReferencePose[Bone] : FTransform::Identity;
+			const int32 Parent = Mesh.Bones[Bone].ParentIndex;
+			Out[Bone] = Parent == INDEX_NONE ? Local : Local * Out[Parent];
 		}
-		TArray<float> Distance;
-		Distance.SetNumZeroed(Nails.NumVertices());
-		ParallelFor(Nails.NumVertices(), [&](const int32 Vertex)
+		return Out;
+	}
+
+	/** A vertex's strongest bone (an index into the mesh's bone table). */
+	int32 StrongestBone(const FMantleSkinnedMeshLOD& LOD, const int32 Vertex)
+	{
+		int32 Best = INDEX_NONE;
+		uint8 BestWeight = 0;
+		for (int32 Slot = 0; Slot < LOD.NumInfluences; ++Slot)
 		{
-			const FVector3f P = Nails.Positions[Vertex];
-			int32 Best = 0;
-			float BestSquared = TNumericLimits<float>::Max();
-			for (int32 Skin = 0; Skin < SkinPositions.Num(); ++Skin)
+			const int32 Index = Vertex * LOD.NumInfluences + Slot;
+			if (LOD.InfluenceWeights.IsValidIndex(Index) && LOD.InfluenceWeights[Index] > BestWeight)
 			{
-				const float DistSquared = FVector3f::DistSquared(P, SkinPositions[Skin]);
-				if (DistSquared < BestSquared)
+				BestWeight = LOD.InfluenceWeights[Index];
+				Best = LOD.InfluenceBones[Index];
+			}
+		}
+		return Best;
+	}
+
+	/** The fingertips of a body's LOD0 by distal bone name, in its reference pose. */
+	TMap<FName, FMantleFingertip> FingertipsOf(const FMantleSkinnedMesh& Body)
+	{
+		TMap<FName, FMantleFingertip> Out;
+		if (Body.LODs.Num() == 0 || Body.ReferencePose.Num() != Body.Bones.Num())
+		{
+			return Out;
+		}
+		const TArray<FTransform> Pose = ComponentPose(Body);
+		const FMantleSkinnedMeshLOD& LOD = Body.LODs[0];
+		TMap<int32, TArray<FVector3f>> SkinOf;
+		for (int32 Vertex = 0; Vertex < LOD.NumVertices(); ++Vertex)
+		{
+			const int32 Bone = StrongestBone(LOD, Vertex);
+			if (Body.Bones.IsValidIndex(Bone) && FMantleNailSeating::IsDistalFingerBone(Body.Bones[Bone].Name))
+			{
+				SkinOf.FindOrAdd(Bone).Add(LOD.Positions[Vertex]);
+			}
+		}
+		for (const TPair<int32, TArray<FVector3f>>& Pair : SkinOf)
+		{
+			const int32 Parent = Body.Bones[Pair.Key].ParentIndex;
+			FMantleFingertip Tip;
+			if (Parent != INDEX_NONE && FMantleNailSeating::MeasureFingertip(Pair.Value, FVector3f(Pose[Pair.Key].GetLocation()), FVector3f(Pose[Parent].GetLocation()), Tip))
+			{
+				Out.Add(Body.Bones[Pair.Key].Name, Tip);
+			}
+		}
+		return Out;
+	}
+
+	/**
+	 * Per nail (an island of the nails' LOD0, by its strongest bone): its base behind the fingertip and its reach past it (cm,
+	 * along the finger), and its lowest gap to the skin (nearest skin vertex, along that vertex's normal).
+	 */
+	TSharedRef<FJsonObject> Measure(const TCHAR* Label, const FMantleSkinnedMesh& Nails, const FMantleSkinnedMesh& Body)
+	{
+		const TMap<FName, FMantleFingertip> Tips = FingertipsOf(Body);
+		const FMantleSkinnedMeshLOD& LOD = Nails.LODs[0];
+		const FMantleSkinnedMeshLOD& Skin = Body.LODs[0];
+		TArray<int32> Island;
+		const int32 NumIslands = FMantleNailSeating::FindIslands(LOD.Indices, LOD.NumVertices(), Island);
+		TArray<TMap<int32, int32>> Votes;
+		Votes.SetNum(NumIslands);
+		for (int32 Vertex = 0; Vertex < LOD.NumVertices(); ++Vertex)
+		{
+			if (Island[Vertex] != INDEX_NONE)
+			{
+				Votes[Island[Vertex]].FindOrAdd(StrongestBone(LOD, Vertex))++;
+			}
+		}
+		TArray<TSharedPtr<FJsonValue>> Rows;
+		for (int32 Index = 0; Index < NumIslands; ++Index)
+		{
+			int32 Bone = INDEX_NONE;
+			int32 Count = 0;
+			for (const TPair<int32, int32>& Pair : Votes[Index])
+			{
+				if (Pair.Value > Count)
 				{
-					BestSquared = DistSquared;
-					Best = Skin;
+					Count = Pair.Value;
+					Bone = Pair.Key;
 				}
 			}
-			Distance[Vertex] = FVector3f::DotProduct(P - SkinPositions[Best], SkinNormals[Best].GetSafeNormal());
-		});
-		for (int32 Vertex = 0; Vertex < Nails.NumVertices(); ++Vertex)
-		{
-			const int32 Index = Piece[Vertex];
-			if (Index == INDEX_NONE)
+			const FName Name = Nails.Bones.IsValidIndex(Bone) ? Nails.Bones[Bone].Name : NAME_None;
+			const FMantleFingertip* Tip = Tips.Find(Name);
+			if (!Tip)
 			{
 				continue;
 			}
-			Gaps[Index].LowestCm = FMath::Min(Gaps[Index].LowestCm, Distance[Vertex]);
-			Gaps[Index].HighestCm = FMath::Max(Gaps[Index].HighestCm, Distance[Vertex]);
-			Gaps[Index].Center += Nails.Positions[Vertex];
-			++Counts[Index];
+			float Behind = 0.0f;
+			float Reach = -TNumericLimits<float>::Max();
+			float Gap = TNumericLimits<float>::Max();
+			for (int32 Vertex = 0; Vertex < LOD.NumVertices(); ++Vertex)
+			{
+				if (Island[Vertex] != Index)
+				{
+					continue;
+				}
+				const FVector3f P = LOD.Positions[Vertex];
+				const float Along = FVector3f::DotProduct(P - Tip->Tip, Tip->Axis);
+				Behind = FMath::Max(Behind, -Along);
+				Reach = FMath::Max(Reach, Along);
+				int32 Nearest = 0;
+				float NearestSquared = TNumericLimits<float>::Max();
+				for (int32 S = 0; S < Skin.NumVertices(); ++S)
+				{
+					const float D = FVector3f::DistSquared(P, Skin.Positions[S]);
+					if (D < NearestSquared)
+					{
+						NearestSquared = D;
+						Nearest = S;
+					}
+				}
+				Gap = FMath::Min(Gap, FVector3f::DotProduct(P - Skin.Positions[Nearest], Skin.Normals[Nearest].GetSafeNormal()));
+			}
+			UE_LOG(LogMantleNailFit, Display, TEXT("MANTLE_NAILFIT %s %s: base %.2f cm behind the tip, reaches %.2f cm past it, lowest gap %.3f cm, finger %.2f cm thick"),
+				Label, *Name.ToString(), Behind, Reach, Gap, Tip->RadiusCm * 2.0f);
+			TSharedRef<FJsonObject> Row = MakeShared<FJsonObject>();
+			Row->SetStringField(TEXT("bone"), Name.ToString());
+			Row->SetNumberField(TEXT("baseBehindTipCm"), Behind);
+			Row->SetNumberField(TEXT("reachPastTipCm"), Reach);
+			Row->SetNumberField(TEXT("lowestGapCm"), Gap);
+			Row->SetNumberField(TEXT("fingerThicknessCm"), Tip->RadiusCm * 2.0f);
+			Rows.Add(MakeShared<FJsonValueObject>(Row));
 		}
-		for (int32 Index = 0; Index < NumPieces; ++Index)
-		{
-			Gaps[Index].Center /= static_cast<float>(FMath::Max(1, Counts[Index]));
-		}
-		return Gaps;
-	}
-
-	TSharedRef<FJsonObject> Summarize(const TCHAR* Label, const FString& Wearer, TConstArrayView<FPieceGap> Gaps, TConstArrayView<FPieceGap> Baseline)
-	{
-		int32 Sunk = 0;
-		int32 Floating = 0;
-		float WorstOffCm = 0.0f;
-		TArray<TSharedPtr<FJsonValue>> Pieces;
-		for (int32 Index = 0; Index < Gaps.Num(); ++Index)
-		{
-			const float Off = Gaps[Index].LowestCm - (Baseline.IsValidIndex(Index) ? Baseline[Index].LowestCm : 0.05f);
-			WorstOffCm = FMath::Max(WorstOffCm, FMath::Abs(Off));
-			Sunk += Gaps[Index].LowestCm < -0.05f ? 1 : 0;
-			Floating += Gaps[Index].LowestCm > 0.25f ? 1 : 0;
-			TSharedRef<FJsonObject> Piece = MakeShared<FJsonObject>();
-			Piece->SetNumberField(TEXT("lowestCm"), Gaps[Index].LowestCm);
-			Piece->SetNumberField(TEXT("highestCm"), Gaps[Index].HighestCm);
-			Piece->SetNumberField(TEXT("offFromAuthoredCm"), Off);
-			Pieces.Add(MakeShared<FJsonValueObject>(Piece));
-		}
-		UE_LOG(LogMantleNailFit, Display, TEXT("MANTLE_NAILFIT %s %s pieces=%d sunk=%d floating=%d worstOffFromAuthoredCm=%.3f"),
-			*Wearer, Label, Gaps.Num(), Sunk, Floating, WorstOffCm);
 		TSharedRef<FJsonObject> Out = MakeShared<FJsonObject>();
-		Out->SetNumberField(TEXT("sunk"), Sunk);
-		Out->SetNumberField(TEXT("floating"), Floating);
-		Out->SetNumberField(TEXT("worstOffFromAuthoredCm"), WorstOffCm);
-		Out->SetArrayField(TEXT("pieces"), Pieces);
+		Out->SetArrayField(TEXT("nails"), Rows);
 		return Out;
 	}
 
@@ -137,7 +193,7 @@ namespace MantleDevNailFitPrivate
 		return true;
 	}
 
-	/** Close-ups of the nails on a body: the catalog framing, then turned to each side and seen from the fingertips. */
+	/** Close-ups of the nails on a body: the catalog framing, then turned to each side, from above and from below. */
 	void SaveViews(USkeletalMesh* Nails, USkeletalMesh* Body, const FString& Prefix)
 	{
 		const FMantleThumbnailSubject Base = FMantleCosmeticThumbnail::NailsSubject(Nails, Body);
@@ -170,7 +226,6 @@ namespace MantleDevNailFitPrivate
 		double Started = 0.0;
 		FMantlePreviewGarment Garment;
 		TSharedPtr<FMantleBodyShape> Shape;
-		TArray<FSkeletalMaterial> Materials;
 		TSharedPtr<FMantleCosmeticPreviewSession> Session;
 		TSharedRef<FJsonObject> Report = MakeShared<FJsonObject>();
 		TArray<TStrongObjectPtr<USkeletalMesh>> KeepAlive;
@@ -189,73 +244,39 @@ namespace MantleDevNailFitPrivate
 		}
 	}
 
-	/** The avatar Run.Session shows is ready: fit, measure, picture. */
-	void Measure(FRun& Run, const FString& AvatarId, USkeletalMesh* WearerMesh)
+	/** The avatar Run.Session shows is ready: fit the client's way, measure, picture. */
+	void FitOnAvatar(FRun& Run, const FString& AvatarId, USkeletalMesh* WearerMesh)
 	{
 		FMantleSkinnedMesh Wearer;
 		FString Error;
 		if (!FMantleSkinnedMesh::ExtractFromSkeletalMesh(WearerMesh, Wearer, &Error) || Wearer.LODs.Num() == 0
 			|| Wearer.LODs[0].NumVertices() != Run.Shape->Positions.Num())
 		{
-			UE_LOG(LogMantleNailFit, Warning, TEXT("MANTLE_NAILFIT %s: the wearer cannot be read at the reference topology (%s, %d vertices for %d)"), *AvatarId, *Error,
-				Wearer.LODs.Num() > 0 ? Wearer.LODs[0].NumVertices() : 0, Run.Shape->Positions.Num());
+			UE_LOG(LogMantleNailFit, Warning, TEXT("MANTLE_NAILFIT %s: the wearer cannot be read at the reference topology (%s)"), *AvatarId, *Error);
 			return;
 		}
 		const TSharedPtr<const FMantleWarpField> Field = FMantleCatalogGarmentFit::ComputeField(*Run.Shape, Wearer, Error);
-		FMantleSkinnedMesh Before;
-		if (!Field.IsValid() || !FMantleCatalogGarmentFit::Fit(*Run.Garment.Garment, *Field, Wearer, nullptr, Before, &Error))
+		FMantleSkinnedMesh Fitted;
+		if (!Field.IsValid() || !FMantleCatalogGarmentFit::Fit(*Run.Garment.Garment, *Field, Wearer, nullptr, Fitted, &Error))
 		{
-			UE_LOG(LogMantleNailFit, Warning, TEXT("MANTLE_NAILFIT %s: the warp fit failed: %s"), *AvatarId, *Error);
+			UE_LOG(LogMantleNailFit, Warning, TEXT("MANTLE_NAILFIT %s: the fit failed: %s"), *AvatarId, *Error);
 			return;
 		}
-		FMantleSkinnedMesh After = Before;
-		FMantleOverlayFitStats Stats;
-		if (!FMantleOverlayFit::Place(*Run.Garment.Garment, Run.Shape->Positions, Wearer.LODs[0], After, &Stats, &Error))
+		Run.Report->SetObjectField(AvatarId, Measure(*AvatarId, Fitted, Wearer));
+
+		FMantleSkinnedMeshBuildParams Params;
+		Params.Skeleton = WearerMesh->GetSkeleton();
+		Params.ReferencePose = &WearerMesh->GetRefSkeleton();
+		Params.bAllowMissingHelperBones = true;
+		Params.Materials = Run.Garment.Materials;
+		USkeletalMesh* Built = FMantleRuntimeSkeletalMeshBuilder::Build(Fitted, Params, &Error);
+		if (!Built)
 		{
-			UE_LOG(LogMantleNailFit, Warning, TEXT("MANTLE_NAILFIT %s: placing failed: %s"), *AvatarId, *Error);
+			UE_LOG(LogMantleNailFit, Warning, TEXT("MANTLE_NAILFIT %s: building the fit failed: %s"), *AvatarId, *Error);
 			return;
 		}
-		UE_LOG(LogMantleNailFit, Display, TEXT("MANTLE_NAILFIT %s placed %d of %d pieces, patch error up to %.3f cm, scale %.3f to %.3f"), *AvatarId,
-			Stats.NumPlaced, Stats.NumPieces, Stats.MaxPatchErrorCm, Stats.MinScale, Stats.MaxScale);
-
-		const FMantleSkinnedMeshLOD& Source = Run.Garment.Garment->LODs[0];
-		TArray<int32> Piece;
-		const int32 NumPieces = FMantleOverlayFit::FindPieces(Source.Positions, Source.Indices, Piece);
-		const FMantleSkinnedMeshLOD& SourceBody = Run.Garment.SourceBody->LODs[0];
-		const TArray<FPieceGap> Baseline = MeasureGaps(Source, SourceBody.Positions, SourceBody.Normals, Piece, NumPieces);
-		const TArray<FPieceGap> GapsBefore = MeasureGaps(Before.LODs[0], Wearer.LODs[0].Positions, Wearer.LODs[0].Normals, Piece, NumPieces);
-		const TArray<FPieceGap> GapsAfter = MeasureGaps(After.LODs[0], Wearer.LODs[0].Positions, Wearer.LODs[0].Normals, Piece, NumPieces);
-		float Moved = 0.0f;
-		for (int32 Index = 0; Index < NumPieces; ++Index)
-		{
-			Moved = FMath::Max(Moved, FVector3f::Dist(GapsBefore[Index].Center, GapsAfter[Index].Center));
-		}
-		UE_LOG(LogMantleNailFit, Display, TEXT("MANTLE_NAILFIT %s the fix moves pieces by up to %.3f cm"), *AvatarId, Moved);
-		TSharedRef<FJsonObject> Entry = MakeShared<FJsonObject>();
-		Entry->SetObjectField(TEXT("authored"), Summarize(TEXT("authored"), AvatarId, Baseline, Baseline));
-		Entry->SetObjectField(TEXT("before"), Summarize(TEXT("before"), AvatarId, GapsBefore, Baseline));
-		Entry->SetObjectField(TEXT("after"), Summarize(TEXT("after"), AvatarId, GapsAfter, Baseline));
-		Entry->SetNumberField(TEXT("fixMovesUpToCm"), Moved);
-		Entry->SetNumberField(TEXT("patchErrorCm"), Stats.MaxPatchErrorCm);
-		Run.Report->SetObjectField(AvatarId, Entry);
-
-		// Pictures: each fit built against the wearer as the client builds a garment, on the wearer's body.
-		for (int32 Pass = 0; Pass < 2; ++Pass)
-		{
-			FMantleSkinnedMeshBuildParams Params;
-			Params.Skeleton = WearerMesh->GetSkeleton();
-			Params.ReferencePose = &WearerMesh->GetRefSkeleton();
-			Params.bAllowMissingHelperBones = true;
-			Params.Materials = Run.Materials;
-			USkeletalMesh* Built = FMantleRuntimeSkeletalMeshBuilder::Build(Pass == 0 ? Before : After, Params, &Error);
-			if (!Built)
-			{
-				UE_LOG(LogMantleNailFit, Warning, TEXT("MANTLE_NAILFIT %s: building the %s fit failed: %s"), *AvatarId, Pass == 0 ? TEXT("before") : TEXT("after"), *Error);
-				continue;
-			}
-			Run.KeepAlive.Emplace(Built);
-			SaveViews(Built, WearerMesh, FPaths::Combine(Run.Directory, FString::Printf(TEXT("%s_%s"), *AvatarId, Pass == 0 ? TEXT("before") : TEXT("after"))));
-		}
+		Run.KeepAlive.Emplace(Built);
+		SaveViews(Built, WearerMesh, FPaths::Combine(Run.Directory, AvatarId));
 	}
 
 	bool Tick(const TSharedRef<FRun>& Run)
@@ -267,7 +288,7 @@ namespace MantleDevNailFitPrivate
 			const FString& Id = Run->Avatars[Run->Next];
 			if (View.State == EMantlePreviewState::Ready && View.Body)
 			{
-				Measure(*Run, Id, View.Body);
+				FitOnAvatar(*Run, Id, View.Body);
 			}
 			else if (View.State != EMantlePreviewState::Failed && FPlatformTime::Seconds() - Run->Started < 300.0)
 			{
@@ -306,9 +327,17 @@ namespace MantleDevNailFitPrivate
 				Rest.Add(Arg);
 			}
 		}
+		auto Stop = [bQuit]()
+		{
+			if (bQuit)
+			{
+				FPlatformMisc::RequestExit(false, TEXT("Mantle.Dev.NailFit"));
+			}
+		};
 		if (Rest.Num() < 3)
 		{
-			UE_LOG(LogMantleNailFit, Error, TEXT("Usage: Mantle.Dev.NailFit <Nails> <AuthoringBody> <Directory> <avatar item id>... [quit]"));
+			UE_LOG(LogMantleNailFit, Error, TEXT("Usage: Mantle.Dev.NailFit <Nails> <AuthoringBody> <Directory> [avatar item id...] [quit]"));
+			Stop();
 			return;
 		}
 		TSharedRef<FRun> Run = MakeShared<FRun>();
@@ -326,27 +355,34 @@ namespace MantleDevNailFitPrivate
 			|| !FMantlePreviewGarment::FromAssets(Run->Nails.Get(), Run->Body.Get(), TEXT("nails"), *Contract, Run->Garment, Error))
 		{
 			UE_LOG(LogMantleNailFit, Error, TEXT("MANTLE_NAILFIT cannot start: %s"), Error.IsEmpty() ? TEXT("the nails or the body did not load") : *Error);
-			if (bQuit)
-			{
-				FPlatformMisc::RequestExit(false, TEXT("Mantle.Dev.NailFit"));
-			}
+			Stop();
 			return;
 		}
 		Run->Shape = MakeShared<FMantleBodyShape>(*Run->Garment.SourceShape);
 		if (!Run->Shape->HasWeights() && !FMantleGarmentFitter::ComputeSourceWeights(*Run->Shape, Contract->WarpPointCount, Contract->TopologyVertexCount, &Error))
 		{
 			UE_LOG(LogMantleNailFit, Error, TEXT("MANTLE_NAILFIT the shape's weights failed: %s"), *Error);
+			Stop();
 			return;
 		}
-		Run->Materials = Run->Garment.Materials;
 		IFileManager::Get().MakeDirectory(*Run->Directory, true);
 
-		// The catalog thumbnail exactly as the upload makes it.
-		FMantleThumbnailSubject Thumbnail = FMantleCosmeticThumbnail::NailsSubject(Run->Nails.Get(), Run->Body.Get());
+		// As uploaded: on the authoring body, and the catalog thumbnail exactly as the upload makes it.
+		FMantleSkinnedMesh AuthoringBody;
+		if (FMantleSkinnedMesh::ExtractFromSkeletalMesh(Run->Body.Get(), AuthoringBody, &Error))
+		{
+			Run->Report->SetObjectField(TEXT("authored"), Measure(TEXT("authored"), *Run->Garment.Garment, AuthoringBody));
+		}
+		const FMantleThumbnailSubject Thumbnail = FMantleCosmeticThumbnail::NailsSubject(Run->Nails.Get(), Run->Body.Get());
 		UE_LOG(LogMantleNailFit, Display, TEXT("MANTLE_NAILFIT thumbnail %s"), *Thumbnail.Describe);
 		SaveShot(Thumbnail, 512, FPaths::Combine(Run->Directory, Run->Nails->GetName() + TEXT("_thumbnail.png")));
 		SaveViews(Run->Nails.Get(), Run->Body.Get(), FPaths::Combine(Run->Directory, TEXT("authored")));
 
+		if (Run->Avatars.Num() == 0)
+		{
+			Finish(*Run);
+			return;
+		}
 		FMantleCosmeticPreviewSettings Settings;
 		Settings.SourceBodyMesh = Run->Body.Get();
 		Run->Session = FMantleCosmeticPreviewSession::Create(Settings, MantleCosmetic::CreateApiResolver(), FMantleAssetStore::Get().AsShared());
@@ -356,7 +392,7 @@ namespace MantleDevNailFitPrivate
 
 	FAutoConsoleCommand GMantleDevNailFitCommand(
 		TEXT("Mantle.Dev.NailFit"),
-		TEXT("Mantle.Dev.NailFit <Nails> <AuthoringBody> <Directory> <avatar item id>... [quit] -- fits the nails onto each catalog avatar as the client does, ")
-		TEXT("before and after the skin-patch placement, measures each nail's gap to the skin (nailfit.json) and pictures them close up with the catalog capture. Saves and uploads nothing."),
+		TEXT("Mantle.Dev.NailFit <Nails> <AuthoringBody> <Directory> [avatar item id...] [quit] -- measures where each nail sits on its finger (base behind the tip, ")
+		TEXT("reach past it, gap to the skin) as uploaded and on each catalog avatar as the client fits it (nailfit.json), and pictures them close up with the catalog capture. Saves and uploads nothing."),
 		FConsoleCommandWithArgsDelegate::CreateStatic(&Start));
 }

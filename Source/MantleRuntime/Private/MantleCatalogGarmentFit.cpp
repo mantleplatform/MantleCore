@@ -200,8 +200,3 @@ bool FMantleCatalogGarmentFit::TracksBody(const FString& ApiSlot)
 		|| ApiSlot.Equals(TEXT("socks"), ESearchCase::CaseSensitive) || ApiSlot.Equals(TEXT("legwear"), ESearchCase::CaseSensitive)
 		|| ApiSlot.Equals(TEXT("outerwear"), ESearchCase::CaseSensitive) || ApiSlot.Equals(TEXT("gloves"), ESearchCase::CaseSensitive);
 }
-
-bool FMantleCatalogGarmentFit::SitsOnSkin(const FString& ApiSlot)
-{
-	return ApiSlot.Equals(TEXT("nails"), ESearchCase::CaseSensitive);
-}

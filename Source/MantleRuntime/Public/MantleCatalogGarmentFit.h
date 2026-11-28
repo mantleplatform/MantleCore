@@ -122,10 +122,4 @@ struct MANTLERUNTIME_API FMantleCatalogGarmentFit
 	 * slots sit on the head, which the body does not have, and only warp.
 	 */
 	static bool TracksBody(const FString& ApiSlot);
-
-	/**
-	 * True for the API slots whose pieces sit on a patch of skin each ("nails"): after the warp, FMantleOverlayFit::Place
-	 * carries every piece by the skin under it, so a nail stays on its fingertip on any hands. Case-sensitive.
-	 */
-	static bool SitsOnSkin(const FString& ApiSlot);
 };

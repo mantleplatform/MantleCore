@@ -198,4 +198,60 @@ bool FMantleNailSlotRulesTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleNailFingertipTest,
+	"Mantle.Editor.NailSeating.NailKeepsItsPlaceFromTheFingertip",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleNailFingertipTest::RunTest(const FString& Parameters)
+{
+	// Two last finger segments along X from a joint at the origin (parent at x -3): the hands the nail was made on are 0.6 cm thick
+	// and end 2.0 cm past the joint; the body's are 0.75 cm thick and end 2.6 cm past it (a longer, thicker fingertip).
+	auto Segment = [](const float Radius, const float Length)
+	{
+		TArray<FVector3f> Skin;
+		for (int32 Ring = 0; Ring <= 8; ++Ring)
+		{
+			for (int32 Step = 0; Step < 12; ++Step)
+			{
+				const float Angle = 2.0f * UE_PI * Step / 12.0f;
+				Skin.Add(FVector3f(Length * Ring / 8.0f, Radius * FMath::Cos(Angle), Radius * FMath::Sin(Angle)));
+			}
+		}
+		return Skin;
+	};
+	const FVector3f Joint(0.0f, 0.0f, 0.0f);
+	const FVector3f Parent(-3.0f, 0.0f, 0.0f);
+	FMantleFingertip Hands;
+	FMantleFingertip Body;
+	if (!TestTrue(TEXT("the hands' fingertip is measured"), FMantleNailSeating::MeasureFingertip(Segment(0.6f, 2.0f), Joint, Parent, Hands))
+		|| !TestTrue(TEXT("the body's fingertip is measured"), FMantleNailSeating::MeasureFingertip(Segment(0.75f, 2.6f), Joint, Parent, Body)))
+	{
+		return false;
+	}
+	TestTrue(TEXT("the tip is at the segment's end, on its axis"), Hands.Tip.Equals(FVector3f(2.0f, 0.0f, 0.0f), 1e-4f));
+	TestEqual(TEXT("the radius is the segment's"), Hands.RadiusCm, 0.6f, 1e-4f);
+	TestTrue(TEXT("the axis points from the parent to the joint"), Hands.Axis.Equals(FVector3f(1.0f, 0.0f, 0.0f), 1e-4f));
+	TestFalse(TEXT("too little skin is no fingertip"), FMantleNailSeating::MeasureFingertip(TArray<FVector3f>{ Joint }, Joint, Parent, Hands));
+
+	// A nail on top of the hands' fingertip: its cuticle 1.2 cm behind the tip, its free edge 0.5 cm past it, 0.05 cm above the skin.
+	TArray<FVector3f> Nail = { FVector3f(0.8f, 0.0f, 0.65f), FVector3f(2.5f, 0.0f, 0.65f) };
+	const float Scale = FMantleNailSeating::MoveBetweenFingertips(Nail, Hands, Body);
+	TestEqual(TEXT("the nail grows with the thicker finger"), Scale, 0.75f / 0.6f, 1e-4f);
+	TestTrue(TEXT("its cuticle keeps its place from the body's tip"), Nail[0].Equals(FVector3f(2.6f - 1.2f * Scale, 0.0f, 0.65f * Scale), 1e-4f));
+	TestTrue(TEXT("its free edge keeps its reach past the tip"), Nail[1].Equals(FVector3f(2.6f + 0.5f * Scale, 0.0f, 0.65f * Scale), 1e-4f));
+
+	// A much thicker finger does not blow the nail up past the clamp.
+	FMantleFingertip Thick = Body;
+	Thick.RadiusCm = 3.0f;
+	TArray<FVector3f> Again = { FVector3f(0.8f, 0.0f, 0.65f) };
+	TestEqual(TEXT("the size change is clamped"), FMantleNailSeating::MoveBetweenFingertips(Again, Hands, Thick), FMantleNailSeating::MaxFingertipScale);
+
+	TestTrue(TEXT("index_03_r is a distal finger bone"), FMantleNailSeating::IsDistalFingerBone(FName(TEXT("index_03_r"))));
+	TestTrue(TEXT("thumb_03_l is too"), FMantleNailSeating::IsDistalFingerBone(FName(TEXT("thumb_03_l"))));
+	TestFalse(TEXT("index_02_r is not"), FMantleNailSeating::IsDistalFingerBone(FName(TEXT("index_02_r"))));
+	TestFalse(TEXT("ball_03_r is not a finger"), FMantleNailSeating::IsDistalFingerBone(FName(TEXT("ball_03_r"))));
+	return true;
+}
+
 #endif

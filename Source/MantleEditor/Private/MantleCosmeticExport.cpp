@@ -3026,7 +3026,7 @@ namespace MantleCosmeticExportPrivate
 			break;
 		case EMantleCosmeticClass::Garment:
 			// Nails fill the picture: one hand close up, not both arms' length with the nails specks at the ends.
-			Subject = FMantleCatalogGarmentFit::SitsOnSkin(Draft.Slot)
+			Subject = FMantleAvatarRefit::IsOverlaySlot(Draft.Slot)
 				? FMantleCosmeticThumbnail::NailsSubject(Cast<USkeletalMesh>(Source), AuthoringBody)
 				: FMantleCosmeticThumbnail::GarmentSubject(Cast<USkeletalMesh>(Source), AuthoringBody,
 					FMantleCosmeticExport::FindAuthoringFace(Draft, AuthoringBody), Draft.KeepSlots.GetPtrOrNull(), GarmentFrame);

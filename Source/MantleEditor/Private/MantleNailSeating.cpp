@@ -3,6 +3,7 @@
 
 #include "MantleGarmentClearance.h"
 
+#include "AnimationRuntime.h"
 #include "Engine/SkeletalMesh.h"
 #include "MeshDescription.h"
 #include "Rendering/SkeletalMeshLODModel.h"
@@ -351,4 +352,255 @@ bool FMantleNailSeating::ReadBodySurface(const USkeletalMesh& Body, const int32 
 	}
 	OutError = FString::Printf(TEXT("the body %s has no readable surface for LOD %d"), *Body.GetName(), LODIndex);
 	return false;
+}
+
+bool FMantleNailSeating::IsDistalFingerBone(const FName& Bone)
+{
+	const FString Name = Bone.ToString();
+	if (!Name.EndsWith(TEXT("_03_l")) && !Name.EndsWith(TEXT("_03_r")))
+	{
+		return false;
+	}
+	return Name.StartsWith(TEXT("thumb_")) || Name.StartsWith(TEXT("index_")) || Name.StartsWith(TEXT("middle_"))
+		|| Name.StartsWith(TEXT("ring_")) || Name.StartsWith(TEXT("pinky_"));
+}
+
+bool FMantleNailSeating::MeasureFingertip(TConstArrayView<FVector3f> Skin, const FVector3f& Joint, const FVector3f& ParentJoint, FMantleFingertip& Out)
+{
+	const FVector3f Axis = (Joint - ParentJoint).GetSafeNormal();
+	if (Skin.Num() < MinFingertipVertices || Axis.IsNearlyZero())
+	{
+		return false;
+	}
+	float Farthest = -TNumericLimits<float>::Max();
+	TArray<float> Radii;
+	Radii.Reserve(Skin.Num());
+	for (const FVector3f& P : Skin)
+	{
+		const FVector3f Offset = P - Joint;
+		const float Along = FVector3f::DotProduct(Offset, Axis);
+		Farthest = FMath::Max(Farthest, Along);
+		Radii.Add((Offset - Along * Axis).Size());
+	}
+	Radii.Sort();
+	Out.Axis = Axis;
+	Out.Tip = Joint + Axis * Farthest;
+	Out.RadiusCm = Radii[Radii.Num() / 2];
+	return Out.RadiusCm > KINDA_SMALL_NUMBER;
+}
+
+float FMantleNailSeating::MoveBetweenFingertips(TArrayView<FVector3f> Points, const FMantleFingertip& From, const FMantleFingertip& To)
+{
+	const float Scale = From.RadiusCm > KINDA_SMALL_NUMBER
+		? FMath::Clamp(To.RadiusCm / From.RadiusCm, MinFingertipScale, MaxFingertipScale) : 1.0f;
+	const FQuat4f Turn = FQuat4f::FindBetweenNormals(From.Axis, To.Axis);
+	for (FVector3f& P : Points)
+	{
+		P = To.Tip + Turn.RotateVector(P - From.Tip) * Scale;
+	}
+	return Scale;
+}
+
+namespace MantleNailSeatingPrivate
+{
+	/** Per bone index of a description's skin weights, the reference skeleton's bone (INDEX_NONE when it has none); empty when the indices are the skeleton's own. */
+	TArray<int32> ReferenceBonesOf(const FSkeletalMeshConstAttributes& Attributes, const FReferenceSkeleton& Reference)
+	{
+		TArray<int32> RefOfBone;
+		if (Attributes.HasBoneNameAttribute() && Attributes.GetNumBones() > 0)
+		{
+			const FSkeletalMeshAttributes::FBoneNameAttributesConstRef BoneNames = Attributes.GetBoneNames();
+			RefOfBone.Init(INDEX_NONE, Attributes.Bones().GetArraySize());
+			for (const FBoneID Bone : Attributes.Bones().GetElementIDs())
+			{
+				RefOfBone[Bone.GetValue()] = Reference.FindBoneIndex(BoneNames.Get(Bone));
+			}
+		}
+		return RefOfBone;
+	}
+
+	int32 ToReference(const TArray<int32>& RefOfBone, const int32 Bone, const FReferenceSkeleton& Reference)
+	{
+		const int32 Ref = RefOfBone.Num() > 0 ? (RefOfBone.IsValidIndex(Bone) ? RefOfBone[Bone] : INDEX_NONE) : Bone;
+		return Ref >= 0 && Ref < Reference.GetRawBoneNum() ? Ref : INDEX_NONE;
+	}
+}
+
+bool FMantleNailSeating::ReadFingertips(const USkeletalMesh& Mesh, const int32 LODIndex, const FReferenceSkeleton* CarryTo,
+	TMap<FName, FMantleFingertip>& Out, FString& OutError)
+{
+	using namespace MantleNailSeatingPrivate;
+	Out.Reset();
+	const FMeshDescription* Description = Mesh.HasMeshDescription(LODIndex) ? Mesh.GetMeshDescription(LODIndex) : nullptr;
+	if (!Description)
+	{
+		OutError = FString::Printf(TEXT("%s has no mesh description at LOD %d to find its fingertips on"), *Mesh.GetName(), LODIndex);
+		return false;
+	}
+	FSkeletalMeshConstAttributes Attributes(*Description);
+	const TVertexAttributesConstRef<FVector3f> Positions = Attributes.GetVertexPositions();
+	const FSkinWeightsVertexAttributesConstRef Weights = Attributes.GetVertexSkinWeights();
+	if (!Positions.IsValid() || !Weights.IsValid())
+	{
+		OutError = FString::Printf(TEXT("%s has no skin weights at LOD %d to find its fingertips by"), *Mesh.GetName(), LODIndex);
+		return false;
+	}
+	const FReferenceSkeleton& Reference = Mesh.GetRefSkeleton();
+	const TArray<int32> RefOfBone = ReferenceBonesOf(Attributes, Reference);
+	TMap<int32, TArray<FVector3f>> SkinOf;
+	for (const FVertexID Vertex : Description->Vertices().GetElementIDs())
+	{
+		int32 Best = INDEX_NONE;
+		float BestWeight = 0.0f;
+		for (const UE::AnimationCore::FBoneWeight Influence : Weights.Get(Vertex))
+		{
+			if (Influence.GetWeight() > BestWeight)
+			{
+				BestWeight = Influence.GetWeight();
+				Best = Influence.GetBoneIndex();
+			}
+		}
+		const int32 Ref = Best == INDEX_NONE ? INDEX_NONE : ToReference(RefOfBone, Best, Reference);
+		if (Ref != INDEX_NONE && IsDistalFingerBone(Reference.GetBoneName(Ref)))
+		{
+			SkinOf.FindOrAdd(Ref).Add(Positions.Get(Vertex));
+		}
+	}
+	for (const TPair<int32, TArray<FVector3f>>& Pair : SkinOf)
+	{
+		const int32 Parent = Reference.GetParentIndex(Pair.Key);
+		if (Parent == INDEX_NONE)
+		{
+			continue;
+		}
+		const FTransform Joint = FAnimationRuntime::GetComponentSpaceTransformRefPose(Reference, Pair.Key);
+		const FVector ParentJoint = FAnimationRuntime::GetComponentSpaceTransformRefPose(Reference, Parent).GetLocation();
+		FMantleFingertip Tip;
+		if (!MeasureFingertip(Pair.Value, FVector3f(Joint.GetLocation()), FVector3f(ParentJoint), Tip))
+		{
+			continue;
+		}
+		const FName Name = Reference.GetBoneName(Pair.Key);
+		if (CarryTo)
+		{
+			const int32 Target = CarryTo->FindBoneIndex(Name);
+			if (Target == INDEX_NONE)
+			{
+				continue;
+			}
+			// The bone's move from this pose to the target's, as a nail bound to it moves.
+			const FTransform Move = Joint.Inverse() * FAnimationRuntime::GetComponentSpaceTransformRefPose(*CarryTo, Target);
+			Tip.Tip = FVector3f(Move.TransformPosition(FVector(Tip.Tip)));
+			Tip.Axis = FVector3f(Move.TransformVectorNoScale(FVector(Tip.Axis))).GetSafeNormal();
+		}
+		Out.Add(Name, Tip);
+	}
+	return true;
+}
+
+bool FMantleNailSeating::MatchFingertipsMeshDescription(FMeshDescription& Mesh, const FReferenceSkeleton& Bones, const FMantleNailFingertips& Fingertips,
+	FMantleFingertipMatchResult& Out, FString& OutError)
+{
+	using namespace MantleNailSeatingPrivate;
+	Out = FMantleFingertipMatchResult();
+	FSkeletalMeshAttributes Attributes(Mesh);
+	TVertexAttributesRef<FVector3f> MeshPositions = Attributes.GetVertexPositions();
+	const FSkeletalMeshConstAttributes ConstAttributes(Mesh);
+	const FSkinWeightsVertexAttributesConstRef Weights = ConstAttributes.GetVertexSkinWeights();
+	if (!MeshPositions.IsValid() || !Weights.IsValid())
+	{
+		OutError = TEXT("the nail mesh has no vertex positions or skin weights");
+		return false;
+	}
+	const TArray<int32> RefOfBone = ReferenceBonesOf(ConstAttributes, Bones);
+	TArray<FVertexID> VertexIds;
+	TMap<int32, int32> IndexOf;
+	TArray<FVector3f> Positions;
+	for (const FVertexID Vertex : Mesh.Vertices().GetElementIDs())
+	{
+		IndexOf.Add(Vertex.GetValue(), Positions.Num());
+		VertexIds.Add(Vertex);
+		Positions.Add(MeshPositions.Get(Vertex));
+	}
+	TArray<uint32> Indices;
+	for (const FTriangleID Triangle : Mesh.Triangles().GetElementIDs())
+	{
+		for (const FVertexInstanceID Instance : Mesh.GetTriangleVertexInstances(Triangle))
+		{
+			Indices.Add(static_cast<uint32>(IndexOf.FindChecked(Mesh.GetVertexInstanceVertex(Instance).GetValue())));
+		}
+	}
+	TArray<int32> Island;
+	Out.NumIslands = FindIslands(Indices, Positions.Num(), Island);
+	TArray<TArray<int32>> Members;
+	Members.SetNum(Out.NumIslands);
+	TArray<TMap<int32, float>> BoneWeight;
+	BoneWeight.SetNum(Out.NumIslands);
+	for (int32 Index = 0; Index < Positions.Num(); ++Index)
+	{
+		if (Island[Index] == INDEX_NONE)
+		{
+			continue;
+		}
+		Members[Island[Index]].Add(Index);
+		for (const UE::AnimationCore::FBoneWeight Influence : Weights.Get(VertexIds[Index]))
+		{
+			const int32 Ref = ToReference(RefOfBone, Influence.GetBoneIndex(), Bones);
+			if (Ref != INDEX_NONE)
+			{
+				BoneWeight[Island[Index]].FindOrAdd(Ref) += Influence.GetWeight();
+			}
+		}
+	}
+	Out.MinScale = TNumericLimits<float>::Max();
+	Out.MaxScale = 0.0f;
+	for (int32 Index = 0; Index < Out.NumIslands; ++Index)
+	{
+		int32 Strongest = INDEX_NONE;
+		float StrongestWeight = 0.0f;
+		for (const TPair<int32, float>& Pair : BoneWeight[Index])
+		{
+			if (Pair.Value > StrongestWeight)
+			{
+				StrongestWeight = Pair.Value;
+				Strongest = Pair.Key;
+			}
+		}
+		if (Strongest == INDEX_NONE)
+		{
+			continue;
+		}
+		const FName Name = Bones.GetBoneName(Strongest);
+		const FMantleFingertip* From = Fingertips.From.Find(Name);
+		const FMantleFingertip* To = Fingertips.To.Find(Name);
+		if (!From || !To)
+		{
+			continue;
+		}
+		TArray<FVector3f> Points;
+		for (const int32 Member : Members[Index])
+		{
+			Points.Add(Positions[Member]);
+		}
+		const float Scale = MoveBetweenFingertips(Points, *From, *To);
+		for (int32 Point = 0; Point < Points.Num(); ++Point)
+		{
+			const int32 Member = Members[Index][Point];
+			Out.MaxMoveCm = FMath::Max(Out.MaxMoveCm, FVector3f::Dist(Points[Point], Positions[Member]));
+			Positions[Member] = Points[Point];
+		}
+		++Out.NumMatched;
+		Out.MinScale = FMath::Min(Out.MinScale, Scale);
+		Out.MaxScale = FMath::Max(Out.MaxScale, Scale);
+	}
+	if (Out.NumMatched == 0)
+	{
+		Out.MinScale = 1.0f;
+		Out.MaxScale = 1.0f;
+	}
+	for (int32 Index = 0; Index < VertexIds.Num(); ++Index)
+	{
+		MeshPositions.Set(VertexIds[Index], Positions[Index]);
+	}
+	return true;
 }

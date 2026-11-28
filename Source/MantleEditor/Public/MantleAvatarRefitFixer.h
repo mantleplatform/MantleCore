@@ -10,6 +10,8 @@
 class FMantleAvatarContract;
 class USkeletalMesh;
 struct FMeshDescription;
+struct FMantleNailFingertips;
+struct FMantleFingertipMatchResult;
 
 /** #610 Refit: how a garment's shape is carried from the body it was made on to the body it is refitted onto. */
 enum class EMantleRefitCorrespondence : uint8
@@ -296,10 +298,13 @@ public:
 	 * OutSeating gets the last LOD's result. A bOnBones plan needs it, and fails when a nail is not seated or its seat
 	 * moves it more than FMantleNailSeating::MaxSeatMoveCm (the nail is not where its finger bone puts a fingertip).
 	 * PushOutBody (not bOnBones): when given, each LOD is then pushed out of it (PushOutOfBody); OutPushOut gets LOD 0's result.
+	 * Fingertips (nails): when given, each LOD's nails are first moved from the fingertips of the hands they were made on to
+	 * the body's (FMantleNailSeating::MatchFingertipsMeshDescription), then seated; OutMatch gets LOD 0's result.
 	 */
 	static USkeletalMesh* WriteRefit(USkeletalMesh* Garment, const FMantleRefitPlan& InPlan, const FString& PackagePath, const FString& AssetName,
 		double& OutMaxMoveCm, FString& OutError, const FMantleSkinnedMeshLOD* SeatBody = nullptr, FMantleNailSeatingResult* OutSeating = nullptr,
-		const FMantleSkinnedMeshLOD* PushOutBody = nullptr, FMantleRefitPushOut* OutPushOut = nullptr);
+		const FMantleSkinnedMeshLOD* PushOutBody = nullptr, FMantleRefitPushOut* OutPushOut = nullptr,
+		const FMantleNailFingertips* Fingertips = nullptr, FMantleFingertipMatchResult* OutMatch = nullptr);
 
 	/**
 	 * The fix list's words when Mantle's reference body cannot be measured or loaded and no more specific
