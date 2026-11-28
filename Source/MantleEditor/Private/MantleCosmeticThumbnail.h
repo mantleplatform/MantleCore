@@ -134,6 +134,23 @@ public:
 	static FMantleThumbnailSubject GarmentSubject(USkeletalMesh* Garment, USkeletalMesh* Body, USkeletalMesh* Face,
 		const TArray<int32>* KeepSlots = nullptr, const FBox& KeptBounds = FBox(ForceInit));
 
+	/**
+	 * Nails on their authoring body, close up on one hand (the right, else whichever has nails): framed on that hand's
+	 * nails with NailsPadCm around them, looking at the backs of the fingertips (NailsView), so the nails fill the
+	 * picture instead of sitting tiny at the ends of both arms. Falls back to GarmentSubject when the nails have no
+	 * weighted finger bones to tell the hand by.
+	 */
+	static FMantleThumbnailSubject NailsSubject(USkeletalMesh* Nails, USkeletalMesh* Body);
+
+	/** Room around one hand's nails in the nails picture (cm): the fingertips and the backs of the fingers. */
+	static constexpr double NailsPadCm = 2.5;
+
+	/**
+	 * The camera direction for nails whose backs face Dorsal (unit, component space; skeletal meshes face +Y): looking
+	 * against Dorsal, turned a fifth of the way toward the body's front view and a little from above. Pure.
+	 */
+	static FRotator NailsView(const FVector& Dorsal);
+
 	/** #483: the material slots of a mesh with NumSlots slots that KeepSlots leaves out (none when it is null). Pure. */
 	static TArray<int32> HiddenSlotsFor(int32 NumSlots, const TArray<int32>* KeepSlots);
 
