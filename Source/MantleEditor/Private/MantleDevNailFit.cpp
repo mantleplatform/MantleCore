@@ -11,6 +11,7 @@
 // <avatar>_<view>.png. Saves and uploads nothing. With quit, the editor exits when done.
 #include "MantleAvatarContract.h"
 #include "MantleCatalogGarmentFit.h"
+#include "MantleCosmeticExport.h"
 #include "MantleCosmeticItem.h"
 #include "MantleCosmeticPreview.h"
 #include "MantleCosmeticThumbnail.h"
@@ -351,6 +352,16 @@ namespace MantleDevNailFitPrivate
 		}
 		FString Error;
 		const FMantleAvatarContract* Contract = FMantleAvatarContract::Get(&Error);
+		if (Run->Nails.IsValid() && Run->Body.IsValid() && Contract
+			&& FMantleCosmeticExport::FindReferenceLOD(Run->Body.Get(), *Contract) == INDEX_NONE)
+		{
+			// Not a Mantle body (the hands a pack came with): the same close-ups, for the original look side by side.
+			IFileManager::Get().MakeDirectory(*Run->Directory, true);
+			SaveViews(Run->Nails.Get(), Run->Body.Get(), FPaths::Combine(Run->Directory, TEXT("original")));
+			UE_LOG(LogMantleNailFit, Display, TEXT("MANTLE_NAILFIT done (pictures only: %s is not a Mantle body)"), *Run->Body->GetName());
+			Stop();
+			return;
+		}
 		if (!Run->Nails.IsValid() || !Run->Body.IsValid() || !Contract
 			|| !FMantlePreviewGarment::FromAssets(Run->Nails.Get(), Run->Body.Get(), TEXT("nails"), *Contract, Run->Garment, Error))
 		{
