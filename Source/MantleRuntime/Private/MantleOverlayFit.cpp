@@ -201,8 +201,16 @@ bool FMantleOverlayFit::Similarity(TConstArrayView<FVector3f> From, TConstArrayV
 	{
 		return false;
 	}
-	const Eigen::Quaterniond Quat(Rotation);
-	OutRotation = FQuat4f(static_cast<float>(Quat.x()), static_cast<float>(Quat.y()), static_cast<float>(Quat.z()), static_cast<float>(Quat.w())).GetNormalized();
+	// Unreal's matrices take row vectors (v * M), so row i is where axis i goes: column i of Rotation.
+	FMatrix44f Turn = FMatrix44f::Identity;
+	for (int32 Row = 0; Row < 3; ++Row)
+	{
+		for (int32 Column = 0; Column < 3; ++Column)
+		{
+			Turn.M[Row][Column] = static_cast<float>(Rotation(Column, Row));
+		}
+	}
+	OutRotation = FQuat4f(Turn).GetNormalized();
 	OutScale = static_cast<float>(Scale);
 	OutFromCenter = FVector3f(static_cast<float>(FromCenter.x()), static_cast<float>(FromCenter.y()), static_cast<float>(FromCenter.z()));
 	OutToCenter = FVector3f(static_cast<float>(ToCenter.x()), static_cast<float>(ToCenter.y()), static_cast<float>(ToCenter.z()));
