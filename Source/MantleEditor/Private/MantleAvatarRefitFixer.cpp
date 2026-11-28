@@ -1246,8 +1246,8 @@ USkeletalMesh* FMantleAvatarRefit::WriteRefit(USkeletalMesh* Garment, const FMan
 				{
 					return false;
 				}
-				UE_LOG(LogMantle, Log, TEXT("MANTLE_AVATAR_REFIT nails LOD %d: %d of %d nails moved from %s's fingertips to the body's, by up to %.2f cm, scaled %.2f to %.2f"),
-					LOD, Matched.NumMatched, Matched.NumIslands, *Fingertips->FromName, Matched.MaxMoveCm, Matched.MinScale, Matched.MaxScale);
+				UE_LOG(LogMantle, Log, TEXT("MANTLE_AVATAR_REFIT nails LOD %d: %d of %d nails moved from %s's fingertips to the body's (%d reshaped onto its nail beds), by up to %.2f cm, scaled %.2f to %.2f"),
+					LOD, Matched.NumMatched, Matched.NumIslands, *Fingertips->FromName, Matched.NumReshaped, Matched.MaxMoveCm, Matched.MinScale, Matched.MaxScale);
 				if (OutMatch && LOD == 0)
 				{
 					*OutMatch = Matched;

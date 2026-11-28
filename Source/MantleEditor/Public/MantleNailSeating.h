@@ -36,6 +36,13 @@ struct FMantleFingertip
 
 	/** The median distance of the distal segment's skin from the axis (cm). */
 	float RadiusCm = 0.0f;
+
+	/** The distal joint (cm): the tip's distance from it along Axis is the fingertip's length. */
+	FVector3f Joint = FVector3f::ZeroVector;
+
+	/** The skin of the last two finger segments (vertices bound mainly to the distal bone or its parent) and its triangles, for ReshapeOntoFingertip. */
+	TArray<FVector3f> SkinPositions;
+	TArray<uint32> SkinIndices;
 };
 
 /** The fingertips a nail pack was authored on (From, carried onto the target's pose) and the target body's own (To), by distal bone name. */
@@ -54,6 +61,8 @@ struct FMantleFingertipMatchResult
 	int32 NumIslands = 0;
 	/** Islands moved: their strongest bone has a fingertip on both sides. */
 	int32 NumMatched = 0;
+	/** Of those, the islands reshaped onto the body's nail bed (ReshapeOntoFingertip); the rest were moved whole (MoveBetweenFingertips). */
+	int32 NumReshaped = 0;
 	float MaxMoveCm = 0.0f;
 	float MinScale = 1.0f;
 	float MaxScale = 1.0f;
@@ -140,6 +149,19 @@ public:
 	 */
 	static float MoveBetweenFingertips(TArrayView<FVector3f> Points, const FMantleFingertip& From, const FMantleFingertip& To);
 
+	/** The fingertip's length is scaled by at most this much either way when reshaping. */
+	static constexpr float MaxFingertipLengthScale = 1.6f;
+
+	/**
+	 * Reshapes Points (a nail, near From's skin) onto To's skin: each point keeps where it sits on its fingertip, not where it
+	 * sits from the joint. Its closest point on From's skin gives how far back from the tip it is (scaled by the fingertips'
+	 * lengths), which way round the finger (or, on the rounded end, which way off it) and how high above the skin; the same
+	 * place on To's skin, found along that direction, at the same height, is where it goes. So a nail made on another hand
+	 * takes this fingertip's nail bed: its width, its curve, its place along the finger. Points only move, so the nail's UVs
+	 * and texture are kept. False, Points unchanged, when a point's place is not found on To's skin. Pure (tested).
+	 */
+	static bool ReshapeOntoFingertip(TArrayView<FVector3f> Points, const FMantleFingertip& From, const FMantleFingertip& To);
+
 	/**
 	 * The fingertips of LOD LODIndex of Mesh by distal bone name (IsDistalFingerBone), each vertex counted for its strongest
 	 * bone, in Mesh's reference pose; with CarryTo, each carried rigidly by its bone onto CarryTo's reference pose (the bone
@@ -149,8 +171,9 @@ public:
 		FString& OutError);
 
 	/**
-	 * Each nail island of Mesh (bound to Bones, already refitted into the target's pose) moved by MoveBetweenFingertips from its
-	 * strongest bone's fingertip in Fingertips.From to the same in Fingertips.To. Islands without both are left alone.
+	 * Each nail island of Mesh (bound to Bones, already refitted into the target's pose) reshaped by ReshapeOntoFingertip from its
+	 * strongest bone's fingertip in Fingertips.From to the same in Fingertips.To, or moved whole by MoveBetweenFingertips when it
+	 * cannot be. Islands without both fingertips are left alone.
 	 */
 	static bool MatchFingertipsMeshDescription(FMeshDescription& Mesh, const FReferenceSkeleton& Bones, const FMantleNailFingertips& Fingertips,
 		FMantleFingertipMatchResult& Out, FString& OutError);

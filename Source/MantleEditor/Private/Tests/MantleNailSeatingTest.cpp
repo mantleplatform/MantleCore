@@ -254,4 +254,82 @@ bool FMantleNailFingertipTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleNailReshapeTest,
+	"Mantle.Editor.NailSeating.NailTakesTheBodysNailBed",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleNailReshapeTest::RunTest(const FString& Parameters)
+{
+	// Two fingertips along X, the distal joint at the origin: a tube of radius R from x -3 to L - R, closed by a rounded end to a
+	// tip at x L. The hands the nail was made on: R 0.6, L 2.0. The body: R 0.75, L 2.6 (longer and thicker).
+	auto Finger = [](const float Radius, const float Length)
+	{
+		FMantleFingertip Tip;
+		Tip.Axis = FVector3f(1.0f, 0.0f, 0.0f);
+		Tip.Joint = FVector3f::ZeroVector;
+		Tip.Tip = FVector3f(Length, 0.0f, 0.0f);
+		Tip.RadiusCm = Radius;
+		constexpr int32 Around = 12;
+		TArray<TPair<float, float>> Rings;
+		for (int32 Ring = 0; Ring <= 12; ++Ring)
+		{
+			Rings.Add({ -3.0f + (Length - Radius + 3.0f) * Ring / 12.0f, Radius });
+		}
+		for (const float Degrees : { 22.5f, 45.0f, 67.5f })
+		{
+			const float A = FMath::DegreesToRadians(Degrees);
+			Rings.Add({ Length - Radius + Radius * FMath::Sin(A), Radius * FMath::Cos(A) });
+		}
+		for (const TPair<float, float>& Ring : Rings)
+		{
+			for (int32 Step = 0; Step < Around; ++Step)
+			{
+				const float Angle = 2.0f * UE_PI * Step / Around;
+				Tip.SkinPositions.Add(FVector3f(Ring.Key, Ring.Value * FMath::Cos(Angle), Ring.Value * FMath::Sin(Angle)));
+			}
+		}
+		for (int32 Ring = 0; Ring + 1 < Rings.Num(); ++Ring)
+		{
+			for (int32 Step = 0; Step < Around; ++Step)
+			{
+				const uint32 A = Ring * Around + Step;
+				const uint32 B = Ring * Around + (Step + 1) % Around;
+				Tip.SkinIndices.Append({ A, A + Around, B, B, A + Around, B + Around });
+			}
+		}
+		const uint32 End = Tip.SkinPositions.Add(Tip.Tip);
+		const uint32 Last = (Rings.Num() - 1) * Around;
+		for (int32 Step = 0; Step < Around; ++Step)
+		{
+			Tip.SkinIndices.Append({ Last + Step, End, Last + (Step + 1) % Around });
+		}
+		return Tip;
+	};
+	const FMantleFingertip Hands = Finger(0.6f, 2.0f);
+	const FMantleFingertip Body = Finger(0.75f, 2.6f);
+
+	// A nail point on top of the hands' finger, 1.2 cm behind the tip, 0.05 cm above the skin: on the body it is 1.2 x 1.3 cm behind
+	// the body's tip (the fingertip is 1.3 times as long) on top of its thicker finger, still 0.05 cm above the skin.
+	TArray<FVector3f> Nail = { FVector3f(0.8f, 0.0f, 0.65f) };
+	if (!TestTrue(TEXT("the nail is reshaped"), FMantleNailSeating::ReshapeOntoFingertip(Nail, Hands, Body)))
+	{
+		return false;
+	}
+	TestTrue(FString::Printf(TEXT("it lands on the body's nail bed (%s)"), *Nail[0].ToString()), Nail[0].Equals(FVector3f(2.6f - 1.56f, 0.0f, 0.80f), 0.02f));
+
+	// A sideways point keeps its way round the finger.
+	TArray<FVector3f> Side = { FVector3f(0.8f, 0.65f, 0.0f) };
+	FMantleNailSeating::ReshapeOntoFingertip(Side, Hands, Body);
+	TestTrue(FString::Printf(TEXT("a point on the side stays on the side (%s)"), *Side[0].ToString()), FMath::Abs(Side[0].Z) < 0.02f && Side[0].Y > 0.75f);
+
+	// No skin to land on: unchanged, and false.
+	FMantleFingertip Bare = Body;
+	Bare.SkinIndices.Reset();
+	TArray<FVector3f> Kept = { FVector3f(0.8f, 0.0f, 0.65f) };
+	TestFalse(TEXT("no skin, no reshape"), FMantleNailSeating::ReshapeOntoFingertip(Kept, Hands, Bare));
+	TestTrue(TEXT("and the point is left alone"), Kept[0].Equals(FVector3f(0.8f, 0.0f, 0.65f)));
+	return true;
+}
+
 #endif
