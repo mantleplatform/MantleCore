@@ -315,7 +315,7 @@ namespace MantleDevNailEditPrivate
 						OutLODError = FString::Printf(TEXT("piece %d has %d vertices and %d placed points"), Pieces.PieceOf[Index], Count[Pieces.PieceOf[Index]], Placed->Num());
 						return false;
 					}
-					Positions.Set(Vertex, Placed ? (*Placed)[Rank[Index]] : M->TransformPosition(Positions.Get(Vertex)));
+					Positions.Set(Vertex, Placed ? (*Placed)[Rank[Index]] : FVector3f(M->TransformPosition(Positions.Get(Vertex))));
 					for (const FVertexInstanceID Instance : Description.GetVertexVertexInstanceIDs(Vertex))
 					{
 						if (Normals.IsValid())
