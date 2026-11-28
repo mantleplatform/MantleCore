@@ -10,6 +10,7 @@
 #include "MantleCosmeticPreview.h"
 #include "MantleCosmeticPreviewRetarget.h"
 #include "MantleCosmeticPreviewViewport.h"
+#include "MantleCatalogGarmentFit.h"
 #include "MantleCosmeticThumbnail.h"
 #include "MantleThumbnailStore.h"
 #include "MantleUnriggedAsIs.h"
@@ -5417,7 +5418,9 @@ TSharedPtr<FSlateDynamicImageBrush> SMantleCosmeticPanel::RenderPublishThumb(con
 		else
 		{
 			const FMantleConvertPart* Avatar = Context.Parts.IsValidIndex(0) ? &Context.Parts[0] : nullptr;
-			Subject = FMantleCosmeticThumbnail::GarmentSubject(Part->Mesh.Get(), Avatar ? Avatar->Mesh.Get() : nullptr, Avatar ? Avatar->Face.Get() : nullptr);
+			Subject = FMantleCatalogGarmentFit::SitsOnSkin(Row.Slot)
+				? FMantleCosmeticThumbnail::NailsSubject(Part->Mesh.Get(), Avatar ? Avatar->Mesh.Get() : nullptr)
+				: FMantleCosmeticThumbnail::GarmentSubject(Part->Mesh.Get(), Avatar ? Avatar->Mesh.Get() : nullptr, Avatar ? Avatar->Face.Get() : nullptr);
 		}
 		break;
 	}

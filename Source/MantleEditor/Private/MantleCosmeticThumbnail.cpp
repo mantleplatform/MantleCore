@@ -1,6 +1,8 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleCosmeticThumbnail.h"
 #include "MantleMetaHumanConform.h"
+#include "MantleOverlayFit.h"
+#include "MantleSkinnedMesh.h"
 #include "MantleRuntime.h"
 
 #include "AnimationRuntime.h"
@@ -305,6 +307,152 @@ FMantleThumbnailSubject FMantleCosmeticThumbnail::GarmentSubject(USkeletalMesh* 
 	Subject.bFloor = Body != nullptr;
 	Subject.Describe = Body ? FString::Printf(TEXT("%s on %s%s"), *Garment->GetName(), *Body->GetName(), Face ? TEXT(" with its face") : TEXT(""))
 		: FString::Printf(TEXT("%s alone (no authoring body)"), *Garment->GetName());
+	return Subject;
+}
+
+FRotator FMantleCosmeticThumbnail::NailsView(const FVector& Dorsal)
+{
+	using namespace MantleCosmeticThumbnailPrivate;
+	// Against the nails' backs, a fifth of the way toward the body's own front view, and from a little above.
+	FVector Forward = -Dorsal.GetSafeNormal() * 0.8 + BodyView.Vector() * 0.2;
+	Forward.Z -= 0.25;
+	Forward = Forward.GetSafeNormal();
+	return Forward.IsNearlyZero() ? BodyView : FRotator(Forward.Rotation().Pitch, Forward.Rotation().Yaw, 0.0);
+}
+
+FMantleThumbnailSubject FMantleCosmeticThumbnail::NailsSubject(USkeletalMesh* Nails, USkeletalMesh* Body)
+{
+	FMantleSkinnedMesh Mesh;
+	FString Error;
+	if (!Nails || !FMantleSkinnedMesh::ExtractFromSkeletalMesh(Nails, Mesh, &Error) || Mesh.LODs.Num() == 0)
+	{
+		return GarmentSubject(Nails, Body, nullptr);
+	}
+	const FReferenceSkeleton& Reference = Nails->GetRefSkeleton();
+	const FMantleSkinnedMeshLOD& LOD = Mesh.LODs[0];
+	TArray<int32> Piece;
+	const int32 NumPieces = FMantleOverlayFit::FindPieces(LOD.Positions, LOD.Indices, Piece);
+
+	// Per piece: its middle, and the bone that carries most of it (a nail is weighted to its fingertip's bone).
+	TArray<FVector> Centers;
+	TArray<int32> Counts;
+	TArray<TMap<int32, int32>> Weights;
+	Centers.Init(FVector::ZeroVector, NumPieces);
+	Counts.Init(0, NumPieces);
+	Weights.SetNum(NumPieces);
+	for (int32 Vertex = 0; Vertex < Piece.Num(); ++Vertex)
+	{
+		const int32 Index = Piece[Vertex];
+		if (Index == INDEX_NONE)
+		{
+			continue;
+		}
+		Centers[Index] += FVector(LOD.Positions[Vertex]);
+		++Counts[Index];
+		for (int32 Slot = 0; Slot < LOD.NumInfluences; ++Slot)
+		{
+			const int32 Influence = Vertex * LOD.NumInfluences + Slot;
+			if (LOD.InfluenceWeights.IsValidIndex(Influence) && LOD.InfluenceWeights[Influence] > 0)
+			{
+				Weights[Index].FindOrAdd(LOD.InfluenceBones[Influence]) += LOD.InfluenceWeights[Influence];
+			}
+		}
+	}
+
+	// Each piece's hand and the direction its back faces: away from its bone's axis (the finger's middle).
+	struct FPieceInfo
+	{
+		bool bRight = false;
+		bool bLeft = false;
+		bool bThumb = false;
+		FVector Dorsal = FVector::ZeroVector;
+	};
+	TArray<FPieceInfo> Info;
+	Info.SetNum(NumPieces);
+	for (int32 Index = 0; Index < NumPieces; ++Index)
+	{
+		if (Counts[Index] == 0 || Weights[Index].Num() == 0)
+		{
+			continue;
+		}
+		Centers[Index] /= Counts[Index];
+		int32 Best = INDEX_NONE;
+		int32 BestWeight = -1;
+		for (const TPair<int32, int32>& Pair : Weights[Index])
+		{
+			if (Pair.Value > BestWeight)
+			{
+				Best = Pair.Key;
+				BestWeight = Pair.Value;
+			}
+		}
+		if (!Mesh.Bones.IsValidIndex(Best))
+		{
+			continue;
+		}
+		const FString Name = Mesh.Bones[Best].Name.ToString();
+		const int32 Bone = Reference.FindBoneIndex(Mesh.Bones[Best].Name);
+		const int32 Parent = Bone == INDEX_NONE ? INDEX_NONE : Reference.GetParentIndex(Bone);
+		if (Parent == INDEX_NONE)
+		{
+			continue;
+		}
+		FPieceInfo& Shell = Info[Index];
+		Shell.bRight = Name.EndsWith(TEXT("_r"));
+		Shell.bLeft = Name.EndsWith(TEXT("_l"));
+		Shell.bThumb = Name.Contains(TEXT("thumb"));
+		const FVector Joint = FAnimationRuntime::GetComponentSpaceTransformRefPose(Reference, Bone).GetLocation();
+		const FVector Axis = (Joint - FAnimationRuntime::GetComponentSpaceTransformRefPose(Reference, Parent).GetLocation()).GetSafeNormal();
+		const FVector Offset = Centers[Index] - Joint;
+		Shell.Dorsal = (Offset - (Offset | Axis) * Axis).GetSafeNormal();
+	}
+	bool bAnyRight = false;
+	bool bAnyLeft = false;
+	for (const FPieceInfo& Shell : Info)
+	{
+		bAnyRight |= Shell.bRight;
+		bAnyLeft |= Shell.bLeft;
+	}
+	if (!bAnyRight && !bAnyLeft)
+	{
+		return GarmentSubject(Nails, Body, nullptr);
+	}
+	const bool bRight = bAnyRight;
+	FBox Frame(ForceInit);
+	FVector Dorsal = FVector::ZeroVector;
+	FVector ThumbDorsal = FVector::ZeroVector;
+	for (int32 Vertex = 0; Vertex < Piece.Num(); ++Vertex)
+	{
+		if (Piece[Vertex] != INDEX_NONE && (bRight ? Info[Piece[Vertex]].bRight : Info[Piece[Vertex]].bLeft))
+		{
+			Frame += FVector(LOD.Positions[Vertex]);
+		}
+	}
+	for (const FPieceInfo& Shell : Info)
+	{
+		if (bRight ? Shell.bRight : Shell.bLeft)
+		{
+			(Shell.bThumb ? ThumbDorsal : Dorsal) += Shell.Dorsal;
+		}
+	}
+	// The fingers' backs face one way; the thumb's turns from them, so it steers only when it is all there is.
+	if (Dorsal.IsNearlyZero())
+	{
+		Dorsal = ThumbDorsal;
+	}
+
+	FMantleThumbnailSubject Subject;
+	Subject.SkeletalMeshes.Add(Nails);
+	Subject.HiddenSlots.AddDefaulted();
+	if (Body)
+	{
+		Subject.SkeletalMeshes.Add(Body);
+	}
+	Subject.Frame = Frame.ExpandBy(NailsPadCm);
+	Subject.View = NailsView(Dorsal);
+	Subject.bFloor = false;
+	Subject.Describe = FString::Printf(TEXT("%s on %s, the %s hand close up"), *Nails->GetName(), Body ? *Body->GetName() : TEXT("no body"),
+		bRight ? TEXT("right") : TEXT("left"));
 	return Subject;
 }
 

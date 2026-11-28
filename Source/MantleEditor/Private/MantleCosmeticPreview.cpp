@@ -15,6 +15,7 @@
 #include "MantleBodyShape.h"
 #include "MantleBodyTopologyData.h"
 #include "MantleCatalogGarmentFit.h"
+#include "MantleOverlayFit.h"
 #include "MantleCosmeticExport.h"
 #include "MantleCosmeticItem.h"
 // The idle clip stays opaque here (UMantleClipAnimInstance reads and plays it).
@@ -1365,6 +1366,7 @@ void FMantleCosmeticPreviewSession::StartFit(const FString& FitKey, const TShare
 	const TSharedPtr<const FMantleBodyShape> Shape = WeightedShape.IsValid() ? WeightedShape : Garment.SourceShape;
 	const TSharedPtr<const FMantleSkinnedMesh> SourceFace = Garment.SourceFace;
 	const bool bTracksBody = FMantleCatalogGarmentFit::TracksBody(Garment.Slot);
+	const bool bSitsOnSkin = FMantleCatalogGarmentFit::SitsOnSkin(Garment.Slot);
 	// Footwear and socks cover the foot, so they keep the same short skin border.
 	const bool bFootwear = Garment.Slot.Equals(TEXT("footwear"), ESearchCase::CaseSensitive) || Garment.Slot.Equals(TEXT("socks"), ESearchCase::CaseSensitive);
 	const int32 WarpPoints = Garment.WarpPointCount;
@@ -1389,7 +1391,7 @@ void FMantleCosmeticPreviewSession::StartFit(const FString& FitKey, const TShare
 		});
 		return;
 	}
-	Launch([FitKey, GarmentKey, GarmentMesh, Shape, SourceFace, WearerBody, WearerFace, bTracksBody, bFootwear, WarpPoints, TopologyVertices]() -> FCompletion
+	Launch([FitKey, GarmentKey, GarmentMesh, Shape, SourceFace, WearerBody, WearerFace, bTracksBody, bSitsOnSkin, bFootwear, WarpPoints, TopologyVertices]() -> FCompletion
 	{
 		using namespace MantleCosmeticPreviewPrivate;
 		const double Start = NowMs();
@@ -1468,6 +1470,20 @@ void FMantleCosmeticPreviewSession::StartFit(const FString& FitKey, const TShare
 				Fitted = Out;
 			}
 			Path = Result.Describe();
+			// Nails: each piece carried by the skin under it, as the client does after the warp.
+			if (Fitted.IsValid() && bSitsOnSkin && WearerBody->LODs.Num() > 0)
+			{
+				FMantleOverlayFitStats Overlay;
+				FString OverlayError;
+				if (FMantleOverlayFit::Place(*GarmentMesh, Weighted->Positions, WearerBody->LODs[0], *Out, &Overlay, &OverlayError))
+				{
+					Path += FString::Printf(TEXT(", %d of %d pieces on their skin"), Overlay.NumPlaced, Overlay.NumPieces);
+				}
+				else
+				{
+					Notes.Add(FString::Printf(TEXT("the nails stay where the warp put them (%s)"), *OverlayError));
+				}
+			}
 			if (bTracksBody && SourceFaceLOD && !WearerFaceLOD)
 			{
 				Notes.Add(TEXT("the wearer has no face, so the collar is fitted from the body alone"));
