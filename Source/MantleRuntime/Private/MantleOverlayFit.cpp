@@ -191,7 +191,12 @@ bool FMantleOverlayFit::Similarity(TConstArrayView<FVector3f> From, TConstArrayV
 		return false;
 	}
 	Eigen::Vector3d Signs(1.0, 1.0, 1.0);
-	if (Svd.matrixU().determinant() * Svd.matrixV().determinant() < 0.0)
+	auto Determinant = [](const Eigen::Matrix3d& M)
+	{
+		return M(0, 0) * (M(1, 1) * M(2, 2) - M(1, 2) * M(2, 1)) - M(0, 1) * (M(1, 0) * M(2, 2) - M(1, 2) * M(2, 0))
+			+ M(0, 2) * (M(1, 0) * M(2, 1) - M(1, 1) * M(2, 0));
+	};
+	if (Determinant(Svd.matrixU()) * Determinant(Svd.matrixV()) < 0.0)
 	{
 		Signs(2) = -1.0;
 	}
