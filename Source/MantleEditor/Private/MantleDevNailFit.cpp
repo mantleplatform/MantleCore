@@ -252,6 +252,11 @@ namespace MantleDevNailFitPrivate
 			Shot.SettleFrames = 30;
 			SaveShot(Shot, 1024, FString::Printf(TEXT("%s_%s.png"), *Prefix, Turn.Key));
 		}
+		// At game distance: the hand small in the picture, so the meshes draw their lower detail levels, as a player sees them across a room.
+		FMantleThumbnailSubject Far = Base;
+		Far.Frame = FBox::BuildAABB(Base.Frame.GetCenter(), Base.Frame.GetExtent() * 10.0);
+		Far.SettleFrames = 30;
+		SaveShot(Far, 1024, FString::Printf(TEXT("%s_far.png"), *Prefix));
 	}
 
 	/** One run: the inputs, the session and the avatars still to do. Lives until the ticker returns false. */
