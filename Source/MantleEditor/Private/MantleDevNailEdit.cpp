@@ -249,7 +249,7 @@ namespace MantleDevNailEditPrivate
 		TMap<int32, FMatrix44f> Moves;
 		if (Root->TryGetObjectField(TEXT("pieces"), PiecesObject))
 		{
-			for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : (*PiecesObject)->Values)
+			for (const auto& Pair : (*PiecesObject)->Values)
 			{
 				const TArray<TSharedPtr<FJsonValue>>& Values = Pair.Value->AsArray();
 				if (Values.Num() != 16)
@@ -269,7 +269,7 @@ namespace MantleDevNailEditPrivate
 		const TSharedPtr<FJsonObject>* PointsObject = nullptr;
 		if (Root->TryGetObjectField(TEXT("points"), PointsObject))
 		{
-			for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : (*PointsObject)->Values)
+			for (const auto& Pair : (*PointsObject)->Values)
 			{
 				const TArray<TSharedPtr<FJsonValue>>& Values = Pair.Value->AsArray();
 				TArray<FVector3f>& Out = Points.Add(FCString::Atoi(*Pair.Key));
