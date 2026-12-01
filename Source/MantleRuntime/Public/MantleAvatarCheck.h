@@ -45,9 +45,11 @@ public:
 	bool AreKnown(const TArray<FString>& Keys) const;
 
 	/**
-	 * Asks the backend for the keys not known yet (at most 100 at a time) and calls OnDone on the game thread once
-	 * each has an answer; with all known it calls OnDone before returning. A failed request is logged and its keys stay
-	 * unknown, and OnDone still runs (the caller treats an unknown key as refused).
+	 * Asks the backend for the keys not known yet and calls OnDone on the game thread once each has an answer; with all
+	 * known it calls OnDone before returning. Asks made in one frame go out together (at most 100 keys a request, a key
+	 * already out is not asked again), so a script spawning many NPCs sends one request. A failed request is retried
+	 * after a short wait, MaxAttempts times in all; a key that still has no answer stays unknown, is logged as a failed
+	 * check (not as a refusal), and OnDone still runs (the caller treats an unknown key as refused).
 	 */
 	void Ask(const TArray<FString>& Keys, TFunction<void()> OnDone);
 
@@ -56,5 +58,27 @@ public:
 	void ResetForTesting();
 
 private:
+	static constexpr int32 MaxAttempts = 3;
+
+private:
+	struct FWaiter
+	{
+		TArray<FString> Keys;
+		TFunction<void()> OnDone;
+	};
+
+	void ScheduleFlush(float DelaySeconds);
+	void Flush();
+	void CompleteWaiters();
+	bool IsSettled(const FString& Key) const;
+
 	TMap<FString, FMantleAvatarCheckEntry> Known;
+	/** Keys asked for and not sent yet / sent and not answered, exact spelling. */
+	TArray<FString> Queued;
+	TArray<FString> InFlight;
+	/** Keys that failed MaxAttempts times: settled without an answer. */
+	TArray<FString> GaveUp;
+	TMap<FString, int32> Attempts;
+	TArray<FWaiter> Waiters;
+	bool bFlushScheduled = false;
 };

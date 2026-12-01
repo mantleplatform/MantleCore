@@ -181,7 +181,7 @@ bool FMantleAvatarCheckAnswerTest::RunTest(const FString& Parameters)
 	FMantleAvatarCheck& Cache = FMantleAvatarCheck::Get();
 	Cache.ResetForTesting();
 	TestFalse(TEXT("nothing is known at first"), Cache.AreKnown(Keys));
-	TestTrue(FMantleAvatarCheck::ParseResponse(Answer, Keys, Entries, WhyNot));
+	TestTrue(TEXT("the answer reads again"), FMantleAvatarCheck::ParseResponse(Answer, Keys, Entries, WhyNot));
 	Cache.Record(Entries);
 	TestTrue(TEXT("then every key is"), Cache.AreKnown(Keys));
 	if (const FMantleAvatarCheckEntry* Shirt = Cache.Find(TEXT("Shirt")))

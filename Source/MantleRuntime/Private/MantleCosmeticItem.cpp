@@ -738,15 +738,23 @@ bool MantleCosmetic::ParseAvatarStorageResolve(const FString& Json, TArray<FMant
 void MantleCosmetic::RegisterPinnedItems(const TArray<FMantleCosmeticItem>& Items)
 {
 	FScopeLock Scope(&MantleCosmeticBatchPlace::Lock);
+	// A local run loads one place: this replaces what an earlier run pinned, and records resolved before it are stale.
+	MantleCosmeticBatchPlace::Pinned.Reset();
 	for (const FMantleCosmeticItem& Item : Items)
 	{
 		MantleCosmeticBatchPlace::Pinned.Add(Item.Id, Item);
 	}
+	MantleCosmeticBatchPlace::Serial.fetch_add(1);
 }
 
 bool MantleCosmetic::FindPinnedItem(const FString& ItemId, FMantleCosmeticItem& OutItem)
 {
 	FScopeLock Scope(&MantleCosmeticBatchPlace::Lock);
+	// Seated in a session, Batch's place path answers; the pins are for a run with no seat.
+	if (!MantleCosmeticBatchPlace::PlaceId.IsEmpty())
+	{
+		return false;
+	}
 	if (const FMantleCosmeticItem* Found = MantleCosmeticBatchPlace::Pinned.Find(ItemId))
 	{
 		OutItem = *Found;

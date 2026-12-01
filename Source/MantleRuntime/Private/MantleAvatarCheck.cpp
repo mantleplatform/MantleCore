@@ -1,6 +1,8 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleAvatarCheck.h"
 
+#include "Algo/AllOf.h"
+#include "Containers/Ticker.h"
 #include "Dom/JsonObject.h"
 #include "MantleApiClient.h"
 #include "MantleRuntime.h"
@@ -107,32 +109,90 @@ void FMantleAvatarCheck::Record(const TArray<FMantleAvatarCheckEntry>& Entries)
 void FMantleAvatarCheck::ResetForTesting()
 {
 	Known.Reset();
+	Queued.Reset();
+	InFlight.Reset();
+	GaveUp.Reset();
+	Attempts.Reset();
+	Waiters.Reset();
+}
+
+namespace MantleAvatarCheckPrivate
+{
+	bool ContainsExact(const TArray<FString>& List, const FString& Key)
+	{
+		return List.ContainsByPredicate([&Key](const FString& Other) { return Other.Equals(Key, ESearchCase::CaseSensitive); });
+	}
+}
+
+bool FMantleAvatarCheck::IsSettled(const FString& Key) const
+{
+	return Find(Key) || MantleAvatarCheckPrivate::ContainsExact(GaveUp, Key);
 }
 
 void FMantleAvatarCheck::Ask(const TArray<FString>& Keys, TFunction<void()> OnDone)
 {
-	TArray<FString> Unknown;
+	using namespace MantleAvatarCheckPrivate;
+	bool bAllSettled = true;
 	for (const FString& Key : Keys)
 	{
-		if (!Find(Key) && !Unknown.ContainsByPredicate([&Key](const FString& Other) { return Other.Equals(Key, ESearchCase::CaseSensitive); }))
+		if (IsSettled(Key))
 		{
-			Unknown.Add(Key);
+			continue;
+		}
+		bAllSettled = false;
+		if (!ContainsExact(Queued, Key) && !ContainsExact(InFlight, Key))
+		{
+			Queued.Add(Key);
 		}
 	}
-	if (Unknown.IsEmpty())
+	if (bAllSettled)
 	{
 		OnDone();
 		return;
 	}
-	// The backend takes at most 100 entries (avatar.MaxCheckEntries); a look names at most a few dozen.
+	FWaiter& Waiter = Waiters.AddDefaulted_GetRef();
+	Waiter.Keys = Keys;
+	Waiter.OnDone = MoveTemp(OnDone);
+	ScheduleFlush(0.0f);
+}
+
+void FMantleAvatarCheck::ScheduleFlush(const float DelaySeconds)
+{
+	if (bFlushScheduled)
+	{
+		return;
+	}
+	bFlushScheduled = true;
+	// Next frame (or after the retry wait), so every ask of one frame shares a request.
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([](float)
+	{
+		FMantleAvatarCheck::Get().Flush();
+		return false;
+	}), DelaySeconds);
+}
+
+void FMantleAvatarCheck::Flush()
+{
+	bFlushScheduled = false;
+	// The backend takes at most 100 entries (avatar.MaxCheckEntries).
 	constexpr int32 MaxPerRequest = 100;
-	const int32 Count = FMath::Min(Unknown.Num(), MaxPerRequest);
-	TArray<FString> Batch(Unknown.GetData(), Count);
-	const TArray<FString> Rest(Unknown.GetData() + Count, Unknown.Num() - Count);
-	FMantleApiClient::CheckServerAvatarAsync(Batch, FMantleApiCallback::CreateLambda(
-		[Batch, Rest, OnDone = MoveTemp(OnDone)](const FMantleApiResult& Response) mutable
+	while (Queued.Num() > 0)
+	{
+		const int32 Count = FMath::Min(Queued.Num(), MaxPerRequest);
+		TArray<FString> Batch(Queued.GetData(), Count);
+		Queued.RemoveAt(0, Count);
+		InFlight.Append(Batch);
+		FMantleApiClient::CheckServerAvatarAsync(Batch, FMantleApiCallback::CreateLambda([Batch](const FMantleApiResult& Response)
 		{
 			FMantleAvatarCheck& Self = FMantleAvatarCheck::Get();
+			for (const FString& Key : Batch)
+			{
+				const int32 At = Self.InFlight.IndexOfByPredicate([&Key](const FString& Other) { return Other.Equals(Key, ESearchCase::CaseSensitive); });
+				if (At != INDEX_NONE)
+				{
+					Self.InFlight.RemoveAt(At);
+				}
+			}
 			TArray<FMantleAvatarCheckEntry> Answers;
 			FString WhyNot;
 			if (Response.bSuccess && ParseResponse(Response.Body, Batch, Answers, WhyNot))
@@ -141,16 +201,46 @@ void FMantleAvatarCheck::Ask(const TArray<FString>& Keys, TFunction<void()> OnDo
 			}
 			else
 			{
-				UE_LOG(LogMantle, Warning, TEXT("MANTLE_AVATAR_CHECK failed items=%d status=%d: %s"), Batch.Num(), Response.StatusCode,
-					Response.bSuccess ? *WhyNot : *Response.Message);
+				bool bRetry = false;
+				for (const FString& Key : Batch)
+				{
+					int32& Tries = Self.Attempts.FindOrAdd(MantleAvatarCheckPrivate::ExactKey(Key));
+					if (++Tries < MaxAttempts)
+					{
+						Self.Queued.Add(Key);
+						bRetry = true;
+					}
+					else
+					{
+						Self.GaveUp.Add(Key);
+					}
+				}
+				UE_LOG(LogMantle, Warning, TEXT("MANTLE_AVATAR_CHECK failed items=%d status=%d: %s (%s)"), Batch.Num(), Response.StatusCode,
+					Response.bSuccess ? *WhyNot : *Response.Message, bRetry ? TEXT("trying again") : TEXT("giving up: these items are left off, which is not the place's refusal"));
+				if (bRetry)
+				{
+					Self.ScheduleFlush(2.0f);
+				}
 			}
-			if (Rest.IsEmpty())
-			{
-				OnDone();
-			}
-			else
-			{
-				Self.Ask(Rest, MoveTemp(OnDone));
-			}
+			Self.CompleteWaiters();
 		}));
+	}
+}
+
+void FMantleAvatarCheck::CompleteWaiters()
+{
+	TArray<FWaiter> Ready;
+	for (int32 Index = Waiters.Num() - 1; Index >= 0; --Index)
+	{
+		const bool bSettled = Algo::AllOf(Waiters[Index].Keys, [this](const FString& Key) { return IsSettled(Key); });
+		if (bSettled)
+		{
+			Ready.Add(MoveTemp(Waiters[Index]));
+			Waiters.RemoveAt(Index);
+		}
+	}
+	for (FWaiter& Waiter : Ready)
+	{
+		Waiter.OnDone();
+	}
 }

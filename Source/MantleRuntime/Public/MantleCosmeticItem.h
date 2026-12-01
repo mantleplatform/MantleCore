@@ -325,7 +325,8 @@ namespace MantleCosmetic
 
 	/**
 	 * Items a local run has resolved through the owner's resolve route (a place with no live session to be seated in): the
-	 * API resolver answers these ids from here instead of asking Batch. Thread-safe.
+	 * API resolver answers these ids from here instead of asking Batch, only while no place is set (SetBatchPlaceId). Registering
+	 * replaces whatever was pinned before, and makes records resolved earlier stale (BatchPlaceSerial). Thread-safe.
 	 */
 	MANTLERUNTIME_API void RegisterPinnedItems(const TArray<FMantleCosmeticItem>& Items);
 	MANTLERUNTIME_API bool FindPinnedItem(const FString& ItemId, FMantleCosmeticItem& OutItem);
