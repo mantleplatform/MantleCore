@@ -50,6 +50,8 @@ struct MANTLEEDITOR_API FMantleUploadCallRequest
 	TArray<FString> Hashes;
 	FMantleAssetUploadOptions Options;
 	const TArray<uint8>* Bytes = nullptr;
+	/** UploadAsset: the file belongs to an item with place use on, so it goes to the place upload bucket (POST /assets?use=place, mantle#296 L5). */
+	bool bPlaceUse = false;
 	FString Id;
 	FString Json;
 	/** UploadScript: luau, javascript, typescript, python or graph; rml or rcss for a place's UI file (#549). */

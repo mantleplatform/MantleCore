@@ -502,10 +502,6 @@ FString FMantleApiClient::MakeAssetUploadPath(const FMantleAssetUploadOptions& O
 			Path += FString::Printf(TEXT("&%s=%s"), QueryNames[Query], *FGenericPlatformHttp::UrlEncode(*QueryValues[Query]));
 		}
 	}
-	if (Options.bPlaceUse)
-	{
-		Path += TEXT("&use=place");
-	}
 	return Path;
 }
 

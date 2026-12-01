@@ -69,7 +69,16 @@ void FMantleApiUploadTransport::Send(const FMantleUploadCallRequest& Request, FM
 	case EMantleUploadCall::UploadAsset:
 		{
 			static const TArray<uint8> Empty;
-			FMantleApiClient::UploadAssetAsync(Request.Options, Request.Bytes ? *Request.Bytes : Empty, OnDone);
+			if (Request.bPlaceUse)
+			{
+				// The place-use flag is part of the path; the runtime's upload path builder does not know it.
+				FMantleApiClient::SendBytesAsync(TEXT("POST"), FMantleApiClient::MakeAssetUploadPath(Request.Options) + TEXT("&use=place"),
+					Request.Bytes ? *Request.Bytes : Empty, TEXT("application/octet-stream"), OnDone, FMantleApiClient::UploadTimeoutSeconds);
+			}
+			else
+			{
+				FMantleApiClient::UploadAssetAsync(Request.Options, Request.Bytes ? *Request.Bytes : Empty, OnDone);
+			}
 		}
 		return;
 	case EMantleUploadCall::GetAsset:
@@ -506,8 +515,6 @@ void FMantleCosmeticUploadSession::TickAssets(double Now)
 		}
 		const FMantleCosmeticUploadAsset& Asset = Package.Assets[Index];
 		FMantleAssetUploadOptions Options = Asset.Options;
-		// An item with place use on sends its files on the place upload bucket (mantle#296 L5).
-		Options.bPlaceUse = Package.PlaceUseOn();
 		if (!Asset.SourceKey.IsEmpty())
 		{
 			const int32 Source = FindAsset(Asset.SourceKey);
@@ -535,6 +542,8 @@ void FMantleCosmeticUploadSession::TickAssets(double Now)
 		FMantleUploadCallRequest Request;
 		Request.Call = EMantleUploadCall::UploadAsset;
 		Request.Options = Options;
+		// An item with place use on sends its files on the place upload bucket (mantle#296 L5).
+		Request.bPlaceUse = Package.PlaceUseOn();
 		Request.Bytes = &Asset.Bytes;
 		InFlightAsset = Index;
 		Send(Request);
