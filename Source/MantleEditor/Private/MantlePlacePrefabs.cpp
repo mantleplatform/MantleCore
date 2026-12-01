@@ -131,7 +131,7 @@ namespace MantlePlacePrefabsPrivate
 		}
 		if (Loaded->bIsPartitioned)
 		{
-			Out.Problem = TEXT("is a World Partition level, which a prefab can't be. Make it a level without World Partition (File > New Level > Basic, or Tools > Convert Level), and move its actors there.");
+			Out.Problem = TEXT("is a World Partition level, which a prefab can't be. Make a level without World Partition (File > New Level > Basic), move its actors there, and save it in Prefabs/ in its place.");
 			return Out;
 		}
 
