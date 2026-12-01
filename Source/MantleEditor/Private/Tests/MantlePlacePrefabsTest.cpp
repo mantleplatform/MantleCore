@@ -256,11 +256,17 @@ bool FMantlePrefabRefusalsTest::RunTest(const FString& Parameters)
 		Entities.Add(MakeEntity(TEXT("ent_spawn"), EMantleEntityType::VehicleSpawn, TEXT("Car")));
 		Entities.Add(MakeEntity(TEXT("ent_child"), EMantleEntityType::Group, TEXT("Child"), TEXT("ent_spawn")));
 		Entities.Add(MakeEntity(TEXT("ent_point"), EMantleEntityType::ScriptPoint, TEXT("Point")));
+		FMantleEntity Ball = MakeEntity(TEXT("ent_ball"), EMantleEntityType::StaticMesh, TEXT("Ball"));
+		FMantleStaticMeshProps BallMesh;
+		BallMesh.Mesh = TEXT("ast_sphere");
+		BallMesh.Physics.Emplace();
+		Ball.Props.Set<FMantleStaticMeshProps>(BallMesh);
+		Entities.Add(Ball);
 		TSet<FString> Used;
 		FMantleExportedPrefab Prefab;
 		TArray<FMantleParseError> Errors;
 		FMantlePlacePrefabs::Lift(TEXT("Garage"), FString(), Entities, /*Seats*/ 1, Used, Prefab, Errors);
-		TestEqual(TEXT("a vehicle spawn, a script point and the seat are refused"), Errors.Num(), 3);
+		TestEqual(TEXT("a vehicle spawn, a script point, a physics ball and the seat are refused"), Errors.Num(), 4);
 		TestEqual(TEXT("the root and the child are left"), Prefab.Entities.Num(), 2);
 		if (Prefab.Entities.Num() == 2)
 		{

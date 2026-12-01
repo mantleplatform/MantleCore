@@ -325,6 +325,14 @@ bool FMantlePlacePrefabs::Lift(const FString& Name, const FString& Level, const 
 					*Name, *Entity.Name, MantleEntityTypeToString(Entity.Type)) });
 			continue;
 		}
+		if (MantlePhysicsOf(Entity))
+		{
+			// A simulated piece would fall away from its copy: the game refuses a physics block in a prefab.
+			OutErrors.Add(FMantleParseError{ PrefabPath + TEXT("/entities/") + Entity.Id,
+				FString::Printf(TEXT("Prefab '%s': '%s' simulates physics, which a prefab's pieces can't. Turn off Simulate Physics on it, or move it to the place's own level."),
+					*Name, *Entity.Name) });
+			continue;
+		}
 		NewIds.Add(Entity.Id, Claim(PieceEntityId(Name, Entity.Id)));
 		Kept.Add(&Entity);
 	}
