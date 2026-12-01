@@ -43,8 +43,7 @@ class MANTLEEDITOR_API FMantlePlacePrefabs
 {
 public:
 	/**
-	 * The plan's caps (section 3a, "Limits"). NOT YET APPROVED: Joshua decides new refusal limits, and these wait for his answer
-	 * before the change merges. The game's validator holds the same numbers.
+	 * The plan's caps (section 3a, "Limits"), approved by Joshua on 2026-12-01. The game's validator holds the same numbers.
 	 */
 	static constexpr int32 MaxPiecesPerPrefab = 1024;
 	static constexpr int32 MaxPiecesPerPlace = 8000;
