@@ -36,7 +36,10 @@ struct MANTLEEDITOR_API FMantleTargetFeatures
 
 	static FMantleTargetFeatures FromNames(const TArray<FString>& Names);
 
-	/** "all" (any case, among others or alone) is every feature; otherwise the comma-separated names; empty is none. */
+	/**
+	 * "all" (any case, among others or alone) is every feature, with any other name beside it added (a client newer than this
+	 * build: "all,prefabs"); otherwise the comma-separated names; empty is none.
+	 */
 	static FMantleTargetFeatures Parse(const FString& List);
 
 	bool Reads(const FString& Feature) const { return Names.Contains(Feature); }
