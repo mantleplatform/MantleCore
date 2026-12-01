@@ -8,6 +8,7 @@
 #include "MantleLibraryPublish.h"
 #include "MantlePlaceAssetConverter.h"
 #include "MantlePlaceAssets.h"
+#include "MantlePlaceTypes.h"
 #include "MantlePlacePrefabs.h"
 #include "MantlePlaceValidator.h"
 #include "MantlePublisher.h"
@@ -163,6 +164,9 @@ public:
 	 */
 	virtual bool CheckPlaceSize(FMantlePlaceSizeCheck& OutCheck) { return true; }
 
+	/** The avatar items the level stores (mantle#296), for the check before anything is uploaded. A source with none adds nothing. */
+	virtual void GetAvatarStorage(TArray<FMantleAvatarStorageEntry>& Out) const {}
+
 	/**
 	 * MantleCore#189: CheckPlaceSize again once every file is converted and before any upload, now that each material's textures are
 	 * known (the first check counts none, so a place it lets through can still be too big). Same contract; a source that cannot tell passes.
@@ -297,6 +301,7 @@ public:
 	virtual FString GetLevelName() const override;
 	virtual bool Prepare(FMantleValidationResult& OutValidation, FString& OutMessage) override;
 	virtual bool CheckPlaceSize(FMantlePlaceSizeCheck& OutCheck) override;
+	virtual void GetAvatarStorage(TArray<FMantleAvatarStorageEntry>& Out) const override;
 	virtual bool CheckConvertedPlaceSize(const FMantlePlaceAssetSet& Set, FMantlePlaceSizeCheck& OutCheck) override;
 	virtual bool GetCellUploads(TArray<FMantlePlaceUpload>& OutFiles, FString& OutMessage) override;
 	virtual bool MakeCellIndex(const TMap<FString, FMantleCellFileRef>& FilesByKey, FMantlePlaceUpload& OutIndex, FString& OutMessage) override;
@@ -654,6 +659,7 @@ private:
 	int32 Regathers = 0;
 	/** GhzGarage/mantle#818: the place file's size was checked (once; a regather does not repeat it). */
 	bool bSizeChecked = false;
+	bool bAvatarStorageChecked = false;
 	bool bHadUploads = false;
 
 	/** The PUT /assets/attributions bodies still to send, and how many assets carry an attribution. */

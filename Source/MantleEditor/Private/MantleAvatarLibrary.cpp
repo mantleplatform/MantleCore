@@ -17,10 +17,15 @@
 #include "GenericPlatform/GenericPlatformHttp.h"
 
 FString FMantleAvatarLibrary::MakeListPath(const bool bMine, const FString& Slot, const TArray<FString>& Tags, const FString& Search,
-	const FString& Cursor, const int32 Limit)
+	const FString& Cursor, const int32 Limit, const bool bHeld)
 {
-	FString Path = bMine ? FString(TEXT("/me/avatar/creations")) : FString(TEXT("/library/avatar-items"));
+	FString Path = bHeld ? FString(TEXT("/me/avatar/items")) : bMine ? FString(TEXT("/me/avatar/creations")) : FString(TEXT("/library/avatar-items"));
 	TArray<FString> Query;
+	if (bHeld)
+	{
+		// The place-use items the caller holds from other creators, retired ones included (marked retired).
+		Query.Add(TEXT("use=place"));
+	}
 	if (Limit > 0)
 	{
 		Query.Add(FString::Printf(TEXT("limit=%d"), FMath::Clamp(Limit, 1, 50)));
@@ -30,7 +35,7 @@ FString FMantleAvatarLibrary::MakeListPath(const bool bMine, const FString& Slot
 	{
 		Query.Add(TEXT("slot=") + FGenericPlatformHttp::UrlEncode(CleanSlot));
 	}
-	if (!bMine)
+	if (!bMine && !bHeld)
 	{
 		TArray<FString> Clean;
 		for (const FString& Tag : Tags)
@@ -93,6 +98,7 @@ bool FMantleAvatarLibrary::ParseItem(const TSharedPtr<FJsonObject>& Object, cons
 		// A catalog card's version is the served one.
 		OutItem.ApprovedVersion = OutItem.Version;
 		Object->TryGetBoolField(TEXT("owned"), OutItem.bOwned);
+		Object->TryGetBoolField(TEXT("retired"), OutItem.bHeldRetired);
 		const TSharedPtr<FJsonObject>* Creator = nullptr;
 		if (Object->TryGetObjectField(TEXT("creator"), Creator) && Creator->IsValid())
 		{
@@ -162,6 +168,7 @@ FMantleLibraryCard FMantleAvatarLibrary::ToCard(const FMantleAvatarLibraryItem& 
 	}
 	else
 	{
+		// A retired item someone holds can still be stored: it is held, not offered (the tile says so).
 		Card.Status = TEXT("active");
 	}
 	return Card;
@@ -265,6 +272,10 @@ FString FMantleAvatarLibrary::GetNote()
 
 FString FMantleAvatarLibrary::OffersLine(const FMantleAvatarLibraryItem& Item)
 {
+	if (Item.bHeldRetired)
+	{
+		return TEXT("Held, not offered: its creator retired it. You keep it, and places that store it keep working.");
+	}
 	if (!Item.bMine)
 	{
 		return FString();
@@ -422,4 +433,96 @@ FString FMantleAvatarStorage::DescribeGateIssue(const TArray<FMantleAvatarStorag
 		return FString();
 	}
 	return FString::Printf(TEXT("\"%s\" is not in your library for place use, or has been taken down."), *Entries[Index].Name);
+}
+
+FString FMantleAvatarStorage::MakeResolveBody(const TArray<FMantleAvatarStorageEntry>& Entries)
+{
+	TArray<TSharedPtr<FJsonValue>> Values;
+	for (const FMantleAvatarStorageEntry& Entry : Entries)
+	{
+		const TSharedRef<FJsonObject> Object = MakeShared<FJsonObject>();
+		Object->SetStringField(TEXT("kind"), Entry.Kind);
+		Object->SetStringField(TEXT("item"), Entry.Item);
+		Object->SetNumberField(TEXT("version"), Entry.Version);
+		Values.Add(MakeShared<FJsonValueObject>(Object));
+	}
+	const TSharedRef<FJsonObject> Body = MakeShared<FJsonObject>();
+	Body->SetArrayField(TEXT("entries"), Values);
+	FString Out;
+	const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer = TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Out);
+	FJsonSerializer::Serialize(Body, Writer);
+	return Out;
+}
+
+TArray<FMantleAvatarMissing> FMantleAvatarStorage::ParseMissing(const FString& Json)
+{
+	TArray<FMantleAvatarMissing> Result;
+	TSharedPtr<FJsonObject> Root;
+	const TArray<TSharedPtr<FJsonValue>>* Values = nullptr;
+	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Root) || !Root.IsValid() || !Root->TryGetArrayField(TEXT("missing"), Values))
+	{
+		return Result;
+	}
+	for (const TSharedPtr<FJsonValue>& Value : *Values)
+	{
+		const TSharedPtr<FJsonObject> Object = Value.IsValid() ? Value->AsObject() : nullptr;
+		if (!Object.IsValid())
+		{
+			continue;
+		}
+		FMantleAvatarMissing One;
+		Object->TryGetStringField(TEXT("kind"), One.Kind);
+		Object->TryGetStringField(TEXT("item"), One.Item);
+		Object->TryGetStringField(TEXT("reason"), One.Reason);
+		double Version = 0.0;
+		Object->TryGetNumberField(TEXT("version"), Version);
+		One.Version = static_cast<int32>(Version);
+		Result.Add(MoveTemp(One));
+	}
+	return Result;
+}
+
+FString FMantleAvatarStorage::DescribeMissing(const TArray<FMantleAvatarStorageEntry>& Entries, const FMantleAvatarMissing& Missing)
+{
+	const int32 Index = FindItem(Entries, Missing.Item);
+	const FString Name = Index != INDEX_NONE ? FString::Printf(TEXT("\"%s\""), *Entries[Index].Name) : FString::Printf(TEXT("An item (%s)"), *Missing.Item);
+	const FString& Reason = Missing.Reason;
+	if (Reason == TEXT("not_held"))
+	{
+		return Name + TEXT(" is not in your library for place use.");
+	}
+	if (Reason == TEXT("place_off"))
+	{
+		return Name + TEXT(" is no longer offered for place use by its creator.");
+	}
+	if (Reason == TEXT("taken_down"))
+	{
+		return Name + TEXT(" was taken down.");
+	}
+	if (Reason == TEXT("no_approved_version"))
+	{
+		return Name + TEXT(" has no approved version yet.");
+	}
+	if (Reason == TEXT("version_not_found"))
+	{
+		return FString::Printf(TEXT("%s is pinned at version %d, which does not exist."), *Name, Missing.Version);
+	}
+	if (Reason == TEXT("not_found"))
+	{
+		return Name + (Missing.Kind == TEXT("customAvatar") ? TEXT(" is a custom avatar, which places cannot store yet.") : TEXT(" does not exist on Mantle."));
+	}
+	return Name + TEXT(" cannot be used in this place.");
+}
+
+FString FMantleAvatarStorage::MissingRemedy(const FString& Reason)
+{
+	if (Reason == TEXT("not_held"))
+	{
+		return TEXT("Get it from Tools > Mantle > Library (Avatar items), or remove it from the place's avatar storage.");
+	}
+	if (Reason == TEXT("version_not_found") || Reason == TEXT("no_approved_version"))
+	{
+		return TEXT("Remove it and add it again from the Library so it is pinned to a version that exists.");
+	}
+	return TEXT("Remove it from the place's avatar storage, then publish again.");
 }

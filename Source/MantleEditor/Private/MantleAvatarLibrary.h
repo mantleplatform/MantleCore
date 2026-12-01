@@ -27,6 +27,16 @@ struct FMantleAvatarAddPlan
 	FString Message;
 };
 
+/** One stored entry the owner resolve route could not resolve (L5b): why it cannot be used. */
+struct FMantleAvatarMissing
+{
+	FString Kind;
+	FString Item;
+	int32 Version = 0;
+	/** not_found, not_held, place_off, taken_down, no_approved_version or version_not_found; empty from an older backend. */
+	FString Reason;
+};
+
 /**
  * The rules for a place's avatarStorage list (mantle#296), apart from Slate and the level so they are tested headless. The
  * schema's own rules (names, one entry per item, the 1,000 cap) are FMantleStorage::CheckAvatarEntries; this picks a legal name,
@@ -52,6 +62,18 @@ struct FMantleAvatarStorage
 
 	/** Moves the entry that stores ItemId to NewVersion (only up). False with why in OutMessage when it cannot. */
 	static bool Repin(TArray<FMantleAvatarStorageEntry>& Entries, const FString& ItemId, int32 NewVersion, FString& OutMessage);
+
+	/** The POST /places/{id}/avatar-storage/resolve body: {"entries":[{kind,item,version}]}. */
+	static FString MakeResolveBody(const TArray<FMantleAvatarStorageEntry>& Entries);
+
+	/** The "missing" entries of that route's answer, each with its reason. Empty when the answer has none or is not that shape. */
+	static TArray<FMantleAvatarMissing> ParseMissing(const FString& Json);
+
+	/** One sentence naming the entry (by its storage name) and why it cannot be used, in plain words. */
+	static FString DescribeMissing(const TArray<FMantleAvatarStorageEntry>& Entries, const FMantleAvatarMissing& Missing);
+
+	/** What to do about that reason. */
+	static FString MissingRemedy(const FString& Reason);
 
 	/** The sentence shown when the list is over the cap: how many to remove. Empty when within it. */
 	static FString OverCapWarning(int32 Count);
@@ -89,6 +111,9 @@ struct FMantleAvatarLibraryItem
 	/** A catalog card: the caller holds the item for place use, or made it with place use on. */
 	bool bOwned = false;
 
+	/** A held item of someone else's that its creator retired: the caller keeps it, but it is not offered any more (the held list's `retired`). */
+	bool bHeldRetired = false;
+
 	/** The caller's own item list: set on items read from it. */
 	bool bMine = false;
 	/** "approved", "retired", "delisted" or a screening state; own list only. */
@@ -115,7 +140,7 @@ struct FMantleAvatarLibrary
 	 * bMine (the caller's own, any status). Slot, a comma-separated tag filter (every tag must match; not on the own list), Search
 	 * (q, not on the own list), Cursor and Limit are left out when empty. Tags are lowercased and trimmed as the backend does.
 	 */
-	static FString MakeListPath(bool bMine, const FString& Slot, const TArray<FString>& Tags, const FString& Search, const FString& Cursor, int32 Limit);
+	static FString MakeListPath(bool bMine, const FString& Slot, const TArray<FString>& Tags, const FString& Search, const FString& Cursor, int32 Limit, bool bHeld = false);
 
 	/** Reads {"items": [...], "nextCursor"?} from either list. False with a sentence when the answer is not that. */
 	static bool ParsePage(const FString& Json, bool bCreations, TArray<FMantleAvatarLibraryItem>& OutItems, FString& OutNextCursor, FString& OutError);

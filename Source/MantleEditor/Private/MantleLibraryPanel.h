@@ -242,6 +242,8 @@ private:
 	FMantleLibraryQuery Query;
 	FString SearchText;
 	bool bMine = true;
+	/** Avatar items only: the list of what the caller holds for place use from other creators. */
+	bool bHeld = false;
 	/** The avatar items filter: one slot (or a comma-separated few) and tags, as typed. */
 	FString AvatarSlotText;
 	FString AvatarTagsText;

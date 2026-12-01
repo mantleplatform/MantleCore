@@ -332,6 +332,25 @@ bool FMantleAvatarLibraryListTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("the line says retired and held"), FMantleAvatarLibrary::OffersLine(Items[0]).Contains(TEXT("Retired")));
 	}
 	TestFalse(TEXT("an answer that is not a list is refused"), FMantleAvatarLibrary::ParsePage(TEXT("{}"), false, Items, Next, Error));
+
+	// L5b: the held list, with retired items marked; the own list's thumbnails.
+	TestEqual(TEXT("the held list asks for place use"), FMantleAvatarLibrary::MakeListPath(false, FString(), { TEXT("red") }, TEXT("hat"), FString(), 24, true),
+		FString(TEXT("/me/avatar/items?use=place&limit=24")));
+	const FString Held = TEXT("{\"items\":[{\"id\":\"itm_u00000000000000000000000000000003\",\"slot\":\"top\",\"name\":\"Old tee\",\"version\":2,\"owned\":true,\"retired\":true,\"tags\":[]},")
+		TEXT("{\"id\":\"itm_u00000000000000000000000000000004\",\"slot\":\"top\",\"name\":\"Tee\",\"version\":1,\"owned\":true,\"tags\":[]}]}");
+	if (TestTrue(TEXT("the held list is read"), FMantleAvatarLibrary::ParsePage(Held, false, Items, Next, Error)) && TestEqual(TEXT("two held items"), Items.Num(), 2))
+	{
+		TestTrue(TEXT("the retired one is marked"), Items[0].bHeldRetired);
+		TestFalse(TEXT("the other is not"), Items[1].bHeldRetired);
+		TestTrue(TEXT("held, not offered is said"), FMantleAvatarLibrary::OffersLine(Items[0]).Contains(TEXT("not offered")));
+		TestTrue(TEXT("a held retired item can still go in a place"), FMantleAvatarLibrary::ToCard(Items[0]).Status == TEXT("active"));
+	}
+	const FString WithPicture = TEXT("{\"items\":[{\"id\":\"itm_u00000000000000000000000000000005\",\"slot\":\"hair\",\"name\":\"Bob\",\"version\":1,\"approvedVersion\":1,")
+		TEXT("\"status\":\"approved\",\"wearOffer\":\"owner\",\"placeOffer\":\"owner\",\"thumbnailUrl\":\"/assets/t.png\"}]}");
+	if (TestTrue(TEXT("the own list with a picture is read"), FMantleAvatarLibrary::ParsePage(WithPicture, true, Items, Next, Error)) && TestEqual(TEXT("one"), Items.Num(), 1))
+	{
+		TestEqual(TEXT("the own item has its picture"), FMantleAvatarLibrary::ToCard(Items[0]).ThumbnailUrl, FString(TEXT("/assets/t.png")));
+	}
 	return true;
 }
 
@@ -398,6 +417,25 @@ bool FMantleAvatarStorageRulesTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("a list of 1,001 is a problem the validator names"), FMantleStorage::CheckAvatarEntries(Over).Num() > 0);
 	TestTrue(TEXT("the warning says how many to remove"), FMantleAvatarStorage::OverCapWarning(1001).Contains(TEXT("remove 1")));
 	TestTrue(TEXT("no warning within the cap"), FMantleAvatarStorage::OverCapWarning(1000).IsEmpty());
+
+	// L5b: the owner resolve's reasons name each unusable entry, in plain words.
+	const FString ResolveAnswer = FString::Printf(TEXT("{\"items\":[],\"missing\":[{\"kind\":\"avatarItem\",\"item\":\"%s\",\"version\":3,\"reason\":\"not_held\"},")
+		TEXT("{\"kind\":\"avatarItem\",\"item\":\"%s\",\"version\":9,\"reason\":\"version_not_found\"},{\"kind\":\"customAvatar\",\"item\":\"%s\",\"version\":1,\"reason\":\"not_found\"}]}"),
+		*ItemId(1), *ItemId(2), *ItemId(3));
+	const TArray<FMantleAvatarMissing> Missing = FMantleAvatarStorage::ParseMissing(ResolveAnswer);
+	if (TestEqual(TEXT("three missing entries are read"), Missing.Num(), 3))
+	{
+		TestEqual(TEXT("the reason"), Missing[0].Reason, FString(TEXT("not_held")));
+		TestTrue(TEXT("not_held names the entry"), FMantleAvatarStorage::DescribeMissing(Entries, Missing[0]).Contains(TEXT("\"Red_jacket\" is not in your library for place use")));
+		TestTrue(TEXT("version_not_found names the version"), FMantleAvatarStorage::DescribeMissing(Entries, Missing[1]).Contains(TEXT("version 9")));
+		TestTrue(TEXT("a custom avatar is said plainly"), FMantleAvatarStorage::DescribeMissing(Entries, Missing[2]).Contains(TEXT("custom avatar")));
+	}
+	TestEqual(TEXT("an answer with nothing missing reads empty"), FMantleAvatarStorage::ParseMissing(TEXT("{\"items\":[],\"missing\":[]}")).Num(), 0);
+	TestTrue(TEXT("every reason has its own sentence"), FMantleAvatarStorage::DescribeMissing(Entries, FMantleAvatarMissing{ TEXT("avatarItem"), ItemId(1), 1, TEXT("taken_down") }).Contains(TEXT("taken down"))
+		&& FMantleAvatarStorage::DescribeMissing(Entries, FMantleAvatarMissing{ TEXT("avatarItem"), ItemId(1), 1, TEXT("place_off") }).Contains(TEXT("no longer offered"))
+		&& FMantleAvatarStorage::DescribeMissing(Entries, FMantleAvatarMissing{ TEXT("avatarItem"), ItemId(1), 1, TEXT("no_approved_version") }).Contains(TEXT("no approved version")));
+	const TSharedPtr<FJsonObject> ResolveBody = MantleAvatarLibraryTestPrivate::Read(FMantleAvatarStorage::MakeResolveBody(Entries));
+	TestTrue(TEXT("the resolve body carries every entry"), ResolveBody.IsValid() && ResolveBody->GetArrayField(TEXT("entries")).Num() == Entries.Num());
 
 	// An unheld item is reported by the entry's name.
 	const FString Unheld = FMantleAvatarStorage::DescribeUnheld(Entries, { ItemId(1) });

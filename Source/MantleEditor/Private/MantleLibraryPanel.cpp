@@ -752,10 +752,20 @@ void SMantleLibraryPanel::Construct(const FArguments& InArgs)
 						MakeToggle(LOCTEXT("ScopeMine", "Mine"), [this] { return bMine; }, [this] { SetMine(true); },
 							LOCTEXT("ScopeMineTip", "What you published and what you got."))
 					]
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 2, 0)
+					[
+						MakeToggle(LOCTEXT("ScopeAll", "All"), [this] { return !bMine && !bHeld; }, [this] { SetMine(false); },
+							LOCTEXT("ScopeAllTip", "Yours, and other creators' public items while Mantle lists them."))
+					]
 					+ SHorizontalBox::Slot().AutoWidth()
 					[
-						MakeToggle(LOCTEXT("ScopeAll", "All"), [this] { return !bMine; }, [this] { SetMine(false); },
-							LOCTEXT("ScopeAllTip", "Yours, and other creators' public items while Mantle lists them."))
+						// Avatar items only: what you hold from other creators for place use, retired ones marked as held, not offered.
+						SNew(SBox)
+						.Visibility_Lambda([this] { return IsAvatarKind() ? EVisibility::Visible : EVisibility::Collapsed; })
+						[
+							MakeToggle(LOCTEXT("ScopeHeld", "Held"), [this] { return bHeld; }, [this] { bHeld = true; bMine = false; Refresh(); },
+								LOCTEXT("ScopeHeldTip", "Avatar items you got for place use. If their creator retired one, it stays here, marked as held."))
+						]
 					]
 				]
 					+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
@@ -858,9 +868,10 @@ void SMantleLibraryPanel::SetKind(const FString& Kind)
 
 void SMantleLibraryPanel::SetMine(const bool bInMine)
 {
-	if (bMine != bInMine)
+	if (bMine != bInMine || bHeld)
 	{
 		bMine = bInMine;
+		bHeld = false;
 		Refresh();
 	}
 }
@@ -2310,7 +2321,7 @@ void SMantleLibraryPanel::RequestAvatarPage(const FString& Cursor, const bool bA
 		RebuildTiles();
 		return;
 	}
-	const FString Path = FMantleAvatarLibrary::MakeListPath(bMine, AvatarSlotText, Tags, SearchText, Cursor, Query.Limit);
+	const FString Path = FMantleAvatarLibrary::MakeListPath(bMine, AvatarSlotText, Tags, SearchText, Cursor, Query.Limit, bHeld);
 	const TWeakPtr<SMantleLibraryPanel> WeakThis = SharedThis(this);
 	FMantleApiClient::SendAsync(TEXT("GET"), Path, FString(), FMantleApiCallback::CreateLambda([WeakThis, Serial, bAppend](const FMantleApiResult& Result)
 	{
@@ -2370,6 +2381,8 @@ void SMantleLibraryPanel::OnAvatarPageAnswer(const FMantleApiResult& Result, con
 		{
 			continue;
 		}
+		// Everything on the held list is held by the caller.
+		Item.bOwned = Item.bOwned || bHeld;
 		// A catalog card of the caller's own item keeps the picture; the own list has none to give.
 		if (Item.bMine)
 		{
