@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleCosmeticPanel.h"
+#include "MantleBulkUploadSection.h"
 #include "MantleAccessorySettings.h"
 #include "MantleAssetStore.h"
 #include "MantleAvatarContract.h"
@@ -1226,6 +1227,18 @@ void SMantleCosmeticPanel::Construct(const FArguments& InArgs)
 				+ SVerticalBox::Slot().AutoHeight()
 				[
 					SAssignNew(IssuesBox, SVerticalBox)
+				]
+				// Many items at once (mantle#296): a saved list that continues after a restart.
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 0)
+				[
+					SNew(SExpandableArea)
+					.InitiallyCollapsed(true)
+					.AreaTitle(LOCTEXT("BulkTitle", "Upload many at once"))
+					.BodyContent()
+					[
+						SNew(SMantleBulkUploadSection)
+						.GetDraft([this] { return Draft; })
+					]
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 0)
 				[

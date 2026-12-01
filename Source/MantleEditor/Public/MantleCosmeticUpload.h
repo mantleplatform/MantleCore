@@ -215,6 +215,9 @@ public:
 	/** The note the result line carries for an item that may clip in motion. */
 	static FString MayClipInMotionNote();
 
+	/** The run stopped because Mantle's hourly upload limit stayed reached through the retries; waiting a while and starting again is right. */
+	bool FailedByRateLimit() const { return Phase == EMantleUploadPhase::Failed && LastStatusCode == 429; }
+
 	/** Why the run stopped, for the creator; empty unless Failed. */
 	FString GetFailure() const { return Failure; }
 
@@ -295,6 +298,8 @@ private:
 	FString ItemModerationState;
 	bool bItemMayClipInMotion = false;
 	FString Failure;
+	/** The status of the last answer from Mantle (0: none or no connection). */
+	int32 LastStatusCode = 0;
 	FString FinalMessage;
 	TArray<FString> Log;
 };

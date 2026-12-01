@@ -360,6 +360,7 @@ void FMantleCosmeticUploadSession::OnResponse(uint32 ForGeneration, const FMantl
 		return;
 	}
 	bInFlight = false;
+	LastStatusCode = Result.StatusCode;
 	const int32 AssetIndex = InFlightAsset;
 	InFlightAsset = INDEX_NONE;
 	switch (InFlightCall)
