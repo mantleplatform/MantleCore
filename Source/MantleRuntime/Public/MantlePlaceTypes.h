@@ -1908,6 +1908,19 @@ struct FMantleScriptApiVersion
 	int32 Minor = 0;
 };
 
+/**
+ * One of the place's prefabs (#357 gaps 30 and 31): a level from the Prefabs/ folder, as ordinary entities that nothing builds when the place
+ * loads. A server script spawns copies with Assets:SpawnLevel, and every machine builds each copy's pieces itself with the place builder
+ * (UMantleScriptWorldSubsystem::SpawnLevelInstance). Entities[0..] has exactly one root, a Group without a parent (the pivot), and every
+ * other entity's parent is one of the prefab's own (FMantlePlaceParser checks both).
+ */
+struct FMantlePrefab
+{
+	FString Id;
+	FString Name;
+	TArray<FMantleEntity> Entities;
+};
+
 struct FMantlePlace
 {
 	int32 SchemaVersion = 0;
@@ -1950,6 +1963,9 @@ struct FMantlePlace
 	FMantleLocalization Localization;
 	FMantleAudience Audience;
 
+	/** prefabs, optional: at most FMantlePlaceLimits::MaxPrefabsPerPlace. Read from the root document only (never a cell file). */
+	TArray<FMantlePrefab> Prefabs;
+
 	/**
 	 * cells.index, optional (large places): the id of the PlaceCellIndex entry whose cell files hold the place's scenery. Empty for a place
 	 * whose entities are all in the file, which loads exactly as before.
@@ -1965,6 +1981,34 @@ struct FMantlePlace
 	 */
 	bool bCellsStreamed = false;
 };
+
+/**
+ * Every entity of the place, then every prefab's (#357): what the place's asset set prepares. A prefab's meshes, materials and sounds are
+ * the place's own assets, loaded with the place (Nanite and Lumen files included), so a copy a script spawns builds whole on every machine
+ * the moment it is asked for, instead of with holes while they download.
+ */
+inline TArray<const FMantleEntity*> MantlePlaceAndPrefabEntities(const FMantlePlace& Place)
+{
+	TArray<const FMantleEntity*> All;
+	int32 Count = Place.Entities.Num();
+	for (const FMantlePrefab& Prefab : Place.Prefabs)
+	{
+		Count += Prefab.Entities.Num();
+	}
+	All.Reserve(Count);
+	for (const FMantleEntity& Entity : Place.Entities)
+	{
+		All.Add(&Entity);
+	}
+	for (const FMantlePrefab& Prefab : Place.Prefabs)
+	{
+		for (const FMantleEntity& Entity : Prefab.Entities)
+		{
+			All.Add(&Entity);
+		}
+	}
+	return All;
+}
 
 /** A single validation failure, located by a JSON-pointer-style path. */
 struct FMantleParseError

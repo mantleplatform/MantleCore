@@ -268,6 +268,66 @@ bool FMantleAnimClip::Validate(FString& OutError) const
 	return true;
 }
 
+FMantleAnimClipReadResult FMantleAnimClipReader::ReadHeader(const TConstArrayView<uint8> Data)
+{
+	using namespace MantleAnimClipPrivate;
+	using MantleCookedFormat::FCursor;
+
+	FCursor Cursor(Data);
+	if (!Cursor.Magic("MAN1"))
+	{
+		return FailClip(TEXT("That asset is not a Mantle animation clip."));
+	}
+	const uint32 Version = Cursor.U32();
+	if (Cursor.Failed())
+	{
+		return TruncatedClip(TEXT("header"));
+	}
+	if (Version != SupportedVersion)
+	{
+		return FailClip(FString::Printf(
+			TEXT("That animation clip was cooked for a newer version of Mantle (format %u, this build reads %u)."), Version, SupportedVersion));
+	}
+	FMantleAnimClipReadResult Result;
+	FMantleAnimClip& Clip = Result.Clip;
+	const uint32 Flags = Cursor.U32();
+	Clip.FrameRate = Cursor.F32();
+	const uint32 FrameCount = Cursor.U32();
+	Cursor.U32(); // tracks
+	Cursor.U32(); // events
+	if (Cursor.Failed())
+	{
+		return TruncatedClip(TEXT("header"));
+	}
+	if ((Flags & ~ClipFlagSkeleton) != 0)
+	{
+		return FailClip(FString::Printf(TEXT("That animation clip uses flags this build does not know (0x%x)."), Flags));
+	}
+	if (!FMath::IsFinite(Clip.FrameRate) || Clip.FrameRate <= 0.0f || Clip.FrameRate > MaxFrameRate)
+	{
+		return FailClip(FString::Printf(TEXT("That animation clip has a frame rate of %f (above 0, at most %.0f)."), Clip.FrameRate, MaxFrameRate));
+	}
+	if (FrameCount < 1 || FrameCount > static_cast<uint32>(MaxFrames))
+	{
+		return FailClip(FString::Printf(TEXT("That animation clip claims %u frames (1 to %d)."), FrameCount, MaxFrames));
+	}
+	Clip.FrameCount = static_cast<int32>(FrameCount);
+	if ((Flags & ClipFlagSkeleton) != 0)
+	{
+		Cursor.String(Clip.SkeletonHash);
+		if (Cursor.Failed())
+		{
+			return TruncatedClip(TEXT("skeleton block"));
+		}
+		if (!FMantleSkeletonHash::IsHash(Clip.SkeletonHash))
+		{
+			return FailClip(FString::Printf(TEXT("That animation clip names skeleton '%s', which is not a skeleton hash."), *Clip.SkeletonHash));
+		}
+	}
+	Result.bSuccess = true;
+	return Result;
+}
+
 FMantleAnimClipReadResult FMantleAnimClipReader::Read(const TConstArrayView<uint8> Data)
 {
 	using namespace MantleAnimClipPrivate;

@@ -250,7 +250,7 @@ struct MANTLERUNTIME_API FMantlePlaceAssetsResult
 	/** Dedicated server: uploaded sounds it did not resolve (nothing is heard there). */
 	int32 SkippedSounds = 0;
 
-	/** Dedicated server: uploaded skeletal meshes and clips it did not resolve (nothing renders there). */
+	/** Dedicated server: uploaded skeletal meshes it did not resolve (nothing renders there; it reads each clip's header for its length). */
 	int32 SkippedSkeletal = 0;
 
 	/** Cooked bytes of every distinct asset, and how many of them came over the network. */

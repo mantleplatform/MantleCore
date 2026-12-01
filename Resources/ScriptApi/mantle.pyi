@@ -22,6 +22,18 @@ class Vector3:
     def cross(self, other: 'Vector3') -> 'Vector3': ...
     def lerp(self, goal: 'Vector3', alpha: float) -> 'Vector3': ...
     def distance(self, other: 'Vector3') -> float: ...
+    def project_on_plane(self, normal: 'Vector3') -> 'Vector3':
+        """This vector with its part along `normal` removed: flattened onto a surface with that normal, e.g. a velocity slid along a wall or a direction kept level with normal (0, 0, 1). normal need not be unit length; a zero normal gives this vector back. (1.113)"""
+        ...
+    def reflect(self, normal: 'Vector3') -> 'Vector3':
+        """This vector bounced off a surface with the given `normal`: the part along the normal flips, the rest stays. Vector3(10, 0, -5).reflect(Vector3.z_axis) is (10, 0, 5). normal need not be unit length; a zero normal gives this vector back. (1.113)"""
+        ...
+    def clamp_magnitude(self, max_length: float) -> 'Vector3':
+        """This vector, shortened to `max_length` if it is longer; same direction. Errors when max_length is negative or not a finite number. (1.113)"""
+        ...
+    def move_towards(self, target: 'Vector3', max_step: float) -> 'Vector3':
+        """This position moved in a straight line toward `target` by at most `max_step`, and exactly `target` once within reach: no overshoot. Called each frame with max_step = speed * dt it moves at a steady speed. Errors when max_step is negative or not a finite number. (1.113)"""
+        ...
 
 class WaitToken:
     """Yield this from a generator function to wait: `yield task.wait(1)`."""
@@ -38,11 +50,14 @@ class Entity:
     always_relevant: bool
     anchored: bool
     angular_velocity: Vector3
+    attached_to: Optional[Entity]
     can_collide: bool
     clip_time: Optional[float]
     collision_layer: str
     color: str
+    dimension: float
     exists: bool
+    face_camera: bool
     grabbable: bool
     in_range: bool
     light_color: str
@@ -64,8 +79,16 @@ class Entity:
     transparency: float
     velocity: Vector3
     visible: bool
+    world_panel_document: Optional[str]
+    world_text: Optional[str]
+    world_text_color: str
+    world_text_size: float
     attribute_changed: Signal
+    clip_ended: Signal
     collided: Signal
+    entity_touch_ended: Signal
+    entity_touched: Signal
+    hit: Signal
     touch_ended: Signal
     touched: Signal
     def add_tag(self, tag: str, /) -> None:
@@ -77,11 +100,17 @@ class Entity:
     def apply_impulse(self, impulse: Vector3, /) -> None:
         """Push a physics entity: impulse is in kg*cm/s along the world axes, so its velocity changes by impulse / Mass. Does nothing while it is Anchored. Errors on an entity with no physics block."""
         ...
+    def attach_to(self, target: Entity, options: dict[str, Any] = ..., /) -> None:
+        """Stick this entity to target so it follows it wherever it goes: a car, a lift or moving platform, an NPC, or a player's character (player.Character). It is sent to players once and then rides by itself, never lagging behind. options.Offset is where it sits in the target's own space (cm, (0, 0, 0) by default: the target's middle, or the bone's), options.Rotation its turn there as (pitch, yaw, roll) degrees, and options.Bone a bone or socket of the target's skeleton ('hand_r', 'head', 'spine_03') to follow instead of the whole target; Bone = 'HeldItem' follows where the player's held tool or gun sits, so a light attached there points where they aim. Attaching again moves it to the new target or offset. What can be attached: an entity a script may move (a clone, an Assets:Spawn mesh, a light, an effect, a place entity marked 'dynamic', a physics entity); a player's character, an NPC or a vehicle can't be (attach things to them instead). A physics entity is held Anchored while attached, and Detach gives it back what Anchored was, so a crate let go off a truck falls. Attached to a player, an NPC, a vehicle or a physics entity it blocks nothing, so it can't push what carries it (overlaps, Touched and raycasts still find it); attached to anything else it keeps its collision, so a floor riding a lift still holds players up. If the target goes (destroyed, or a player's character replaced when they respawn or leave), the attachment ends and the entity stays where it was. Setting its Position or Rotation, or tweening either, detaches it first. On a player's character Offset may be at most 50 cm and the entity at most 2 m across; anywhere else Offset may be up to 100 m. A place holds at most 256 attachments. Errors for an unknown Bone, a target that rides this entity, or past these limits. On the server everyone sees it; on a client only that player does (a physics entity is attached by a server script only). An attached entity can't be cloned. Example, a flashlight: `local light = Lights:Spawn('Spot', Vector3.new(0, 0, 0)) light:AttachTo(player.Character, {Bone = 'HeldItem', Offset = Vector3.new(0, 20, 0)})`."""
+        ...
     def clone(self) -> Entity:
-        """Make a copy (same look, tags and place). On the server the copy appears for everyone; on a client only for that player. Tip: keep a hidden template and clone it. A physics entity is copied by a server script: the copy has its mass, PhysicsMaterial and Grabbable, starts Anchored or simulating as the original is, at rest, and can be joined with Constraints:Create. It stands exactly where the original does until you move it, and physics only steps after your script, so set its Position right after cloning. A Constraint or an NPC can't be cloned (it errors, and says how to make another), nor can a client script clone a physics entity."""
+        """Make a copy (same look, tags and place). On the server the copy appears for everyone; on a client only for that player. Tip: keep a hidden template and clone it. A physics entity is copied by a server script: the copy has its mass, PhysicsMaterial and Grabbable, starts Anchored or simulating as the original is, at rest, and can be joined with Constraints:Create. It stands exactly where the original does until you move it, and physics only steps after your script, so set its Position right after cloning. A Constraint or an NPC can't be cloned (it errors, and says how to make another), nor can a client script clone a physics entity, and an entity attached with AttachTo can't be cloned until it is detached."""
         ...
     def destroy(self) -> None:
         """Remove the entity. On the server it disappears for everyone; on a client only for that player."""
+        ...
+    def detach(self) -> None:
+        """Let go of what AttachTo stuck this entity to. It stays where it is now, with its own collision back, and a physics entity Anchored as it was before (so it falls if it simulated). Does nothing when it isn't attached. On a client it changes only that player's view."""
         ...
     def get_attribute(self, name: str, /) -> Any:
         """A custom value stored on the entity, or nil."""
@@ -100,6 +129,9 @@ class Entity:
         ...
     def instances_in(self, min: Vector3, max: Vector3, /) -> list[Any]:
         """Scatters only: the instances this Scatter generates inside the world-space box from `min` to `max` (x and y; z is ignored), as a list of {Position: Vector3, Rotation: Vector3 (pitch, yaw, roll degrees), Scale: number, Mesh: string}. It is the Scatter's whole stream, the same on the server and every client, whether or not any is in range or drawn (a client draws fewer on a low Foliage setting, and one of more than 200000 instances is drawn only around each player). The box is at most 200 m by 200 m and holds at most 2000 instances, and a script may call it 10 times a second; past any of these the call fails with a message. Errors when the entity is not a Scatter."""
+        ...
+    def is_visible_for(self, player: Player, /) -> bool:
+        """Whether this entity is seen by that player: it is in their dimension (a piece at dimension 0 is in every one) and not hidden for them with SetVisibleFor. Its own Visible is not counted."""
         ...
     def observe_attribute(self, name: str, handler: Callable[..., Any], /) -> Connection:
         """Call handler with the attribute's value now and every time it changes."""
@@ -131,6 +163,12 @@ class Entity:
     def set_scatter_settings(self, settings: dict[str, Any], /) -> None:
         """Scatters only (server): change the keys of the table you give; every other setting stays. The keys are the Scatter place-file keys (seed, halfExtent, density, scale, alignment (upright, tilted, tumbled or ground), maxTilt, meshes, drawDistance, placement, maxSlopeDegrees, minSlopeDegrees, minHeight, maxHeight, paintLayer, minLayerWeight, maxLayerWeight, shape, radius, path, width, pathStep, exclusions, pathExclusions, minSpacing, clusterCount, clusterRadius, collision), checked with the same limits and messages as publishing a place, the place-wide caps included (2000000 instances, 2000 colliding; more than 200000 needs a drawDistance): a value that is refused is an error and the Scatter keeps its settings. Every player generates the new instances on their own machine, so nothing but the settings is sent; a Scatter can change at most 4 times a second. Errors when the entity is not a Scatter."""
         ...
+    def set_visible_for(self, player: Player, visible: bool, /) -> None:
+        """Hide (false) or show again (true) this entity for one player only. Everyone else is unchanged, and so is the player's own dimension: this can't show something from another dimension (it is seen only when it is in the player's dimension AND not hidden for them). A vehicle, NPC or physics object is not sent to that player at all, with what it carries (its riders, a trailer, a held tool); a player inside a vehicle hidden for them still gets it while they ride. A piece (a placed piece, a clone, a spawned mesh or light) is hidden on their screen and still blocks them if it blocks. Lasts until the player leaves or the entity is destroyed. Errors past 1024 hidden vehicles, NPCs and physics objects at once, past 1024 pieces hidden for one player, or when the server can't keep it apart, changing nothing. Example: coin:SetVisibleFor(player, false) once they picked it up -- everyone else still sees it."""
+        ...
+    def set_world_panel_data(self, key: str, value: Any, /) -> None:
+        """Set one of a world panel's document data values, as UiDocument:SetData does ({{key}} in the document); nil removes it. Called on the server, every player's screen updates, players who join later included; on a client only that client's does. A panel's data together is at most 4 KB. Errors on an entity that is not a world panel, a bad key or a value a document can't take (a function). Example: board:SetWorldPanelData('leader', 'Sam')"""
+        ...
     def stop_clip(self) -> None:
         """Stop a SkeletalMesh's clip: it shows its resting pose until the next PlayClip. Replicates like PlayClip. Errors when the entity is not a SkeletalMesh."""
         ...
@@ -153,18 +191,25 @@ class Player:
     breath_regen: Optional[float]
     breath_regen_delay: Optional[float]
     character: Optional[Entity]
+    climb_enabled: Optional[bool]
     combat_enabled: bool
     crouch_enabled: Optional[bool]
     crouch_speed: Optional[float]
+    dimension: float
     dodge_enabled: Optional[bool]
     double_jump: Optional[bool]
     drown_damage: Optional[float]
+    fall_damage: Optional[float]
+    fall_damage_speed: Optional[float]
     gait: Optional[str]
     grab_enabled: Optional[bool]
+    gravity_scale: Optional[float]
     health: Optional[float]
     health_enabled: bool
     held_tool_id: Optional[str]
+    input_enabled: Optional[bool]
     is_crouched: Optional[bool]
+    is_grounded: Optional[bool]
     is_ragdolled: Optional[bool]
     is_sprinting: Optional[bool]
     is_swimming: Optional[bool]
@@ -176,6 +221,7 @@ class Player:
     max_shield: Optional[float]
     max_stamina: Optional[float]
     name: str
+    ping: float
     play_style: str
     play_style_options: Optional[dict[str, Any]]
     position: Optional[Vector3]
@@ -193,22 +239,31 @@ class Player:
     stamina_regen: Optional[float]
     stamina_regen_delay: Optional[float]
     team: Optional[str]
+    tools_enabled: Optional[bool]
     top_tucked: bool
     user_id: str
     walk_speed: Optional[float]
     wall_jump: Optional[bool]
+    water_depth: Optional[float]
     wearing: dict[str, Any]
     ammo_changed: Signal
+    attribute_changed: Signal
     breath_changed: Signal
     breath_restored: Signal
+    character_added: Signal
     crouch_started: Signal
     crouch_stopped: Signal
     damaged: Signal
     died: Signal
+    dimension_changed: Signal
     dodged: Signal
     dropped: Signal
+    entered_water: Signal
     grab_refused: Signal
     health_changed: Signal
+    jumped: Signal
+    landed: Signal
+    left_water: Signal
     lifted: Signal
     out_of_breath: Signal
     parried: Signal
@@ -222,17 +277,34 @@ class Player:
     stamina_changed: Signal
     stun_ended: Signal
     stunned: Signal
+    surfaced: Signal
+    went_underwater: Signal
+    def fade_screen(self, options: Optional[dict[str, Any]] = ..., /) -> None:
+        """Fade this player's screen to a color and back (server only), as Camera:Fade does on their own client: player:FadeScreen({To = 1, Duration = 0.4, Audio = true}), move them, then player:FadeScreen({To = 0}). options: To (how covered the screen ends, 0 clear to 1 solid color, default 1), Duration (seconds, 0 to 60, default 0.5; 0 cuts), Color ('#RRGGBB', default black), Audio (default false: true turns all in-game sound down with the picture, all the way at 1; voice chat is not faded; a later fade back toward clear brings the sound up with the picture) and Hold (default true: the screen stays at To once there; false clears it when the fade ends, for a flash). The fade runs from wherever the screen is now, so a fade back in started halfway through a fade out turns back without a jump, and a new fade replaces the last one, its color at once. A fade ending at 0 clears the screen and the sound. Only the 3D picture fades: the HUD, script UI (labels placed in the world included) and the Esc menu draw over it and stay usable. It is kept through a respawn (so a fade can cover one) and clears at once when the script that made it stops. An unknown option or a value of the wrong type is an error that names it. The player's client scripts can fade too; the last fade wins. Does nothing for a player who has left."""
+        ...
     def force_crouch(self, crouched: bool, /) -> bool:
         """Hold the player crouched (true) or standing (false) whatever they press, until ReleaseCrouch. A player held crouched can still walk (sprinting is off while crouched); one held standing cannot crouch or slide. CrouchEnabled false wins over a crouch hold. Returns false when the player has no character on foot. The hold ends with the character: a respawn gives the key back."""
         ...
+    def get_aim(self) -> Optional[dict[str, Any]]:
+        """Where the player is aiming, on the server: the crosshair ray the server uses for that player's weapons, whether or not they hold one. Origin is near the player's eye (the camera's spot on that ray, kept within about a metre of the eye and never behind a wall the player stands against), Direction the unit direction the crosshair points (under a top-down or side-scrolling play style, the way the player aims). The client keeps it current as they look around, standing still too, so it is at most a frame or two behind what they see, and in a passenger seat too. nil when the player has no character, and while they drive a vehicle. Use it to cast an ability where the player aims, 'use' what they look at, or check a laser on the server, instead of trusting a ray a client sends. Example: `local aim = player:GetAim() if aim then local hit = World:Raycast(aim.Origin, aim.Direction * 5000) end`. (server only)"""
+        ...
     def get_ammo(self) -> Optional[dict[str, Any]]:
         """The ammo of the weapon in the player's hands: toolId, rounds (in the magazine), magazineSize (what a full magazine holds now, after any attachment or stat change), reserve (rounds outside the magazine) and reloading. nil when the Tool in the hands has no magazine (a sword, bare hands) and while the player has no character. Works on the server and on every client for any player, so a client script can draw its own ammo readout after UI:SetBuiltInHUD(false, 'ammo'); AmmoChanged says when to read it again."""
+        ...
+    def get_attribute(self, name: str, /) -> Any:
+        """A custom value stored on the player, or nil. Works on the server and every client, for any player."""
+        ...
+    def get_attributes(self) -> dict[str, Any]:
+        """Every custom value stored on the player, as a table of name = value (empty when none). Works on the server and every client, for any player."""
         ...
     def get_round(self) -> Optional[dict[str, Any]]:
         """The round a script loaded on the gun or bow in the player's hands (Backpack:SetRound): ToolId, Name, DamageMultiplier, Speed (the projectile speed multiplier) and Color ('#RRGGBB', absent when the round has none). nil when the Tool in the hands has no round loaded, and while the player has no character. Works on the server and on every client for any player, so a client script can show the round in its own UI; RoundChanged says when to read it again."""
         ...
     def heal(self, amount: float, /) -> bool:
         """Raise the character's health by amount, up to MaxHealth. Never brings a dead character back (use Respawn). Returns false when the player has no character on foot, is dead, or is already at full health."""
+        ...
+    def is_visible_for(self, viewer: Player, /) -> bool:
+        """Whether the viewer sees this player's character: both are in the same dimension and it is not hidden for the viewer with SetVisibleFor. A player always sees themselves."""
         ...
     def jump(self) -> bool:
         """Make the character jump exactly as if the player pressed the jump key: the same jump height (JumpHeight), pose, double jump and wall jump rules, the stamina cost (JumpStaminaCost) and the same refusals. Returns true when it jumps and false when it does not: no character on foot, dead, stunned, seated, swimming, in the air with no jump left, held crouched by ForceCrouch, or too tired for JumpStaminaCost. A crouched or sliding character stands and jumps as the key does. Call it again for the next jump; it does not repeat on its own."""
@@ -242,6 +314,13 @@ class Player:
         ...
     def kill(self) -> bool:
         """Kill the character outright: Died fires with no killer, and the place's respawn rules take over as for any other death. Returns false when the player has no character on foot or is already dead. While HealthEnabled is false it does nothing, prints a warning to the script output and returns false."""
+        ...
+    def launch(self, velocity: Vector3, options: Optional[dict[str, Any]] = ..., /) -> bool:
+        """Send the character flying with velocity (centimeters per second) added to the speed it has, and it stays on its feet: it falls, steers in the air and lands as after a jump, with no knockdown (Ragdoll is the one that knocks it down). options.Override true sets its speed to velocity instead of adding to it, and options.OverrideZ true does that for the up and down part only (a jump pad that always throws to the same height, however fast the player fell onto it). Each part of velocity clamps to -10000..10000. It is a one-off push, not a force to call every frame: two launches before the character next moves add up (an override in the second still replaces its parts). The server decides it and the player's own machine is brought along with its next movement update, about one round trip later. Works while InputEnabled is false. A launch is a fall like any other, so with FallDamage on a high one hurts when it lands: the example below comes down at about 1500 cm/s, 15 health at FallDamage 5 and the default FallDamageSpeed. Returns false when the player has no character on foot, is dead, knocked down, seated, swimming (the water would take them straight back) or in the middle of a vault or climb. Use it for jump pads, launchers, knockback and blasts that push without knocking down.
+Example: player:Launch(Vector3.new(0, 0, 1500), {OverrideZ = true})"""
+        ...
+    def observe_attribute(self, name: str, handler: Callable[..., Any], /) -> Connection:
+        """Call handler with the player's attribute value now and every time it changes. The easy way to keep a HUD or nameplate in sync."""
         ...
     def ragdoll(self, seconds: Optional[float] = ..., velocity: Optional[Vector3] = ..., /) -> bool:
         """Knock the character down: it goes limp for everyone, the player cannot move or act, and when the time is up (or Recover is called) it stands back up where it lies with a get-up animation. seconds is how long to stay down, 0.1 to 300; leave it out to stay down until Recover (at most five minutes). velocity is an optional shove in centimeters per second; without it the character keeps the speed it had. Ragdolled fires now and Recovered when it gets up. Returns false when the player has no character on foot, is dead, is sitting in a vehicle or is already knocked down."""
@@ -255,9 +334,18 @@ class Player:
     def respawn(self, position: Optional[Vector3] = ..., /) -> bool:
         """Give the player a fresh character with full health right now, alive or dead: at position when given, otherwise at the spawn point the place's respawn mode picks. The old character (or a corpse waiting for its respawn) is removed. Returns false when the player is driving a vehicle (eject them first) or cannot be spawned."""
         ...
+    def set_attribute(self, name: str, value: Any, /) -> None:
+        """Store a custom value on the player (numbers, strings, booleans, Vector3, tables); nil removes it. It lasts the player's whole session, through respawns, and every client can read it, so it suits coins, level, class or a team for a HUD or nameplate. Up to 64 per player, about 2 KB each (name included), and they count toward the place's State limits. Errors on a function or anything else that can't be sent to clients, on a table nested more than 16 levels, or past a limit. Example: player:SetAttribute('coins', 10)"""
+        ...
     def set_play_style(self, style: str, options: dict[str, Any] = ..., /) -> bool:
         """Changes how this player's camera and movement work. style is 'Default' (Mantle's own first and third person play), 'TopDown' (a high camera over the character; WASD and the left stick move relative to the screen; the mouse cursor or the right stick aims, and a Tool in hand always faces the aim; the mouse wheel and R3 zoom) or 'SideScroll' (a side-on camera that follows the character along a flat path; A and D or the left stick walk along it, W and S do nothing on foot, and the character is held to the path). Any other name is an error. A place can start every player in a style (settings.playStyle in the place file); this overrides it for one player, and 'Default' is the normal camera even in a top-down place. It lasts through respawns until the script that set it stops, when the player goes back to the place's style. Calling it with another style replaces the old one (the camera cuts, with no blend); calling it again with the same style replaces its options, and an option you leave out takes its default, not the previous value. Returns false while the player has no character; the style still applies from their next spawn.
 TopDown options: Distance (cm from the character, default 1400), MinDistance and MaxDistance (the zoom limits, 800 and 2400; Distance must sit between them, and setting both to Distance locks the zoom), all 400 to 5000; Pitch (degrees down, 20 to 89, default 55); Yaw (the world heading screen-up points along, any number, default 0, where 0 is world +X); FieldOfView (30 to 90, default 60); ClickToMove (default false: when true, a tap of the middle mouse button walks to the ground under the cursor along a path and holding it follows the cursor; the right button still aims down sights) and HideWalls (default true: what stands between the camera and the character is hidden on that player's own screen, and shows again just after it clears). An unknown option, the wrong type, an out-of-range value or Distance outside the zoom limits is an error that names the option. SideScroll options: Path (a list of 2 to 64 positions joined by straight segments; it is flat, so each point's Z is ignored and the character keeps its own height; every segment must be at least 50 cm long; left out, the path is the line along world +X through where the character stands when the style is applied), Distance (how far the camera sits to the path's right, so the path runs left to right on screen; 300 to 5000, default 1000), Height (how far above the character it looks, -500 to 1000, default 100), LookAhead (how far ahead of the character, in the way it faces, the camera aims; 0 to 1000, default 150), FieldOfView (30 to 120, default 65) and Bounds ({Min, Max}: the camera stops at these distances along the path, in cm from its first point, so they must sit within 0 to the path's length with Min below Max, and they need a Path; only the camera stops there, walls stop the player). A character within 2 m of the path moves onto it over a fifth of a second when the style starts or it respawns; farther away it is moved to the nearest point. Mouse look and the camera-mode keys do nothing in SideScroll, aiming down sights is off in SideScroll for a gun, and for a bow or staff whose aim button zooms (the aim button still guards with a melee weapon or bare hands), the mouse and the right stick aim instead, and a jump pressed up to 0.16 s after walking off a ledge still counts as a ground jump (see Player.DoubleJump and Player.WallJump for more); a jump at a ledge in reach climbs it as everywhere else (and no jumping while the climb plays), and a jump at a wall with no ledge is a wall jump (Player.WallJump). SetPlayStyle may be called at most 10 times a second for each player; more is an error. While the player sits in a vehicle the style pauses, and it resumes when they get out. Camera:Reset() on the player's client returns to the play style's camera, not Mantle's own. 'Default' takes no options."""
+        ...
+    def set_visible_for(self, viewer: Player, visible: bool, /) -> None:
+        """Hide (false) or show again (true) this player's character for one viewer only: the viewer's machine is not sent it (no model, nameplate, held tool or minimap dot), also after a respawn (a body left behind too). A vehicle they drive is the vehicle's own: hide it with Entity:SetVisibleFor as well, or the viewer still sees it (and its dot) move. Everyone else is unchanged, and it can't show a player in another dimension. Their voice is not changed (use Voice:MuteFor), and they stay in the player list. Errors when viewer is the player themselves, past 1024 hidden things at once, or when the server can't keep it apart, changing nothing. Lasts until either player leaves. Example: ghost:SetVisibleFor(hunter, false)."""
+        ...
+    def spawn(self, position: Optional[Vector3] = ..., yaw: Optional[float] = ..., /) -> bool:
+        """Give a player who has no character one now: at position (facing yaw degrees, else the way the place's spawn point faces) when given, otherwise where Respawn:SetSpawnPicker's picker or the place's spawn points say. Use it with Players.AutoSpawn set false, once the player has picked a character. CharacterAdded fires for it. Returns false when the player already has a character, a corpse or a vehicle (Player:Respawn replaces a character), when called from inside the spawn picker, when position is outside the world (below the place's kill floor or past its edge), or when no character could be spawned. Example: Players.AutoSpawn = false; Players.PlayerAdded:Connect(function(p) menu:Show(p) end); -- later, when they pick: p:Spawn()"""
         ...
     def take_damage(self, amount: float, source: Optional[Player] = ..., damageType: Optional[str] = ..., /) -> bool:
         """Hurt the character through the same path weapons use, so the game's damage rules apply: friendly fire, Armor, then Shield, then health. source is the player to credit: if this hit kills, Died names them as the killer. damageType tags the hit for Damaged and Died ('Generic' when left out); use a built-in such as 'Bullet', 'Melee', 'Explosion', 'Fall', 'Vehicle', 'Area', 'Magic' or 'Drown', or any word of your own up to 32 characters, such as 'Poison'. Returns false when the player has no character on foot (respawning or driving), is already dead, or nothing got through (friendly fire off, or Armor 100)."""
@@ -275,7 +363,10 @@ class Connection:
 
 class Remote:
     """A named network event between server and clients."""
+    invoke_timeout: float
     name: str
+    on_client_invoke: Callable[..., Any]
+    on_server_invoke: Callable[..., Any]
     on_client_event: Signal
     on_server_event: Signal
     def fire_all_clients(self, *args: Any) -> None:
@@ -286,6 +377,12 @@ class Remote:
         ...
     def fire_server(self, *args: Any) -> None:
         """Send arguments to the server's OnServerEvent handlers."""
+        ...
+    def invoke_client(self, player: Player, /, *args: Any) -> Any:
+        """Ask one player's client and wait for its answer: sends the arguments to this remote's OnClientInvoke handler on that player's client and returns what it returns. The answer comes from the player's own machine, so a cheater can make it anything: check it like any FireServer argument and never trust it for money, damage or permissions. Raises an error when the handler fails, when the player leaves before answering, or when no answer comes within InvokeTimeout seconds (10 by default), so the server never waits for ever. JavaScript: await remote.invokeClient(player, ...); Python: answer = yield from remote.invoke_client(player, ...). Example: local ok, team = pcall(remote.InvokeClient, remote, player, 'Pick a team')"""
+        ...
+    def invoke_server(self, *args: Any) -> Any:
+        """Ask the server and wait for its answer: sends the arguments to this remote's OnServerInvoke handler and returns what it returns. Raises an error (catch it with pcall in Luau, try in JavaScript and Python) when the handler fails (the message says why), when no answer comes within InvokeTimeout seconds (10 by default), or when the arguments can't be sent (the same values and 64 KB limit as FireServer). A call made before the server's script has set OnServerInvoke waits for it, up to the timeout. Invokes count towards the same 60-a-second limit as FireServer. In JavaScript it returns a Promise: await remote.invokeServer(...). In Python it is a generator: answer = yield from remote.invoke_server(...). Example: local price = Net:Remote('Shop'):InvokeServer('sword')"""
         ...
 
 class Constraint:
@@ -307,6 +404,34 @@ class Crowd:
     enabled: bool
     paused: bool
     seed: float
+
+class LevelInstance:
+    """A copy of one of the place's prefabs, from Assets:SpawnLevel. Its pieces are ordinary entities."""
+    dimension: float
+    id: str
+    is_loaded: bool
+    name: str
+    position: Vector3
+    rotation: Vector3
+    loaded: Signal
+    def destroy(self) -> None:
+        """Remove it and every piece of it, for everyone. Players inside are not moved: teleport them out first, or they fall. Handles to its pieces stop working."""
+        ...
+    def find_by_tag(self, tag: str, /) -> list[Entity]:
+        """Every piece with this tag."""
+        ...
+    def find_first(self, name: str, /) -> Optional[Entity]:
+        """The first piece whose name (its label in the editor) matches, or nil (also while the copy is not loaded here). An ordinary Entity: Touched, Visible, Color and SetAttribute all work, and a change on the server reaches everyone. Markers the creator placed as Player Starts are empty pieces you can teleport to."""
+        ...
+    def get_entities(self) -> list[Entity]:
+        """Every piece."""
+        ...
+    def is_visible_for(self, player: Player, /) -> bool:
+        """Whether player's machine gets this copy: true for everyone when it was spawned without For and nobody was taken off."""
+        ...
+    def set_visible_for(self, player: Player, visible: bool, /) -> None:
+        """Build this copy on player's machine (true) or take it down there (false). Adding a player sends the copy as it is now, and Loaded fires on that machine once it is built; a client script there gets the new copy with Assets:GetLevel(id) (a handle to the old one stops working). Taking one off a copy spawned without For hides it from that player only: every other player, players who join later included, still gets it. On a copy spawned with For, players who join later get it only once you add them. The server keeps the copy either way. Errors, changing nothing, when the server can't keep one more copy to a list of players right now."""
+        ...
 
 class Marker:
     """A marker on the minimap and the full map, from Minimap:AddLocalMarker (a client script's, seen by this player) or Minimap:AddMarker (a server script's, seen by the players it names). Calls on a marker that is gone (removed, or its target was destroyed) do nothing."""
@@ -336,6 +461,7 @@ class NPC:
     """A character NPCs:Spawn made. The server walks and animates it; every player sees it."""
     exists: bool
     health: float
+    is_underwater: bool
     liftable: bool
     max_health: float
     position: Vector3
@@ -343,13 +469,19 @@ class NPC:
     target: Optional[Entity]
     target_player: Optional[Player]
     walk_speed: float
+    water_depth: float
     attacked: Signal
+    clip_ended: Signal
     damaged: Signal
     died: Signal
     drive_finished: Signal
+    entered_water: Signal
     health_changed: Signal
+    left_water: Signal
     move_completed: Signal
+    surfaced: Signal
     target_changed: Signal
+    went_underwater: Signal
     def attack(self, target: Entity | Player | NPC, options: dict[str, Any] = ..., /) -> None:
         """Make target the NPC's enemy: it walks up to it and hurts it every Interval until it dies, goes away or you call ClearTarget. TargetChanged fires now, and Attacked fires at every swing or shot. It replaces whatever the NPC was doing. Melee by default: options Range (how close it gets before it swings, centimeters, 150 by default; 50 to 500), Damage (10 by default), DamageType ('Melee' by default) and Interval (seconds between swings, 1 by default; 0.1 to 60). The damage goes through the weapons' path, so armor, shield and the Damaged and Died signals apply to a player it hits; a kill credits nobody (the NPC is not a player), and friendly fire does not protect against an NPC. Chase (true by default): false makes it stand still and attack only what comes into Range. Give Projectile (the options of Projectiles:Fire, minus Position, Velocity, Target and Attacker) to make it a ranged attacker: it stops within Range (2000 by default, up to 5000) with a clear line to the target and fires that projectile at it, aimed for gravity, every Interval; Damage and DamageType then come from the projectile. Once a player target dies the NPC stops and TargetChanged fires with no target; attack them again after they respawn, or let SetAggroRange do it. Example: zombie:Attack(player, {Damage = 15, Interval = 1.2}) or turret:Attack(player, {Range = 3000, Interval = 0.5, Projectile = {Speed = 4000, Damage = 8, Look = 'Ball'}})"""
         ...
@@ -629,6 +761,9 @@ class VoxelWorld:
     def voxel_to_world(self, x: float, y: float, z: float, /) -> Vector3:
         """The world position (cm) of a block's (on a smooth world, a voxel's) middle."""
         ...
+    def when_loaded(self, min: Vector3, max: Vector3, callback: Callable[..., Any], /) -> Connection:
+        """Calls callback once, when this machine holds every block of the box (corners in blocks, voxels on a smooth world, inclusive): use it to place a player once there is ground, instead of polling IsLoaded. Already loaded: it runs on the next frame. On the server of a world a script generates (OnGenerateSection), it also waits for the generator to have had every section touching the box (connect the generator before WhenLoaded is called: a box answered while the world had none is not held back by one connected later); a player's machine waits only for the world's own blocks (generated ones follow from the server like any edit). Blocks outside the world count as loaded. If the VoxelWorld is removed first, callback gets false; otherwise true. Disconnect the Connection to cancel. Example: world:WhenLoaded(Vector3.new(0, 0, 0), Vector3.new(15, 15, 63), function(loaded) if loaded then player:Spawn(spawnPoint) end end)"""
+        ...
     def world_to_voxel(self, position: Vector3, /) -> Vector3:
         """The block coordinates holding a world position (cm)."""
         ...
@@ -656,6 +791,7 @@ class WorldItem:
     contents: Optional[list[dict[str, Any]]]
     count: float
     data: Optional[dict[str, Any]]
+    dimension: float
     expires_in: Optional[float]
     id: str
     item: str
@@ -687,10 +823,36 @@ class WorldItem:
         """Takes from a bag: index is the stack's place in Contents (1 is the first), count how many of it (all of it when left out; more than it holds takes all). Returns what was taken as {Item, Count, Data} for your script to give the player, or nil when the bag has no such stack. An emptied stack leaves the bag, and an empty bag removes itself (OnRemoved with 'picked'). Errors for an item that is not a bag."""
         ...
 
+class _AnglesService:
+    """Helpers for angles in degrees, the unit every rotation in Mantle uses (both sides, pure: nothing replicates). Results are wrapped into -180 (not included) to 180, so a turn never goes the long way round. Errors on a value that isn't a finite number."""
+    def delta(self, from_: float, to: float, /) -> float:
+        """The shortest turn from `from` to `to`, -180 (not included) to 180; positive turns toward larger angles. Delta(350, 10) is 20, Delta(10, 350) is -20."""
+        ...
+    def lerp(self, from_: float, to: float, alpha: float, /) -> float:
+        """`from` turned `alpha` (0 to 1) of the shortest way to `to`, wrapped: Lerp(350, 10, 0.5) is 0, not 180. alpha outside 0..1 keeps turning past either end. For smooth following each frame, use a small alpha such as 1 - exp(-speed * dt)."""
+        ...
+    def move_towards(self, from_: float, to: float, maxStep: float, /) -> float:
+        """`from` turned the shortest way toward `to` by at most `maxStep` degrees (0 or more), wrapped; `to` once it is within reach. Turns at a steady speed when called each frame with maxStep = degreesPerSecond * dt: MoveTowards(170, -170, 5) is 175. Errors on a negative maxStep."""
+        ...
+    def wrap(self, degrees: float, /) -> float:
+        """The same direction as `degrees`, wrapped into -180 (not included) to 180: Wrap(190) is -170, Wrap(-180) is 180, Wrap(720) is 0."""
+        ...
+
+Angles: _AnglesService
+
 class _AssetsService:
     """Spawn the place's own meshes at runtime (server only). Change any mesh's look through its Entity."""
+    def get_level(self, id: str, /) -> Optional[LevelInstance]:
+        """A copy a server script spawned, by its Id, on this machine; nil when this machine doesn't have it: not sent yet, destroyed, this player isn't in its list (For, SetVisibleFor), or (on a large place) it is too far away to be sent. A server script sends the Id to a client (for example in a RemoteEvent), and the client's script gets its handle here. A client's handle stops working when the copy is taken down there; when it comes back, get it again with Assets:GetLevel(id)."""
+        ...
+    def get_level_names(self) -> list[str]:
+        """The names of the place's prefabs, for Assets:SpawnLevel."""
+        ...
     def spawn(self, assetId: str, position: Vector3, props: Optional[dict[str, Any]] = ..., /) -> Entity:
         """Spawn one of the place's StaticMesh assets (any mesh its asset list names, placed or not) that every player sees, and return it as an Entity. props sets how it starts: Rotation, Scale (a Vector3, or one number for all three), Material (one of the place's Material assets, for every slot), Color, Transparency, Collision ('Blocking' by default, 'Overlap' or 'None'), CastShadow (true by default) and Anchored (true by default: the mesh stays where scripts put it). Anchored = false makes a physics object: it falls, rolls and can be pushed, like a placed mesh with Simulate Physics on, and works with ApplyImpulse, Velocity, Anchored, Grabbable, Collided and Constraints:Create. Two more props go with it: Mass (kg, 0.1 to 100000; computed from the mesh's size when left out) and PhysicsMaterial ('default', 'rubber', 'ice', 'metal', 'wood' or 'stone'). A physics object with Collision 'Overlap' or 'None' blocks nothing, so it falls through the floor, as a placed one does. A mesh uploaded with the place may take a moment to appear on a player's screen while it downloads; a physics object whose mesh is still downloading on the server holds still until it is there, then falls. Spawned meshes count towards the same limit as Entity:Clone; Destroy one to make room."""
+        ...
+    def spawn_level(self, prefab: str, position: Vector3, opts: Optional[dict[str, Any]] = ..., /) -> LevelInstance:
+        """Spawn one of the place's prefabs (a level the creator saved in the Prefabs folder beside the place's level) with its pivot at position, and return it. Every machine builds its pieces itself from the place, so a copy costs the network almost nothing. Without For, every player's machine builds every copy: spawn interiors out of sight and Destroy them when they are empty. opts: Rotation (a Vector3 of degrees: pitch, yaw, roll), Scale (one number, 0.01 to 100), For (a list of players: only the server and these players' machines build it; players who join later are not in it unless you add them with SetVisibleFor, and a player who leaves is taken off). The server always has the copy's walls and triggers, so a player not in For who walks into it is stopped by walls they can't see: put per-player copies out of reach. Dimension (1.113, a whole number): the copy belongs to that dimension from the start (LevelInstance.Dimension; For then narrows it inside that dimension). The pieces are built over the next frames: wait for Loaded before you move a player in, or they may fall before the floor is there. Every copy's lights draw on every machine that has the copy in view, so keep a prefab's lights few. Errors on an unknown name, or when the server can't keep one more copy to a list of players right now. A place may have at most 128 copies and 20000 of their pieces standing at once: a spawn past that stops the script (Destroy copies you no longer need). Markers the creator placed in the prefab (Player Starts, empty groups such as 'Exit' or 'Stash') are pieces you find with FindFirst, at their place in this copy whatever its rotation and scale. Example, an apartment for one player, stacked high above the map: local apt = Assets:SpawnLevel('Apartment_A', Vector3.new(0, 0, 20000 + 2500 * n), {For = {player}}); if not apt.IsLoaded then apt.Loaded:Wait() end; player:Teleport(apt:FindFirst('Exit').Position). When they leave (or in Players.PlayerRemoving), teleport them out and call apt:Destroy()."""
         ...
 
 Assets: _AssetsService
@@ -717,6 +879,7 @@ Avatar: _AvatarService
 
 class _BackpackService:
     """Give players weapons, take them away, and equip them (server only)."""
+    fired: Signal
     item_used: Signal
     loadout_changed: Signal
     local_changed: Signal
@@ -730,7 +893,7 @@ class _BackpackService:
         """Take the loaded round off the player's gun or bow: the weapon fires its own again. Returns { ok = true } (also when none was loaded), or { ok = false, error = ... } ('no tool' or 'this weapon takes no rounds')."""
         ...
     def equip_slot(self, player: Player, slot: float, /) -> bool:
-        """Put the Tool in this Backpack slot in the player's hands. Slots count from 0, so the hotbar key 1 is slot 0. Returns false when the slot is empty or the player is dead."""
+        """Put the Tool in this Backpack slot in the player's hands. Slots count from 0, so the hotbar key 1 is slot 0. Returns false when the slot is empty, the player is dead, or their ToolsEnabled is false."""
         ...
     def get_ammo(self, player: Player, toolId: str, /) -> Optional[dict[str, Any]]:
         """The ammo of one of the player's weapons: rounds in the magazine, magazineSize (what a full magazine holds now), reserve and whether it is reloading. nil when the player does not have that Tool or it has no magazine. (Player:GetAmmo reads the weapon in the hands.)"""
@@ -805,6 +968,9 @@ class _CameraService:
     """The local player's view (client only): first person, a fixed camera (cut to or tweened into), a camera following an entity, the field of view and a shake. All of it goes back to Mantle's own camera when the script stops or the player respawns."""
     field_of_view: Optional[float]
     mode: str
+    def fade(self, options: Optional[dict[str, Any]] = ..., /) -> None:
+        """Fade this player's screen to a color and back, for scene cuts, teleports, death and respawn, or going in and out of a building. Camera:Fade({To = 1, Duration = 0.5}) fades to black, Camera:Fade({To = 0, Duration = 0.5}) back in. options: To (how covered the screen ends, 0 clear to 1 solid color, default 1), Duration (seconds, 0 to 60, default 0.5; 0 cuts), Color ('#RRGGBB', default black), Audio (default false: true turns all in-game sound down with the picture, all the way at 1; voice chat is not faded; a later fade back toward clear brings the sound up with the picture) and Hold (default true: the screen stays at To once there; false clears it when the fade ends, for a flash). The fade runs from wherever the screen is now, so a fade back in started halfway through a fade out turns back without a jump, and a new fade replaces the last one, its color at once. A fade ending at 0 clears the screen and the sound. Only the 3D picture fades: the HUD, script UI (labels placed in the world included) and the Esc menu draw over it and stay usable. It is kept through a respawn (so a fade can cover one) and clears at once when the script that made it stops. An unknown option or a value of the wrong type is an error that names it. A server script fades one player's screen with Player:FadeScreen; the last fade from either wins."""
+        ...
     def follow(self, entity: Entity, offset: Vector3, relative: Optional[bool] = ..., /) -> None:
         """Keep the camera at offset from entity, looking at it, wherever it goes (Mode becomes 'Follow'). offset is in world axes, so Vector3.new(0, -600, 300) keeps the camera 6 m along -Y and 3 m up; with relative true it turns with the entity's heading instead, so Vector3.new(-600, 0, 250) stays behind it. The player still moves their character. When the entity is destroyed the camera goes back to Mantle's; set Mode to 'Default' or call Reset to give it back sooner."""
         ...
@@ -835,6 +1001,9 @@ class _ChatService:
     whisper_sent: Signal
     def get_whisper_mode(self) -> str:
         """The whisper mode set with Chat:SetWhisperMode: 'Everyone', 'Team' or 'Nobody'."""
+        ...
+    def register_command(self, name: str, handler: Callable[..., Any], /) -> Connection:
+        """Make a chat command: when a player types /name in the chat box, handler runs on the server with that player, args (the text after the name, as typed) and words (args split on spaces; double quotes keep spaces together), and the line is not posted for anyone, the sender included. name is letters, digits, _, - and . (1 to 32 characters, a leading / is ignored, case does not matter); 'w' and 'whisper' are taken by whispers. A /word nobody registered is posted as ordinary chat, as before. Several handlers can share a name, and all of them run; Disconnect the returned Connection to remove yours, and a script's commands go when it stops. A place has at most 64 command names while the server runs. A command is held to chat's limits: at most 500 characters and 30 commands a minute per player (counted apart from their chat lines), or the player's chat box says so and nothing runs. args is what the player typed, not filtered: to show it to others, post it with Chat:SendSystemMessage or Chat:SendToPlayers, which run the chat filter but allow the whole server only 10 lines a minute, so a busy /me can lose lines. Example: Chat:RegisterCommand('team', function(player) Chat:SetAudience(player, Teams:GetPlayers(player.Team)) end) -- /team talks to your team"""
         ...
     def send_system_message(self, text: str, player: Optional[Player] = ..., /) -> bool:
         """Post a line from the place into chat, drawn apart from what players say: to everyone, or only to player when you pass one. It goes through the same chat filter as player text, so a line with words that aren't allowed is masked or never shown. At most 500 characters, and at most 10 lines a minute per server. Returns false when it cannot be sent right now: over that limit, the player has no verified account yet, or this server has no session chat (a local test run)."""
@@ -973,6 +1142,23 @@ class _DataStoreService:
 
 DataStore: _DataStoreService
 
+class _DebugService:
+    """Tools for finding where a script spends its time. Wrap a stretch of code in ProfileBegin(label) and ProfileEnd(): every label's calls and milliseconds are added up. The developer console (F8, the place's owner only) lists client scripts' sections on its Monitors page beside each script's CPU use; GetProfile returns this script's own (print it from a server script). Measuring changes nothing about the CPU budget, and a script that never calls these pays nothing."""
+    def get_profile(self) -> list[dict[str, Any]]:
+        """This script's sections, the most total time first: Label, Calls (how many times it ended), TotalMs, MaxMs (the longest single call) and MsPerSecond (over about the last second). Empty when the script has timed nothing. Example: for _, s in Debug:GetProfile() do print(s.Label, s.Calls, s.TotalMs, s.MaxMs) end"""
+        ...
+    def profile_begin(self, label: str, /) -> None:
+        """Starts timing a section named label (1 to 64 characters) until the matching ProfileEnd. Sections can sit inside each other (up to 32 deep; opening one more drops the oldest open one untimed, as left open by an error before its ProfileEnd); an outer section's time includes its inner ones. One stack of open sections is shared by the whole script, so end a section before anything else can run. Times are wall-clock, so a wait or yield inside a section counts too: keep sections around code that runs straight through. A script can time up to 64 different labels. Errors on an empty or long label or too many labels. A module's own top-level code is not timed (its functions are, under the script that calls them). Example: Debug:ProfileBegin('pathfinding'); local path = findPath(a, b); Debug:ProfileEnd()"""
+        ...
+    def profile_end(self, label: Optional[str], /) -> None:
+        """Ends the innermost open section and adds its time to its label. Pass the label to check it is the one you meant to end (an empty label checks nothing). Errors when no section is open, or when label is given and the innermost open section has another name (that section stays open)."""
+        ...
+    def reset_profile(self) -> None:
+        """Forgets this script's section totals and closes any section it has open, to measure a fresh stretch (one round, one wave)."""
+        ...
+
+Debug: _DebugService
+
 class _DevConsoleService:
     """The developer console the place's owner opens with F8 (Test Locally, a development build, or the owner of a private server). It shows this client's script output (print, warn, error) and monitors. Mantle defines no commands: a client script adds its own here and answers them when the owner types them. Nobody else sees the console, and nothing changes for players who never open it."""
     command: Signal
@@ -988,13 +1174,13 @@ DevConsole: _DevConsoleService
 class _EffectsService:
     """Show Mantle's built-in visual effects anywhere in the world. Play makes a puff of particles (smoke, fire, sparks, dust, glow, explosion, impact, muzzle flash, blood, splash, confetti, heal), Beam draws a short tracer line between two points, and Decal leaves a mark such as a bullet hole or a scorch on a surface. All are cosmetic: they do not hurt anyone or change the world. Example: Effects:Play('Explosion', Vector3.new(0, 5, 0))"""
     def beam(self, from_: Vector3, to: Vector3, params: Optional[dict[str, Any]] = ..., /) -> None:
-        """Draw a short-lived glowing beam (a tracer or a zap) from one point to another, then it fades. params: Color ('#RRGGBB', the beam's own look by default), Width (how thick, 0.5 to 100 cm, 4 by default) and Duration (how long it shows, 0 to 5 seconds, 0.15 by default); numbers out of range are clamped. A line longer than 1000 m is cut short. A client or a server holds at most 16 beams at once; a new one past that replaces the oldest. Use it for tracers, lightning bolts, lasers or showing a link between two things. Example: Effects:Beam(Vector3.new(0, 2, 0), Vector3.new(0, 2, 40), {Color = '#FF3030', Duration = 0.2}). From a client script only this player sees it; from a server script every player does, but not one who joins later. A dedicated server shows nothing. At most 10 effect calls a frame per script (Play, Beam and Decal count together), and a server script at most 10 a second (bursts of 20); past either the script stops."""
+        """Draw a short-lived glowing beam (a tracer or a zap) from one point to another, then it fades. params: Color ('#RRGGBB', the beam's own look by default), Width (how thick, 0.5 to 100 cm, 4 by default) and Duration (how long it shows, 0 to 5 seconds, 0.15 by default); numbers out of range are clamped. A line longer than 1000 m is cut short. A client or a server holds at most 16 beams at once; a new one past that replaces the oldest. Use it for tracers, lightning bolts, lasers or showing a link between two things. Example: Effects:Beam(Vector3.new(0, 2, 0), Vector3.new(0, 2, 40), {Color = '#FF3030', Duration = 0.2}). From a client script only this player sees it; from a server script every player does, but not one who joins later. A dedicated server shows nothing. At most 10 effect calls a frame per script (Play, Beam and Decal count together), and a server script at most 10 a second (bursts of 20); past either the script stops. From 1.113 a server script's params.Dimension (a whole number, see Player.Dimension) shows it only to the players in that dimension; without it every player sees it, as before."""
         ...
     def decal(self, position: Vector3, normal: Vector3, params: Optional[dict[str, Any]] = ..., /) -> None:
-        """Leave a mark on a surface at position, facing along normal (the direction the surface faces, such as a raycast hit's normal; it does not need to be exactly length 1). params.Style picks the mark: 'BulletHole' (a dark hole with a scuffed ring, the default), 'Scorch' (a ragged soot patch) or 'Splat' (a paint-like blob with droplets, blue by default). Color ('#RRGGBB') tints it, Size is how wide it is (2 to 500 cm, 30 by default) and Lifetime how many seconds it stays before fading away (0.1 to 60, 20 by default); numbers out of range are clamped. A player's machine keeps at most 64 script decals at once (fewer on a low Effects quality setting); a new one past that removes the oldest. Example: local hit = World:Raycast(origin, direction); if hit then Effects:Decal(hit.Position, hit.Normal, {Style = 'Scorch', Size = 80}) end. From a client script only this player sees it; from a server script every player does, but not one who joins later. A dedicated server shows nothing. At most 10 effect calls a frame per script (Play, Beam and Decal count together), and a server script at most 10 a second (bursts of 20); past either the script stops."""
+        """Leave a mark on a surface at position, facing along normal (the direction the surface faces, such as a raycast hit's normal; it does not need to be exactly length 1). params.Style picks the mark: 'BulletHole' (a dark hole with a scuffed ring, the default), 'Scorch' (a ragged soot patch) or 'Splat' (a paint-like blob with droplets, blue by default). Color ('#RRGGBB') tints it, Size is how wide it is (2 to 500 cm, 30 by default) and Lifetime how many seconds it stays before fading away (0.1 to 60, 20 by default); numbers out of range are clamped. A player's machine keeps at most 64 script decals at once (fewer on a low Effects quality setting); a new one past that removes the oldest. Example: local hit = World:Raycast(origin, direction); if hit then Effects:Decal(hit.Position, hit.Normal, {Style = 'Scorch', Size = 80}) end. From a client script only this player sees it; from a server script every player does, but not one who joins later. A dedicated server shows nothing. At most 10 effect calls a frame per script (Play, Beam and Decal count together), and a server script at most 10 a second (bursts of 20); past either the script stops. From 1.113 a server script's params.Dimension (a whole number, see Player.Dimension) shows it only to the players in that dimension; without it every player sees it, as before."""
         ...
     def play(self, archetype: str, position: Vector3, params: Optional[dict[str, Any]] = ..., /) -> None:
-        """Show a built-in particle effect at position for a moment, then it is gone. archetype is one of (any case; 'Muzzle Flash' and 'muzzle_flash' work too): 'Smoke' (a soft gray column), 'Fire' (flames), 'Sparks' (a spray of hot sparks), 'Dust' (a slow brown puff), 'Glow' (a soft light mist), 'Explosion' (a fireball with smoke and sparks), 'Impact' (sparks and dust where something hits), 'MuzzleFlash' (the flash at a gun's mouth), 'Blood' (a small stylized red spray for a hit), 'Splash' (water droplets), 'Confetti' (a party burst in three colors) or 'Heal' (green sparkles rising). The bursts (Explosion, Impact, MuzzleFlash, Blood, Splash, Confetti) play for a fraction of a second; the others for params.Duration seconds (1 by default, 0 to 10). params tune the look, each the archetype's own by default: Color ('#RRGGBB'; on Confetti it is the first of the three colors), Size (particle size, 1 to 1000 cm; a bigger Size makes a bigger explosion all through), Rate (particles a second, 0 to 200), Speed (0 to 5000 cm/s), Lifetime (how long each particle lives, 0.05 to 10 seconds) and Duration; numbers out of range are clamped. Particles leave along +Z, or along Rotation's up (a Vector3 of pitch, yaw and roll). On a low Effects quality setting a player sees the main layer only. Example: Effects:Play('Explosion', Vector3.new(0, 5, 0), {Size = 250, Color = '#44AAFF'}). From a client script only this player sees it; from a server script every player does, but not one who joins later. A dedicated server shows nothing. At most 10 effect calls a frame per script (Play, Beam and Decal count together), and a server script at most 10 a second (bursts of 20); past either the script stops."""
+        """Show a built-in particle effect at position for a moment, then it is gone. archetype is one of (any case; 'Muzzle Flash' and 'muzzle_flash' work too): 'Smoke' (a soft gray column), 'Fire' (flames), 'Sparks' (a spray of hot sparks), 'Dust' (a slow brown puff), 'Glow' (a soft light mist), 'Explosion' (a fireball with smoke and sparks), 'Impact' (sparks and dust where something hits), 'MuzzleFlash' (the flash at a gun's mouth), 'Blood' (a small stylized red spray for a hit), 'Splash' (water droplets), 'Confetti' (a party burst in three colors) or 'Heal' (green sparkles rising). The bursts (Explosion, Impact, MuzzleFlash, Blood, Splash, Confetti) play for a fraction of a second; the others for params.Duration seconds (1 by default, 0 to 10). params tune the look, each the archetype's own by default: Color ('#RRGGBB'; on Confetti it is the first of the three colors), Size (particle size, 1 to 1000 cm; a bigger Size makes a bigger explosion all through), Rate (particles a second, 0 to 200), Speed (0 to 5000 cm/s), Lifetime (how long each particle lives, 0.05 to 10 seconds) and Duration; numbers out of range are clamped. Particles leave along +Z, or along Rotation's up (a Vector3 of pitch, yaw and roll). On a low Effects quality setting a player sees the main layer only. Example: Effects:Play('Explosion', Vector3.new(0, 5, 0), {Size = 250, Color = '#44AAFF'}). From a client script only this player sees it; from a server script every player does, but not one who joins later. A dedicated server shows nothing. At most 10 effect calls a frame per script (Play, Beam and Decal count together), and a server script at most 10 a second (bursts of 20); past either the script stops. From 1.113 a server script's params.Dimension (a whole number, see Player.Dimension) shows it only to the players in that dimension; without it every player sees it, as before."""
         ...
 
 Effects: _EffectsService
@@ -1056,7 +1242,7 @@ Events: _EventsService
 class _ExplosionsService:
     """Blow things up from a server script: damage that fades with distance, a shove for loose props and players, and a visible, audible blast. The damage goes through the same path weapons use, so armor, the shield, team friendly fire and the Damaged and Died signals all apply (a death credits the attacker). Everything happens on the server; there is nothing for a client script here."""
     def create(self, position: Vector3, options: dict[str, Any] = ..., /) -> float:
-        """Explode at position (centimeters). Everything alive or loose within Radius is hurt and pushed, and the call returns how many things were hurt. options: Radius (centimeters, 500 by default; 10 to 5000), Damage (at the center, 100 by default; 0 to 1000000), InnerRadius (full damage out to here, 0 by default), Falloff (how damage drops from InnerRadius to 0 at Radius: 0 is full damage everywhere, 1 drops in a straight line, the default, and 2 or more drops faster), DamageType (the tag Damaged and Died report, 'Explosion' by default; your own tag works), Attacker (the Player who gets the kill, and whose team friendly fire protects; their own blast hurts them too, which makes rocket jumps; leave it out for the world), Impulse (the speed in centimeters per second a loose physics prop at the center is given, fading with distance; 800 by default, 0 for none; the weight of the prop does not matter), Ragdoll (true by default: a player in the blast is thrown down and gets up again after RagdollSeconds, 2 by default; with false only a heavy hit throws them), LineOfSight (true by default: nothing behind a wall or a hill is touched; false makes the blast reach through walls), Effect (the look of the blast: 'None', 'Small', 'Medium' (the default), 'Large' or 'Dirt') and Sound (true by default). At most 30 explosions a second. A player riding in a car is shielded by its body. NPCs take the damage like players do. Example: Explosions:Create(barrel.Position, {Radius = 600, Damage = 80, Attacker = player})"""
+        """Explode at position (centimeters). Everything alive or loose within Radius is hurt and pushed, and the call returns how many things were hurt. options: Radius (centimeters, 500 by default; 10 to 5000), Damage (at the center, 100 by default; 0 to 1000000), InnerRadius (full damage out to here, 0 by default), Falloff (how damage drops from InnerRadius to 0 at Radius: 0 is full damage everywhere, 1 drops in a straight line, the default, and 2 or more drops faster), DamageType (the tag Damaged and Died report, 'Explosion' by default; your own tag works), Attacker (the Player who gets the kill, and whose team friendly fire protects; their own blast hurts them too, which makes rocket jumps; leave it out for the world), Impulse (the speed in centimeters per second a loose physics prop at the center is given, fading with distance; 800 by default, 0 for none; the weight of the prop does not matter), Ragdoll (true by default: a player in the blast is thrown down and gets up again after RagdollSeconds, 2 by default; with false only a heavy hit throws them), LineOfSight (true by default: nothing behind a wall or a hill is touched; false makes the blast reach through walls), Effect (the look of the blast: 'None', 'Small', 'Medium' (the default), 'Large' or 'Dirt') and Sound (true by default). At most 30 explosions a second. A player riding in a car is shielded by its body. NPCs take the damage like players do. Dimension (1.113, a whole number, see Player.Dimension): the only dimension it hurts, pushes and shows in; without it the Attacker's, and with no Attacker every dimension's. Example: Explosions:Create(barrel.Position, {Radius = 600, Damage = 80, Attacker = player})"""
         ...
 
 Explosions: _ExplosionsService
@@ -1102,13 +1288,13 @@ class _InputService:
         """Call callback when the player presses one of keys (phase 'Began'), when they let go (phase 'Ended'), and when a hold is cut short (phase 'Canceled'); key is the name of the key that did it. keys lists 1 to 4 names such as {'Q', 'ButtonY'}: letters, '0' to '9', 'F1' to 'F10', 'Tab', 'MouseLeft', 'MouseRight', 'MouseMiddle', 'MouseButton4', 'MouseButton5', 'ButtonA', 'ButtonB', 'ButtonX', 'ButtonY', 'ButtonL1' and 'ButtonR1'. A key Mantle uses for its own controls is an error; GetBindableKeys lists the free ones. Binding a name again replaces that action. The key still does anything Mantle does with it (F and ButtonY also enter and leave cars). Nothing is heard while a modal UI is up, while one of Mantle's own screens has the player (the game menu, chat, the developer console, discovery, the default inventory screen, or an avatar editor that froze the character), or while a text box has focus. Keys are heard during a Pointer hold, so a key can turn picking off. The player closes a modal UI with Esc, with Start on a pad, or with a button in it, so a key cannot close it. 'Ended' always means the player really let go. A key held when any of these starts, when a Pointer hold starts, when the character is knocked down or dies, or when the window loses focus gets 'Canceled' instead, and its later release is not reported. So open a panel on 'Began', and stop anything you do while a key is held on 'Ended' or 'Canceled'."""
         ...
     def bind_axis(self, name: str, axes: list[str], callback: Callable[..., Any], /) -> None:
-        """Call callback when one of axes moves, at most once a frame per axis; axis is the name of the one that moved. axes lists 1 to 4 of 'LeftStickX', 'LeftStickY', 'RightStickX', 'RightStickY' (-1 to 1, right and up positive, 0 inside the stick's dead zone), 'LeftTrigger', 'RightTrigger' (0 to 1) and 'MouseWheel' (the notches scrolled that frame, up positive; heard only on frames it moves). A stick or trigger whose movement is one of Mantle's own controls is an error; GetBindableAxes lists the free ones. A trigger Mantle uses as a button (fire, aim) can still be read here: the button keeps working, and no script can bind it as a key. Binding a name again replaces that binding; axis bindings and BindAction's actions have separate names. The control still does anything Mantle does with it (the mouse wheel also steps Mantle's camera in and out). Everything reads 0 while input is silent: under a modal UI, on one of Mantle's own screens, or while a text box has focus (see BindAction). Axes are heard during a Pointer hold."""
+        """Call callback when one of axes moves, at most once a frame per axis; axis is the name of the one that moved. axes lists 1 to 4 of 'LeftStickX', 'LeftStickY', 'RightStickX', 'RightStickY' (-1 to 1, right and up positive, 0 inside the stick's dead zone), 'LeftTrigger', 'RightTrigger' (0 to 1), 'MouseWheel' (the notches scrolled that frame, up positive; heard only on frames it moves) and, since 1.113, 'MouseX' and 'MouseY' (how far the mouse moved that frame, right and up positive, heard only on frames it moves). MouseX and MouseY are the mouse's movement as Mantle's own view reads it (0.07 per mouse count) times the player's own mouse sensitivity, and MouseY is flipped when the player inverts the mouse, so multiplying by one number turns a script camera the way Mantle's own view turns for that player (Mantle's view on foot turns about 2.5 degrees per unit). MouseX and MouseY read 0 while the mouse cursor is showing (a Pointer hold, a UI with a cursor): the game only gets mouse movement while it has the mouse. RightStickY is likewise flipped when the player inverts the stick. The mouse and the right stick are Mantle's look, but every place can read them: reading only watches. Any other stick or trigger whose movement is one of Mantle's own controls is an error; GetBindableAxes lists the free ones. A trigger Mantle uses as a button (fire, aim) can still be read here: the button keeps working, and no script can bind it as a key. Binding a name again replaces that binding; axis bindings and BindAction's actions have separate names. The control still does anything Mantle does with it (the mouse wheel also steps Mantle's camera in and out, the mouse and right stick still turn Mantle's view). Example, an orbit camera: yaw = yaw + value * 2.5 in a binding on {'MouseX'}; a stick calls back only when its push changes, so for the pad read Input:GetAxis('RightStickX') every frame and add it times a turn rate times the frame time. Everything reads 0 while input is silent: under a modal UI, on one of Mantle's own screens, or while a text box has focus (see BindAction). The sticks, triggers and wheel are heard during a Pointer hold."""
         ...
     def get_axis(self, axis: str, /) -> float:
-        """Where axis is right now, by the names BindAxis takes, as its callbacks last heard it: 'MouseWheel' reads the notches of the last frame. 0 while input is silent (see BindAction). An axis that is part of Mantle's own controls is an error."""
+        """Where axis is right now, by the names BindAxis takes, as its callbacks last heard it: 'MouseWheel' reads the notches of the last frame, and 'MouseX' and 'MouseY' (1.113) the mouse's movement in the last frame, 0 once it stops or while the cursor shows. 0 while input is silent (see BindAction). An axis that is part of Mantle's own controls is an error, except the mouse and right stick, which every place can read."""
         ...
     def get_bindable_axes(self) -> list[str]:
-        """Every axis name this place can bind: the names BindAxis takes, minus the sticks and triggers whose movement Mantle uses for its own controls. A trigger Mantle uses only as a button (fire, aim) is listed."""
+        """Every axis name this place can bind: the names BindAxis takes, minus the sticks and triggers whose movement Mantle uses for its own controls. A trigger Mantle uses only as a button (fire, aim) is listed, and so are the mouse ('MouseX', 'MouseY') and the right stick, which are always listed."""
         ...
     def get_bindable_keys(self) -> list[str]:
         """Every key name this place can bind: the names BindAction takes, minus Mantle's own controls."""
@@ -1299,12 +1485,27 @@ class _ItemsService:
 Items: _ItemsService
 
 class _LeaderboardService:
-    """The built-in leaderboard panel: players press Tab (or pick Leaderboard in the game menu) to see the top 10 of one of this place's ordered stores, with each player's name and picture (server only)."""
+    """The built-in leaderboard panel: players press Tab (or pick Leaderboard in the game menu) to see the top 10 of one of this place's ordered stores, with each player's name and picture, and/or a table of everyone in this session with columns the scripts fill (kills, deaths, laps) (server only, but for GetStat)."""
+    def add_stat(self, player: Player, column: str, amount: float, /) -> float:
+        """Add amount (a negative one takes away) to the player's number in a column and return the new value; a player without one starts from 0. Errors as SetStat does, and when the value there is text. Example: Leaderboard:AddStat(killer, 'Kills', 1)"""
+        ...
     def clear(self) -> None:
-        """Take the leaderboard panel down: players no longer see it until Configure shows a board again. The store keeps its entries."""
+        """Take the Configure board down: players no longer see it until Configure shows a board again. The store keeps its entries. The player table (SetColumns) stays up; SetColumns({}) takes that down."""
+        ...
+    def clear_stats(self) -> None:
+        """Remove every player's values in the columns the player table shows now, for a new round. The columns stay up, and each value shows a dash until it is set again."""
         ...
     def configure(self, store: str, options: Optional[dict[str, Any]] = ..., /) -> None:
         """Show the ordered store with this name (as DataStore:GetOrderedDataStore takes it) on the leaderboard panel: its top 10, highest first, or lowest first when options.ascending is true. Key each entry by the player's UserId and the panel shows their name and picture; any other key shows as it is. options.title (up to 32 characters, 'Leaderboard' when left out) heads the panel and options.valueLabel (up to 16, 'Score' when left out) heads the value column. The panel reads the store now and every 30 seconds while anyone is playing, so it trails the store by up to 30 seconds. Call it again to switch boards; one board shows at a time."""
+        ...
+    def get_stat(self, player: Player, column: str, /) -> Optional[float | str]:
+        """The player's value in a column of the player table, or nil when they have none. Works on the server and every client, for any player."""
+        ...
+    def set_columns(self, columns: list[str], options: Optional[dict[str, Any]] = ..., /) -> None:
+        """Show a table of everyone in this session on the leaderboard panel (Tab), with these columns: up to 6, each 1 to 16 characters. A player's value in a column is their stat of that name (SetStat, or player:SetAttribute with the same name), and every client sees it as soon as it changes; a player without one shows a dash. The table is sorted by options.sortBy (one of the columns; the first when left out), highest first, or lowest first when options.ascending is true; players without a value go last. options.title (up to 32 characters, 'Players' when left out) heads it. The first 16 rows show (8 under the Configure board), plus the viewing player's own row when they rank lower. It shows below the Configure board when both are up, and on its own otherwise. Call it again to change the columns; an empty list takes the table down (the stats stay). Example: Leaderboard:SetColumns({'Kills', 'Deaths'}, {sortBy = 'Kills'})"""
+        ...
+    def set_stat(self, player: Player, column: str, value: Optional[float | str], /) -> None:
+        """Set the player's value in a column of the player table: a number, or text up to 32 characters (a team, a lap time); nil removes it. It is the player's attribute of the same name, so player:GetAttribute and AttributeChanged see it too; it lasts the player's session through respawns and counts toward the attribute limits. The column doesn't have to be shown yet. Errors on a player who has left, a column name SetColumns would refuse, or any other kind of value. Example: Leaderboard:SetStat(player, 'Kills', 3)"""
         ...
 
 Leaderboard: _LeaderboardService
@@ -1374,6 +1575,9 @@ class _NPCsService:
     """Spawn characters the server walks around the place and animates (server only)."""
     def from_entity(self, entity: Entity, /) -> Optional[NPC]:
         """The NPC an Entity is (a World:Raycast hit, or NPC:GetEntity()), or nil when it is not a live NPC."""
+        ...
+    def on_damaging(self, handler: Callable[..., Any], /) -> Connection:
+        """Called on the spot before a hit lands on an NPC a script spawned (the handler may not wait), so the hit can be made bigger, smaller or blocked. info has Victim, Attacker (the Player or NPC who dealt it, nil for nobody), Amount (the damage the hit would do before Armor and Shield: a gun's already has its weak-spot multiplier and distance falloff in it, a blast's its falloff), DamageType (the hit's tag: 'Bullet', 'Melee', 'Explosion', 'Vehicle', ... or your own), Weapon (the Tool id of the weapon that dealt it) and Round (the round loaded on it), Position (where it landed), and the body part struck: Bone (the bone's name) and Region ('Head', 'Body' or 'Limb'). An NPC's only hitbox is its capsule, so Bone is nil and Region is 'Head' for a shot or swing that landed on the top of it and 'Body' for the rest; a blast, a car or a script's hit has no Region. Weapon and Round are nil for a hit no weapon dealt. Return a number to change the amount (up to 1,000,000), 0, a negative number or false to block the hit (nothing lands: no damage, no hit reaction, no knockdown or ragdoll, no blood or hit marker from a gun's shot, no kill, and Damaged does not fire), or nothing to leave it as it is. Guns, melee, explosions, projectiles, vehicles and TakeDamage from a script all pass here once; setting Health directly and falling out of the world do not. A melee hit asks before the victim's guard reacts, so a blocked swing does not break or stun a guard either; a hit you let through can still be blocked by the guard. Several handlers run in the order they connected, each seeing the amount the one before it left. A handler that errors leaves the damage unchanged (the error is logged), and damage you deal from inside a handler lands without running the handlers again. Friendly fire that is switched off and a dodge's first moments refuse a hit before it gets here. Keep it quick: it runs on every hit. Example: NPCs:OnDamaging(function(info) if info.Victim == boss and info.Region ~= 'Head' then return 0 end end) makes only the boss's head hurt it. (server only)"""
         ...
     def spawn(self, position: Vector3, look: Optional[dict[str, Any]] = ..., yaw: Optional[float] = ..., /) -> NPC:
         """Spawn a character standing at position (its feet), facing yaw degrees (0 faces +X), and return it as an NPC. Every player sees it. look.AvatarItemId optionally selects a published avatar body; omit it to spawn an NPC with no rendered body. SkinTone and EyeColor are avatar palette ids ('tone_05'), Height is a percent from 95 to 105. Wearing dresses the NPC the way a crowd member is dressed: a list of {Slot, ItemId} entries naming published clothing and hair items the place owner has acquired (Slot is hair, eyebrows, eyelashes, facial_hair, top, bottom, footwear, socks, legwear, outerwear, gloves or nails; one item per slot, at most 27). It needs AvatarItemId, and a body that cannot wear clothing shows none. An unknown slot, a repeated slot or a malformed item id fails the call. Every player sees the outfit, players who join later included. A place holds at most 50 NPCs at once; Destroy one to make room."""
@@ -1447,7 +1651,7 @@ class _PlacingService:
         """The ghost now, or nil while placing mode is off for this player. Valid says whether Confirm would send; Reason says why not. Moving is the placed piece the player is carrying (the ghost stands in for it), nil when they are placing a new piece."""
         ...
     def move(self, player: Player, piece: Entity, /) -> str:
-        """Hands a piece to a player in placing mode to carry: the ghost then takes its place on their screen, facing the way it faced. Use it for a menu, a Pointer click or anything else that picks the piece (the crosshair key does not need it). The same entity moves, so it keeps its id, attributes, tags and PlacedBy (the original placer). Only a piece that placing mode made can be moved, and the player must have called Start. A player who carries another piece puts it back first (OnMoveCanceled, 'cancel'). Returns 'applied' (also when they already carry that piece) or why not: 'not_placing' (no Start for them), 'no_player', 'not_a_piece' (a map entity, a physics body or a piece that is gone), 'out_of_reach' (farther than the Start Reach from their eyes), 'in_use' (another player carries it), 'canceled' or the text OnPieceMoving gave when it refused the pick up."""
+        """Hands a piece to a player in placing mode to carry: the ghost then takes its place on their screen, facing the way it faced. Use it for a menu, a Pointer click or anything else that picks the piece (the crosshair key does not need it). The same entity moves, so it keeps its id, attributes, tags and PlacedBy (the original placer). Only a piece that placing mode made can be moved, and the player must have called Start. A player who carries another piece puts it back first (OnMoveCanceled, 'cancel'). Returns 'applied' (also when they already carry that piece) or why not: 'not_placing' (no Start for them), 'no_player', 'not_a_piece' (a map entity, a physics body, a piece that is gone, or from 1.113 a piece of another dimension than the player's), 'out_of_reach' (farther than the Start Reach from their eyes), 'in_use' (another player carries it), 'canceled' or the text OnPieceMoving gave when it refused the pick up."""
         ...
     def on_ghost_changed(self, handler: Callable[..., Any], /) -> Connection:
         """The ghost's item, place, rotation, validity or reason changed (at most once a frame). Draw your own hotbar or cost tooltip from it."""
@@ -1477,7 +1681,7 @@ class _PlacingService:
         """Picks up the placed piece under the aim, for Keys = 'script' with Move = true in Start (the default keys do it with F, or the left trigger on a gamepad). Sends the request to the server, which finds the piece itself and checks it (reach, whether another player carries it, OnPieceMoving with Stage 'Pick'). Returns 'sent', or why nothing was sent: 'not_placing' (placing mode is off for this player), 'move_off' (Start did not set Move = true) or 'carrying' (a piece is already carried: put it down or back first). The server's answer arrives as the ghost: while it carries the piece GetGhost has Moving set; a refusal shows as the ghost's Reason."""
         ...
     def place_as_player(self, player: Player, item: str, position: Vector3, rotation: Optional[Vector3] = ..., /) -> str:
-        """Places a piece for a player, as if they did it with placing mode: the rate limit (5 a second), reach from their eyes, overlap, the caps and OnPiecePlacing all apply. The player does not need Start, but item must be a place StaticMesh asset id or an entity id of the place. position is where the piece's origin goes and rotation its pitch, yaw and roll in degrees; no snapping. Returns 'applied' or why not: 'no_player', 'unknown_item', 'rate', 'out_of_reach', 'overlaps', 'cap', 'canceled', 'failed' (the piece could not be made), a 'still downloading' message while the item's mesh loads, or the text OnPiecePlacing gave."""
+        """Places a piece for a player, as if they did it with placing mode: the rate limit (5 a second), reach from their eyes, overlap, the caps and OnPiecePlacing all apply. The player does not need Start, but item must be a place StaticMesh asset id or an entity id of the place. position is where the piece's origin goes and rotation its pitch, yaw and roll in degrees; no snapping. Returns 'applied' or why not: 'no_player', 'unknown_item', 'rate', 'out_of_reach', 'overlaps', 'other_dimension' (1.113: in the way of a piece of another dimension, which still blocks), 'cap', 'canceled', 'failed' (the piece could not be made), a 'still downloading' message while the item's mesh loads, or the text OnPiecePlacing gave. The piece is in the player's dimension (Player.Dimension; 1.113)."""
         ...
     def rotate(self, steps: float, /) -> None:
         """Turns the ghost by steps of RotationStep (negative turns the other way)."""
@@ -1505,6 +1709,7 @@ Placing: _PlacingService
 
 class _PlayersService:
     """Everyone in the session."""
+    auto_spawn: bool
     local_player: Player
     player_added: Signal
     player_removing: Signal
@@ -1513,6 +1718,12 @@ class _PlayersService:
         ...
     def get_players(self) -> list[Player]:
         """Players currently in the session."""
+        ...
+    def on_character(self, handler: Callable[..., Any], /) -> Connection:
+        """Call handler for every player's character: those that exist now and every fresh one after (joining, respawning, Player:Respawn, Player:Spawn). The place to give weapons, set attributes or move a player when their character is ready. Not called for a character that is dead and waiting to respawn. Example: Players:OnCharacter(function(player, character) Backpack:Grant(player, 'Sword') end)"""
+        ...
+    def on_damaging(self, handler: Callable[..., Any], /) -> Connection:
+        """Called on the spot before a hit lands on a player (the handler may not wait), so the hit can be made bigger, smaller or blocked. info has Victim, Attacker (the Player or NPC who dealt it, nil for nobody), Amount (the damage the hit would do before Armor and Shield: a gun's already has its weak-spot multiplier and distance falloff in it, a blast's its falloff), DamageType (the hit's tag: 'Bullet', 'Melee', 'Explosion', 'Vehicle', ... or your own), Weapon (the Tool id of the weapon that dealt it) and Round (the round loaded on it), Position (where it landed), and the body part struck: Bone (the bone's name) and Region ('Head', 'Body' or 'Limb'). A shot names the bone it struck, a melee swing the bone nearest where it landed; a bone the body does not know is 'Body'; a blast, a car or a script's hit names none (Bone and Region nil). Weapon and Round are nil for a hit no weapon dealt. Return a number to change the amount (up to 1,000,000), 0, a negative number or false to block the hit (nothing lands: no damage, no hit reaction, no knockdown or ragdoll, no blood or hit marker from a gun's shot, no kill, and Damaged does not fire), or nothing to leave it as it is. Guns, melee, explosions, projectiles, vehicles and TakeDamage from a script all pass here once; setting Health directly and falling out of the world do not. A melee hit asks before the victim's guard reacts, so a blocked swing does not break or stun a guard either; a hit you let through can still be blocked by the guard. Several handlers run in the order they connected, each seeing the amount the one before it left. A handler that errors leaves the damage unchanged (the error is logged), and damage you deal from inside a handler lands without running the handlers again. Friendly fire that is switched off and a dodge's first moments refuse a hit before it gets here. Keep it quick: it runs on every hit. Example: Players:OnDamaging(function(info) if info.Region == 'Head' and info.DamageType == 'Melee' then return info.Amount * 2 end end) doubles melee headshots (a gun's Amount already carries its own headshot multiplier, so doubling it there stacks on that). (server only)"""
         ...
     def on_player(self, handler: Callable[..., Any], /) -> Connection:
         """Call handler for every player: those already here and everyone who joins later. The usual way to set players up."""
@@ -1560,14 +1771,14 @@ class _PointerService:
 Pointer: _PointerService
 
 class _ProjectilesService:
-    """Fire projectiles from a server script: a ball, rocket, arrow or cube that flies under gravity, hits what is in its way, hurts it, and can explode. Each flies on the server and shows on every player's screen. Fire returns an id; Hit and Expired say how it ended. A projectile never hits the player or NPC that fired it, and a hit goes through the same damage path weapons use (armor, shield, friendly fire, Damaged and Died). Weapon damage, fire rate and ammo stay the game's: this is for your own gadgets, traps and turrets. At most 64 projectiles fly at once."""
+    """Fire projectiles from a server script: a ball, rocket, arrow, cube or one of the place's own meshes that flies under gravity, hits what is in its way, hurts it, and can explode. Each flies on the server and shows on every player's screen. Fire returns an id; Hit and Expired say how it ended. A projectile never hits the player or NPC that fired it, and a hit goes through the same damage path weapons use (armor, shield, friendly fire, Damaged and Died). Weapon damage, fire rate and ammo stay the game's: this is for your own gadgets, traps and turrets. At most 64 projectiles fly at once."""
     expired: Signal
     hit: Signal
     def cancel(self, id: float, /) -> bool:
         """Take a projectile out of the air: it vanishes without Hit or Expired, and without exploding. Returns false when it has already ended."""
         ...
     def fire(self, options: dict[str, Any], /) -> float:
-        """Launch a projectile and return its id. options: Position (where it starts) and either Velocity (a Vector3 in centimeters per second: the direction and speed) or Target (a point to hit; it is aimed at that point at Speed, 3000 by default, arcing for gravity; a target out of reach gets the flattest shot it can); GravityScale (1 by default; 0 flies dead straight, up to 10), Lifetime (seconds before it expires, 5 by default; 0.1 to 30), Look ('Ball' the default, 'Rocket', 'Arrow', 'Cube' or 'Invisible'), Color ('#RRGGBB'), Scale (0.1 to 10), Damage (to what it hits directly: 25 by default, or 0 when it has an Explosion; 0 to 1000000), DamageType ('Bullet' by default), Explosion (a table like Explosions:Create's options: it goes off where the projectile hits, and replaces the direct damage unless you also give Damage), ExplodeOnExpire (true: it goes off where it is when the lifetime ends, like a grenade; it needs an Explosion table, otherwise it explodes with the defaults), Tag (a name up to 64 characters Hit and Expired give back, so a handler knows which of its projectiles ended) and Attacker (the Player who gets the credit, whose team friendly fire protects, and who it never hits). Example: Projectiles:Fire({Position = muzzle, Velocity = aim * 2500, Look = 'Rocket', Attacker = player, Explosion = {Radius = 400, Damage = 90}})"""
+        """Launch a projectile and return its id. options: Position (where it starts) and either Velocity (a Vector3 in centimeters per second: the direction and speed) or Target (a point to hit; it is aimed at that point at Speed, 3000 by default, arcing for gravity; a target out of reach gets the flattest shot it can); GravityScale (1 by default; 0 flies dead straight, up to 10), Lifetime (seconds before it expires, 5 by default; 0.1 to 30), Look ('Ball' the default, 'Rocket', 'Arrow', 'Cube', 'Invisible', or the id of one of the place's StaticMesh assets, as Assets:Spawn takes: that mesh flies with the materials the place gave it, everyone sees it, and an uploaded mesh still downloading on a player's machine shows once it is there; only the look changes, it still hits like a ball 10 cm in radius times Scale), Color ('#RRGGBB', for the built-in looks; with a mesh Look it is an error), Scale (0.1 to 10; a mesh is drawn at its own size times Scale), Rotation (a Vector3 of pitch, yaw and roll in degrees, -360 to 360 each: turns the look against the way it flies, so a mesh modelled along another axis points forward), Spin (a Vector3 of degrees a second about the same axes, up to 7200 each: Vector3.new(0, 0, 720) rolls it twice a second about the way it flies, Vector3.new(-720, 0, 0) tumbles it end over end; only the look turns, about the mesh's pivot), Damage (to what it hits directly: 25 by default, or 0 when it has an Explosion; 0 to 1000000), DamageType ('Bullet' by default), Explosion (a table like Explosions:Create's options: it goes off where the projectile hits, and replaces the direct damage unless you also give Damage), ExplodeOnExpire (true: it goes off where it is when the lifetime ends, like a grenade; it needs an Explosion table, otherwise it explodes with the defaults), Tag (a name up to 64 characters Hit and Expired give back, so a handler knows which of its projectiles ended) and Attacker (the Player who gets the credit, whose team friendly fire protects, and who it never hits). Dimension (1.113, a whole number, see Player.Dimension): the dimension it flies, hits and explodes in (the Attacker's without it, 0 with no Attacker). Example: Projectiles:Fire({Position = muzzle, Velocity = aim * 2500, Look = 'Rocket', Attacker = player, Explosion = {Radius = 400, Damage = 90}}), or a thrown bottle: Projectiles:Fire({Position = hand, Velocity = aim * 1500, Look = 'ast_bottle', Spin = Vector3.new(-540, 0, 0), Attacker = player})"""
         ...
 
 Projectiles: _ProjectilesService
@@ -1587,6 +1798,9 @@ class _RespawnService:
     """How a death becomes a respawn. By default a dead player respawns on their own after a short wait at a spawn point the place picks. Change the wait, or turn automatic respawning off to run rounds where the dead stay down until you bring them back with Player:Respawn. The server decides; there is nothing for a client script here. Player.Respawned fires when a player gets a fresh character."""
     auto_respawn: bool
     delay: float
+    def set_spawn_picker(self, picker: Optional[Callable[..., Any]] = ..., /) -> None:
+        """Choose where players spawn: picker(player) is asked for every spawn, the first one when they join and every one after (a death, Player:Respawn or Player:Spawn without a position), and the character appears straight there. Return a Vector3, or {Position = Vector3, Yaw = number?} to face a way too (degrees; the place's spawn point's way when left out), or nil to let the place's own spawn points pick (settings.respawnMode); a spot outside the world (below the kill floor or past its edge) is refused with a warning and the place's spawn points pick too. It runs inside the spawn, so it must answer at once: no waiting, and no Spawn or Respawn from inside it. Calling it again replaces the picker; nil removes it. Example: Respawn:SetSpawnPicker(function(player) return teamBases[player.Team] end)"""
+        ...
 
 Respawn: _RespawnService
 
@@ -1618,13 +1832,14 @@ class _ServerService:
     """Facts about the server this session runs on (server only)."""
     private_server_id: Optional[str]
     private_server_owner_id: Optional[str]
+    closing: Signal
 
 Server: _ServerService
 
 class _SoundsService:
     """Play the sounds uploaded with this place: effects and loops, flat or placed in the world, and one music track per player."""
     def play(self, sound: str, params: Optional[dict[str, Any]] = ..., /) -> SoundHandle:
-        """Play one of the sounds uploaded with this place (a sound emitter's Entity.SoundId, or its id in the place's assets). From a client script only this player hears it; from a server script every player does, or only params.Player. Give Position or AttachTo to place it in the world, where it fades to silence at Radius cm (4000 by default); without either it plays flat, like interface sounds. Volume 0 to 2 (1), Pitch 0.5 to 2 (1), Looped (false), FadeIn seconds (0). A sound that has not finished downloading starts when it arrives. Returns a SoundHandle."""
+        """Play one of the sounds uploaded with this place (a sound emitter's Entity.SoundId, or its id in the place's assets). From a client script only this player hears it; from a server script every player does, or only params.Player. Give Position or AttachTo to place it in the world, where it fades to silence at Radius cm (4000 by default); without either it plays flat, like interface sounds. Volume 0 to 2 (1), Pitch 0.5 to 2 (1), Looped (false), FadeIn seconds (0). A sound that has not finished downloading starts when it arrives. From 1.113 a server script's params.Dimension (a whole number, see Player.Dimension) plays it only for the players in that dimension (a player who joins later is at 0 and hears a loop only for 0). Returns a SoundHandle."""
         ...
     def play_music(self, sound: str, params: Optional[dict[str, Any]] = ..., /) -> None:
         """Play one of the place's sounds as music: from a client script this player's, from a server script every player's, or only params.Player's. Each player has one music track: a new one crossfades from the old over FadeIn seconds (1 by default), and playing the track already playing only changes its Volume (0 to 2). Loops unless Looped is false."""
@@ -1685,6 +1900,13 @@ class _TimeService:
     """Clocks for scripts."""
     clock: float
     now: float
+    unix: float
+    def date(self, unix: float = ..., /) -> dict[str, Any]:
+        """The calendar date and time of a Unix time (Time.Unix when left out), in UTC. Month is 1-12, Day 1-31, Hour 0-23, Weekday 1 (Monday) to 7 (Sunday), YearDay 1-366; fractions of a second are dropped. For a time zone, add its offset first: Time:Date(Time.Unix - 5 * 3600) is New York in winter. Errors for a time before year 1 or after year 9999. Example: if Time:Date().Weekday == 6 then -- Saturday event"""
+        ...
+    def from_date(self, date: dict[str, Any], /) -> float:
+        """The Unix time of a UTC date, the reverse of Time:Date. Hour, Minute and Second default to 0. Every field must be a whole number in range (Day within its month); nothing rolls over, so add seconds to a Unix time instead. Errors otherwise. Example: local eventStart = Time:FromDate({Year = 2027, Month = 1, Day = 1, Hour = 18})"""
+        ...
 
 Time: _TimeService
 
@@ -1701,6 +1923,9 @@ class _UIService:
         ...
     def create(self, kind: str, /) -> Optional[UiNode]:
         """Create a new node: 'frame', 'text', 'image', 'button', 'toggle', 'list', 'grid', 'scroll' or 'prompt'. Nil means the per-script node budget (256) is exhausted."""
+        ...
+    def create_world_panel(self, document: str, position: Vector3, props: Optional[dict[str, Any]] = ..., /) -> Entity:
+        """Show one of the place's UI documents (a .rml file, as UI:OpenDocument opens) on a flat screen in the world that every player sees, players who join later included, and return it as an Entity: a scoreboard on a wall, a menu board, a screen over a stage. Server only. The screen is display only: it never takes the mouse or keys, and the document's emit() events go nowhere. props: Width and Height (the document's size in pixels, 512 by 256 by default, 16 to 2048 each), WorldWidth (how wide the screen is in the world, cm, 200 by default; its height follows the pixels), FaceCamera (turn to face each player's camera), Rotation (which way it faces otherwise, degrees as (pitch, yaw, roll): its picture shows on its +X side) and Data (the document's starting data, as UiDocument:SetData sets it). Change the data later with Entity:SetWorldPanelData. Errors when document is not a .rml file of the place. At most 16 exist at once in a place. Example: local board = UI:CreateWorldPanel('UI/scores.rml', Vector3.new(0, 500, 250), {Width = 800, Height = 400, WorldWidth = 400, Data = {title = 'Scores'}})"""
         ...
     def format_number(self, value: float, /) -> str:
         """Format a number for display using the player's current locale."""
@@ -2245,7 +2470,7 @@ class _VoiceService:
     speaking_started: Signal
     speaking_stopped: Signal
     def can_hear(self, listener: Player, speaker: Player, /) -> bool:
-        """Whether your rules let the listener hear the speaker. It does not know the players' own mutes and blocks, so a true here can still be silent for that listener."""
+        """Whether your rules let the listener hear the speaker. It does not know the players' own mutes and blocks, so a true here can still be silent for that listener. From 1.113 it is false for two players in different dimensions (Player.Dimension): they never hear each other, whatever the rules say."""
         ...
     def is_muted(self, player: Player, /) -> bool:
         """Whether you have muted this player for everyone with Voice:SetMuted. It says nothing about players' own mutes, and it is false while you have only muted them for some listeners."""
@@ -2270,10 +2495,23 @@ Voice: _VoiceService
 
 class _WorldService:
     """Find and watch the things in the level."""
+    gravity: float
     entity_entered_range: Signal
     entity_left_range: Signal
     def blockcast(self, origin: Vector3, size: Vector3, direction: Vector3, params: dict[str, Any] = ..., /) -> Optional[dict[str, Any]]:
         """Sweep a box of this size (its full width, depth and height, at most 100 m on any side, kept square to the world's axes) from origin along direction and return the first thing it touches, in the same table as World:Raycast, or nil. Takes the same params as World:Raycast, and reaches scenery as far as it does on a player's machine (about 256 m)."""
+        ...
+    def blockcast_all(self, origin: Vector3, size: Vector3, direction: Vector3, params: dict[str, Any] = ..., /) -> list[dict[str, Any]]:
+        """Like World:Blockcast, but returns every entity and player character the box touches along the whole path, nearest first, in the same list as World:RaycastAll. Takes the same params as World:RaycastAll."""
+        ...
+    def capsulecast(self, origin: Vector3, radius: float, height: float, direction: Vector3, params: dict[str, Any] = ..., /) -> Optional[dict[str, Any]]:
+        """Sweep an upright capsule (a player's shape) from origin along direction and return the first thing it touches, in the same table as World:Raycast, or nil. origin is the capsule's center; radius is at most 50 m; height is its full height, end caps included, at least twice the radius and at most 100 m. Distance is how far the center traveled. Takes the same params as World:Raycast, and reaches scenery as far as it does on a player's machine (about 256 m). Example: World:Capsulecast(pos, 35, 180, Vector3.new(0, 0, -500)) finds the ground under a player-sized shape."""
+        ...
+    def capsulecast_all(self, origin: Vector3, radius: float, height: float, direction: Vector3, params: dict[str, Any] = ..., /) -> list[dict[str, Any]]:
+        """Like World:Capsulecast, but returns every entity and player character the capsule touches along the whole path, nearest first, in the same list as World:RaycastAll. Takes the same params as World:RaycastAll."""
+        ...
+    def create_text(self, position: Vector3, props: Optional[dict[str, Any]] = ..., /) -> Entity:
+        """Put text in the world that every player sees, players who join later included, and return it as an Entity: a shop sign, a label over an objective, a scoreboard line. Server only. props: Text (the words, at most 512 characters; '\n' starts a new line), Size (letter height in cm, 30 by default, 1 to 2000), Color ('#RRGGBB', white by default), FaceCamera (turn to face each player's camera, off by default) and Rotation (which way it faces when FaceCamera is off, degrees as (pitch, yaw, roll): the text reads from its +X side). It is centered on position. Change it later with WorldText, WorldTextColor, WorldTextSize and FaceCamera, move it like any entity, and Destroy it to remove it. At most 256 exist at once in a place. Example: local sign = World:CreateText(Vector3.new(0, 0, 300), {Text = 'Shop', Size = 60, FaceCamera = true})"""
         ...
     def find_by_tag(self, tag: str, /) -> list[Entity]:
         """Every entity with this actor tag."""
@@ -2285,7 +2523,7 @@ class _WorldService:
         """Every entity and player character touching a box of this size (its full width, depth and height, at most 100 m on any side, kept square to the world's axes) centered on center, nearest first. Takes the same params as World:GetEntitiesInRadius."""
         ...
     def get_entities_in_radius(self, center: Vector3, radius: float, params: dict[str, Any] = ..., /) -> list[Entity]:
-        """Every entity and player character touching a ball of this radius (at most 50 m) around center, nearest first. Overlap-only entities (triggers) count; entities with no collision never do. A character is listed as its Entity; Players:GetPlayerFromCharacter tells whose it is. params: Include, Exclude, Tag, IgnorePlayers, Layers, ExcludeLayers (collision layers, server scripts only), and MaxResults (256 at most, and by default). Runs on this machine only; a script may make 256 spatial queries a frame. On a player's machine, the place's scenery counts only within about 256 m of the player; server scripts are unaffected."""
+        """Every entity and player character touching a ball of this radius (at most 50 m) around center, nearest first. Overlap-only entities (triggers) count; entities with no collision never do. A character is listed as its Entity; Players:GetPlayerFromCharacter tells whose it is. params: Include, Exclude, Tag, IgnorePlayers, Layers, ExcludeLayers (collision layers, server scripts only), Dimension (1.113, server scripts only: only what belongs to that dimension, pieces at 0 too) and MaxResults (256 at most, and by default). Runs on this machine only; a script may make 256 spatial queries a frame. On a player's machine, the place's scenery counts only within about 256 m of the player; server scripts are unaffected."""
         ...
     def get_voxel_world(self, look: Optional[str] = ..., /) -> Optional[VoxelWorld]:
         """The place's block world, or nil when the place has none. A place may have two, one of each look: give 'blocky' or 'smooth' for that one; with no look, the place's first."""
@@ -2297,10 +2535,16 @@ class _WorldService:
         """Call handler when an entity loses the tag."""
         ...
     def raycast(self, origin: Vector3, direction: Vector3, params: dict[str, Any] = ..., /) -> Optional[dict[str, Any]]:
-        """Cast a ray from origin along direction and return the first thing it hits: a table of Entity, Player, Position, Normal and Distance, or nil. Player is set when the hit is a player's character. The ray is as long as direction, or params.MaxDistance when given, and at most 1 km. It passes through overlap-only entities (triggers) and never hits entities with no collision. params: MaxDistance, Include (only these entities or players count), Exclude, Tag (only entities with this tag count), IgnorePlayers, Layers (only entities on these collision layers count; server scripts only) and ExcludeLayers (look through entities on these layers). Runs on this machine only; a script may make 256 spatial queries a frame. On a player's machine, rays hit the place's scenery within about 256 m of the player (farther scenery is drawn but has no collision there); server scripts are unaffected."""
+        """Cast a ray from origin along direction and return the first thing it hits: a table of Entity, Player, Position, Normal and Distance, or nil. Player is set when the hit is a player's character. The ray is as long as direction, or params.MaxDistance when given, and at most 1 km. It passes through overlap-only entities (triggers) and never hits entities with no collision. params: MaxDistance, Include (only these entities or players count), Exclude, Tag (only entities with this tag count), IgnorePlayers, Layers (only entities on these collision layers count; server scripts only), ExcludeLayers (look through entities on these layers) and Dimension (1.113, server scripts only: only what belongs to that dimension counts, the world's pieces at 0 too; see Player.Dimension). Runs on this machine only; a script may make 256 spatial queries a frame. On a player's machine, rays hit the place's scenery within about 256 m of the player (farther scenery is drawn but has no collision there); server scripts are unaffected."""
+        ...
+    def raycast_all(self, origin: Vector3, direction: Vector3, params: dict[str, Any] = ..., /) -> list[dict[str, Any]]:
+        """Like World:Raycast, but the ray goes on through what it hits and returns every entity and player character along it, nearest first, as a list of the same hit tables (empty when nothing is hit). Each entity is listed once, where the ray first meets it. Takes World:Raycast's params plus MaxResults (the most hits to return; 256 at most, and by default). Everything the ray passes through counts as one spatial query toward the 256 a script may make a frame. Example: World:RaycastAll(muzzle, aim * 3000, {MaxResults = 3}) returns up to three targets in a line."""
         ...
     def spherecast(self, origin: Vector3, radius: float, direction: Vector3, params: dict[str, Any] = ..., /) -> Optional[dict[str, Any]]:
         """Sweep a ball of this radius (at most 50 m) from origin along direction and return the first thing it touches, in the same table as World:Raycast, or nil. Distance is how far the ball's center traveled. Takes the same params as World:Raycast, and reaches scenery as far as it does on a player's machine (about 256 m)."""
+        ...
+    def spherecast_all(self, origin: Vector3, radius: float, direction: Vector3, params: dict[str, Any] = ..., /) -> list[dict[str, Any]]:
+        """Like World:Spherecast, but returns every entity and player character the ball touches along the whole path, nearest first, in the same list as World:RaycastAll. Takes the same params as World:RaycastAll."""
         ...
 
 World: _WorldService

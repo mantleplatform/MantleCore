@@ -109,6 +109,13 @@ struct FMantleBuildOptions
 	bool bCellSlice = false;
 
 	/**
+	 * The build adds a set of entities to a place that already stands (a spawned prefab, Assets:SpawnLevel): none of the place-wide setup
+	 * (gravity, environment, reflection probe notice) and none of the per-build log lines, as bCellSlice; unlike it, entities may have parents
+	 * (the attach and transform passes run) and may be named. OnActorBuilt is still called for each actor.
+	 */
+	bool bAddToStandingPlace = false;
+
+	/**
 	 * Called for each entity's actor as soon as it stands (right after it is added to the result), with its entity id. A caller's own per-actor work goes here, so a big place pays it a few
 	 * entities a frame with the build instead of all at once in the frame the build ends (7,000 actors named for the network took 77 ms in one tick). The actor is not parented or placed yet:
 	 * only work that does not depend on that (a name) belongs here. Not called for a cell slice's actors.
