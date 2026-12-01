@@ -543,6 +543,10 @@ AStaticMeshActor* AMantlePhysicsProp::RestorePlaceholder()
 		}
 	}
 	Loaded->ReplaceEntityActor(EntityId, Placeholder);
+	if (PlaceholderRestored)
+	{
+		PlaceholderRestored(*Placeholder, EntityId);
+	}
 	UE_LOG(LogMantle, Log, TEXT("MANTLE_PHYSICS_PROP_RELEVANCE leave entity=%s at (%.0f, %.0f, %.0f)"), *EntityId, GetActorLocation().X, GetActorLocation().Y, GetActorLocation().Z);
 	return Placeholder;
 }
@@ -748,6 +752,7 @@ void AMantlePhysicsProp::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 }
 
 FMantlePhysicsPropPlaceResolver AMantlePhysicsProp::PlaceForWorld = nullptr;
+FMantlePhysicsPropPlaceholderHook AMantlePhysicsProp::PlaceholderRestored = nullptr;
 FMantlePhysicsPropFellDelegate AMantlePhysicsProp::OnAnyFellOutOfWorld;
 
 void AMantlePhysicsProp::FellOutOfWorld(const UDamageType& DamageType)

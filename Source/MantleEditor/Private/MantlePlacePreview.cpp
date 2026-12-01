@@ -289,6 +289,13 @@ FMantlePreviewResult FMantlePlacePreview::Build(UWorld* SourceWorld, const FMant
 			Exported.CellReport.CellEntities, Exported.CellReport.CellInstances, Exported.CellReport.NumCells()));
 	}
 
+	// The prefabs (FMantlePlacePrefabs) are not part of this check: it builds the place, and a prefab is only built when a script spawns it.
+	if (Exported.Prefabs.Num() > 0)
+	{
+		Result.LeftOut.Add(FString::Printf(TEXT("%d prefab(s) from the Prefabs folder, which this check does not build (a server script spawns them with Assets:SpawnLevel)"),
+			Exported.Prefabs.Num()));
+	}
+
 	// The long way round on purpose: serialize, then parse back. Anything that does not
 	// survive the data path is absent from the preview, exactly as it would be for players.
 	Result.PlaceJson = FMantlePlaceExporter::ToJson(Exported.Place);

@@ -135,7 +135,7 @@ FMantleCheckReport FMantleCheck::Evaluate(UWorld* World)
 			}
 			else
 			{
-				Report.PlaceJson = FMantlePlaceExporter::ToJson(Exported.Place, Exported.Cells.Num() > 0 ? &Root : nullptr);
+				Report.PlaceJson = FMantlePlaceExporter::ToJson(Exported.Place, Exported.Cells.Num() > 0 ? &Root : nullptr, &Exported.Prefabs);
 			}
 		}
 	}

@@ -191,8 +191,9 @@ namespace MantlePlaceAssetsPrivate
 		TSet<FString> Used;
 		TArray<FString> VehicleIds;
 		TArray<FString> WeaponIds;
-		for (const FMantleEntity& Entity : Place.Entities)
+		for (const FMantleEntity* EntityPtr : MantlePlaceAndPrefabEntities(Place))
 		{
+			const FMantleEntity& Entity = *EntityPtr;
 			// A WeaponSpawn's weapon: Prepare takes every weapon, spawned or listed, with what its document names.
 			if (const FMantleWeaponSpawnProps* WeaponSpawn = Entity.Props.TryGet<FMantleWeaponSpawnProps>())
 			{
@@ -611,8 +612,9 @@ bool FMantlePlaceAssets::HasUploadedAssets(const FMantlePlace& Place)
 	{
 		return true;
 	}
-	for (const FMantleEntity& Entity : Place.Entities)
+	for (const FMantleEntity* EntityPtr : MantlePlaceAndPrefabEntities(Place))
 	{
+		const FMantleEntity& Entity = *EntityPtr;
 		if (const FMantleWeaponSpawnProps* WeaponSpawn = Entity.Props.TryGet<FMantleWeaponSpawnProps>())
 		{
 			if (IsUploadedId(WeaponSpawn->Weapon))
@@ -763,9 +765,10 @@ bool FMantlePlaceAssets::HasManifestOnlyAssets(const FMantlePlace& Place, const 
 	const TSet<FString> Used = MantlePlaceAssetsPrivate::UploadedIdsPlaceSetTakes(Place, MantlePlaceAssetsPrivate::AddLiveWeaponDependencies);
 	for (const FMantleAssetRef& Asset : Place.Assets)
 	{
-		// A clip only where something draws it (Entity:PlayClip, script API 1.18): a dedicated server never animates.
-		const bool bWanted = Asset.Kind == EMantleAssetKind::StaticMesh
-			|| (bRenderAssets && (Asset.Kind == EMantleAssetKind::Material || Asset.Kind == EMantleAssetKind::AnimClip));
+		// A clip everywhere (Entity:PlayClip, script API 1.18): a dedicated server never animates, but reads each clip's length for
+		// ClipEnded (1.113).
+		const bool bWanted = Asset.Kind == EMantleAssetKind::StaticMesh || Asset.Kind == EMantleAssetKind::AnimClip
+			|| (bRenderAssets && Asset.Kind == EMantleAssetKind::Material);
 		if (bWanted && IsUploadedId(Asset.Id) && !Used.Contains(Asset.Id))
 		{
 			return true;
@@ -1358,8 +1361,9 @@ void FMantlePlaceAssets::Start(const FMantlePlace& Place)
 		const FMantleScatterParams* Scatter = Entity.Props.TryGet<FMantleScatterParams>();
 		return Scatter && Scatter->Placement == EMantleScatterPlacement::Terrain;
 	});
-	for (const FMantleEntity& Entity : Place.Entities)
+	for (const FMantleEntity* EntityPtr : MantlePlaceAndPrefabEntities(Place))
 	{
+		const FMantleEntity& Entity = *EntityPtr;
 		// A SkeletalMesh's mesh, materials and clip: nothing is drawn on a dedicated server.
 		if (const FMantleSkeletalMeshProps* Skeletal = Entity.Props.TryGet<FMantleSkeletalMeshProps>())
 		{
@@ -1373,7 +1377,8 @@ void FMantlePlaceAssets::Start(const FMantlePlace& Place)
 				{
 					continue;
 				}
-				if (Settings.bRenderAssets)
+				// A clip's length is wanted everywhere (script API 1.113, ClipEnded); a dedicated server reads only its header.
+				if (Settings.bRenderAssets || Part.Value == EAssetKind::AnimClip)
 				{
 					EnsureRecord(*Part.Key, Part.Value);
 				}
@@ -1815,7 +1820,7 @@ void FMantlePlaceAssets::Start(const FMantlePlace& Place)
 		Result.SkippedSounds = SkippedSounds.Num();
 		Result.SkippedSkeletal = SkippedSkeletal.Num();
 		UE_LOG(LogMantle, Log,
-			TEXT("MANTLE_PLACE_ASSETS skip %d uploaded materials (%d slots) and their textures, %d decal textures, %d uploaded sounds and %d uploaded skeletal meshes and clips on the dedicated server: nothing renders or is heard here, meshes are downloaded for collision"),
+			TEXT("MANTLE_PLACE_ASSETS skip %d uploaded materials (%d slots) and their textures, %d decal textures, %d uploaded sounds and %d uploaded skeletal meshes on the dedicated server (clips: their length only): nothing renders or is heard here, meshes are downloaded for collision"),
 			SkippedMaterials.Num(), SkippedSlots, SkippedTextures.Num(), SkippedSounds.Num(), SkippedSkeletal.Num());
 	}
 	bStarted = true;
@@ -1854,17 +1859,13 @@ void FMantlePlaceAssets::StartManifestOnly(const FMantlePlace& Place)
 	{
 		const bool bMesh = Asset.Kind == EMantleAssetKind::StaticMesh;
 		const bool bMaterial = Asset.Kind == EMantleAssetKind::Material;
-		// A place clip no SkeletalMesh plays yet, for Entity:PlayClip (script API 1.18); drawn only, like a material.
+		// A place clip no SkeletalMesh plays yet, for Entity:PlayClip (script API 1.18); a dedicated server reads only its length (1.113).
 		const bool bClip = Asset.Kind == EMantleAssetKind::AnimClip;
 		if ((!bMesh && !bMaterial && !bClip) || !IsUploadedId(Asset.Id) || Used.Contains(Asset.Id) || Seen.Contains(Asset.Id))
 		{
 			continue;
 		}
 		Seen.Add(Asset.Id);
-		if (bClip && !Settings.bRenderAssets)
-		{
-			continue;
-		}
 		if (bMaterial && !Settings.bRenderAssets)
 		{
 			++SkippedMaterials;
@@ -2892,10 +2893,12 @@ void FMantlePlaceAssets::StartDecodes()
 			Build->Streamed = StreamedOut;
 		}
 		const int64 MaxTextureGpuBytes = Settings.MaxTextureGpuBytes;
+		// A machine that draws nothing (a dedicated server) keeps only a clip's length (script API 1.113, ClipEnded), not its keys.
+		const bool bClipHeaderOnly = !Settings.bRenderAssets;
 		const TSharedRef<FCompletionQueue, ESPMode::ThreadSafe> Queue = Completions;
 		// Background priority: the engine's foreground workers (two on this machine's default setup) run the renderer's visibility tasks, and a decode that holds them for 70 ms (a
 		// 4 MB inflate, a 60,000-vertex mesh described) holds the render thread's frame with it.
-		UE::Tasks::Launch(TEXT("MantlePlaceAssetDecode"), [Queue, Bytes, Key, MaxTextureGpuBytes, NaniteRaw, NaniteTableOut, NanitePath, LumenRaw, TexturePath, StreamedOut]()
+		UE::Tasks::Launch(TEXT("MantlePlaceAssetDecode"), [Queue, Bytes, Key, MaxTextureGpuBytes, bClipHeaderOnly, NaniteRaw, NaniteTableOut, NanitePath, LumenRaw, TexturePath, StreamedOut]()
 		{
 			LLM_SCOPE_BYTAG(Mantle_PlaceAssets);
 			TSharedPtr<FMantleStaticMeshData> MeshV2;
@@ -3053,8 +3056,9 @@ void FMantlePlaceAssets::StartDecodes()
 
 			case EAssetKind::AnimClip:
 			{
-				// MAN1 with its skeleton block. An emote (no skeleton of its own) is refused.
-				FMantleAnimClipReadResult Read = FMantleAnimClipReader::Read(View);
+				// MAN1 with its skeleton block. An emote (no skeleton of its own) is refused. A dedicated server reads the header
+				// alone: how long the clip plays (FrameRate, FrameCount) and its skeleton, the bytes freed with the rest of the build.
+				FMantleAnimClipReadResult Read = bClipHeaderOnly ? FMantleAnimClipReader::ReadHeader(View) : FMantleAnimClipReader::Read(View);
 				if (!Read.bSuccess)
 				{
 					Error = Read.Error;

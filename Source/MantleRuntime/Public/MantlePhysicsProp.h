@@ -198,6 +198,9 @@ public:
 /** Finds the place a world was built from; see AMantlePhysicsProp::PlaceForWorld. */
 using FMantlePhysicsPropPlaceResolver = IMantlePhysicsPropPlace* (*)(UWorld* World);
 
+/** A client put a physics entity's placeholder back (AMantlePhysicsProp::RestorePlaceholder); see AMantlePhysicsProp::PlaceholderRestored. */
+using FMantlePhysicsPropPlaceholderHook = void (*)(AActor& Placeholder, const FString& EntityId);
+
 /** Server: a physics prop fell out of the world (the kill floor): the script world destroys its entity so every client's stand-in goes too. */
 DECLARE_MULTICAST_DELEGATE_OneParam(FMantlePhysicsPropFellDelegate, AMantlePhysicsProp* /*Prop*/);
 
@@ -216,6 +219,9 @@ public:
 	/** The place a world was built from, or null when the world has none (yet). The game sets it at startup; without it a
 	    client's prop never adopts its placeholder. */
 	static FMantlePhysicsPropPlaceResolver PlaceForWorld;
+	/** Told when a client puts a placeholder back for an entity whose object left (script API 1.113 dimensions: a placeholder of another dimension's
+	    object is hidden there, with its collision off). Null: nothing is told. */
+	static FMantlePhysicsPropPlaceholderHook PlaceholderRestored;
 
 	/** Which actor a physics entity becomes: bRuntimeBuild is a transient build into a game world. */
 	static EMantlePhysicsBuild ChooseBuild(bool bRuntimeBuild, ENetMode NetMode);

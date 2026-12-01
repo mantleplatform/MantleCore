@@ -2438,8 +2438,8 @@ bool FMantlePlaceBuildSession::Step(const double MaxSeconds)
 
 		case EPhase::Finish:
 		{
-			// A slice of cell scenery added to a place that already stands: nothing place-wide to set up, no counts to log.
-			if (Options.bCellSlice)
+			// A slice of cell scenery, or a spawned prefab, added to a place that already stands: nothing place-wide to set up, no counts to log.
+			if (Options.bCellSlice || Options.bAddToStandingPlace)
 			{
 				Result.bSuccess = Result.Errors.Num() == 0;
 				S.Phase = EPhase::Done;
@@ -2458,9 +2458,14 @@ bool FMantlePlaceBuildSession::Step(const double MaxSeconds)
 					const float GravityZ = static_cast<float>(-Place.Settings.Gravity);
 					WorldSettings->bGlobalGravitySet = true;
 					WorldSettings->GlobalGravityZ = GravityZ;
-					// Also the cached value GetGravityZ returns, which is what the server replicates.
-					WorldSettings->WorldGravityZ = GravityZ;
-					WorldSettings->bWorldGravitySet = true;
+					// Also the cached value GetGravityZ returns, which is what the server replicates. A client that already holds the server's
+					// value (OnRep_WorldGravityZ sets bWorldGravitySet; a script's World.Gravity, script API 1.113, may have changed it before
+					// this client joined) keeps it: the place's number here would disagree with the server's moves until the next change.
+					if (World->GetNetMode() != NM_Client || !WorldSettings->bWorldGravitySet)
+					{
+						WorldSettings->WorldGravityZ = GravityZ;
+						WorldSettings->bWorldGravitySet = true;
+					}
 				}
 			}
 
@@ -2544,8 +2549,8 @@ bool FMantlePlaceBuildSession::Step(const double MaxSeconds)
 		return false;
 	}
 
-	// A cell slice is one of many: the cell streamer counts and logs what it built itself.
-	if (Options.bCellSlice)
+	// A cell slice is one of many: the cell streamer counts and logs what it built itself. A spawned prefab's caller logs its own line too.
+	if (Options.bCellSlice || Options.bAddToStandingPlace)
 	{
 		Result.LoadSeconds = LoadStats.Seconds;
 		Result.SpawnSeconds = LoadStats.SpawnSeconds;

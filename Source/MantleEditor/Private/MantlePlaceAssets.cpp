@@ -1,5 +1,6 @@
 ﻿// Copyright Joshua Eger. All Rights Reserved.
 #include "MantlePlaceAssets.h"
+#include "MantlePlacePrefabs.h"
 #include "MantleWaterBodyExport.h"
 #include "MantleActorDecompose.h"
 #include "MantleAssetLibrary.h"
@@ -2834,6 +2835,25 @@ FMantlePlaceDependencies FMantlePlaceDependencies::Gather(UWorld* World)
 	{
 		return Out;
 	}
+	Out.AddLevel(World);
+	// The levels of the Prefabs/ folder (FMantlePlacePrefabs), after the place's own, as Export writes them: what their pieces use
+	// is uploaded with the place. The same loaded copies Export reads; what is wrong with one is Export's to say.
+	TArray<FMantleParseError> PrefabErrors;
+	for (const FMantlePlacePrefabs::FLoaded& Prefab : FMantlePlacePrefabs::Load(World, PrefabErrors))
+	{
+		if (UWorld* PrefabWorld = Prefab.World.Get())
+		{
+			Out.AddLevel(PrefabWorld);
+		}
+	}
+	// The Script Assets last, as Export lists them: each only once, however often it is also placed.
+	Out.AddScriptAssets(World);
+	return Out;
+}
+
+void FMantlePlaceDependencies::AddLevel(UWorld* World)
+{
+	FMantlePlaceDependencies& Out = *this;
 	// The exporter's own filter (FMantlePlaceExporter::Export pass 1), so what is converted is what is published.
 	for (TActorIterator<AActor> It(World); It; ++It)
 	{
@@ -2967,9 +2987,6 @@ FMantlePlaceDependencies FMantlePlaceDependencies::Gather(UWorld* World)
 	{
 		Out.AddTerrain(Landscape);
 	}
-	// The Script Assets last, as Export lists them: each only once, however often it is also placed.
-	Out.AddScriptAssets(World);
-	return Out;
 }
 
 void FMantlePlaceDependencies::AddSplineMeshes(UWorld* World)

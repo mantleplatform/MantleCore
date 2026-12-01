@@ -153,6 +153,13 @@ public:
 
 	static FMantleAnimClipReadResult Read(TConstArrayView<uint8> Data);
 
+	/**
+	 * The header alone (script API 1.113, NPC.ClipEnded / Entity.ClipEnded on a dedicated server, which never draws a clip but
+	 * must know how long one plays): FrameRate, FrameCount and a place clip's SkeletonHash, checked as Read checks them; no
+	 * tracks, events or bone table, so the clip it gives can't be sampled and Validate refuses it.
+	 */
+	static FMantleAnimClipReadResult ReadHeader(TConstArrayView<uint8> Data);
+
 	/** Convenience for tests and tools. */
 	static FMantleAnimClipReadResult ReadFromFile(const FString& FilePath);
 };

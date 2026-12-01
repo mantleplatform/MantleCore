@@ -61,4 +61,11 @@ public:
 	 * validator measures names and tags exactly as the parser does.
 	 */
 	static int32 CodePointLength(const FString& Value);
+
+	/**
+	 * Whether a prefab (#357 gaps 30 and 31) may hold an entity of Type: what can be built into a place that already stands. The rest hook
+	 * into place-load systems or are place-wide (a Player Start is exported as an empty Group). validate.py's PREFAB_ENTITY_TYPES and the
+	 * backend's prefabEntityTypes list the same.
+	 */
+	static bool IsPrefabEntityType(EMantleEntityType Type);
 };

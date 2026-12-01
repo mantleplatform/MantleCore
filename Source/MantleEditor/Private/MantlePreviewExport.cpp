@@ -1196,6 +1196,18 @@ namespace MantlePreviewExportPrivate
 		Result.Coverage = Exported.Coverage;
 		FMantleCoverageSurvey::AddMaterials(Dependencies, Result.Coverage);
 		Options.Features.ReportMaterialDowngrades(Set, Result.Coverage);
+		// The prefabs (FMantlePlacePrefabs) go in the root place file only for a client that reads them; an older one gets the place
+		// without them, and the report says so.
+		TArray<FMantleExportedPrefab> PreviewPrefabs = Exported.Prefabs;
+		if (PreviewPrefabs.Num() > 0 && !Options.Features.Reads(FMantlePlacePrefabs::ClientFeature))
+		{
+			for (const FMantleExportedPrefab& Prefab : PreviewPrefabs)
+			{
+				Result.Coverage.Add(MantleCoverageCategory::Prefabs, EMantleCoverageOutcome::Dropped, Prefab.Name,
+					FString::Printf(TEXT("left out of this test: %s"), FMantleTargetFeatures::NeedsNewerClient));
+			}
+			PreviewPrefabs.Reset();
+		}
 		Result.Coverage.Log();
 		if (!Exported.bSuccess)
 		{
@@ -1288,7 +1300,7 @@ namespace MantlePreviewExportPrivate
 				}
 			}
 		}
-		if (!PreviewWriteText(State.BundleDir / TEXT("place.json"), FMantlePlaceExporter::ToJson(PreviewPlace, Exported.Cells.Num() > 0 ? &PreviewCellRoot : nullptr)))
+		if (!PreviewWriteText(State.BundleDir / TEXT("place.json"), FMantlePlaceExporter::ToJson(PreviewPlace, Exported.Cells.Num() > 0 ? &PreviewCellRoot : nullptr, &PreviewPrefabs)))
 		{
 			Result.Errors.Add(TEXT("Could not write place.json."));
 			return false;

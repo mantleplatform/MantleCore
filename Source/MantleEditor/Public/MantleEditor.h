@@ -18,4 +18,6 @@ private:
 	/** GhzGarage/MantleCore#142: registers the Mantle Seat's viewport marker once the editor engine exists. */
 	static void RegisterSeatVisualizer();
 	FDelegateHandle SeatVisualizerHandle;
+	/** mantle#357 gaps 30, 31: lets go of the prefab levels an export kept loaded before the exit's last garbage collection. */
+	FDelegateHandle PrefabsPreExitHandle;
 };

@@ -42,8 +42,12 @@ public:
 	 * named by a constraint, a crowd spawner's point of interest or an interactable part. A mesh with fewer than MinGroupSize plain
 	 * twins stays as it is. Instances keep their world transform (written to the precision the place file keeps instances to:
 	 * 0.01 cm, 0.001 degrees, 0.0001 scale). The entities leave Place.Entities; instances join Groups in entity order.
+	 *
+	 * A prefab (FMantlePlacePrefabs) packs from MinGroup alike (2) and also keeps every entity whose name is in KeepNames (the names
+	 * the place's scripts quote), so a script still finds it by its name.
 	 */
-	static FMantleGroupReport GroupStaticMeshes(FMantlePlace& Place, TArray<FMantleInstancedMeshGroup>& Groups);
+	static FMantleGroupReport GroupStaticMeshes(FMantlePlace& Place, TArray<FMantleInstancedMeshGroup>& Groups, int32 MinGroup = MinGroupSize,
+		const TSet<FString>* KeepNames = nullptr);
 
 	/**
 	 * Keeps Keep of Count items, spread evenly along the order they are in: item Index is kept when

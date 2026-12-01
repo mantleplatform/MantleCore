@@ -4732,6 +4732,29 @@ namespace
 	}
 }
 
+bool FMantlePlaceParser::IsPrefabEntityType(const EMantleEntityType Type)
+{
+	switch (Type)
+	{
+	case EMantleEntityType::StaticMesh:
+	case EMantleEntityType::InstancedMesh:
+	case EMantleEntityType::SkeletalMesh:
+	case EMantleEntityType::Group:
+	case EMantleEntityType::PointLight:
+	case EMantleEntityType::SpotLight:
+	case EMantleEntityType::RectLight:
+	case EMantleEntityType::TriggerVolume:
+	case EMantleEntityType::SoundEmitter:
+	case EMantleEntityType::Decal:
+	case EMantleEntityType::Text:
+	case EMantleEntityType::Effect:
+	case EMantleEntityType::ReflectionProbe:
+		return true;
+	default:
+		return false;
+	}
+}
+
 // A place the server accepted must not fail to load because an emoji counted as two.
 int32 FMantlePlaceParser::CodePointLength(const FString& Value)
 {
@@ -4818,7 +4841,7 @@ FMantleParseResult FMantlePlaceParser::ParseFromString(const FString& Json, cons
 		Ctx, Root,
 		{ TEXT("schemaVersion"), TEXT("placeId"), TEXT("revision"), TEXT("metadata"),
 		  TEXT("settings"), TEXT("assets"), TEXT("entities"), TEXT("scripts"), TEXT("scriptApi"),
-		  TEXT("uiDocuments"), TEXT("storage"), TEXT("seats"), TEXT("localization"), TEXT("audience"), TEXT("cells") },
+		  TEXT("uiDocuments"), TEXT("storage"), TEXT("seats"), TEXT("localization"), TEXT("audience"), TEXT("cells"), TEXT("prefabs") },
 		TEXT(""));
 
 	RequireString(Ctx, Root, TEXT("placeId"), TEXT(""), Place.PlaceId);
@@ -6096,6 +6119,219 @@ FMantleParseResult FMantlePlaceParser::ParseFromString(const FString& Json, cons
 					Join(Index(TEXT("/entities"), i), TEXT("parent")),
 					FString::Printf(
 						TEXT("'%s' is its own ancestor; parents must not form a loop"), *Place.Entities[i].Id));
+			}
+		}
+	}
+
+	// prefabs, optional (#357 gaps 30 and 31): levels from the Prefabs/ folder, each a small list of ordinary entities a server script spawns
+	// copies of (Assets:SpawnLevel). Read with the place's own entity reader, one prefab at a time into a scratch place, so every property
+	// is checked as the root's are; then the prefab rules, as validate.py's check_prefab_rules and the backend's prefabs hold them: unique
+	// names, the piece caps, one root Group, parents within the prefab and without loops, the allowed types, no physics block, interactable
+	// parts naming only the prefab's own pieces, and entity ids unique across the place and every prefab. Not ParseCellEntities: a cell's entities have no parent, a prefab's do.
+	if (Root->HasField(TEXT("prefabs")))
+	{
+		const TArray<TSharedPtr<FJsonValue>>* PrefabsArray = nullptr;
+		if (!Root->TryGetArrayField(TEXT("prefabs"), PrefabsArray))
+		{
+			Ctx.Fail(TEXT("/prefabs"), TEXT("expected an array"));
+		}
+		else
+		{
+			if (PrefabsArray->Num() > FMantlePlaceLimits::MaxPrefabsPerPlace)
+			{
+				Ctx.Fail(TEXT("/prefabs"), FString::Printf(TEXT("has %d prefabs; a place may have at most %d"), PrefabsArray->Num(), FMantlePlaceLimits::MaxPrefabsPerPlace));
+			}
+			// The place's InstancedMesh total goes on through the prefabs: each prefab's instances count once.
+			int32 InstanceTotal = 0;
+			for (const FMantleEntity& Entity : Place.Entities)
+			{
+				if (const FMantleInstancedMeshProps* Instanced = Entity.Props.TryGet<FMantleInstancedMeshProps>())
+				{
+					InstanceTotal += Instanced->Instances.Num();
+				}
+			}
+			bool bInstancesReported = InstanceTotal > FMantlePlaceLimits::MaxInstancesPerPlace;
+			TSet<FString> UsedIds = EntityIds;
+			TMap<FString, int32> FirstIndexByName;
+			int32 Pieces = 0;
+			for (int32 PrefabIndex = 0; PrefabIndex < PrefabsArray->Num(); ++PrefabIndex)
+			{
+				const FString PrefabPath = Index(TEXT("/prefabs"), PrefabIndex);
+				const TSharedPtr<FJsonObject>* Obj = nullptr;
+				if (!(*PrefabsArray)[PrefabIndex].IsValid() || !(*PrefabsArray)[PrefabIndex]->TryGetObject(Obj))
+				{
+					Ctx.Fail(PrefabPath, TEXT("expected an object"));
+					continue;
+				}
+				RequireNoUnknownKeys(Ctx, *Obj, { TEXT("id"), TEXT("name"), TEXT("entities") }, PrefabPath);
+				FMantlePrefab Prefab;
+				if (RequireString(Ctx, *Obj, TEXT("id"), PrefabPath, Prefab.Id))
+				{
+					bool bIdOk = Prefab.Id.StartsWith(TEXT("pfb_"), ESearchCase::CaseSensitive) && Prefab.Id.Len() > 4 && Prefab.Id.Len() <= 44;
+					for (int32 Char = 4; bIdOk && Char < Prefab.Id.Len(); ++Char)
+					{
+						const TCHAR C = Prefab.Id[Char];
+						bIdOk = (C >= TEXT('a') && C <= TEXT('z')) || (C >= TEXT('0') && C <= TEXT('9')) || C == TEXT('_');
+					}
+					if (!bIdOk)
+					{
+						Ctx.Fail(Join(PrefabPath, TEXT("id")), FString::Printf(TEXT("'%s' is not a prefab id (pfb_ and 1 to 40 of a-z, 0-9 and _)"), *Prefab.Id));
+					}
+				}
+				if (RequireString(Ctx, *Obj, TEXT("name"), PrefabPath, Prefab.Name))
+				{
+					const int32 NameLength = FMantlePlaceParser::CodePointLength(Prefab.Name);
+					if (NameLength < 1 || NameLength > FMantlePlaceLimits::MaxEntityNameLength)
+					{
+						Ctx.Fail(Join(PrefabPath, TEXT("name")), FString::Printf(TEXT("must be 1 to %d characters"), FMantlePlaceLimits::MaxEntityNameLength));
+					}
+					else if (const int32* First = FirstIndexByName.Find(Prefab.Name))
+					{
+						Ctx.Fail(Join(PrefabPath, TEXT("name")), FString::Printf(TEXT("'%s' is the name of prefabs/%d too; prefab names must be unique"), *Prefab.Name, *First));
+					}
+					else
+					{
+						FirstIndexByName.Add(Prefab.Name, PrefabIndex);
+					}
+				}
+				const FString EntitiesPath = Join(PrefabPath, TEXT("entities"));
+				const TArray<TSharedPtr<FJsonValue>>* PieceArray = nullptr;
+				if (!(*Obj)->TryGetArrayField(TEXT("entities"), PieceArray))
+				{
+					Ctx.Fail(EntitiesPath, TEXT("required array is missing"));
+					Place.Prefabs.Add(MoveTemp(Prefab));
+					continue;
+				}
+				if (PieceArray->IsEmpty())
+				{
+					Ctx.Fail(EntitiesPath, TEXT("a prefab holds at least one entity"));
+				}
+				else if (PieceArray->Num() > FMantlePlaceLimits::MaxPiecesPerPrefab)
+				{
+					Ctx.Fail(EntitiesPath, FString::Printf(TEXT("has %d pieces; a prefab holds at most %d"), PieceArray->Num(), FMantlePlaceLimits::MaxPiecesPerPrefab));
+				}
+				// Each piece through the place's own reader. A piece that fails to parse is left out, so its source index is kept beside it.
+				FMantlePlace Scratch;
+				TArray<int32> SourceIndex;
+				for (int32 i = 0; i < PieceArray->Num(); ++i)
+				{
+					const FString Path = Index(EntitiesPath, i);
+					if (++Pieces == FMantlePlaceLimits::MaxPrefabPiecesPerPlace + 1)
+					{
+						Ctx.Fail(Path, FString::Printf(TEXT("brings the place's prefabs to %d pieces; a place's prefabs hold at most %d together"), Pieces, FMantlePlaceLimits::MaxPrefabPiecesPerPlace));
+					}
+					const TSharedPtr<FJsonObject>* PieceObj = nullptr;
+					if (!(*PieceArray)[i].IsValid() || !(*PieceArray)[i]->TryGetObject(PieceObj))
+					{
+						Ctx.Fail(Path, TEXT("expected an object"));
+						continue;
+					}
+					const int32 Before = Scratch.Entities.Num();
+					ParseEntity(Ctx, *PieceObj, Path, Scratch);
+					if (Scratch.Entities.Num() != Before + 1)
+					{
+						continue;
+					}
+					SourceIndex.Add(i);
+					const FMantleEntity& Piece = Scratch.Entities.Last();
+					if (!FMantlePlaceParser::IsPrefabEntityType(Piece.Type))
+					{
+						Ctx.Fail(Join(Path, TEXT("type")), FString::Printf(TEXT("a prefab can't hold a %s"), MantleEntityTypeToString(Piece.Type)));
+					}
+					if (MantlePhysicsOf(Piece))
+					{
+						Ctx.Fail(Join(Join(Path, TEXT("properties")), TEXT("physics")), TEXT("a prefab's pieces have no physics block"));
+					}
+					if (const FMantleInstancedMeshProps* Instanced = Piece.Props.TryGet<FMantleInstancedMeshProps>())
+					{
+						InstanceTotal += Instanced->Instances.Num();
+						if (!bInstancesReported && InstanceTotal > FMantlePlaceLimits::MaxInstancesPerPlace)
+						{
+							bInstancesReported = true;
+							Ctx.Fail(Join(Join(Path, TEXT("properties")), TEXT("instances")),
+								FString::Printf(TEXT("brings the place file to %d instances; the place file holds at most %d (scenery in cell files does not count toward it)"),
+									InstanceTotal, FMantlePlaceLimits::MaxInstancesPerPlace));
+						}
+					}
+					bool bAlreadyUsed = false;
+					UsedIds.Add(Piece.Id, &bAlreadyUsed);
+					if (bAlreadyUsed)
+					{
+						Ctx.Fail(Join(Path, TEXT("id")), FString::Printf(TEXT("'%s' is used by more than one entity; entity ids must be unique across the place and its prefabs"), *Piece.Id));
+					}
+				}
+				// One root Group; parents within the prefab; no loops (a prefab is at most MaxPiecesPerPrefab, so a walk per piece is bounded).
+				TMap<FString, const FMantleEntity*> ById;
+				TArray<int32> Roots;
+				for (int32 i = 0; i < Scratch.Entities.Num(); ++i)
+				{
+					ById.FindOrAdd(Scratch.Entities[i].Id, &Scratch.Entities[i]);
+					if (Scratch.Entities[i].Parent.IsEmpty())
+					{
+						Roots.Add(i);
+					}
+				}
+				if (Roots.Num() != 1)
+				{
+					Ctx.Fail(EntitiesPath, FString::Printf(TEXT("has %d entities without a parent; a prefab has exactly one root, a Group, with every other entity under it"), Roots.Num()));
+				}
+				else if (Scratch.Entities[Roots[0]].Type != EMantleEntityType::Group)
+				{
+					Ctx.Fail(Join(Index(EntitiesPath, SourceIndex[Roots[0]]), TEXT("type")), TEXT("a prefab's root (the entity without a parent) is a Group"));
+				}
+				for (int32 i = 0; i < Scratch.Entities.Num(); ++i)
+				{
+					const FMantleEntity& Piece = Scratch.Entities[i];
+					if (Piece.Parent.IsEmpty())
+					{
+						continue;
+					}
+					const FString ParentPath = Join(Index(EntitiesPath, SourceIndex[i]), TEXT("parent"));
+					if (!ById.Contains(Piece.Parent))
+					{
+						Ctx.Fail(ParentPath, FString::Printf(TEXT("'%s' does not name an entity of this prefab"), *Piece.Parent));
+						continue;
+					}
+					const FMantleEntity* Current = ById.FindRef(Piece.Parent);
+					for (int32 Step = 0; Current && Step <= Scratch.Entities.Num(); ++Step)
+					{
+						if (Current->Id == Piece.Id)
+						{
+							Ctx.Fail(ParentPath, FString::Printf(TEXT("'%s' is its own ancestor; parents must not form a loop"), *Piece.Id));
+							break;
+						}
+						Current = Current->Parent.IsEmpty() ? nullptr : ById.FindRef(Current->Parent);
+					}
+				}
+				// An interactable piece's parts name pieces of the same prefab (the copy's ids are rewritten together).
+				for (int32 i = 0; i < Scratch.Entities.Num(); ++i)
+				{
+					const FMantleEntity& Piece = Scratch.Entities[i];
+					if (!Piece.Interactable)
+					{
+						continue;
+					}
+					const FString PartsPath = Join(Join(Index(EntitiesPath, SourceIndex[i]), TEXT("interactable")), TEXT("parts"));
+					for (int32 PartIndex = 0; PartIndex < Piece.Interactable->Parts.Num(); ++PartIndex)
+					{
+						const FMantleInteractablePartSpec& Part = Piece.Interactable->Parts[PartIndex];
+						const FString PartPath = Index(PartsPath, PartIndex);
+						if (!Part.AnchorEntity.IsEmpty() && !ById.Contains(Part.AnchorEntity))
+						{
+							Ctx.Fail(Join(PartPath, TEXT("anchor")), FString::Printf(TEXT("'%s' does not name an entity of this prefab"), *Part.AnchorEntity));
+						}
+						for (int32 H = 0; H < Part.HighlightEntities.Num(); ++H)
+						{
+							if (!ById.Contains(Part.HighlightEntities[H]))
+							{
+								Ctx.Fail(Index(Join(PartPath, TEXT("highlight")), H),
+									FString::Printf(TEXT("'%s' does not name an entity of this prefab"), *Part.HighlightEntities[H]));
+							}
+						}
+					}
+				}
+				Prefab.Entities = MoveTemp(Scratch.Entities);
+				Place.Prefabs.Add(MoveTemp(Prefab));
 			}
 		}
 	}
