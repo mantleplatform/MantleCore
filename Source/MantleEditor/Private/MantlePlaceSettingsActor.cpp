@@ -592,6 +592,42 @@ const FMantleStorageSetting* AMantlePlaceSettingsActor::FindStorageEntry(const F
 	return Storage.FindByPredicate([&Name](const FMantleStorageSetting& Entry) { return Entry.Name.Equals(Name, ESearchCase::CaseSensitive); });
 }
 
+void AMantlePlaceSettingsActor::ApplyAvatarStorageTo(UWorld* World, TArray<FMantleAvatarStorageEntry>& Out)
+{
+	if (const AMantlePlaceSettingsActor* Settings = Find(World))
+	{
+		for (const FMantleAvatarStorageSetting& Entry : Settings->AvatarStorage)
+		{
+			FMantleAvatarStorageEntry Stored;
+			Stored.Name = Entry.Name;
+			Stored.Kind = Entry.Kind;
+			Stored.Item = Entry.Item;
+			Stored.Version = Entry.Version;
+			Out.Add(MoveTemp(Stored));
+		}
+	}
+}
+
+void AMantlePlaceSettingsActor::SetAvatarStorageFrom(UWorld* World, const TArray<FMantleAvatarStorageEntry>& Entries)
+{
+	AMantlePlaceSettingsActor* Actor = Entries.IsEmpty() ? Find(World) : FindOrAdd(World);
+	if (!Actor)
+	{
+		return;
+	}
+	Actor->Modify();
+	Actor->AvatarStorage.Reset();
+	for (const FMantleAvatarStorageEntry& Entry : Entries)
+	{
+		FMantleAvatarStorageSetting Setting;
+		Setting.Name = Entry.Name;
+		Setting.Kind = Entry.Kind;
+		Setting.Item = Entry.Item;
+		Setting.Version = Entry.Version;
+		Actor->AvatarStorage.Add(MoveTemp(Setting));
+	}
+}
+
 const FMantleTerrainLayerSetting* AMantlePlaceSettingsActor::FindTerrainLayer(const FName Layer, const FSoftObjectPath& LandscapePath) const
 {
 	// FName compares without case, as the landscape's own layer names do.

@@ -1,0 +1,60 @@
+// Copyright Joshua Eger. All Rights Reserved.
+#pragma once
+
+#include "CoreMinimal.h"
+
+/**
+ * One answer of POST /server/avatar/check (#296 L4b): whether this server's place may use an avatar item, and which
+ * version it is stored at. Key is what was asked: a storage name or an item id.
+ */
+struct MANTLERUNTIME_API FMantleAvatarCheckEntry
+{
+	FString Key;
+	bool bAllowed = false;
+	/** The item id, set when allowed (a storage name resolves to it). */
+	FString Item;
+	/** The stored version, 0 when refused. */
+	int32 Version = 0;
+	/** "avatarItem" for every entry today (custom avatars come with #326). */
+	FString Kind;
+	/** The item's slot ("avatar", "top", "emote", ...), as the backend names it. */
+	FString Slot;
+	FString Skeleton;
+};
+
+/**
+ * The dedicated server's cache of avatar checks, kept for the process (one server runs one place's sessions, and the
+ * place's revision pins what an answer means). NPCs:Spawn's AvatarItemId and look.Wearing go through it: an item the
+ * place does not store is refused, so it is left off and logged. Game-thread only.
+ */
+class MANTLERUNTIME_API FMantleAvatarCheck
+{
+public:
+	static FMantleAvatarCheck& Get();
+
+	/**
+	 * Reads {"results": [{item?, name?, allowed, version?, kind?, slot?, skeleton?}, ...]}, which answers Keys in order.
+	 * False, with Out left empty, when the text is not that shape or has a different number of results than Keys.
+	 */
+	static bool ParseResponse(const FString& Json, const TArray<FString>& Keys, TArray<FMantleAvatarCheckEntry>& Out, FString& OutWhyNot);
+
+	/** The cached answer for Key (a storage name or item id), or null when it was not asked yet or the ask failed. */
+	const FMantleAvatarCheckEntry* Find(const FString& Key) const;
+
+	/** True when every one of Keys has an answer (allowed or refused). */
+	bool AreKnown(const TArray<FString>& Keys) const;
+
+	/**
+	 * Asks the backend for the keys not known yet (at most 100 at a time) and calls OnDone on the game thread once
+	 * each has an answer; with all known it calls OnDone before returning. A failed request is logged and its keys stay
+	 * unknown, and OnDone still runs (the caller treats an unknown key as refused).
+	 */
+	void Ask(const TArray<FString>& Keys, TFunction<void()> OnDone);
+
+	/** Test seam: records answers as if the backend had given them. */
+	void Record(const TArray<FMantleAvatarCheckEntry>& Entries);
+	void ResetForTesting();
+
+private:
+	TMap<FString, FMantleAvatarCheckEntry> Known;
+};

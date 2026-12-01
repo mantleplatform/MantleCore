@@ -1,6 +1,7 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleCosmeticItem.h"
 
+#include <atomic>
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "MantleApiClient.h"
@@ -454,8 +455,32 @@ namespace MantleCosmeticItemPrivate
 	public:
 		virtual void Resolve(const TArray<FString>& ItemIds, TFunction<void(const FMantleCosmeticResolveResult&)> OnDone) override
 		{
-			FMantleApiClient::SendAsync(TEXT("POST"), TEXT("/avatar/items/batch"), MantleCosmetic::BuildItemBatchBody(ItemIds),
-				FMantleApiCallback::CreateLambda([OnDone = MoveTemp(OnDone)](const FMantleApiResult& Response)
+			// Items a local run resolved through the owner's resolve route are answered from there (no seat to ask Batch from).
+			TArray<FMantleCosmeticItem> Pinned;
+			TArray<FString> Remaining;
+			for (const FString& Id : ItemIds)
+			{
+				FMantleCosmeticItem Found;
+				if (MantleCosmetic::FindPinnedItem(Id, Found))
+				{
+					Pinned.Add(MoveTemp(Found));
+				}
+				else
+				{
+					Remaining.Add(Id);
+				}
+			}
+			if (Remaining.IsEmpty())
+			{
+				FMantleCosmeticResolveResult Result;
+				Result.bSuccess = true;
+				Result.StatusCode = 200;
+				Result.Items = MoveTemp(Pinned);
+				OnDone(Result);
+				return;
+			}
+			FMantleApiClient::SendAsync(TEXT("POST"), TEXT("/avatar/items/batch"), MantleCosmetic::BuildItemBatchBody(Remaining),
+				FMantleApiCallback::CreateLambda([OnDone = MoveTemp(OnDone), Pinned = MoveTemp(Pinned)](const FMantleApiResult& Response)
 				{
 					FMantleCosmeticResolveResult Result;
 					Result.StatusCode = Response.StatusCode;
@@ -470,6 +495,10 @@ namespace MantleCosmeticItemPrivate
 						if (!Result.bSuccess)
 						{
 							Result.Error = FString::Printf(TEXT("the item batch could not be read: %s"), *WhyNot);
+						}
+						else
+						{
+							Result.Items.Append(Pinned);
 						}
 					}
 					OnDone(Result);
@@ -615,7 +644,7 @@ void MantleCosmetic::ClearLocalDraftIdsForTesting()
 	MantleCosmeticLocalDraft::Ids.Reset();
 }
 
-FString MantleCosmetic::BuildItemBatchBody(const TArray<FString>& ItemIds)
+FString MantleCosmetic::BuildItemBatchBody(const TArray<FString>& ItemIds, const bool bPlacePath)
 {
 	TArray<TSharedPtr<FJsonValue>> Values;
 	Values.Reserve(ItemIds.Num());
@@ -625,11 +654,111 @@ FString MantleCosmetic::BuildItemBatchBody(const TArray<FString>& ItemIds)
 	}
 	const TSharedRef<FJsonObject> Object = MakeShared<FJsonObject>();
 	Object->SetArrayField(TEXT("ids"), Values);
+	const FString PlaceId = bPlacePath ? GetBatchPlaceId() : FString();
+	if (!PlaceId.IsEmpty())
+	{
+		Object->SetStringField(TEXT("placeId"), PlaceId);
+	}
 	FString Json;
 	const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer =
 		TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Json);
 	FJsonSerializer::Serialize(Object, Writer);
 	return Json;
+}
+
+namespace MantleCosmeticBatchPlace
+{
+	FCriticalSection Lock;
+	FString PlaceId;
+	TMap<FString, FMantleCosmeticItem> Pinned;
+	std::atomic<uint32> Serial{0};
+}
+
+void MantleCosmetic::SetBatchPlaceId(const FString& PlaceId)
+{
+	FScopeLock Scope(&MantleCosmeticBatchPlace::Lock);
+	if (MantleCosmeticBatchPlace::PlaceId != PlaceId)
+	{
+		MantleCosmeticBatchPlace::PlaceId = PlaceId;
+		MantleCosmeticBatchPlace::Serial.fetch_add(1);
+	}
+}
+
+uint32 MantleCosmetic::BatchPlaceSerial()
+{
+	return MantleCosmeticBatchPlace::Serial.load();
+}
+
+FString MantleCosmetic::GetBatchPlaceId()
+{
+	FScopeLock Scope(&MantleCosmeticBatchPlace::Lock);
+	return MantleCosmeticBatchPlace::PlaceId;
+}
+
+FString MantleCosmetic::ItemKey(const FString& ItemId, const int32 Version)
+{
+	return Version > 0 ? FString::Printf(TEXT("%s@%d"), *ItemId, Version) : ItemId;
+}
+
+bool MantleCosmetic::ParseAvatarStorageResolve(const FString& Json, TArray<FMantleCosmeticItem>& OutItems,
+	TArray<FString>& OutMissing, FString& OutWhyNot)
+{
+	OutItems.Reset();
+	OutMissing.Reset();
+	TSharedPtr<FJsonObject> Root;
+	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Root) || !Root.IsValid())
+	{
+		OutWhyNot = TEXT("the avatar storage answer is not a JSON object");
+		return false;
+	}
+	// "missing" here names pins ({kind, item, version}); the items are the batch's own shape, so they are read by
+	// ParseItemBatch from a copy that carries only them.
+	const TArray<TSharedPtr<FJsonValue>>* Missing = nullptr;
+	if (Root->TryGetArrayField(TEXT("missing"), Missing))
+	{
+		for (const TSharedPtr<FJsonValue>& Entry : *Missing)
+		{
+			const TSharedPtr<FJsonObject>* Pin = nullptr;
+			FString Item;
+			if (Entry.IsValid() && Entry->TryGetObject(Pin) && Pin && (*Pin)->TryGetStringField(TEXT("item"), Item))
+			{
+				OutMissing.AddUnique(Item);
+			}
+		}
+	}
+	const TSharedRef<FJsonObject> ItemsOnly = MakeShared<FJsonObject>();
+	const TArray<TSharedPtr<FJsonValue>>* Items = nullptr;
+	ItemsOnly->SetArrayField(TEXT("items"), Root->TryGetArrayField(TEXT("items"), Items) ? *Items : TArray<TSharedPtr<FJsonValue>>());
+	FString ItemsJson;
+	FJsonSerializer::Serialize(ItemsOnly, TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&ItemsJson));
+	TArray<FString> Unused;
+	return ParseItemBatch(ItemsJson, OutItems, Unused, OutWhyNot);
+}
+
+void MantleCosmetic::RegisterPinnedItems(const TArray<FMantleCosmeticItem>& Items)
+{
+	FScopeLock Scope(&MantleCosmeticBatchPlace::Lock);
+	for (const FMantleCosmeticItem& Item : Items)
+	{
+		MantleCosmeticBatchPlace::Pinned.Add(Item.Id, Item);
+	}
+}
+
+bool MantleCosmetic::FindPinnedItem(const FString& ItemId, FMantleCosmeticItem& OutItem)
+{
+	FScopeLock Scope(&MantleCosmeticBatchPlace::Lock);
+	if (const FMantleCosmeticItem* Found = MantleCosmeticBatchPlace::Pinned.Find(ItemId))
+	{
+		OutItem = *Found;
+		return true;
+	}
+	return false;
+}
+
+void MantleCosmetic::ClearPinnedItemsForTesting()
+{
+	FScopeLock Scope(&MantleCosmeticBatchPlace::Lock);
+	MantleCosmeticBatchPlace::Pinned.Reset();
 }
 
 bool MantleCosmetic::ReadAvatarPublication(const TSharedPtr<FJsonObject>& Object, const FString& Where,

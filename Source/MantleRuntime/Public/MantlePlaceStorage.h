@@ -104,6 +104,21 @@ public:
 	 */
 	static TArray<FMantleStorageProblem> CheckEntries(const TArray<FMantleStorageEntry>& Entries);
 
+	/**
+	 * The schema's rules for an avatarStorage array (#296), shared by the parser and the editor validator: at most
+	 * FMantlePlaceLimits::MaxAvatarStorageEntries entries, names matching StorageNamePattern and unique (case-sensitively,
+	 * and in a namespace of their own, apart from storage's), kind "avatarItem" or "customAvatar", items itm_u plus 32
+	 * lowercase hex digits and each stored once, versions of at least 1. Paths are "/avatarStorage" or
+	 * "/avatarStorage/<index>/<field>".
+	 */
+	static TArray<FMantleStorageProblem> CheckAvatarEntries(const TArray<FMantleAvatarStorageEntry>& Entries);
+
+	/**
+	 * The avatarStorage entry a script or look names: Key is a storage name (exact, case-sensitive) or an item id
+	 * (itm_u...); both resolve to the one stored version. Null when the place stores nothing by that name or id. Pure.
+	 */
+	static const FMantleAvatarStorageEntry* FindAvatarEntry(const FMantlePlace& Place, const FString& Key);
+
 	/** The distinct item versions Entries pin, in first-seen order: what a resolve request asks about. */
 	static TArray<FMantleStorageRef> RefsOf(const TArray<FMantleStorageEntry>& Entries);
 
@@ -155,6 +170,15 @@ public:
 	 * authorized against (FindAuthorized), whether or not a VehicleSpawn names them.
 	 */
 	static int32 Apply(FMantlePlace& Place, const FMantleStorageExpansion& Expansion);
+
+	/**
+	 * A local run's (no live session, so no seat for Batch's place path) load of its avatarStorage (#296): asks the owner's
+	 * resolve route (POST /places/{PlaceId}/avatar-storage/resolve) for the pinned versions and registers the items
+	 * (MantleCosmetic::RegisterPinnedItems), which the item resolver then answers from. Returns at once; OnDone runs on the
+	 * game thread with true when the answer was read. A place with no avatarStorage calls OnDone(true) before returning.
+	 * A failure is logged and reported false: the place still loads, its stored items just do not draw.
+	 */
+	static void ResolveLocalAvatarStorageAsync(const FString& PlaceId, const FMantlePlace& Place, TFunction<void(bool)> OnDone);
 
 	/** The Kind of a resolved vehicle entry. */
 	static constexpr const TCHAR* KindVehicle = TEXT("vehicle");

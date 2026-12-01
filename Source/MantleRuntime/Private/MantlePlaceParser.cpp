@@ -4841,7 +4841,7 @@ FMantleParseResult FMantlePlaceParser::ParseFromString(const FString& Json, cons
 		Ctx, Root,
 		{ TEXT("schemaVersion"), TEXT("placeId"), TEXT("revision"), TEXT("metadata"),
 		  TEXT("settings"), TEXT("assets"), TEXT("entities"), TEXT("scripts"), TEXT("scriptApi"),
-		  TEXT("uiDocuments"), TEXT("storage"), TEXT("seats"), TEXT("localization"), TEXT("audience"), TEXT("cells"), TEXT("prefabs") },
+		  TEXT("uiDocuments"), TEXT("storage"), TEXT("avatarStorage"), TEXT("seats"), TEXT("localization"), TEXT("audience"), TEXT("cells"), TEXT("prefabs") },
 		TEXT(""));
 
 	RequireString(Ctx, Root, TEXT("placeId"), TEXT(""), Place.PlaceId);
@@ -5878,6 +5878,46 @@ FMantleParseResult FMantlePlaceParser::ParseFromString(const FString& Json, cons
 				Place.Storage.Add(MoveTemp(Entry));
 			}
 			for (const FMantleStorageProblem& Problem : FMantleStorage::CheckEntries(Place.Storage))
+			{
+				Ctx.Fail(Problem.Path, Problem.Message);
+			}
+		}
+	}
+
+	// avatarStorage — optional (#296). The avatar items and custom avatars the place stores, by name: {name, kind, item, version}.
+	// The rules the schema states are FMantleStorage::CheckAvatarEntries', shared with the editor validator.
+	if (Root->HasField(TEXT("avatarStorage")))
+	{
+		const TArray<TSharedPtr<FJsonValue>>* AvatarArray = nullptr;
+		if (!Root->TryGetArrayField(TEXT("avatarStorage"), AvatarArray))
+		{
+			Ctx.Fail(TEXT("/avatarStorage"), TEXT("expected an array"));
+		}
+		else
+		{
+			for (int32 i = 0; i < AvatarArray->Num(); ++i)
+			{
+				const FString Path = Index(TEXT("/avatarStorage"), i);
+				const TSharedPtr<FJsonObject>* Obj = nullptr;
+				FMantleAvatarStorageEntry Entry;
+				if (!(*AvatarArray)[i].IsValid() || !(*AvatarArray)[i]->TryGetObject(Obj))
+				{
+					Ctx.Fail(Path, TEXT("expected an object"));
+					Place.AvatarStorage.Add(MoveTemp(Entry));
+					continue;
+				}
+				RequireNoUnknownKeys(Ctx, *Obj, { TEXT("name"), TEXT("kind"), TEXT("item"), TEXT("version") }, Path);
+				RequireString(Ctx, *Obj, TEXT("name"), Path, Entry.Name);
+				RequireString(Ctx, *Obj, TEXT("kind"), Path, Entry.Kind);
+				RequireString(Ctx, *Obj, TEXT("item"), Path, Entry.Item);
+				double EntryVersion = 0.0;
+				if (RequireNumber(Ctx, *Obj, TEXT("version"), Path, EntryVersion))
+				{
+					ReadBoundedInt(Ctx, EntryVersion, 1, MAX_int32, Join(Path, TEXT("version")), Entry.Version);
+				}
+				Place.AvatarStorage.Add(MoveTemp(Entry));
+			}
+			for (const FMantleStorageProblem& Problem : FMantleStorage::CheckAvatarEntries(Place.AvatarStorage))
 			{
 				Ctx.Fail(Problem.Path, Problem.Message);
 			}

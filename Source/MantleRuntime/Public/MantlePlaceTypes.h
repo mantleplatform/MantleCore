@@ -841,6 +841,25 @@ struct FMantleUIDocument
 };
 
 /**
+ * One avatar item or custom avatar a place stores (#296), the avatarStorage array's entry: a creator-chosen
+ * name for an immutable item version. Names are a namespace of their own, apart from Storage's.
+ */
+struct FMantleAvatarStorageEntry
+{
+	/** An ASCII letter then up to 63 letters, digits or '_'; unique in avatarStorage (case-sensitive). */
+	FString Name;
+
+	/** "avatarItem" (a body, hair, clothing or emote) or "customAvatar" (#326's library kind). */
+	FString Kind;
+
+	/** itm_u and 32 lowercase hex digits. */
+	FString Item;
+
+	/** The pinned version, at least 1. */
+	int32 Version = 1;
+};
+
+/**
  * One library item a place holds, the ServerStorage analogue: a creator-chosen name
  * for an immutable item version. The place file carries only this reference; the backing asset ids
  * come from the storage resolve endpoint when the place loads.
@@ -1936,6 +1955,8 @@ struct FMantlePlace
 	TArray<FMantleUIDocument> UIDocuments;
 	/** storage: at most FMantlePlaceLimits::MaxStorageEntries library items, names unique. */
 	TArray<FMantleStorageEntry> Storage;
+	/** avatarStorage: at most FMantlePlaceLimits::MaxAvatarStorageEntries avatar items and custom avatars, each pinned to a version (#296). */
+	TArray<FMantleAvatarStorageEntry> AvatarStorage;
 	/** seats: at most FMantlePlaceLimits::MaxSeatsPerPlace sit spots, each on an entity of the place. */
 	TArray<FMantleSeat> Seats;
 	/**

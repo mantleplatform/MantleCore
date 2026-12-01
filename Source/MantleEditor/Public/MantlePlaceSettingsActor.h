@@ -16,6 +16,7 @@ struct FMantlePlacingSettings;
 struct FMantleWorldItemsSettings;
 struct FMantleMinimapSettings;
 struct FMantleStorageEntry;
+struct FMantleAvatarStorageEntry;
 struct FMantlePlayStyle;
 
 /** How a player who dies is placed back into the world (the place file's settings.respawnMode). */
@@ -381,6 +382,32 @@ struct MANTLEEDITOR_API FMantleStorageSetting
 };
 
 /**
+ * One avatar item a place stores (mantle#296): a name, and the item version it is pinned to. Published as the place file's
+ * avatarStorage[]. Tools > Mantle > Library (Avatar items) fills it; the same list holds #326's custom avatars (Kind customAvatar).
+ */
+USTRUCT()
+struct MANTLEEDITOR_API FMantleAvatarStorageSetting
+{
+	GENERATED_BODY()
+
+	/** What scripts, NPCs and looks call the entry: a letter, then up to 63 letters, digits or underscores. Unique in the place's avatar storage. */
+	UPROPERTY(EditAnywhere, Category = "Mantle")
+	FString Name;
+
+	/** "avatarItem" (a body, hair, clothing or emote) or "customAvatar". */
+	UPROPERTY(EditAnywhere, Category = "Mantle")
+	FString Kind = TEXT("avatarItem");
+
+	/** The item's id: itm_u and 32 lowercase hex digits. */
+	UPROPERTY(EditAnywhere, Category = "Mantle")
+	FString Item;
+
+	/** The item version the place is pinned to. A newer version never reaches the place until you move the entry and publish again. */
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = "1"))
+	int32 Version = 1;
+};
+
+/**
  * A level's Mantle place settings (#266). One per level: "Tools > Mantle > Place settings"
  * finds or adds it, and the exporter reads it into the place file's settings. A level
  * without one publishes the defaults.
@@ -655,6 +682,15 @@ public:
 		meta = (ToolTip = "The library items this place holds, at most 32. Vehicle Spawns name one by its Name in their Storage Item. Find and add items with Tools > Mantle > Library."))
 	TArray<FMantleStorageSetting> Storage;
 
+	/**
+	 * The avatar items (bodies, hair, clothing, emotes) and custom avatars this place stores (mantle#296), at most 1,000, each
+	 * pinned to a version. NPCs, session looks and the editor shop name an entry by its name or item id. Add and move entries
+	 * with Tools > Mantle > Library (Avatar items): a newer version reaches the place only when you move the entry.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Mantle|Storage",
+		meta = (ToolTip = "The avatar items this place stores, at most 1,000. Add them with Tools > Mantle > Library (Avatar items)."))
+	TArray<FMantleAvatarStorageSetting> AvatarStorage;
+
 	// The minimap and full-screen map (#167). Every place gets a map picture at every publish, drawn from the level or your own;
 	// these set how players first see the minimap. A script can show, hide or change it while playing. Only values changed from
 	// these defaults are published.
@@ -833,6 +869,12 @@ public:
 
 	/** The storage entry named exactly Name (case-sensitive), or null. */
 	const FMantleStorageSetting* FindStorageEntry(const FString& Name) const;
+
+	/** Appends this level's avatar storage entries (mantle#296), if it has a settings actor, to Out. */
+	static void ApplyAvatarStorageTo(UWorld* World, TArray<FMantleAvatarStorageEntry>& Out);
+
+	/** Sets the level's avatar storage from a place file's, adding the actor only when the file has entries or the level has an actor. */
+	static void SetAvatarStorageFrom(UWorld* World, const TArray<FMantleAvatarStorageEntry>& Entries);
 
 	/** True when the audience restricts platforms but names none, which cannot be published. */
 	bool HasNoPlatformSelected() const { return !bAllPlatforms && (Platforms & AllPlatformBits()) == 0; }

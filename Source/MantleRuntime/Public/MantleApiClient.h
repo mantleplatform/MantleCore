@@ -3,6 +3,8 @@
 
 #include "CoreMinimal.h"
 
+struct FMantleAvatarStorageEntry;
+
 /** One library item version, as the storage resolve routes take and name it. */
 struct FMantleStorageRef
 {
@@ -416,6 +418,23 @@ public:
 	 * failed result at once.
 	 */
 	static void GetServerAvatarBodyMetricsAsync(const TArray<FString>& ItemIds, FMantleApiCallback OnDone);
+
+	/**
+	 * POST /places/{PlaceId}/avatar-storage/resolve (#296): the place's owner, signed in, resolves the place's avatarStorage
+	 * pins ({"entries":[{kind,item,version}]}) to their items at the pinned versions, {items, missing}, so a local test
+	 * place loads its stored avatar items without a live session.
+	 */
+	static void ResolveAvatarStorageAsync(const FString& PlaceId, const TArray<FMantleAvatarStorageEntry>& Entries, FMantleApiCallback OnDone);
+
+	/**
+	 * POST /server/avatar/check (#296), the dedicated server's check: each of Names (a storage name or an item id) is
+	 * allowed or refused for this session's place, with its pinned version, kind, slot and skeleton. Never falls back
+	 * to a player credential; without a server token OnDone gets a failed result at once.
+	 */
+	static void CheckServerAvatarAsync(const TArray<FString>& NamesOrItems, FMantleApiCallback OnDone);
+
+	/** {"items":[{"item":...} or {"name":...}]}: the check route's body. An id (itm_u...) is sent as item, anything else as name. */
+	static FString MakeAvatarCheckBody(const TArray<FString>& NamesOrItems);
 
 	/**
 	 * The library routes, all with the caller's token, all asynchronous.

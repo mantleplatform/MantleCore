@@ -297,8 +297,39 @@ namespace MantleCosmetic
 	/** Test seam: forgets every registered id. */
 	MANTLERUNTIME_API void ClearLocalDraftIdsForTesting();
 
-	/** The POST /avatar/items/batch body, {"ids":[...]}, condensed JSON. */
-	MANTLERUNTIME_API FString BuildItemBatchBody(const TArray<FString>& ItemIds);
+	/**
+	 * The POST /avatar/items/batch body, {"ids":[...]} plus "placeId" while a place is set (SetBatchPlaceId), condensed
+	 * JSON. With a place the backend serves the versions that place's session pins (#296), for a caller seated in it.
+	 */
+	MANTLERUNTIME_API FString BuildItemBatchBody(const TArray<FString>& ItemIds, bool bPlacePath = true);
+
+	/**
+	 * The place whose session this process is seated in, which every batch call then names (the Batch place path), or
+	 * empty: the plain path. Set by a player's client that joined a session; never by a server, a local run or a preview,
+	 * where no seat exists. Thread-safe.
+	 */
+	MANTLERUNTIME_API void SetBatchPlaceId(const FString& PlaceId);
+	MANTLERUNTIME_API FString GetBatchPlaceId();
+	/** Changes whenever SetBatchPlaceId changes the place: a cheap check (no lock, no string) that what was resolved under another place is stale. */
+	MANTLERUNTIME_API uint32 BatchPlaceSerial();
+
+	/** What a cache or lookup keys an item version by: "<id>" for no version (0, as the session serves it), else "<id>@<version>". */
+	MANTLERUNTIME_API FString ItemKey(const FString& ItemId, int32 Version);
+
+	/**
+	 * POST /places/{id}/avatar-storage/resolve's {items, missing: [{kind, item, version}]}: the items (the same shape as a
+	 * batch's) at their pinned versions, and the item ids that did not resolve. False when the answer is not that shape.
+	 */
+	MANTLERUNTIME_API bool ParseAvatarStorageResolve(const FString& Json, TArray<FMantleCosmeticItem>& OutItems,
+		TArray<FString>& OutMissing, FString& OutWhyNot);
+
+	/**
+	 * Items a local run has resolved through the owner's resolve route (a place with no live session to be seated in): the
+	 * API resolver answers these ids from here instead of asking Batch. Thread-safe.
+	 */
+	MANTLERUNTIME_API void RegisterPinnedItems(const TArray<FMantleCosmeticItem>& Items);
+	MANTLERUNTIME_API bool FindPinnedItem(const FString& ItemId, FMantleCosmeticItem& OutItem);
+	MANTLERUNTIME_API void ClearPinnedItemsForTesting();
 
 	/** Strict server publication fact. No descriptor or editor checkbox can set eligibility. */
 	MANTLERUNTIME_API bool ReadAvatarPublication(const TSharedPtr<FJsonObject>& Object, const FString& Where,

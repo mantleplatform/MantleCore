@@ -2,6 +2,7 @@
 #include "MantleApiClient.h"
 #include "MantleConnection.h"
 #include "MantleCosmeticItem.h"
+#include "MantlePlaceTypes.h"
 #include "MantlePreviewLaunch.h"
 #include "MantleRuntime.h"
 
@@ -778,6 +779,51 @@ void FMantleApiClient::GetServerAvatarBodyMetricsAsync(const TArray<FString>& It
 {
 	// The same {"ids": [...]} body as a resolve.
 	SendServerTokenRequest(TEXT("/server/avatar/metrics"), MakeResolveAssetsBody(ItemIds), OnDone);
+}
+
+void FMantleApiClient::ResolveAvatarStorageAsync(const FString& PlaceId, const TArray<FMantleAvatarStorageEntry>& Entries, FMantleApiCallback OnDone)
+{
+	FString Body;
+	const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer =
+		TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Body);
+	Writer->WriteObjectStart();
+	Writer->WriteArrayStart(TEXT("entries"));
+	for (const FMantleAvatarStorageEntry& Entry : Entries)
+	{
+		Writer->WriteObjectStart();
+		Writer->WriteValue(TEXT("kind"), Entry.Kind);
+		Writer->WriteValue(TEXT("item"), Entry.Item);
+		Writer->WriteValue(TEXT("version"), Entry.Version);
+		Writer->WriteObjectEnd();
+	}
+	Writer->WriteArrayEnd();
+	Writer->WriteObjectEnd();
+	Writer->Close();
+	SendAsync(TEXT("POST"), TEXT("/places/") + FGenericPlatformHttp::UrlEncode(PlaceId) + TEXT("/avatar-storage/resolve"), Body, OnDone);
+}
+
+FString FMantleApiClient::MakeAvatarCheckBody(const TArray<FString>& NamesOrItems)
+{
+	FString Body;
+	const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer =
+		TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Body);
+	Writer->WriteObjectStart();
+	Writer->WriteArrayStart(TEXT("items"));
+	for (const FString& Entry : NamesOrItems)
+	{
+		Writer->WriteObjectStart();
+		Writer->WriteValue(MantleCosmetic::IsItemId(Entry) ? TEXT("item") : TEXT("name"), Entry);
+		Writer->WriteObjectEnd();
+	}
+	Writer->WriteArrayEnd();
+	Writer->WriteObjectEnd();
+	Writer->Close();
+	return Body;
+}
+
+void FMantleApiClient::CheckServerAvatarAsync(const TArray<FString>& NamesOrItems, FMantleApiCallback OnDone)
+{
+	SendServerTokenRequest(TEXT("/server/avatar/check"), MakeAvatarCheckBody(NamesOrItems), OnDone);
 }
 
 void FMantleApiClient::CreateAvatarItemAsync(const FString& ItemJson, const FString& IdempotencyKey, FMantleApiCallback OnDone)
