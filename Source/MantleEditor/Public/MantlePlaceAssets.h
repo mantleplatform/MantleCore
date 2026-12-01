@@ -796,8 +796,14 @@ struct MANTLEEDITOR_API FMantlePlaceDependencies
 	 */
 	void AddScatter(const AActor* Actor);
 
-	/** The actors the exporter publishes, the same ones in the same order, then the level's Script Assets. */
+	/**
+	 * The actors the exporter publishes, the same ones in the same order, then those of the levels in the Prefabs/ folder beside it
+	 * (FMantlePlacePrefabs), then the level's Script Assets.
+	 */
 	static FMantlePlaceDependencies Gather(UWorld* World);
+
+	/** Adds what World's actors, instanced meshes, baked meshes and landscapes use, as Export writes them (not its Script Assets). */
+	void AddLevel(UWorld* World);
 
 	/** Adds one StaticMesh actor's mesh and materials (library ones skipped). */
 	void AddActor(const AStaticMeshActor* Actor);

@@ -8,6 +8,7 @@
 #include "MantleLibraryPublish.h"
 #include "MantlePlaceAssetConverter.h"
 #include "MantlePlaceAssets.h"
+#include "MantlePlacePrefabs.h"
 #include "MantlePlaceValidator.h"
 #include "MantlePublisher.h"
 #include "MantleScriptPackages.h"
@@ -352,6 +353,8 @@ private:
 	TMap<FString, FString> UIDocumentSourceIds;
 	/** The last Export's root place (it names the cell index once that is uploaded), its grid, and its cells, for GetCellUploads and MakeCellIndex. */
 	FMantlePlace CellRootPlace;
+	/** The last Export's prefabs (FMantlePlacePrefabs): the root place file holds them, cells or not. */
+	TArray<FMantleExportedPrefab> CellRootPrefabs;
 	FMantleCellGrid CellGrid;
 	TArray<FMantlePlannedCell> PlannedCells;
 	/** Each cell's files by cell (same order as PlannedCells), as written; the index names them by the ids their uploads return. */

@@ -5,6 +5,7 @@
 #include "MantleCells.h"
 #include "MantleCoverage.h"
 #include "MantlePlaceInstancing.h"
+#include "MantlePlacePrefabs.h"
 #include "MantlePlaceTypes.h"
 #include "MantleScriptApiUsage.h"
 #include "MantleScriptCatalogFiles.h"
@@ -165,6 +166,15 @@ struct FMantleExportResult
 	TArray<FMantlePlannedCell> Cells;
 	FMantleCellReport CellReport;
 
+	/**
+	 * The levels of the Prefabs/ folder beside the level, each a prefab a server script spawns (FMantlePlacePrefabs), in the order
+	 * FMantlePlacePrefabs::FindPrefabLevels finds them. Written into the root place file's prefabs array: pass them to ToJson.
+	 */
+	TArray<FMantleExportedPrefab> Prefabs;
+
+	/** The source asset behind each upload key this export names (prefabs' included): what the file-size measure reads side files from. */
+	TMap<FString, FSoftObjectPath> UploadSources;
+
 	/** Over the root's instance limit or file-size limit (Errors says which, with the fix). Cells never count toward either. */
 	bool bOverBudget = false;
 
@@ -233,6 +243,17 @@ struct FMantleExportOptions
 
 	/** The cell grid (cells-format 4.2); the exporter's own numbers unless a test wants another. */
 	FMantleCellGrid CellGrid = FMantleCellGrid::Default();
+
+	/**
+	 * Export World as one prefab's level, not a place (FMantlePlacePrefabs): its actors, instanced meshes and baked meshes only, and
+	 * none of what belongs to the whole place (settings, scripts, UI, storage, environment, cells, the file-size measure, its own
+	 * prefabs). Repeated plain meshes are packed into instance sets from two alike, not FMantlePlaceInstancing::MinGroupSize. Export
+	 * sets it for each prefab level; a test may too.
+	 */
+	bool bPrefab = false;
+
+	/** With bPrefab: names the place's scripts quote. A mesh of one of these names is never packed, so a script finds it by its name. */
+	const TSet<FString>* PrefabQuotedNames = nullptr;
 };
 
 /**
@@ -753,9 +774,13 @@ public:
 
 	/**
 	 * Serializes a place to JSON text. With Cells (cells-format 2) the root names its cell index: assets[] gets the PlaceCellIndex entry
-	 * (in id order) and the root gets {"cells":{"index": id}}. Without, the root is a whole place, as before.
+	 * (in id order) and the root gets {"cells":{"index": id}}. Without, the root is a whole place, as before. With Prefabs (not
+	 * empty), the root gets the top-level prefabs array after entities; the root alone ever holds it, never a cell file.
 	 */
-	static FString ToJson(const FMantlePlace& Place, const FMantleCellRoot* Cells = nullptr);
+	static FString ToJson(const FMantlePlace& Place, const FMantleCellRoot* Cells = nullptr, const TArray<FMantleExportedPrefab>* Prefabs = nullptr);
+
+	/** {"prefabs": [...]}: Prefabs as the root place file's prefabs array writes them (FMantlePlacePrefabs), the same bytes ToJson writes. */
+	static FString PrefabsToJson(const TArray<FMantleExportedPrefab>& Prefabs);
 
 	/** One entity as the place file and the cell files write it: a JSON object, the same bytes either way. */
 	static FString EntityToJson(const FMantleEntity& Entity);

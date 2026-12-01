@@ -21,7 +21,7 @@ namespace MantleCoverageCpp
 			MantleCoverageCategory::LandscapeGrass, MantleCoverageCategory::WaterCarve, MantleCoverageCategory::Lights, MantleCoverageCategory::Sky,
 			MantleCoverageCategory::Fog, MantleCoverageCategory::PostProcess, MantleCoverageCategory::Volumes,
 			MantleCoverageCategory::Particles, MantleCoverageCategory::Decals, MantleCoverageCategory::Sounds, MantleCoverageCategory::Text,
-			MantleCoverageCategory::SubLevels, MantleCoverageCategory::BlueprintLogic, MantleCoverageCategory::GameplayActors,
+			MantleCoverageCategory::SubLevels, MantleCoverageCategory::Prefabs, MantleCoverageCategory::BlueprintLogic, MantleCoverageCategory::GameplayActors,
 			MantleCoverageCategory::OtherComponents, MantleCoverageCategory::OtherActors };
 		return Order;
 	}

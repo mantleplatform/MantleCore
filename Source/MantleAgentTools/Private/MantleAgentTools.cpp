@@ -382,7 +382,7 @@ FString FMantleAgentTools::ExportPreview(UWorld* World)
 	int64 PlaceJsonBytes = 0;
 	if (Export.bSuccess)
 	{
-		const FTCHARToUTF8 Utf8(*FMantlePlaceExporter::ToJson(Place));
+		const FTCHARToUTF8 Utf8(*FMantlePlaceExporter::ToJson(Place, nullptr, &Export.Prefabs));
 		PlaceJsonBytes = Utf8.Length();
 	}
 

@@ -94,12 +94,23 @@ int64 FMantlePlaceInstancing::CountInstances(const FMantlePlace& Place)
 	return Total;
 }
 
-FMantleGroupReport FMantlePlaceInstancing::GroupStaticMeshes(FMantlePlace& Place, TArray<FMantleInstancedMeshGroup>& Groups)
+FMantleGroupReport FMantlePlaceInstancing::GroupStaticMeshes(FMantlePlace& Place, TArray<FMantleInstancedMeshGroup>& Groups, const int32 MinGroup,
+	const TSet<FString>* KeepNames)
 {
 	using namespace MantlePlaceInstancingPrivate;
 	FMantleGroupReport Report;
 
-	const TSet<FString> Named = NamedIds(Place);
+	TSet<FString> Named = NamedIds(Place);
+	if (KeepNames)
+	{
+		for (const FMantleEntity& Entity : Place.Entities)
+		{
+			if (KeepNames->Contains(Entity.Name))
+			{
+				Named.Add(Entity.Id);
+			}
+		}
+	}
 	TMap<FString, int32> PlainByKey;
 	for (const FMantleEntity& Entity : Place.Entities)
 	{
@@ -127,7 +138,7 @@ FMantleGroupReport FMantlePlaceInstancing::GroupStaticMeshes(FMantlePlace& Place
 		}
 		const FMantleStaticMeshProps& Mesh = Entity.Props.Get<FMantleStaticMeshProps>();
 		const FString Key = FMantlePlaceExporter::InstancedGroupKey(Mesh);
-		if (PlainByKey.FindChecked(Key) < MinGroupSize)
+		if (PlainByKey.FindChecked(Key) < FMath::Max(MinGroup, 2))
 		{
 			Kept.Add(MoveTemp(Entity));
 			continue;

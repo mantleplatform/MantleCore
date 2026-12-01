@@ -6449,8 +6449,14 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 		}
 	}
 
+	// The names the place's scripts (and its packages' scripts) quote: a prefab's mesh of one of these names is never packed into an
+	// instance set, so FindFirst still finds it (FMantlePlacePrefabs).
+	TSet<FString> QuotedInScripts;
+
 	// Pass 2d — scripts, collected from the level's Scripts/ folder on disk rather than from
 	// any per-entity association; S1.8 already dropped the entity-level "scripts" array.
+	// A prefab's level (Options.bPrefab) has none of what belongs to the whole place: scripts, UI, pictures, storage and packages.
+	if (!Options.bPrefab)
 	{
 		const FString ScriptsFolder = GetScriptsFolder(World);
 		TArray<FMantleScriptCatalogEntry> Entries;
@@ -6521,6 +6527,7 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 			// #394: scanned as authored (TypeScript before transpiling), exactly as Check scans it,
 			// so Check's note and the recorded version always agree.
 			Result.ScriptApiNeed.Merge(FMantleScriptApiUsage::ForSource(Entry.Source, Entry.Language));
+			ExporterAddQuotedStrings(Entry.Source, QuotedInScripts);
 
 			FMantleScript Script;
 			Script.Id = ScriptIdByPath.FindChecked(Entry.Path);
@@ -6568,6 +6575,7 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 			Script.Side = Entry.Side;
 			Script.Language = EMantleScriptLanguage::Luau;
 			Script.bAuthoredAsGraph = true;
+			ExporterAddQuotedStrings(Entry.CompiledLuau, QuotedInScripts);
 			Script.Source = Options.ScriptSourceIds.FindRef(Script.Id);
 			if (Script.Source.IsEmpty()) Script.Source = ProvisionalScriptSourceId(Entry.CompiledLuau);
 			Script.AuthorSource = Options.ScriptAuthorSourceIds.FindRef(Script.Id);
@@ -6589,6 +6597,7 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 	// src_ id (or, offline, a provisional one from the text).
 	// #556 item 5: then the images there, each by its uploaded Texture asset's id (listed in assets[]
 	// by Pass 3), or offline a provisional one.
+	if (!Options.bPrefab)
 	{
 		TArray<FMantleUIDocumentFile> UIFiles;
 		TArray<FMantleUIImageFile> UIImages;
@@ -6637,14 +6646,14 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 
 	// #786: the catalog picture Publish captured and prepared, a texture upload like any other. Only a publish has
 	// one; an export for a preview or a file leaves metadata.thumbnail out.
-	if (Options.Assets && !Options.Assets->Thumbnail.IsEmpty())
+	if (!Options.bPrefab && Options.Assets && !Options.Assets->Thumbnail.IsEmpty())
 	{
 		Place.Metadata.Thumbnail = Uploads.IdFor(Options.Assets->Thumbnail, EMantleAssetKind::Texture, nullptr);
 	}
 
 	// #167: the map picture's tiles Publish or the local preview made, texture uploads like any other, and the box they cover. An export
 	// for a file has none, and its settings.minimap carries no image.
-	if (Options.Assets && Options.Assets->MinimapTiles.Num() > 0 && Options.Assets->MinimapBounds.bIsValid)
+	if (!Options.bPrefab && Options.Assets && Options.Assets->MinimapTiles.Num() > 0 && Options.Assets->MinimapBounds.bIsValid)
 	{
 		FMantleMinimapImage& Image = Place.Settings.Minimap.Image;
 		Image.Tiles.Reset();
@@ -6668,6 +6677,7 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 	// Pass 2f — the level's storage, from Mantle Place Settings: the library items the place pins by
 	// name. The schema's rules are the parser's, and every VehicleSpawn's Storage Item must name an entry. The
 	// place file carries references only: nothing is uploaded or converted for a stored item.
+	if (!Options.bPrefab)
 	{
 		AMantlePlaceSettingsActor::ApplyStorageTo(World, Place.Storage);
 		for (const FMantleStorageProblem& Problem : FMantleStorage::CheckEntries(Place.Storage))
@@ -6841,6 +6851,7 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 			for (const FMantleScriptCatalogEntry& Entry : Package.Entries)
 			{
 				ExporterAddQuotedStrings(Entry.Source, ScriptLiterals);
+				ExporterAddQuotedStrings(Entry.Source, QuotedInScripts);
 			}
 		}
 		if (bUsesPackages)
@@ -6861,6 +6872,7 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 	// Pass 2g — the level's Script Assets (Mantle Place Settings): meshes, materials and sounds its
 	// scripts spawn or play by id (#462, #459) though no entity uses them. Listed in assets[] below
 	// exactly as placed content is, and only once when something placed uses the same asset.
+	if (!Options.bPrefab)
 	{
 		const AMantlePlaceSettingsActor* SettingsActor = AMantlePlaceSettingsActor::Find(World);
 		const FString SettingsName = SettingsActor ? SettingsActor->GetName() : FString();
@@ -7196,14 +7208,87 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 		Place.Assets.Sort([](const FMantleAssetRef& A, const FMantleAssetRef& B) { return A.Id < B.Id; });
 	}
 
+	// Pass 3b — prefabs (mantleplatform/mantle#357 gaps 30 and 31): each level of the Prefabs/ folder beside this one, loaded into a
+	// world of its own and exported as a level is, then made a prefab (FMantlePlacePrefabs::Lift): a root Group, ids unique across
+	// the place and every prefab. What its pieces use joins assets[], once. Level Instances placed in this level are not prefabs: their
+	// actors publish above, as before.
+	if (!Options.bPrefab)
+	{
+		TSet<FString> Listed;
+		for (const FMantleAssetRef& Existing : Place.Assets)
+		{
+			Listed.Add(Existing.Id);
+		}
+		for (const FMantlePlacePrefabs::FLoaded& Loaded : FMantlePlacePrefabs::Load(World, Result.Errors))
+		{
+			const FString PrefabPath = FString::Printf(TEXT("/prefabs/%s"), *Loaded.Name);
+			UWorld* PrefabWorld = Loaded.World.Get();
+			if (!PrefabWorld)
+			{
+				Result.Errors.Add(FMantleParseError{ PrefabPath, FString::Printf(TEXT("Prefab '%s' (%s) %s"), *Loaded.Name, *Loaded.Level.GetLongPackageName(),
+					Loaded.Problem.IsEmpty() ? TEXT("could not be loaded.") : *Loaded.Problem) });
+				Result.Coverage.Add(MantleCoverageCategory::Prefabs, EMantleCoverageOutcome::Dropped, Loaded.Name, TEXT("could not be loaded, so it is not published."));
+				continue;
+			}
+			if (Loaded.bUnsaved)
+			{
+				Result.Coverage.Add(MantleCoverageCategory::Prefabs, EMantleCoverageOutcome::Info, Loaded.Name,
+					TEXT("has changes in the editor that are not saved: the saved level is what publishes. Save it and publish again to include them."));
+			}
+
+			FMantleExportOptions PrefabOptions = Options;
+			PrefabOptions.Name = Loaded.Name;
+			PrefabOptions.bPrefab = true;
+			PrefabOptions.PrefabQuotedNames = &QuotedInScripts;
+			FMantleExportResult PrefabExport = Export(PrefabWorld, PrefabOptions);
+			for (const FMantleParseError& Error : PrefabExport.Errors)
+			{
+				Result.Errors.Add(FMantleParseError{ PrefabPath + Error.Path, FString::Printf(TEXT("Prefab '%s': %s"), *Loaded.Name, *Error.Message) });
+			}
+			FMantlePlacePrefabs::AppendCoverage(Loaded.Name, Loaded.InstanceName, PrefabExport.Coverage, Result.Coverage);
+
+			FMantleExportedPrefab Prefab;
+			FMantlePlacePrefabs::Lift(Loaded.Name, Loaded.Level.GetLongPackageName(), PrefabExport.Place.Entities, PrefabExport.Place.Seats.Num(),
+				UsedIds, Prefab, Result.Errors);
+			for (FMantleAssetRef& Ref : PrefabExport.Place.Assets)
+			{
+				if (!Listed.Contains(Ref.Id))
+				{
+					Listed.Add(Ref.Id);
+					Place.Assets.Add(MoveTemp(Ref));
+				}
+			}
+			Result.ProvisionalKeys.Append(PrefabExport.ProvisionalKeys);
+			for (const TPair<FString, FSoftObjectPath>& Source : PrefabExport.UploadSources)
+			{
+				Uploads.SourceOf.FindOrAdd(Source.Key, Source.Value);
+			}
+			Result.Coverage.Add(MantleCoverageCategory::Prefabs, EMantleCoverageOutcome::Kept, Loaded.Name, FMantlePlacePrefabs::DescribePublished(Prefab));
+			int32 Packed = 0;
+			for (const FMantleEntity& Piece : Prefab.Entities)
+			{
+				Packed += Piece.Type == EMantleEntityType::InstancedMesh ? 1 : 0;
+			}
+			UE_LOG(LogMantle, Log, TEXT("MANTLE_PREFAB '%s' %s (%d instanced mesh pieces)"), *Loaded.Name, *FMantlePlacePrefabs::DescribePublished(Prefab), Packed);
+			Result.Prefabs.Add(MoveTemp(Prefab));
+		}
+		FMantlePlacePrefabs::CheckCounts(Result.Prefabs, Result.Errors);
+		Place.Assets.Sort([](const FMantleAssetRef& A, const FMantleAssetRef& B) { return A.Id < B.Id; });
+	}
+
 	Result.bSuccess = Result.Errors.Num() == 0;
 
 	// #628: the level's sun, sky, fog, clouds and post-process, mapped onto what the place can say about its look, and
-	// reported. Before the survey, which leaves those actors and the first sun to it.
-	FMantleEnvironmentExport::Apply(World, IdByActor, Place, Result.Coverage);
+	// reported. Before the survey, which leaves those actors and the first sun to it. Not a prefab's: its level has no look of its own.
+	if (!Options.bPrefab)
+	{
+		FMantleEnvironmentExport::Apply(World, IdByActor, Place, Result.Coverage);
+	}
 
 	// Large places, stage 1 (cells-format 5): the scenery goes to cell files and what must always load stays in the root. This runs
-	// last, because what scripts quote and what other entities name decide what may move.
+	// last, because what scripts quote and what other entities name decide what may move. A prefab has no cells: its repeated meshes
+	// are packed into instance sets of its own.
+	if (!Options.bPrefab)
 	{
 		for (const FMantleScript& Script : Place.Scripts)
 		{
@@ -7230,7 +7315,8 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 			UE_LOG(LogMantle, Log, TEXT("Cells: %d cells (%lld entities, %lld instances) hold the scenery; %lld entities and instances stay in the root"),
 				Result.CellReport.NumCells(), Result.CellReport.CellEntities, Result.CellReport.CellInstances, Result.CellReport.NumStayed());
 		}
-
+	}
+	{
 		// What stays is the root's own: grouped and cut into instance sets level-wide, as before cells.
 		for (FMantleInstancedMeshGroup& Group : Groups)
 		{
@@ -7239,7 +7325,9 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 		}
 		if (Options.bGroupStaticMeshes)
 		{
-			Result.Grouping = FMantlePlaceInstancing::GroupStaticMeshes(Place, Groups);
+			Result.Grouping = Options.bPrefab
+				? FMantlePlaceInstancing::GroupStaticMeshes(Place, Groups, /*MinGroup*/ 2, Options.PrefabQuotedNames)
+				: FMantlePlaceInstancing::GroupStaticMeshes(Place, Groups);
 			if (Result.Grouping.Actors > 0)
 			{
 				Result.Coverage.Add(MantleCoverageCategory::StaticMeshes, EMantleCoverageOutcome::Approximated, TEXT("identical mesh actors"),
@@ -7271,11 +7359,14 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 	}
 
 	Result.bSuccess = Result.Errors.Num() == 0;
+	Result.UploadSources = Uploads.SourceOf;
 
 	// What the root place file holds against what the backend takes (GhzGarage/mantle#818): the 8 MiB file and the 100,000 instances
-	// apply to the root only; cells have their own limits, and a dense cell gets more files instead of a refusal.
+	// apply to the root only; cells have their own limits, and a dense cell gets more files instead of a refusal. Prefabs are in the
+	// root file, so they count toward both (their instances once each, not per copy); a prefab's own export is measured with its place.
+	if (!Options.bPrefab)
 	{
-		Result.InstanceTotal = FMantlePlaceInstancing::CountInstances(Place);
+		Result.InstanceTotal = FMantlePlaceInstancing::CountInstances(Place) + FMantlePlacePrefabs::CountInstances(Result.Prefabs);
 		Result.DrawDistanceEntities = FMantleDrawDistance::CountEntities(Place);
 		Result.CollisionOnlyEntities = 0;
 		// MantleCore#189: the meshes drawn somewhere and the ones only ever collision; a mesh only collision gets no Lumen or Nanite file.
@@ -7292,6 +7383,16 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 			if (Mesh)
 			{
 				NoteMesh(*Mesh);
+			}
+		}
+		for (const FMantleExportedPrefab& Prefab : Result.Prefabs)
+		{
+			for (const FMantleEntity& Entity : Prefab.Entities)
+			{
+				if (const FMantleStaticMeshProps* Mesh = MantleMeshPropsOf(Entity))
+				{
+					NoteMesh(*Mesh);
+				}
 			}
 		}
 		for (const FMantlePlannedCell& Cell : Result.Cells)
@@ -7323,7 +7424,7 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 		Measure.IndexId = FMantlePlaceAssets::ProvisionalId(TEXT("cellindex"));
 		Measure.Hash = TEXT("sha256:") + FString::ChrN(64, TEXT('f'));
 		Measure.Bytes = FMantleCellFiles::MaxIndexBytes;
-		const FString RootText = ToJson(Place, Result.Cells.Num() > 0 ? &Measure : nullptr);
+		const FString RootText = ToJson(Place, Result.Cells.Num() > 0 ? &Measure : nullptr, &Result.Prefabs);
 		const FTCHARToUTF8 RootJson(*RootText);
 		Result.PlaceBytesAsWritten = RootJson.Length();
 		// MantleCore#189: and measured as the backend gets it, after every upload. Before conversion each mesh and material is one entry
@@ -8040,11 +8141,42 @@ namespace
 
 	Writer->WriteObjectEnd();
 	}
+
+	/** The root place file's prefabs array (FMantlePlacePrefabs): {id, name, entities}, each entity as the entities array writes it. */
+	void ExporterWritePrefabs(const TSharedRef<FWriter>& Writer, const TArray<FMantleExportedPrefab>& Prefabs)
+	{
+		Writer->WriteArrayStart(TEXT("prefabs"));
+		for (const FMantleExportedPrefab& Prefab : Prefabs)
+		{
+			Writer->WriteObjectStart();
+			Writer->WriteValue(TEXT("id"), Prefab.Id);
+			Writer->WriteValue(TEXT("name"), Prefab.Name);
+			Writer->WriteArrayStart(TEXT("entities"));
+			for (const FMantleEntity& Entity : Prefab.Entities)
+			{
+				WriteEntityJson(Writer, Entity);
+			}
+			Writer->WriteArrayEnd();
+			Writer->WriteObjectEnd();
+		}
+		Writer->WriteArrayEnd();
+	}
 }
 
 uint64 FMantlePlaceExporter::MortonCode(const FVector& Location, const FBox& Bounds)
 {
 	return ExporterMortonCodeImpl(Location, Bounds);
+}
+
+FString FMantlePlaceExporter::PrefabsToJson(const TArray<FMantleExportedPrefab>& Prefabs)
+{
+	FString Output;
+	const TSharedRef<FWriter> Writer = FWriterFactory::Create(&Output);
+	Writer->WriteObjectStart();
+	ExporterWritePrefabs(Writer, Prefabs);
+	Writer->WriteObjectEnd();
+	Writer->Close();
+	return Output;
 }
 
 FString FMantlePlaceExporter::EntityToJson(const FMantleEntity& Entity)
@@ -8056,7 +8188,7 @@ FString FMantlePlaceExporter::EntityToJson(const FMantleEntity& Entity)
 	return Output;
 }
 
-FString FMantlePlaceExporter::ToJson(const FMantlePlace& Place, const FMantleCellRoot* Cells)
+FString FMantlePlaceExporter::ToJson(const FMantlePlace& Place, const FMantleCellRoot* Cells, const TArray<FMantleExportedPrefab>* Prefabs)
 {
 	FString Output;
 	const TSharedRef<FWriter> Writer = FWriterFactory::Create(&Output);
@@ -8510,6 +8642,13 @@ FString FMantlePlaceExporter::ToJson(const FMantlePlace& Place, const FMantleCel
 		WriteEntityJson(Writer, Entity);
 	}
 	Writer->WriteArrayEnd();
+
+	// mantleplatform/mantle#357 gaps 30 and 31: only when the level has prefabs, so a place without them stays byte-identical and
+	// is never sent a key an older client refuses.
+	if (Prefabs && Prefabs->Num() > 0)
+	{
+		ExporterWritePrefabs(Writer, *Prefabs);
+	}
 
 	if (Place.Scripts.Num() > 0)
 	{

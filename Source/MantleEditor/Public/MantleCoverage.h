@@ -43,6 +43,8 @@ namespace MantleCoverageCategory
 	inline const TCHAR* const Sounds = TEXT("Sounds");
 	inline const TCHAR* const Text = TEXT("World text");
 	inline const TCHAR* const SubLevels = TEXT("Sub-levels");
+	/** The levels in the place's Prefabs/ folder, each published as a prefab a server script spawns (Assets:SpawnLevel). */
+	inline const TCHAR* const Prefabs = TEXT("Prefabs");
 	inline const TCHAR* const BlueprintLogic = TEXT("Blueprint logic");
 	inline const TCHAR* const OtherComponents = TEXT("Other components");
 	inline const TCHAR* const OtherActors = TEXT("Other actors");

@@ -651,7 +651,7 @@ bool FMantleLevelPublishSource::WriteRoot(const FMantleCellRoot& Index, FString&
 		OutMessage = TEXT("There is no cell index to name: the level changed since it was exported.");
 		return false;
 	}
-	OutPlaceJson = FMantlePlaceExporter::ToJson(CellRootPlace, &Index);
+	OutPlaceJson = FMantlePlaceExporter::ToJson(CellRootPlace, &Index, &CellRootPrefabs);
 	return true;
 }
 
@@ -770,6 +770,7 @@ EMantlePlaceExportOutcome FMantleLevelPublishSource::Export(const FMantlePlaceAs
 	if (bHasCells)
 	{
 		CellRootPlace = Exported.Place;
+		CellRootPrefabs = Exported.Prefabs;
 		CellGrid = Exported.CellGrid;
 		PlannedCells = Exported.Cells;
 		OutPlaceJson.Reset();
@@ -777,8 +778,9 @@ EMantlePlaceExportOutcome FMantleLevelPublishSource::Export(const FMantlePlaceAs
 	else
 	{
 		CellRootPlace = FMantlePlace();
+		CellRootPrefabs.Reset();
 		PlannedCells.Reset();
-		OutPlaceJson = FMantlePlaceExporter::ToJson(Exported.Place);
+		OutPlaceJson = FMantlePlaceExporter::ToJson(Exported.Place, nullptr, &Exported.Prefabs);
 	}
 
 	// The ids scripts use for the Script Assets, which exist only once they are uploaded: the
@@ -1114,6 +1116,8 @@ void FMantleLevelPublishSource::EndPublish()
 		LoadedCells.Reset();
 		LoadedLevelInstances.Reset();
 	}
+	// The prefab levels Gather and Export loaded (FMantlePlacePrefabs) go too.
+	FMantlePlacePrefabs::ReleaseAll();
 	WorldPartitionNote.Reset();
 }
 
