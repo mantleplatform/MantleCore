@@ -286,6 +286,67 @@ bool FMantlePrefabRefusalsTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantlePrefabReferencesTest,
+	"Mantle.Editor.Prefabs.IdReferencesFollowTheNewIds",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantlePrefabReferencesTest::RunTest(const FString& Parameters)
+{
+	using namespace MantlePlacePrefabsTestPrivate;
+
+	// An interactable door whose parts name its handle (anchor) and its panel and a refused spawn (highlights).
+	TArray<FMantleEntity> Entities;
+	FMantleEntity Door = MakeEntity(TEXT("ent_door"), EMantleEntityType::Group, TEXT("Door"));
+	FMantleInteractableSpec Interactable;
+	FMantleInteractablePartSpec& Part = Interactable.Parts.AddDefaulted_GetRef();
+	Part.Id = TEXT("handle");
+	Part.AnchorEntity = TEXT("ent_handle");
+	Part.HighlightEntities = { TEXT("ent_panel"), TEXT("ent_spawn") };
+	Door.Interactable = Interactable;
+	Entities.Add(Door);
+	Entities.Add(MakeEntity(TEXT("ent_handle"), EMantleEntityType::Group, TEXT("Handle"), TEXT("ent_door")));
+	Entities.Add(MakeEntity(TEXT("ent_panel"), EMantleEntityType::Group, TEXT("Panel"), TEXT("ent_door")));
+
+	// A kept Group, a refused spawn under it, a refused point under that, and a child of the point: the child goes under the kept
+	// Group (the nearest kept ancestor), with both refused transforms composed in.
+	FMantleEntity Shelf = MakeEntity(TEXT("ent_shelf"), EMantleEntityType::Group, TEXT("Shelf"));
+	FMantleEntity Spawn = MakeEntity(TEXT("ent_spawn"), EMantleEntityType::VehicleSpawn, TEXT("Car"), TEXT("ent_shelf"));
+	Spawn.Transform = FTransform(FVector(100.0, 0.0, 0.0));
+	FMantleEntity Point = MakeEntity(TEXT("ent_point"), EMantleEntityType::ScriptPoint, TEXT("Point"), TEXT("ent_spawn"));
+	Point.Transform = FTransform(FVector(0.0, 10.0, 0.0));
+	FMantleEntity Cup = MakeEntity(TEXT("ent_cup"), EMantleEntityType::Group, TEXT("Cup"), TEXT("ent_point"));
+	Cup.Transform = FTransform(FVector(0.0, 0.0, 1.0));
+	Entities.Append({ Shelf, Spawn, Point, Cup });
+
+	TSet<FString> Used;
+	FMantleExportedPrefab Prefab;
+	TArray<FMantleParseError> Errors;
+	FMantlePlacePrefabs::Lift(TEXT("Room"), FString(), Entities, 0, Used, Prefab, Errors);
+	TestEqual(TEXT("the spawn and the point are refused"), Errors.Num(), 2);
+
+	auto Find = [&Prefab](const TCHAR* Name) { return Prefab.Entities.FindByPredicate([Name](const FMantleEntity& Entity) { return Entity.Name == Name; }); };
+	const FMantleEntity* NewDoor = Find(TEXT("Door"));
+	const FMantleEntity* NewHandle = Find(TEXT("Handle"));
+	const FMantleEntity* NewPanel = Find(TEXT("Panel"));
+	if (!TestTrue(TEXT("the door and its parts are kept"), NewDoor && NewHandle && NewPanel && NewDoor->Interactable.IsSet()))
+	{
+		return false;
+	}
+	const FMantleInteractablePartSpec& NewPart = NewDoor->Interactable.GetValue().Parts[0];
+	TestEqual(TEXT("the part's anchor is the handle's new id"), NewPart.AnchorEntity, NewHandle->Id);
+	TestTrue(TEXT("its highlight is the panel's new id, and the refused spawn is dropped"), NewPart.HighlightEntities == TArray<FString>({ NewPanel->Id }));
+
+	const FMantleEntity* NewShelf = Find(TEXT("Shelf"));
+	const FMantleEntity* NewCup = Find(TEXT("Cup"));
+	if (TestTrue(TEXT("the shelf and the cup are kept"), NewShelf && NewCup))
+	{
+		TestEqual(TEXT("the cup is under the nearest kept ancestor"), NewCup->Parent, NewShelf->Id);
+		TestTrue(TEXT("where it was under the refused ones"), NewCup->Transform.GetLocation().Equals(FVector(100.0, 10.0, 1.0), 1.0e-6));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FMantlePrefabNamesAndCountsTest,
 	"Mantle.Editor.Prefabs.NamesAndCounts",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)

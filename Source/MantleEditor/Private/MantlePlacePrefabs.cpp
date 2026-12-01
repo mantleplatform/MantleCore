@@ -5,6 +5,7 @@
 #include "AssetRegistry/IAssetRegistry.h"
 #include "Engine/Level.h"
 #include "Engine/LevelStreamingDynamic.h"
+#include "LevelInstance/LevelInstanceInterface.h"
 #include "Engine/World.h"
 #include "HAL/FileManager.h"
 #include "MantleCoverage.h"
@@ -42,7 +43,8 @@ namespace MantlePlacePrefabsPrivate
 	struct FCached
 	{
 		FString Name;
-		FDateTime Stamp;
+		/** What was on disk when it was loaded, by long package name: the level's own and each nested Level Instance's level (SignatureOf). */
+		TMap<FString, FString> Signatures;
 		TWeakObjectPtr<UWorld> World;
 		TWeakObjectPtr<ULevelStreaming> Streaming;
 		FMantlePlaceWorldPartition::FLoadResult Nested;
@@ -81,14 +83,48 @@ namespace MantlePlacePrefabsPrivate
 		UE_LOG(LogMantle, Log, TEXT("Prefab: let go of '%s'"), *Entry.Name);
 	}
 
-	FDateTime StampOf(const FString& PackageName)
+	/**
+	 * What a level is on disk, for knowing when it changed: its map file's time, and the newest time and the count of the files in
+	 * its external actors folder (a level with one file per actor saves an edited actor there, not in the map file).
+	 */
+	FString SignatureOf(const FString& PackageName)
 	{
 		FString Filename;
 		if (!FPackageName::TryConvertLongPackageNameToFilename(PackageName, Filename, FPackageName::GetMapPackageExtension()))
 		{
-			return FDateTime::MinValue();
+			return FString();
 		}
-		return IFileManager::Get().GetTimeStamp(*Filename);
+		FString Signature = IFileManager::Get().GetTimeStamp(*Filename).ToString();
+		FString ActorsFolder;
+		if (FPackageName::TryConvertLongPackageNameToFilename(ULevel::GetExternalActorsPath(PackageName), ActorsFolder))
+		{
+			FDateTime Newest = FDateTime::MinValue();
+			int32 Files = 0;
+			IFileManager::Get().IterateDirectoryStatRecursively(*ActorsFolder, [&Newest, &Files](const TCHAR*, const FFileStatData& Stat)
+			{
+				if (!Stat.bIsDirectory)
+				{
+					++Files;
+					Newest = FMath::Max(Newest, Stat.ModificationTime);
+				}
+				return true;
+			});
+			Signature += FString::Printf(TEXT("|%d|%s"), Files, *Newest.ToString());
+		}
+		return Signature;
+	}
+
+	/** Whether every level Entry was loaded from is as it was on disk then. */
+	bool IsCurrent(const FCached& Entry)
+	{
+		for (const TPair<FString, FString>& Level : Entry.Signatures)
+		{
+			if (SignatureOf(Level.Key) != Level.Value)
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -100,7 +136,7 @@ namespace MantlePlacePrefabsPrivate
 	{
 		FCached Out;
 		Out.Name = Name;
-		Out.Stamp = StampOf(PackageName);
+		Out.Signatures.Add(PackageName, SignatureOf(PackageName));
 
 		UWorld* World = UWorld::CreateWorld(EWorldType::Editor, /*bInformEngineOfWorld*/ false,
 			FName(*FString::Printf(TEXT("MantlePrefabWorld_%s"), *Name)), /*InWorldPackage*/ nullptr, /*bAddToRoot*/ true);
@@ -136,6 +172,15 @@ namespace MantlePlacePrefabsPrivate
 		}
 
 		FMantlePlaceWorldPartition::LoadLevelInstances(World, Out.Nested);
+		// The levels of the Level Instances inside it too: one saved on its own (a kitchen inside the apartment) reloads the prefab.
+		for (const TWeakObjectPtr<UObject>& Nested : Out.Nested.LevelInstances)
+		{
+			if (const ILevelInstanceInterface* Instance = Cast<ILevelInstanceInterface>(Nested.Get()))
+			{
+				const FString NestedPackage = Instance->GetWorldAssetPackage();
+				Out.Signatures.FindOrAdd(NestedPackage, SignatureOf(NestedPackage));
+			}
+		}
 		UE_LOG(LogMantle, Log, TEXT("Prefab: loaded '%s' (%s) for the publish, with %d Level Instance(s) inside it"),
 			*Name, *PackageName, Out.Nested.LevelInstances.Num());
 		if (Out.Nested.LevelInstancesFailed > 0)
@@ -290,17 +335,49 @@ bool FMantlePlacePrefabs::Lift(const FString& Name, const FString& Level, const 
 			Piece.Type = EMantleEntityType::Group;
 			Piece.Props.Set<FMantleEmptyProps>(FMantleEmptyProps{});
 		}
-		const FString* Parent = Source->Parent.IsEmpty() ? nullptr : NewIds.Find(Source->Parent);
-		if (!Source->Parent.IsEmpty() && !Parent)
+		// Its parent, or when that was refused the nearest kept ancestor, with the refused ones' transforms composed in, so it stays
+		// where it is. None kept: under the pivot.
+		const FString* Parent = nullptr;
+		FString AncestorId = Source->Parent;
+		for (int32 Depth = 0; !AncestorId.IsEmpty() && Depth < Entities.Num(); ++Depth)
 		{
-			// Its parent was refused above: it stays where it is, under the pivot, with the transform it had under that parent.
-			const FMantleEntity* Refused = Entities.FindByPredicate([Source](const FMantleEntity& Entity) { return Entity.Id == Source->Parent; });
-			if (Refused)
+			Parent = NewIds.Find(AncestorId);
+			if (Parent)
 			{
-				Piece.Transform = Source->Transform * Refused->Transform;
+				break;
 			}
+			const FMantleEntity* Refused = Entities.FindByPredicate([&AncestorId](const FMantleEntity& Entity) { return Entity.Id == AncestorId; });
+			if (!Refused)
+			{
+				break;
+			}
+			Piece.Transform = Piece.Transform * Refused->Transform;
+			AncestorId = Refused->Parent;
 		}
 		Piece.Parent = Parent ? *Parent : Root.Id;
+
+		// Every other entity id it names, through the same new ids: an interactable's parts (their anchor and highlighted pieces).
+		// One that names a refused entity names none.
+		if (Piece.Interactable.IsSet())
+		{
+			for (FMantleInteractablePartSpec& Part : Piece.Interactable.GetValue().Parts)
+			{
+				if (!Part.AnchorEntity.IsEmpty())
+				{
+					const FString* Anchor = NewIds.Find(Part.AnchorEntity);
+					Part.AnchorEntity = Anchor ? *Anchor : FString();
+				}
+				TArray<FString> Highlights;
+				for (const FString& Highlight : Part.HighlightEntities)
+				{
+					if (const FString* Mapped = NewIds.Find(Highlight))
+					{
+						Highlights.Add(*Mapped);
+					}
+				}
+				Part.HighlightEntities = MoveTemp(Highlights);
+			}
+		}
 		Out.Entities.Add(MoveTemp(Piece));
 	}
 	return OutErrors.Num() == ErrorsBefore;
@@ -442,8 +519,8 @@ TArray<FMantlePlacePrefabs::FLoaded> FMantlePlacePrefabs::Load(const UWorld* Pla
 		}
 		const FString PackageName = Levels[Index].GetLongPackageName();
 		FCached* Cached = Cache().Find(PackageName);
-		// Loaded again when its file changed (saved since), or when what was loaded is gone.
-		if (Cached && (Cached->Stamp != StampOf(PackageName) || (Cached->Problem.IsEmpty() && !Cached->World.IsValid())))
+		// Loaded again when it or a level nested in it changed on disk (saved since), or when what was loaded is gone.
+		if (Cached && (!IsCurrent(*Cached) || (Cached->Problem.IsEmpty() && !Cached->World.IsValid())))
 		{
 			Release(*Cached);
 			Cache().Remove(PackageName);

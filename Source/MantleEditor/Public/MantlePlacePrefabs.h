@@ -81,7 +81,9 @@ public:
 	 * Makes Out, the prefab named Name, from Entities, the export of its level: a root Group first, every entity without a parent
 	 * put under it, ids made with PieceEntityId (suffixed, as Export does, when one is in InOutUsedIds, which gets every id this
 	 * writes), a PlayerStart made an empty Group of the same name, and every entity of a type IsAllowedType refuses named in
-	 * OutErrors and left out. Seats (Mantle Seats on the level's props) are refused too: a prefab has none. False when it added an error.
+	 * OutErrors and left out (a child of a refused entity goes under its nearest kept ancestor, where it was). Every other entity id
+	 * an entity names (an interactable's part anchors and highlights) follows the new ids; one naming a refused entity names none.
+	 * Seats (Mantle Seats on the level's props) are refused too: a prefab has none. False when it added an error.
 	 */
 	static bool Lift(const FString& Name, const FString& Level, const TArray<FMantleEntity>& Entities, int32 Seats,
 		TSet<FString>& InOutUsedIds, FMantleExportedPrefab& Out, TArray<FMantleParseError>& OutErrors);
