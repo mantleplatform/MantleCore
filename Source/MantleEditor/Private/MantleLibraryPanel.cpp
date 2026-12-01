@@ -2356,9 +2356,9 @@ void SMantleLibraryPanel::OnAvatarPageAnswer(const FMantleApiResult& Result, con
 		if (bMine)
 		{
 			bool bAllTags = true;
-			for (const FString& Tag : WantedTags)
+			for (const FString& WantedTag : WantedTags)
 			{
-				bAllTags = bAllTags && Item.Tags.Contains(Tag);
+				bAllTags = bAllTags && Item.Tags.Contains(WantedTag);
 			}
 			if (!bAllTags || (!Needle.IsEmpty() && !Item.Name.Contains(Needle, ESearchCase::IgnoreCase)))
 			{
