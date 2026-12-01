@@ -53,6 +53,13 @@ public:
 	 */
 	void Ask(const TArray<FString>& Keys, TFunction<void()> OnDone);
 
+	/**
+	 * A check for a seated player's SetLook (#296): the player's own wardrobe items pass too. One request (Keys is at most a
+	 * look's items, well under the backend's 100), not cached, because what a player holds can change. OnDone runs on the game
+	 * thread with the answers in Keys order, or null when the request failed or its answer could not be read.
+	 */
+	static void AskForPlayer(const FString& PlayerId, const TArray<FString>& Keys, TFunction<void(const TArray<FMantleAvatarCheckEntry>* Answers)> OnDone);
+
 	/** Test seam: records answers as if the backend had given them. */
 	void Record(const TArray<FMantleAvatarCheckEntry>& Entries);
 	void ResetForTesting();

@@ -98,6 +98,29 @@ bool FMantleAvatarCheck::AreKnown(const TArray<FString>& Keys) const
 	return true;
 }
 
+void FMantleAvatarCheck::AskForPlayer(const FString& PlayerId, const TArray<FString>& Keys, TFunction<void(const TArray<FMantleAvatarCheckEntry>* Answers)> OnDone)
+{
+	if (Keys.IsEmpty())
+	{
+		const TArray<FMantleAvatarCheckEntry> None;
+		OnDone(&None);
+		return;
+	}
+	FMantleApiClient::CheckServerAvatarAsync(Keys, FMantleApiCallback::CreateLambda([Keys, OnDone](const FMantleApiResult& Response)
+	{
+		TArray<FMantleAvatarCheckEntry> Answers;
+		FString WhyNot;
+		if (Response.bSuccess && ParseResponse(Response.Body, Keys, Answers, WhyNot))
+		{
+			OnDone(&Answers);
+			return;
+		}
+		UE_LOG(LogMantle, Warning, TEXT("MANTLE_AVATAR_CHECK failed for a player's look items=%d status=%d: %s"), Keys.Num(), Response.StatusCode,
+			Response.bSuccess ? *WhyNot : *Response.Message);
+		OnDone(nullptr);
+	}), PlayerId);
+}
+
 void FMantleAvatarCheck::Record(const TArray<FMantleAvatarCheckEntry>& Entries)
 {
 	for (const FMantleAvatarCheckEntry& Entry : Entries)

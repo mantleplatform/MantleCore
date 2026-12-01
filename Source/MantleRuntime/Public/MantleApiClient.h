@@ -431,10 +431,19 @@ public:
 	 * allowed or refused for this session's place, with its pinned version, kind, slot and skeleton. Never falls back
 	 * to a player credential; without a server token OnDone gets a failed result at once.
 	 */
-	static void CheckServerAvatarAsync(const TArray<FString>& NamesOrItems, FMantleApiCallback OnDone);
+	static void CheckServerAvatarAsync(const TArray<FString>& NamesOrItems, FMantleApiCallback OnDone, const FString& PlayerId = FString());
 
-	/** {"items":[{"item":...} or {"name":...}]}: the check route's body. An id (itm_u...) is sent as item, anything else as name. */
-	static FString MakeAvatarCheckBody(const TArray<FString>& NamesOrItems);
+	/** {"items":[{"item":...} or {"name":...}]}: the check route's body. An id (itm_u...) is sent as item, anything else as name.
+	 *  With a PlayerId (a seated player's account id), the player's own wardrobe items also pass (a SetLook dressing them). */
+	static FString MakeAvatarCheckBody(const TArray<FString>& NamesOrItems, const FString& PlayerId = FString());
+
+	/**
+	 * PUT /server/avatar/session-look (#296): reports the item ids of the session look this server put on PlayerId, so Batch's
+	 * place path serves the player's own items to the others in the session. Replaces the earlier report; an empty list
+	 * takes it back (ResetLook).
+	 */
+	static void ReportSessionLookAsync(const FString& PlayerId, const TArray<FString>& ItemIds, FMantleApiCallback OnDone);
+	static FString MakeSessionLookReportBody(const FString& PlayerId, const TArray<FString>& ItemIds);
 
 	/**
 	 * The library routes, all with the caller's token, all asynchronous.

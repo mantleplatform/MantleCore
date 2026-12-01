@@ -899,7 +899,7 @@ interface AssetsService {
 }
 const Assets: AssetsService;
 
-/** The local player's avatar: open the avatar editor over the place and play their equipped emotes. On the server, read a player's look with Player.Avatar and Player.Wearing. */
+/** The local player's avatar: open the avatar editor over the place and play their equipped emotes. On the server, read a player's own look with Player.Avatar and Player.Wearing, and dress players for the visit with SetLook. */
 interface AvatarService {
 	/** The avatar editor closed (client only), by the player or by CloseEditor. saved is true when the player saved a look while it was open; LookChanged says what changed once their account has it. */
 	readonly editorClosed: Signal<[saved: boolean]>;
@@ -915,6 +915,10 @@ interface AvatarService {
 	openEditor(options?: { categories?: (string)[] | undefined; title?: string | undefined; freezeCharacter?: boolean | undefined } | undefined): boolean;
 	/** Play one of the local player's equipped emotes, by its item id (an emote on their emote wheel). Returns false, and plays nothing, when itemId is not one of their equipped emotes, when they have no character, or when called again too soon. true means the request went to the server, which checks it again and can still refuse it (the player is moving, in the air, seated or dead). (client only) */
 	playEmote(itemId: string): boolean;
+	/** Take the session look off a player, so everyone sees their own look again. Returns false when they had none. (server only) */
+	resetLook(player: Player): boolean;
+	/** Put a whole look on a player for this visit, body included. Nothing is written to their account, and it is never saved: a script keeps a look with GetLook and puts it back with SetLook. The look is a table in the avatar descriptor's shape (a first letter in either case): body {avatarItemId, skinToneId, eyeColorId, heightPct, ...}, hairColors, eyes, appearance, and wearing, either a list of {slot, itemId, colors?, tucked?, finger?} or a table of slot name to item id ("" empties the slot). A group the look names replaces that whole group. Items are checked first: each must be stored by the place (its storage name or its item id) or be one the player holds for wearing, and fit the slot it is put in; the others are left off and listed in refused. options.Mode is "layer" (default: only what the look names changes, everything else shows the player's own look and follows their edits during the visit) or "replace" (the look is the whole look: it must name a body, everything it does not name is empty, and the player's own look never shows, also after a respawn). options.ClearClothing empties every clothing and accessory slot a layer look does not fill. The script's accessories win the accessory limit. Everyone in the session sees it, late joiners too, and it stays through death, Respawn and Spawn. Player.Avatar and Player.Wearing keep reading the player's own look. The signal fires once the items are checked, with ok false and an error when nothing was applied. (server only) */
+	setLook(player: Player, look: Record<string, any>, options?: { mode?: string | undefined; clearClothing?: boolean | undefined } | undefined): Signal<[{ ok: boolean; error?: string | undefined; refused: ({ slot: string; item: string; reason: string })[] }]>;
 }
 const Avatar: AvatarService;
 
