@@ -79,6 +79,7 @@
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SBorder.h"
+#include "MantlePlacePrefabs.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SWindow.h"
 #include "Widgets/Text/STextBlock.h"
@@ -540,6 +541,11 @@ void FMantleEditorModule::StartupModule()
 	// #563 stage 3: the toolbar's icons, before the menus that name them.
 	FMantleEditorStyle::Initialize();
 
+	// Prefab levels an export loaded stay loaded for the next export (Publish lets go of them when it ends; a preview export,
+	// Check and the agent tools do not). Their worlds must be destroyed before the exit's last garbage collection, or their
+	// subsystems are collected while still initialized.
+	PrefabsPreExitHandle = FCoreDelegates::OnEnginePreExit.AddStatic(&FMantlePlacePrefabs::ReleaseAll);
+
 	UToolMenus::RegisterStartupCallback(
 		FSimpleMulticastDelegate::FDelegate::CreateStatic(&FMantleEditorModule::RegisterMenus));
 
@@ -649,6 +655,7 @@ void FMantleEditorModule::ShutdownModule()
 	FMantleTestLocally::Get().Stop();
 	FCoreDelegates::GetOnPostEngineInit().Remove(AgentToolsHandle);
 	FCoreDelegates::GetOnPostEngineInit().Remove(SeatVisualizerHandle);
+	FCoreDelegates::OnEnginePreExit.Remove(PrefabsPreExitHandle);
 	SMantleCosmeticPanel::UnregisterTab();
 	SMantleVehicleBuilder::UnregisterTab();
 	SMantleLibraryPanel::UnregisterTab();
