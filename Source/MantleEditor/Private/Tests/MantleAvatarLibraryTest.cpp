@@ -430,6 +430,11 @@ bool FMantleAvatarStorageRulesTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("version_not_found names the version"), FMantleAvatarStorage::DescribeMissing(Entries, Missing[1]).Contains(TEXT("version 9")));
 		TestTrue(TEXT("a custom avatar is said plainly"), FMantleAvatarStorage::DescribeMissing(Entries, Missing[2]).Contains(TEXT("custom avatar")));
 	}
+	// not_found covers a private, taken-down, never-approved or missing item: the sentence claims none of those.
+	const FString NotFound = FMantleAvatarStorage::DescribeMissing(Entries, FMantleAvatarMissing{ TEXT("avatarItem"), ItemId(1), 1, TEXT("not_found") });
+	TestTrue(TEXT("not_found says not found or not available"), NotFound.Contains(TEXT("was not found, or is not available to you")));
+	TestFalse(TEXT("and does not say deleted, taken down or private"), NotFound.Contains(TEXT("deleted")) || NotFound.Contains(TEXT("taken down")) || NotFound.Contains(TEXT("private")) || NotFound.Contains(TEXT("exist")));
+	TestFalse(TEXT("not_held is not worded as not_found"), FMantleAvatarStorage::DescribeMissing(Entries, Missing[0]).Contains(TEXT("not found")));
 	TestEqual(TEXT("an answer with nothing missing reads empty"), FMantleAvatarStorage::ParseMissing(TEXT("{\"items\":[],\"missing\":[]}")).Num(), 0);
 	TestTrue(TEXT("every reason has its own sentence"), FMantleAvatarStorage::DescribeMissing(Entries, FMantleAvatarMissing{ TEXT("avatarItem"), ItemId(1), 1, TEXT("taken_down") }).Contains(TEXT("taken down"))
 		&& FMantleAvatarStorage::DescribeMissing(Entries, FMantleAvatarMissing{ TEXT("avatarItem"), ItemId(1), 1, TEXT("place_off") }).Contains(TEXT("no longer offered"))

@@ -432,7 +432,7 @@ FString FMantleAvatarStorage::DescribeGateIssue(const TArray<FMantleAvatarStorag
 	{
 		return FString();
 	}
-	return FString::Printf(TEXT("\"%s\" is not in your library for place use, or has been taken down."), *Entries[Index].Name);
+	return FString::Printf(TEXT("\"%s\" is not available to you for place use."), *Entries[Index].Name);
 }
 
 FString FMantleAvatarStorage::MakeResolveBody(const TArray<FMantleAvatarStorageEntry>& Entries)
@@ -509,7 +509,8 @@ FString FMantleAvatarStorage::DescribeMissing(const TArray<FMantleAvatarStorageE
 	}
 	if (Reason == TEXT("not_found"))
 	{
-		return Name + (Missing.Kind == TEXT("customAvatar") ? TEXT(" is a custom avatar, which places cannot store yet.") : TEXT(" does not exist on Mantle."));
+		// Mantle reads not_found for an item that is private, taken down, never approved or missing, so nothing more is claimed.
+		return Name + (Missing.Kind == TEXT("customAvatar") ? TEXT(" is a custom avatar, which places cannot store yet.") : TEXT(" was not found, or is not available to you."));
 	}
 	return Name + TEXT(" cannot be used in this place.");
 }

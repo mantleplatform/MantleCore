@@ -3150,7 +3150,7 @@ FString FMantlePlacePublishSession::DescribePlaceRefusal(const FMantleApiResult&
 				const bool bAvatar = Path.StartsWith(TEXT("/avatarStorage/"));
 				AddAttention(EMantleIssueSeverity::Error,
 					EntryName.IsEmpty() ? FString::Printf(TEXT("An item this place stores (%s) is not available to you."), *Path)
-						: FString::Printf(TEXT("'%s' is not in your library for %s, or it was taken down."), *EntryName, bAvatar ? TEXT("place use") : TEXT("this place")),
+						: FString::Printf(TEXT("'%s' is not available to you for %s."), *EntryName, bAvatar ? TEXT("place use") : TEXT("this place")),
 					bAvatar ? TEXT("Get it from Tools > Mantle > Library (Avatar items), or remove it from the place's avatar storage, then Publish again.")
 						: TEXT("Get it from Tools > Mantle > Library, or remove it from the place's storage, then Publish again."));
 				++Named;
