@@ -1096,7 +1096,8 @@ UToolCallAsyncResultString* FMantleAgentTools::UploadCosmetic(const FString& Ass
 	}
 	// A rights declaration is the creator's own act, ticked in the panel, so an agent never makes one:
 	// what it uploads is private (#614). The creator can publish it publicly from the panel.
-	Package.Visibility = TEXT("private");
+	Package.WearOffer = TEXT("owner");
+	Package.PlaceOffer = TEXT("off");
 	Package.RightsDeclarationVersion.Reset();
 	if (Package.HasErrors())
 	{

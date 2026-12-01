@@ -4,6 +4,7 @@
 #include "CoreMinimal.h"
 #include "MantleApiClient.h"
 #include "MantlePlaceTypes.h"
+#include "Dom/JsonObject.h"
 
 /** What FMantleAvatarStorage::PlanAdd decided. */
 enum class EMantleAvatarAdd : uint8
