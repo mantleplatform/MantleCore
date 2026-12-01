@@ -50,27 +50,15 @@ FMantleTargetFeatures FMantleTargetFeatures::Parse(const FString& List)
 {
 	TArray<FString> Parts;
 	List.ParseIntoArray(Parts, TEXT(","), /*InCullEmpty*/ true);
-	bool bAll = false;
 	for (FString& Part : Parts)
 	{
 		Part.TrimStartAndEndInline();
-		bAll |= Part.Equals(TEXT("all"), ESearchCase::IgnoreCase);
-	}
-	if (!bAll)
-	{
-		return FromNames(Parts);
-	}
-	// "all" is every feature this build reads, and any other name beside it too: a client newer than this build's list (a feature its
-	// game half has not been copied here yet, prefabs before the runtime copies sync) is "all,prefabs".
-	FMantleTargetFeatures Features = All();
-	for (const FString& Part : Parts)
-	{
-		if (!Part.Equals(TEXT("all"), ESearchCase::IgnoreCase))
+		if (Part.Equals(TEXT("all"), ESearchCase::IgnoreCase))
 		{
-			Features.Names.Add(Part);
+			return All();
 		}
 	}
-	return Features;
+	return FromNames(Parts);
 }
 
 FString FMantleTargetFeatures::ToArgument() const

@@ -114,9 +114,6 @@ bool FMantleTargetFeaturesParseTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("a default target reads every feature"), FMantleTargetFeatures().Names.Num(), MantleClientFeatures::All().Num());
 	TestEqual(TEXT("all is every feature"), FMantleTargetFeatures::Parse(TEXT("all")).Names.Num(), MantleClientFeatures::All().Num());
 	TestEqual(TEXT("ALL in any case, among others"), FMantleTargetFeatures::Parse(TEXT("terrainGrass, ALL")).Names.Num(), MantleClientFeatures::All().Num());
-	const FMantleTargetFeatures Newer = FMantleTargetFeatures::Parse(TEXT("all,aFeatureNewerThanThisBuild"));
-	TestEqual(TEXT("all with a name this build doesn't know is every feature and that one"), Newer.Names.Num(), MantleClientFeatures::All().Num() + 1);
-	TestTrue(TEXT("the newer one is read"), Newer.Reads(TEXT("aFeatureNewerThanThisBuild")));
 	TestEqual(TEXT("an empty list is none"), FMantleTargetFeatures::Parse(FString()).Names.Num(), 0);
 	const FMantleTargetFeatures Some = FMantleTargetFeatures::Parse(TEXT(" terrainGrass , carPaint,,"));
 	TestEqual(TEXT("a list is its names"), Some.Names.Num(), 2);
