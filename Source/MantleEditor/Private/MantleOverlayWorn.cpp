@@ -202,7 +202,7 @@ namespace MantleOverlayWornDevCommands
 			Draft.Class = EMantleCosmeticClass::Overlay;
 			Draft.Slot = Args[2];
 			Draft.Name = TEXT("Sample overlay");
-			Draft.bPublic = false;
+			Draft.WearOffer = TEXT("owner"); Draft.PlaceOffer = TEXT("off");
 			Draft.OverlayMaskFile = Args[1];
 			Draft.Thumbnail.Mode = Sample.Mode;
 			Draft.Thumbnail.Angle = FRotator(-8.0, 150.0, 0.0);
@@ -258,7 +258,7 @@ namespace MantleOverlayWornDevCommands
 		Draft.Class = EMantleCosmeticClass::Overlay;
 		Draft.Slot = Args[2];
 		Draft.Name = TEXT("Placed sample");
-		Draft.bPublic = false;
+		Draft.WearOffer = TEXT("owner"); Draft.PlaceOffer = TEXT("off");
 		Draft.bOverlayPlaced = true;
 		Draft.OverlayPictureFile = Args[1];
 		Draft.OverlayPlacement.WidthCm = Args.Num() > 5 && Args[5].IsNumeric() ? FCString::Atof(*Args[5]) : 14.f;

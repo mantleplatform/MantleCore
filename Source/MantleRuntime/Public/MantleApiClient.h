@@ -78,6 +78,12 @@ struct FMantleAssetUploadOptions
 
 	/** A skinnedmesh's body shape: the ast_u id of the approved bodyshape it was authored on. */
 	FString Source;
+
+	/**
+	 * The file belongs to an item with place use on (mantle#296 L5): POST /assets?use=place counts it on the place
+	 * upload bucket (20,000 files an hour) instead of the general 300.
+	 */
+	bool bPlaceUse = false;
 };
 
 /** An asset as the API describes it (POST /assets, POST /assets/diff's known[], GET /assets/:id). */

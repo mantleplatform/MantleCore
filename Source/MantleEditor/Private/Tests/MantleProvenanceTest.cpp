@@ -50,7 +50,7 @@ namespace MantleProvenanceTestPrivate
 		Package.Description = TEXT("A wave.");
 		Package.ThumbnailKey = TEXT("thumbnail");
 		Package.ClipKey = TEXT("clip");
-		Package.Visibility = bPublic ? TEXT("public") : TEXT("private");
+		Package.WearOffer = bPublic ? TEXT("public") : TEXT("owner"); Package.PlaceOffer = TEXT("off");
 		Package.RightsDeclarationVersion = bPublic ? FString(MantleRights::DeclarationVersion) : FString();
 		Package.Provenance = FMantleProvenance::Make(TEXT("/Game/Packs/Foo/A_Wave.A_Wave"), TEXT("D:\\Art\\Bought\\Foo\\A_Wave.fbx"));
 		return Package;

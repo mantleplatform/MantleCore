@@ -34,7 +34,7 @@ namespace MantleItemSettingsTestPrivate
 		Package.Slot = Slot;
 		Package.Name = TEXT("Thing");
 		Package.Description = TEXT("A thing.");
-		Package.Visibility = TEXT("private");
+		Package.WearOffer = TEXT("owner"); Package.PlaceOffer = TEXT("off");
 		Package.ThumbnailKey = TEXT("thumbnail");
 		Package.MeshKey = TEXT("mesh");
 		if (bGarment)

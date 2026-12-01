@@ -5161,8 +5161,8 @@ FMantleCosmeticPackage FMantleCosmeticExport::Build(const FMantleCosmeticDraft& 
 	const bool bPlaced = Draft.Class == EMantleCosmeticClass::Overlay && Draft.bOverlayPlaced;
 	const UObject* ProvenanceAsset = bPlaced ? static_cast<const UObject*>(Draft.OverlayPicture.Get()) : Draft.Source.Get();
 	const FString& ProvenanceFile = bPlaced ? Draft.OverlayPictureFile : Draft.OverlayMaskFile;
-	Package.Provenance = Draft.bPublic ? FMantleProvenance::FromAsset(ProvenanceAsset) : FMantleProvenance();
-	if (Draft.bPublic && Draft.Class == EMantleCosmeticClass::Overlay && !ProvenanceAsset && !ProvenanceFile.IsEmpty())
+	Package.Provenance = Draft.AnyPublic() ? FMantleProvenance::FromAsset(ProvenanceAsset) : FMantleProvenance();
+	if (Draft.AnyPublic() && Draft.Class == EMantleCosmeticClass::Overlay && !ProvenanceAsset && !ProvenanceFile.IsEmpty())
 	{
 		// A PNG file has no asset path; its file name tells a moderator where the image came from.
 		Package.Provenance.ImportFilename = FPaths::GetCleanFilename(ProvenanceFile);
@@ -5554,8 +5554,10 @@ FMantleCosmeticPackage FMantleCosmeticExport::BuildPrepared(const FMantleCosmeti
 	FMantleCosmeticPackage Package;
 	Package.Class = Draft.Class;
 	Package.AvatarPublicationMode = Draft.AvatarPublicationMode;
-	Package.Visibility = Draft.bPublic ? TEXT("public") : TEXT("private");
-	Package.RightsDeclarationVersion = Draft.bPublic && Draft.bRightsDeclared ? FString(MantleRights::DeclarationVersion) : FString();
+	Package.WearOffer = Draft.WearOffer;
+	Package.PlaceOffer = Draft.PlaceOffer;
+	Package.Tags = FMantleCosmeticPackage::ParseTags(Draft.TagsText);
+	Package.RightsDeclarationVersion = Draft.AnyPublic() && Draft.bRightsDeclared ? FString(MantleRights::DeclarationVersion) : FString();
 	if (Draft.Class != EMantleCosmeticClass::Garment && !Draft.ClothingColors.IsEmpty())
 	{
 		Package.Issues.Add(FMantleCosmeticChecks::Error(TEXT("Declared clothing colors are supported only on clothing items.")));

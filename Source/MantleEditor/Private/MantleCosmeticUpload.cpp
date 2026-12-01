@@ -506,6 +506,8 @@ void FMantleCosmeticUploadSession::TickAssets(double Now)
 		}
 		const FMantleCosmeticUploadAsset& Asset = Package.Assets[Index];
 		FMantleAssetUploadOptions Options = Asset.Options;
+		// An item with place use on sends its files on the place upload bucket (mantle#296 L5).
+		Options.bPlaceUse = Package.PlaceUseOn();
 		if (!Asset.SourceKey.IsEmpty())
 		{
 			const int32 Source = FindAsset(Asset.SourceKey);

@@ -59,11 +59,20 @@ struct MANTLEEDITOR_API FMantleCosmeticDraft
 	FString AvatarPublicationMode;
 
 	/**
-	 * Who may use the item (#614): public (preselected, listed for everyone) or private (only the
-	 * creator). A public item is published only with the creator's rights declaration, which
-	 * bRightsDeclared records; it is never assumed.
+	 * What each use is offered as (mantle#296): "off", "owner" (Only me) or "public", for wearing (the avatar
+	 * Catalog) and for place use (the Library). Both start empty, nothing pre-selected; the creator picks each,
+	 * and at least one must be on. A public offer is published only with the creator's rights declaration,
+	 * which bRightsDeclared records; it is never assumed.
 	 */
-	bool bPublic = true;
+	FString WearOffer;
+	FString PlaceOffer;
+
+	/** The item's tags as typed, comma separated; FMantleCosmeticPackage::ParseTags reads them. */
+	FString TagsText;
+
+	/** True when either use is offered publicly. */
+	bool AnyPublic() const { return WearOffer == TEXT("public") || PlaceOffer == TEXT("public"); }
+
 	bool bRightsDeclared = false;
 	EMantleCosmeticClass Class = EMantleCosmeticClass::Garment;
 	FString Slot;

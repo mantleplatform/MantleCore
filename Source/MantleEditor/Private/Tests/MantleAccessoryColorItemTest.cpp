@@ -24,7 +24,7 @@ namespace MantleAccessoryColorItemTestPrivate
 		Package.Description = TEXT("A cap.");
 		Package.ThumbnailKey = TEXT("thumbnail");
 		Package.MeshKey = TEXT("mesh");
-		Package.Visibility = TEXT("private");
+		Package.WearOffer = TEXT("owner"); Package.PlaceOffer = TEXT("off");
 		FMantleCosmeticMaterialRef& Ref = Package.Materials.AddDefaulted_GetRef();
 		Ref.AlbedoKey = TEXT("albedo");
 		Ref.ColorMaskKey = TEXT("mask");

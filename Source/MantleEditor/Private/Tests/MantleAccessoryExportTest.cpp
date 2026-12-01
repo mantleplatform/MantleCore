@@ -179,7 +179,7 @@ namespace MantleAccessoryExportTestPrivate
 		Draft.Class = EMantleCosmeticClass::Accessory;
 		Draft.Slot = TEXT("acc_neck");
 		Draft.Name = TEXT("Test chain");
-		Draft.bPublic = false;
+		Draft.WearOffer = TEXT("owner"); Draft.PlaceOffer = TEXT("off");
 		Draft.bRenderThumbnail = false;
 		Draft.Source = Mesh;
 		return Draft;

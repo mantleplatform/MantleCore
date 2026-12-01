@@ -283,6 +283,12 @@ private:
 	FMantleSecondaryMapping* FindSecondaryMapping(const FString& ChainId);
 
 	TSharedRef<SWidget> MakeSourcePicker();
+	/** A Wear or Place-use choice: Off, Only me, Public, bound to the draft's offer Member. */
+	TSharedRef<SWidget> MakeOfferRow(const FText& Label, FString FMantleCosmeticDraft::* Member);
+	/** What stops the offers from being sent (an unchosen use, or both off), or empty. */
+	FString OffersError() const;
+	/** What is wrong with the tags typed, or empty. */
+	FString TagsMessage() const;
 	TSharedRef<SWidget> MakeSection(const FText& Title, const TSharedRef<SWidget>& Content, TAttribute<EVisibility> SectionVisibility = EVisibility::Visible);
 	TSharedRef<SWidget> MakeAttachRow(const FText& Label, FVector3f& Value, float Min, float Max);
 
