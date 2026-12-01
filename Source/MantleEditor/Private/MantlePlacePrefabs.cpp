@@ -294,12 +294,16 @@ bool FMantlePlacePrefabs::Lift(const FString& Name, const FString& Level, const 
 	};
 
 	// The pivot: the prefab level's origin. A copy is placed by placing it.
-	FMantleEntity& Root = Out.Entities.AddDefaulted_GetRef();
-	Root.Id = Claim(RootEntityId(Name));
-	Root.Type = EMantleEntityType::Group;
-	Root.Name = Name.Left(FMantlePlaceLimits::MaxEntityNameLength);
-	Root.Transform = FTransform::Identity;
-	Root.Props.Set<FMantleEmptyProps>(FMantleEmptyProps{});
+	// Its id kept apart: adding pieces moves the array, so no reference into it outlives this block.
+	const FString RootId = Claim(RootEntityId(Name));
+	{
+		FMantleEntity& Root = Out.Entities.AddDefaulted_GetRef();
+		Root.Id = RootId;
+		Root.Type = EMantleEntityType::Group;
+		Root.Name = Name.Left(FMantlePlaceLimits::MaxEntityNameLength);
+		Root.Transform = FTransform::Identity;
+		Root.Props.Set<FMantleEmptyProps>(FMantleEmptyProps{});
+	}
 
 	if (Seats > 0)
 	{
@@ -354,7 +358,7 @@ bool FMantlePlacePrefabs::Lift(const FString& Name, const FString& Level, const 
 			Piece.Transform = Piece.Transform * Refused->Transform;
 			AncestorId = Refused->Parent;
 		}
-		Piece.Parent = Parent ? *Parent : Root.Id;
+		Piece.Parent = Parent ? *Parent : RootId;
 
 		// Every other entity id it names, through the same new ids: an interactable's parts (their anchor and highlighted pieces).
 		// One that names a refused entity names none.
