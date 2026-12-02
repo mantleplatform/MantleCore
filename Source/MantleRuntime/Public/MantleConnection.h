@@ -58,6 +58,18 @@ struct MANTLERUNTIME_API FMantleConnection
 	 */
 	static FString ResolveAuthToken();
 
+	/**
+	 * The creator token a preview (the plugin's Test Locally) may use for one thing only: loading the place's stored avatar
+	 * items through the owner's resolve route (#296 L9-fix). The plugin puts it in the preview client's environment variable
+	 * MANTLE_PREVIEW_CREATOR_TOKEN, never on the command line. Empty unless this process is a preview, and empty when the
+	 * variable is unset or blank. ResolveAuthToken stays empty in a preview, so no other route ever gets a credential.
+	 * Never logged, not even its length. Works in Shipping, which is the client creators run.
+	 */
+	static FString ResolvePreviewCreatorToken();
+
+	/** The rule behind ResolvePreviewCreatorToken, separated so it is tested without a preview process: the trimmed value in a preview, else nothing. */
+	static FString PreviewCreatorTokenFor(bool bPreview, const FString& EnvironmentValue);
+
 	/** Supplies or clears the in-memory token (the client's EOS token, the editor's pasted creator token). Never persists it. */
 	static void SetRuntimeAuthToken(const FString& Token);
 	static void ClearRuntimeAuthToken();

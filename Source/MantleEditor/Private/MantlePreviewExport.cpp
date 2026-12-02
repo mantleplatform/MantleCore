@@ -2123,7 +2123,9 @@ namespace MantlePreviewExportPrivate
 
 FString FMantlePreviewExport::ExportPlaceId(const FString& KnownPlaceId)
 {
-	return MantleLooksLikePlaceId(KnownPlaceId) ? KnownPlaceId.TrimStartAndEnd().ToLower() : FString(TEXT("plc_preview01"));
+	// A uuid, or the plc_ and 32 hex form the backend writes into place files: both give the uuid the client's resolve takes.
+	const FString Uuid = MantlePlaceIdToUuid(KnownPlaceId);
+	return Uuid.IsEmpty() ? FString(TEXT("plc_preview01")) : Uuid.ToLower();
 }
 
 FString FMantlePreviewExport::LevelPlaceId(UWorld* World)
@@ -2135,7 +2137,7 @@ FString FMantlePreviewExport::LevelPlaceId(UWorld* World)
 		return FString();
 	}
 	const FString Found = UMantleSettings::Get()->FindPlaceForLevel(FMantleApiClient::BaseUrlResolver(), Account, UMantleSettings::LevelKey(World));
-	return MantleLooksLikePlaceId(Found) ? Found : FString();
+	return MantlePlaceIdToUuid(Found).IsEmpty() ? FString() : Found;
 }
 
 FString FMantlePreviewExport::DescribeStoredAvatarItems(const int32 NumStored, const bool bSignedIn, const bool bPublishedBefore)

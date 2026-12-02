@@ -1215,7 +1215,39 @@ void FMantleStorage::ExpandAsync(const FString& PlaceId, const bool bServer, FMa
 	MantlePlaceStoragePrivate::SendResolve(State);
 }
 
-void FMantleStorage::ResolveLocalAvatarStorageAsync(const FString& PlaceId, const FMantlePlace& Place, TFunction<void(bool)> OnDone)
+bool FMantleStorage::PlanLocalAvatarResolve(const FMantlePlace& Place, const bool bPreview, const FString& AuthToken,
+	const FString& PreviewCreatorToken, FString& OutPlaceUuid, FString& OutPreviewToken)
+{
+	OutPlaceUuid.Empty();
+	OutPreviewToken.Empty();
+	if (Place.AvatarStorage.IsEmpty())
+	{
+		return false;
+	}
+	const FString Uuid = MantlePlaceIdToUuid(Place.PlaceId);
+	if (Uuid.IsEmpty())
+	{
+		return false;
+	}
+	if (bPreview)
+	{
+		// A preview has no sign-in; only the creator token the plugin handed it for this one read counts.
+		if (PreviewCreatorToken.IsEmpty())
+		{
+			return false;
+		}
+		OutPreviewToken = PreviewCreatorToken;
+	}
+	else if (AuthToken.IsEmpty())
+	{
+		return false;
+	}
+	OutPlaceUuid = Uuid;
+	return true;
+}
+
+void FMantleStorage::ResolveLocalAvatarStorageAsync(const FString& PlaceId, const FMantlePlace& Place, TFunction<void(bool)> OnDone,
+	const FString& PreviewCreatorToken)
 {
 	if (Place.AvatarStorage.IsEmpty())
 	{
@@ -1245,5 +1277,5 @@ void FMantleStorage::ResolveLocalAvatarStorageAsync(const FString& PlaceId, cons
 			}
 			UE_LOG(LogMantle, Log, TEXT("MANTLE_AVATAR_STORAGE place %s: %d item(s) resolved, %d missing"), *PlaceId, Items.Num(), Missing.Num());
 			OnDone(true);
-		}));
+		}), PreviewCreatorToken);
 }

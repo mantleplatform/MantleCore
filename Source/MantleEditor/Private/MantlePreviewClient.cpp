@@ -803,8 +803,7 @@ FString MantlePreviewClient::MakeLaunchArguments(const FMantlePreviewClientInfo&
 	return ClientJoinArgs(Args);
 }
 
-const TCHAR* const MantlePreviewClient::AvatarResolveTokenVariable = TEXT("MANTLE_PREVIEW_AUTH_TOKEN");
-const TCHAR* const MantlePreviewClient::AvatarResolveApiVariable = TEXT("MANTLE_PREVIEW_API_URL");
+const TCHAR* const MantlePreviewClient::AvatarResolveTokenVariable = TEXT("MANTLE_PREVIEW_CREATOR_TOKEN");
 
 bool MantlePreviewClient::Launch(const FMantlePreviewClientInfo& Client, const FString& ManifestFile, const FString& LevelName, FString& OutError,
 	const TMap<FString, FString>& ChildEnvironment)

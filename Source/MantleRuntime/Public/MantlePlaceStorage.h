@@ -178,7 +178,18 @@ public:
 	 * game thread with true when the answer was read. A place with no avatarStorage calls OnDone(true) before returning.
 	 * A failure is logged and reported false: the place still loads, its stored items just do not draw.
 	 */
-	static void ResolveLocalAvatarStorageAsync(const FString& PlaceId, const FMantlePlace& Place, TFunction<void(bool)> OnDone);
+	static void ResolveLocalAvatarStorageAsync(const FString& PlaceId, const FMantlePlace& Place, TFunction<void(bool)> OnDone,
+		const FString& PreviewCreatorToken = FString());
+
+	/**
+	 * Whether a local run (or a preview) loads the place's stored avatar items through the owner's resolve route, and with
+	 * what (#296 L9-fix). Pure, so it is tested without a process. It does when the place stores avatar items, its id maps
+	 * to a uuid (MantlePlaceIdToUuid: a uuid, or plc_ and 32 hex digits) and there is a credential: the signed-in token, or in a
+	 * preview only the preview creator token. OutPlaceUuid is the id to call the route with; OutPreviewToken is set only in a
+	 * preview. With no token or no usable id it answers false and the place loads offline, as before.
+	 */
+	static bool PlanLocalAvatarResolve(const FMantlePlace& Place, bool bPreview, const FString& AuthToken, const FString& PreviewCreatorToken,
+		FString& OutPlaceUuid, FString& OutPreviewToken);
 
 	/** The Kind of a resolved vehicle entry. */
 	static constexpr const TCHAR* KindVehicle = TEXT("vehicle");

@@ -436,9 +436,11 @@ public:
 	/**
 	 * POST /places/{PlaceId}/avatar-storage/resolve (#296): the place's owner, signed in, resolves the place's avatarStorage
 	 * pins ({"entries":[{kind,item,version}]}) to their items at the pinned versions, {items, missing}, so a local test
-	 * place loads its stored avatar items without a live session.
+	 * place loads its stored avatar items without a live session. PreviewCreatorToken (L9-fix) is the one exception to a
+	 * preview being offline: when given, this one read goes out with that bearer even in a preview, and nothing else does.
 	 */
-	static void ResolveAvatarStorageAsync(const FString& PlaceId, const TArray<FMantleAvatarStorageEntry>& Entries, FMantleApiCallback OnDone);
+	static void ResolveAvatarStorageAsync(const FString& PlaceId, const TArray<FMantleAvatarStorageEntry>& Entries, FMantleApiCallback OnDone,
+		const FString& PreviewCreatorToken = FString());
 
 	/**
 	 * POST /server/avatar/check (#296), the dedicated server's check: each of Names (a storage name or an item id) is

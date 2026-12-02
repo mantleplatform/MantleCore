@@ -221,6 +221,28 @@ bool MantleLooksLikePlaceId(const FString& Candidate)
 	return true;
 }
 
+FString MantlePlaceIdToUuid(const FString& Candidate)
+{
+	const FString Trimmed = Candidate.TrimStartAndEnd();
+	if (MantleLooksLikePlaceId(Trimmed))
+	{
+		return Trimmed;
+	}
+	if (Trimmed.Len() != 4 + 32 || !Trimmed.StartsWith(TEXT("plc_"), ESearchCase::CaseSensitive))
+	{
+		return FString();
+	}
+	const FString Hex = Trimmed.Mid(4).ToLower();
+	for (int32 Index = 0; Index < Hex.Len(); ++Index)
+	{
+		if (!FChar::IsHexDigit(Hex[Index]))
+		{
+			return FString();
+		}
+	}
+	return FString::Printf(TEXT("%s-%s-%s-%s-%s"), *Hex.Mid(0, 8), *Hex.Mid(8, 4), *Hex.Mid(12, 4), *Hex.Mid(16, 4), *Hex.Mid(20, 12));
+}
+
 bool MantleParseEntityType(const FString& In, EMantleEntityType& Out)
 {
 	return ParseEnum(In, GEntityTypeNames, Out);

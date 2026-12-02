@@ -1,8 +1,10 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleAvatarCheck.h"
 #include "MantleApiClient.h"
+#include "MantleConnection.h"
 #include "MantleCosmeticItem.h"
 #include "MantlePlaceLimits.h"
+#include "MantlePlaceTypes.h"
 #include "MantlePlaceParser.h"
 #include "MantlePlaceStorage.h"
 
@@ -253,6 +255,93 @@ bool FMantleAvatarBatchPlacePathTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("at the pinned version"), Found.Version, 3);
 	}
 	MantleCosmetic::ClearPinnedItemsForTesting();
+	return true;
+}
+
+// #296 L9-fix: a place file's plc_ id maps to the uuid the owner route takes; a preview resolves only with its creator token.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantlePlaceIdToUuidTest, "Mantle.Place.PlaceIdToUuid",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
+
+bool FMantlePlaceIdToUuidTest::RunTest(const FString& Parameters)
+{
+	TestEqual(TEXT("plc_ and 32 hex digits map to the dashed uuid"),
+		MantlePlaceIdToUuid(TEXT("plc_01dc70fc79ac4342b3af2fd9b4f7aac0")), FString(TEXT("01dc70fc-79ac-4342-b3af-2fd9b4f7aac0")));
+	TestEqual(TEXT("upper-case hex is lowered"),
+		MantlePlaceIdToUuid(TEXT("plc_01DC70FC79AC4342B3AF2FD9B4F7AAC0")), FString(TEXT("01dc70fc-79ac-4342-b3af-2fd9b4f7aac0")));
+	TestEqual(TEXT("a uuid passes through unchanged"),
+		MantlePlaceIdToUuid(TEXT("01dc70fc-79ac-4342-b3af-2fd9b4f7aac0")), FString(TEXT("01dc70fc-79ac-4342-b3af-2fd9b4f7aac0")));
+	TestEqual(TEXT("an upper-case uuid passes through unchanged"),
+		MantlePlaceIdToUuid(TEXT("01DC70FC-79AC-4342-B3AF-2FD9B4F7AAC0")), FString(TEXT("01DC70FC-79AC-4342-B3AF-2FD9B4F7AAC0")));
+	TestTrue(TEXT("plc_unassigned gives nothing"), MantlePlaceIdToUuid(TEXT("plc_unassigned")).IsEmpty());
+	TestTrue(TEXT("plc_preview01 gives nothing"), MantlePlaceIdToUuid(TEXT("plc_preview01")).IsEmpty());
+	TestTrue(TEXT("a short plc_ id gives nothing"), MantlePlaceIdToUuid(TEXT("plc_0123456789abcdef")).IsEmpty());
+	TestTrue(TEXT("non-hex digits give nothing"), MantlePlaceIdToUuid(TEXT("plc_zzdc70fc79ac4342b3af2fd9b4f7aac0")).IsEmpty());
+	TestTrue(TEXT("a path gives nothing"), MantlePlaceIdToUuid(TEXT("../places/x")).IsEmpty());
+	TestTrue(TEXT("empty gives nothing"), MantlePlaceIdToUuid(FString()).IsEmpty());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleLocalAvatarResolvePlanTest, "Mantle.Place.LocalAvatarResolvePlan",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
+
+bool FMantleLocalAvatarResolvePlanTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleAvatarStorageTestPrivate;
+	const FString Uuid = TEXT("01dc70fc-79ac-4342-b3af-2fd9b4f7aac0");
+	const auto PlaceWith = [](const TCHAR* PlaceId, const bool bStores)
+	{
+		FMantlePlace Place;
+		Place.PlaceId = PlaceId;
+		if (bStores)
+		{
+			FMantleAvatarStorageEntry Entry;
+			Entry.Name = TEXT("Body");
+			Entry.Kind = TEXT("avatarItem");
+			Entry.Item = ItemBody;
+			Entry.Version = 1;
+			Place.AvatarStorage.Add(Entry);
+		}
+		return Place;
+	};
+	FString PlaceUuid;
+	FString PreviewToken;
+
+	TestTrue(TEXT("a signed-in local run with a plc_ id resolves, by the uuid"),
+		FMantleStorage::PlanLocalAvatarResolve(PlaceWith(TEXT("plc_01dc70fc79ac4342b3af2fd9b4f7aac0"), true), false, TEXT("token"), FString(), PlaceUuid, PreviewToken));
+	TestEqual(TEXT("it calls the route with the uuid"), PlaceUuid, Uuid);
+	TestTrue(TEXT("and no preview token is used"), PreviewToken.IsEmpty());
+
+	TestTrue(TEXT("a uuid place id resolves"),
+		FMantleStorage::PlanLocalAvatarResolve(PlaceWith(*Uuid, true), false, TEXT("token"), FString(), PlaceUuid, PreviewToken));
+	TestEqual(TEXT("unchanged"), PlaceUuid, Uuid);
+
+	TestFalse(TEXT("no sign-in: no resolve"),
+		FMantleStorage::PlanLocalAvatarResolve(PlaceWith(*Uuid, true), false, FString(), FString(), PlaceUuid, PreviewToken));
+	TestFalse(TEXT("plc_unassigned: no resolve"),
+		FMantleStorage::PlanLocalAvatarResolve(PlaceWith(TEXT("plc_unassigned"), true), false, TEXT("token"), FString(), PlaceUuid, PreviewToken));
+	TestFalse(TEXT("a place storing nothing: no resolve"),
+		FMantleStorage::PlanLocalAvatarResolve(PlaceWith(*Uuid, false), false, TEXT("token"), FString(), PlaceUuid, PreviewToken));
+
+	TestTrue(TEXT("a preview with the creator token resolves"),
+		FMantleStorage::PlanLocalAvatarResolve(PlaceWith(TEXT("plc_01dc70fc79ac4342b3af2fd9b4f7aac0"), true), true, FString(), TEXT("creator"), PlaceUuid, PreviewToken));
+	TestEqual(TEXT("by the uuid"), PlaceUuid, Uuid);
+	TestEqual(TEXT("with the preview token as the bearer"), PreviewToken, FString(TEXT("creator")));
+	TestFalse(TEXT("a preview without the variable does not resolve (offline, as before)"),
+		FMantleStorage::PlanLocalAvatarResolve(PlaceWith(*Uuid, true), true, FString(), FString(), PlaceUuid, PreviewToken));
+	TestFalse(TEXT("a preview ignores a signed-in token it should not have"),
+		FMantleStorage::PlanLocalAvatarResolve(PlaceWith(*Uuid, true), true, TEXT("token"), FString(), PlaceUuid, PreviewToken));
+	TestFalse(TEXT("a preview with a place id that is not a uuid: no resolve"),
+		FMantleStorage::PlanLocalAvatarResolve(PlaceWith(TEXT("plc_preview01"), true), true, FString(), TEXT("creator"), PlaceUuid, PreviewToken));
+
+	// The preview token is read only in a preview, trimmed, and blank means none.
+	TestEqual(TEXT("in a preview the value is trimmed"), FMantleConnection::PreviewCreatorTokenFor(true, TEXT("  abc \n")), FString(TEXT("abc")));
+	TestTrue(TEXT("in a preview a blank value is none"), FMantleConnection::PreviewCreatorTokenFor(true, TEXT("   ")).IsEmpty());
+	TestTrue(TEXT("outside a preview the variable is ignored"), FMantleConnection::PreviewCreatorTokenFor(false, TEXT("abc")).IsEmpty());
+	FPlatformMisc::SetEnvironmentVar(TEXT("MANTLE_PREVIEW_CREATOR_TOKEN"), TEXT("abc"));
+	TestTrue(TEXT("this process is not a preview, so the variable is not read"), FMantleConnection::ResolvePreviewCreatorToken().IsEmpty());
+	FPlatformMisc::SetEnvironmentVar(TEXT("MANTLE_PREVIEW_CREATOR_TOKEN"), TEXT(""));
 	return true;
 }
 

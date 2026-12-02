@@ -689,7 +689,6 @@ bool FMantleTestLocally::RunInternal(UWorld* World, const TArray<FMantleWeaponTo
 		if (!ApiOrigin.IsEmpty())
 		{
 			ChildEnvironment.Add(MantlePreviewClient::AvatarResolveTokenVariable, FMantleConnection::ResolveAuthToken());
-			ChildEnvironment.Add(MantlePreviewClient::AvatarResolveApiVariable, ApiOrigin);
 		}
 		else
 		{

@@ -338,9 +338,9 @@ FMantleApiResult FMantleApiClient::Send(
 namespace
 {
 void DispatchMantleAsyncRequest(const TSharedRef<IHttpRequest, ESPMode::ThreadSafe>& Request,
-	const FString& Verb, const FString& Path, FMantleApiCallback OnDone)
+	const FString& Verb, const FString& Path, FMantleApiCallback OnDone, const bool bAllowInPreview = false)
 {
-	if (MantlePreviewLaunch::IsRequested())
+	if (MantlePreviewLaunch::IsRequested() && !bAllowInPreview)
 	{
 		RefusePreviewRequestAsync(Verb, Path, OnDone);
 		return;
@@ -781,7 +781,8 @@ void FMantleApiClient::GetServerAvatarBodyMetricsAsync(const TArray<FString>& It
 	SendServerTokenRequest(TEXT("/server/avatar/metrics"), MakeResolveAssetsBody(ItemIds), OnDone);
 }
 
-void FMantleApiClient::ResolveAvatarStorageAsync(const FString& PlaceId, const TArray<FMantleAvatarStorageEntry>& Entries, FMantleApiCallback OnDone)
+void FMantleApiClient::ResolveAvatarStorageAsync(const FString& PlaceId, const TArray<FMantleAvatarStorageEntry>& Entries, FMantleApiCallback OnDone,
+	const FString& PreviewCreatorToken)
 {
 	FString Body;
 	const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer =
@@ -799,7 +800,16 @@ void FMantleApiClient::ResolveAvatarStorageAsync(const FString& PlaceId, const T
 	Writer->WriteArrayEnd();
 	Writer->WriteObjectEnd();
 	Writer->Close();
-	SendAsync(TEXT("POST"), TEXT("/places/") + FGenericPlatformHttp::UrlEncode(PlaceId) + TEXT("/avatar-storage/resolve"), Body, OnDone);
+	const FString Path = TEXT("/places/") + FGenericPlatformHttp::UrlEncode(PlaceId) + TEXT("/avatar-storage/resolve");
+	if (!PreviewCreatorToken.IsEmpty() && MantlePreviewLaunch::IsRequested())
+	{
+		// A preview is offline for everything else; its creator's own token may read this one route, and only this one.
+		const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = BuildRequest(TEXT("POST"), Path, Body, PreviewCreatorToken);
+		Request->SetTimeout(TimeoutSeconds);
+		DispatchMantleAsyncRequest(Request, TEXT("POST"), Path, OnDone, true);
+		return;
+	}
+	SendAsync(TEXT("POST"), Path, Body, OnDone);
 }
 
 FString FMantleApiClient::MakeAvatarCheckBody(const TArray<FString>& NamesOrItems, const FString& PlayerId)

@@ -87,9 +87,8 @@ namespace MantlePreviewClient
 	/** The command line the client is started with (the preview manifest, user dir, window flags). Never carries a secret. */
 	FString MakeLaunchArguments(const FMantlePreviewClientInfo& Client, const FString& Manifest, const FString& UserDir);
 
-	/** The environment variable names the avatar-item resolve of a preview reads (mantle#296): the creator's token and the API it belongs to. */
+	/** The environment variable names the avatar-item resolve of a preview reads (mantle#296): the creator's token. The client uses its own API base. */
 	extern const TCHAR* const AvatarResolveTokenVariable;
-	extern const TCHAR* const AvatarResolveApiVariable;
 
 	/**
 	 * Reads a client's -MantlePreviewCapabilities answer into Info: protocol, manifest schemas, script API, version and

@@ -845,6 +845,7 @@ bool FMantlePreviewPlaceIdTest::RunTest(const FString& Parameters)
 	const FString Real = TEXT("3f2b8c1e-9a4d-4e57-8b6a-1c2d3e4f5a6b");
 	TestEqual(TEXT("the level's real id is written when known"), FMantlePreviewExport::ExportPlaceId(Real), Real);
 	TestEqual(TEXT("an upper-case id is written as the client reads it"), FMantlePreviewExport::ExportPlaceId(Real.ToUpper()), Real);
+	TestEqual(TEXT("the plc_ form of a place id is written as its uuid"), FMantlePreviewExport::ExportPlaceId(TEXT("plc_3f2b8c1e9a4d4e578b6a1c2d3e4f5a6b")), Real);
 	TestEqual(TEXT("no id keeps the preview's own"), FMantlePreviewExport::ExportPlaceId(FString()), FString(TEXT("plc_preview01")));
 	TestEqual(TEXT("something that is not a place id keeps the preview's own"), FMantlePreviewExport::ExportPlaceId(TEXT("plc_abc")), FString(TEXT("plc_preview01")));
 

@@ -336,6 +336,14 @@ enum class EMantlePlatform : uint8
  */
 MANTLERUNTIME_API bool MantleLooksLikePlaceId(const FString& Candidate);
 
+/**
+ * The uuid a place id stands for, for the routes that take the place's uuid (#296 L9-fix). The backend writes a place file's
+ * id as plc_ and the uuid's 32 hex digits (places/stamp.go), so that maps back exactly: plc_01dc70fc79ac4342b3af2fd9b4f7aac0
+ * becomes 01dc70fc-79ac-4342-b3af-2fd9b4f7aac0 (lower case). A uuid passes through unchanged. Anything else (plc_unassigned,
+ * plc_preview01, a short plc_ id, a path) gives an empty string.
+ */
+MANTLERUNTIME_API FString MantlePlaceIdToUuid(const FString& Candidate);
+
 MANTLERUNTIME_API const TCHAR* MantleEntityTypeToString(EMantleEntityType Type);
 MANTLERUNTIME_API bool MantleParseEntityType(const FString& In, EMantleEntityType& Out);
 MANTLERUNTIME_API bool MantleParseAssetKind(const FString& In, EMantleAssetKind& Out);
