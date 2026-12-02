@@ -182,6 +182,15 @@ void SMantleClipSlots::RebuildNow()
 		return;
 	}
 	Rows->ClearChildren();
+	// The preview shows the model as soon as there is one, not only after a clip's Play button (an empty stage looked broken).
+	if (Viewport.IsValid())
+	{
+		USkeletalMesh* Body = Model->PreviewMesh.Get();
+		if (Body && Viewport->GetShownBody() != Body)
+		{
+			Viewport->ShowOverlay(Body, nullptr, TMap<int32, UMaterialInterface*>(), TMap<int32, UMaterialInterface*>(), false, Body->GetPathName());
+		}
+	}
 	for (const FMantleClipSlotDef& Def : Model->Slots)
 	{
 		Rows->AddSlot().AutoHeight().Padding(0, 4, 0, 0)
