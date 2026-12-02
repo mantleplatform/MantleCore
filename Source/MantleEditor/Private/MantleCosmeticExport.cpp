@@ -1739,6 +1739,7 @@ namespace MantleCosmeticExportPrivate
 		UTexture* Orm = nullptr;
 		/** #326 3b: the glow of a converter bake (Mantle's own material). */
 		UTexture* Emissive = nullptr;
+		float EmissiveStrength = 1.0f;
 		/** A separate opacity texture (hair cards' T_*_alpha); hair packs it into the albedo's alpha. */
 		UTexture* Opacity = nullptr;
 		TArray<uint8> BakedAlbedo;
@@ -1933,6 +1934,14 @@ namespace MantleCosmeticExportPrivate
 		Out.Orm = Found.OrmParameter.Contains(TEXT("SRMF"), ESearchCase::IgnoreCase) ? nullptr : Found.Orm;
 		Out.Opacity = Found.Opacity;
 		Out.Emissive = Found.Emissive;
+		if (Out.Emissive)
+		{
+			float Strength = 1.0f;
+			if (Material->GetScalarParameterValue(FHashedMaterialParameterInfo(FName(MantlePlaceMaterialParameters::EmissiveStrength)), Strength))
+			{
+				Out.EmissiveStrength = FMath::Clamp(Strength, 0.0f, 100.0f);
+			}
+		}
 		if (Out.Albedo && Found.bBaseColorFromLargest)
 		{
 			OutNotes.Add(FString::Printf(TEXT("%s: base color taken from %s (largest color texture it uses)"), *Material->GetName(), *Out.Albedo->GetName()));
@@ -2645,6 +2654,7 @@ namespace MantleCosmeticExportPrivate
 				// #326 3b: the section's glow, as the same size class as its base color.
 				Ref.EmissiveKey = AddTexture(Package, Textures.Emissive, nullptr, ETextureUse::Color, AlbedoLimit,
 					FString::Printf(TEXT("%s \"%s\" emissive"), *Prefix, *Section), Contract);
+				Ref.EmissiveStrength = Textures.EmissiveStrength;
 			}
 			OutRefs.Add(Ref);
 		}

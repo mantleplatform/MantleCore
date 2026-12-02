@@ -20,6 +20,8 @@
 #include "LODUtilities.h"
 #include "MaterialBakingStructures.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialExpressionMultiply.h"
+#include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionTextureBase.h"
 #include "Materials/MaterialExpressionTextureSampleParameter2D.h"
 #include "Materials/MaterialExpressionUtils.h"
@@ -510,6 +512,8 @@ namespace MantleAvatarAtlasFixerPrivate
 		TArray<FColor> Orm;
 		/** Emissive color of a lit material that glows; empty when it does not (#326 3b). */
 		TArray<FColor> Emissive;
+		/** The peak the Emissive image was divided by (1 when it was not brighter than 1). */
+		float EmissiveStrength = 1.0f;
 	};
 
 	/** A source texture's pixels for sampling: one block, or a UDIM texture's blocks by tile. */
@@ -951,8 +955,8 @@ namespace MantleAvatarAtlasFixerPrivate
 						}
 						return Max;
 					};
-					UE_LOG(LogMantle, Log, TEXT("MANTLE_ATLAS_EMISSIVE %s: brightest emissive %d, brightest base color %d, unlit %d -> %s"), *Request.Material->GetName(),
-						Brightest(Emissive), Brightest(Pixels.BaseColor), bUnlit ? 1 : 0,
+					UE_LOG(LogMantle, Log, TEXT("MANTLE_ATLAS_EMISSIVE %s: brightest emissive %d, peak %.2f, brightest base color %d, unlit %d -> %s"), *Request.Material->GetName(),
+						Brightest(Emissive), Output.EmissiveScale, Brightest(Pixels.BaseColor), bUnlit ? 1 : 0,
 						bEmissive ? TEXT("used as the base color") : FMantleAvatarAtlasFixer::HasGlow(Emissive) ? TEXT("kept as a glow image") : TEXT("no glow"));
 				}
 				if (bEmissive)
@@ -966,6 +970,8 @@ namespace MantleAvatarAtlasFixerPrivate
 				{
 					// #326 3b: a lit material that glows keeps its base color and its emissive as an image of its own.
 					Pixels.Emissive = MoveTemp(Emissive);
+					// The baking module divides a glow brighter than 1 by its peak and reports the peak: it is the strength, so it never clips.
+					Pixels.EmissiveStrength = FMath::Clamp(Output.EmissiveScale, 1.0f, 100.0f);
 				}
 			}
 			// #167: the Hair and Eye shading models put other things in the Metallic and Normal pins (Scatter, the strand Tangent,
@@ -1008,6 +1014,8 @@ namespace MantleAvatarAtlasFixerPrivate
 		TArray<FColor> Orm;
 		/** Empty until a cell glows (then Size x Size, black where nothing does). */
 		TArray<FColor> Emissive;
+		/** The peak the whole Emissive image was divided by: the brightest of its cells' peaks. */
+		float EmissiveStrength = 1.0f;
 		TBitArray<> Filled;
 
 		void Init(int32 InSize)
@@ -1047,7 +1055,18 @@ namespace MantleAvatarAtlasFixerPrivate
 						{
 							Emissive.Init(FColor(0, 0, 0, 255), Size * Size);
 						}
-						Emissive[To] = Pixels.Emissive[From];
+						// Cells with different peaks share one image: all are put over the brightest peak (in linear light).
+						if (Pixels.EmissiveStrength > EmissiveStrength + UE_KINDA_SMALL_NUMBER)
+						{
+							const float Ratio = EmissiveStrength / Pixels.EmissiveStrength;
+							for (FColor& Old : Emissive)
+							{
+								Old = (FLinearColor(Old) * Ratio).ToFColorSRGB();
+							}
+							EmissiveStrength = Pixels.EmissiveStrength;
+						}
+						const float Scale = Pixels.EmissiveStrength / EmissiveStrength;
+						Emissive[To] = Scale >= 1.0f - UE_KINDA_SMALL_NUMBER ? Pixels.Emissive[From] : (FLinearColor(Pixels.Emissive[From]) * Scale).ToFColorSRGB();
 					}
 					Filled[To] = true;
 				}
@@ -1248,7 +1267,7 @@ namespace MantleAvatarAtlasFixerPrivate
 	 * as it reads M_MantlePlace's.
 	 */
 	UMaterial* AtlasCreateParentMaterial(const FString& Folder, const FString& BaseName, const FMantleAtlasGroup& Group, UTexture2D* BaseColor,
-		UTexture2D* Normal, UTexture2D* Orm, UTexture2D* Emissive)
+		UTexture2D* Normal, UTexture2D* Orm, UTexture2D* Emissive, float EmissiveStrength)
 	{
 		FString PackageName, AssetName;
 		AtlasUniqueAssetName(Folder, BaseName, PackageName, AssetName);
@@ -1277,7 +1296,20 @@ namespace MantleAvatarAtlasFixerPrivate
 		if (Emissive)
 		{
 			// #326 3b: the glow, read by the upload under M_MantlePlace's own parameter name.
-			Inputs->EmissiveColor.Connect(0, AtlasAddTextureParameter(*Material, MantlePlaceMaterialParameters::Emissive, Emissive, 3));
+			UMaterialExpressionTextureSampleParameter2D* Glow = AtlasAddTextureParameter(*Material, MantlePlaceMaterialParameters::Emissive, Emissive, 3);
+			UMaterialExpressionScalarParameter* Strength = NewObject<UMaterialExpressionScalarParameter>(Material, NAME_None, RF_Transactional);
+			Strength->ParameterName = FName(MantlePlaceMaterialParameters::EmissiveStrength);
+			Strength->DefaultValue = EmissiveStrength;
+			Strength->MaterialExpressionEditorX = -400;
+			Strength->MaterialExpressionEditorY = 4 * 250;
+			Material->GetExpressionCollection().AddExpression(Strength);
+			UMaterialExpressionMultiply* Product = NewObject<UMaterialExpressionMultiply>(Material, NAME_None, RF_Transactional);
+			Product->A.Connect(0, Glow);
+			Product->B.Connect(0, Strength);
+			Product->MaterialExpressionEditorX = -200;
+			Product->MaterialExpressionEditorY = 3 * 250;
+			Material->GetExpressionCollection().AddExpression(Product);
+			Inputs->EmissiveColor.Connect(0, Product);
 		}
 		Material->PreEditChange(nullptr);
 		Material->PostEditChange();
@@ -1287,7 +1319,7 @@ namespace MantleAvatarAtlasFixerPrivate
 	}
 
 	UMaterialInstanceConstant* AtlasCreateMaterial(const FString& Folder, const FString& BaseName, const FMantleAtlasGroup& Group,
-		UTexture2D* BaseColor, UTexture2D* Normal, UTexture2D* Orm, UTexture2D* Emissive, FString& OutError, TArray<UObject*>* InOutMade = nullptr)
+		UTexture2D* BaseColor, UTexture2D* Normal, UTexture2D* Orm, UTexture2D* Emissive, float EmissiveStrength, FString& OutError, TArray<UObject*>* InOutMade = nullptr)
 	{
 		const EMantlePlaceAlphaMode Mode = Group.Blend == EMantleAtlasBlend::Masked ? EMantlePlaceAlphaMode::Mask
 			: Group.Blend == EMantleAtlasBlend::Translucent ? EMantlePlaceAlphaMode::Blend : EMantlePlaceAlphaMode::Opaque;
@@ -1298,7 +1330,7 @@ namespace MantleAvatarAtlasFixerPrivate
 			// Outside the Mantle game project: a parent of the bake's own, next to it.
 			FString ParentName = BaseName;
 			ParentName.RemoveFromStart(TEXT("MI_"));
-			UMaterial* Own = AtlasCreateParentMaterial(Folder, TEXT("M_") + ParentName, Group, BaseColor, Normal, Orm, Emissive);
+			UMaterial* Own = AtlasCreateParentMaterial(Folder, TEXT("M_") + ParentName, Group, BaseColor, Normal, Orm, Emissive, EmissiveStrength);
 			if (!Own)
 			{
 				OutError = FString::Printf(TEXT("the bake's material for %s could not be made"), *BaseName);
@@ -1324,7 +1356,7 @@ namespace MantleAvatarAtlasFixerPrivate
 		{
 			Material->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(FName(MantlePlaceMaterialParameters::Emissive)), Emissive);
 			Material->SetVectorParameterValueEditorOnly(FMaterialParameterInfo(FName(MantlePlaceMaterialParameters::EmissiveFactor)), FLinearColor::White);
-			Material->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(FName(MantlePlaceMaterialParameters::EmissiveStrength)), 1.0f);
+			Material->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(FName(MantlePlaceMaterialParameters::EmissiveStrength)), EmissiveStrength);
 		}
 		Material->PostEditChange();
 		FAssetRegistryModule::AssetCreated(Material);
@@ -2232,7 +2264,7 @@ bool FMantleAvatarAtlasFixer::ApplyToPart(FMantleConvertContext& Context, int32 
 				TEXTUREGROUP_Character, false);
 			Made.Add(Emissive);
 		}
-		UMaterialInstanceConstant* Material = AtlasCreateMaterial(Context.OutputFolder, TEXT("MI_") + Stem, Rewrite.Group, BaseColor, Normal, Orm, Emissive, OutError, &Made);
+		UMaterialInstanceConstant* Material = AtlasCreateMaterial(Context.OutputFolder, TEXT("MI_") + Stem, Rewrite.Group, BaseColor, Normal, Orm, Emissive, Images.EmissiveStrength, OutError, &Made);
 		if (!Material)
 		{
 			AtlasDiscard(Made);
@@ -2459,6 +2491,7 @@ void FMantleAvatarAtlasFixer::BakeMaterial(UMaterialInterface* Material, const F
 	Out.Normal = MoveTemp(Images.Normal);
 	Out.Orm = MoveTemp(Images.Orm);
 	Out.Emissive = MoveTemp(Images.Emissive);
+	Out.EmissiveStrength = Images.EmissiveStrength;
 }
 
 bool FMantleAvatarAtlasFixer::HasGlow(const TConstArrayView<FColor> Emissive)
@@ -2529,7 +2562,7 @@ UMaterialInstanceConstant* FMantleAvatarAtlasFixer::CreateBakedMaterial(const FS
 	FMantleAtlasGroup Group;
 	Group.Blend = Blend;
 	Group.bTwoSided = bTwoSided;
-	UMaterialInstanceConstant* Material = AtlasCreateMaterial(Folder, TEXT("MI_") + Stem, Group, BaseColor, Normal, Orm, Emissive, OutError, &InOutMade);
+	UMaterialInstanceConstant* Material = AtlasCreateMaterial(Folder, TEXT("MI_") + Stem, Group, BaseColor, Normal, Orm, Emissive, Textures.EmissiveStrength, OutError, &InOutMade);
 	if (Material)
 	{
 		InOutMade.Add(Material);
