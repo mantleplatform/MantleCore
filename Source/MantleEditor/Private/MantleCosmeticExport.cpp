@@ -62,7 +62,12 @@
 #include "Interfaces/ITargetPlatformManagerModule.h"
 #include "LODUtilities.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialExpressionConstant.h"
+#include "Materials/MaterialExpressionConstant3Vector.h"
+#include "Materials/MaterialExpressionConstant4Vector.h"
 #include "Materials/MaterialExpressionDivide.h"
+#include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionVectorParameter.h"
 #include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialExpressionStaticSwitchParameter.h"
 #include "Materials/MaterialExpressionTextureCoordinate.h"
@@ -1700,6 +1705,114 @@ namespace MantleCosmeticExportPrivate
 		return nullptr;
 	}
 
+	/** One factor of a plain emissive: at most one texture, times a colour. */
+	struct FGlowTerm
+	{
+		UTexture* Texture = nullptr;
+		FLinearColor Factor = FLinearColor::White;
+	};
+
+	/**
+	 * #326 3b2: reads an emissive input as a texture times constants (scalars, colours, scalar and vector parameters, multiplied) when it
+	 * is exactly that; false with why not when it is computed any other way.
+	 */
+	bool ReadPlainGlow(const FExpressionInput& Input, const UMaterialInterface* Material, int32 Depth, FGlowTerm& Out, FString& OutWhy)
+	{
+		if (Depth > 8)
+		{
+			OutWhy = TEXT("its glow graph is deep");
+			return false;
+		}
+		int32 Output = 0;
+		const UMaterialExpression* Expression = TraceMaterialInput(Input, Material, Output);
+		if (!Expression)
+		{
+			OutWhy = TEXT("nothing drives its glow");
+			return false;
+		}
+		if (AsTextureSample(Expression))
+		{
+			FString Why;
+			UTexture* Texture = PlainInputTexture(Input, Material, TEXT("glow"), Why);
+			if (!Texture)
+			{
+				OutWhy = Why;
+				return false;
+			}
+			Out.Texture = Texture;
+			Out.Factor = FLinearColor::White;
+			return true;
+		}
+		auto Hashed = [](FName Name) { return FHashedMaterialParameterInfo(FMaterialParameterInfo(Name)); };
+		if (const UMaterialExpressionConstant* Constant = Cast<UMaterialExpressionConstant>(Expression))
+		{
+			Out.Factor = FLinearColor(Constant->R, Constant->R, Constant->R, 1.0f);
+			return true;
+		}
+		if (const UMaterialExpressionConstant3Vector* Colour = Cast<UMaterialExpressionConstant3Vector>(Expression))
+		{
+			Out.Factor = FLinearColor(Colour->Constant.R, Colour->Constant.G, Colour->Constant.B, 1.0f);
+			return true;
+		}
+		if (const UMaterialExpressionConstant4Vector* Colour4 = Cast<UMaterialExpressionConstant4Vector>(Expression))
+		{
+			Out.Factor = FLinearColor(Colour4->Constant.R, Colour4->Constant.G, Colour4->Constant.B, 1.0f);
+			return true;
+		}
+		if (const UMaterialExpressionScalarParameter* Scalar = Cast<UMaterialExpressionScalarParameter>(Expression))
+		{
+			float Value = Scalar->DefaultValue;
+			if (Material)
+			{
+				Material->GetScalarParameterValue(Hashed(Scalar->ParameterName), Value);
+			}
+			Out.Factor = FLinearColor(Value, Value, Value, 1.0f);
+			return true;
+		}
+		if (const UMaterialExpressionVectorParameter* Vector = Cast<UMaterialExpressionVectorParameter>(Expression))
+		{
+			FLinearColor Value = Vector->DefaultValue;
+			if (Material)
+			{
+				Material->GetVectorParameterValue(Hashed(Vector->ParameterName), Value);
+			}
+			Out.Factor = FLinearColor(Value.R, Value.G, Value.B, 1.0f);
+			return true;
+		}
+		if (const UMaterialExpressionMultiply* Product = Cast<UMaterialExpressionMultiply>(Expression))
+		{
+			FGlowTerm Sides[2];
+			const FExpressionInput* Inputs[2] = { &Product->A, &Product->B };
+			const float Constants[2] = { Product->ConstA, Product->ConstB };
+			for (int32 Side = 0; Side < 2; ++Side)
+			{
+				if (Inputs[Side]->GetTracedInput().Expression)
+				{
+					if (!ReadPlainGlow(*Inputs[Side], Material, Depth + 1, Sides[Side], OutWhy))
+					{
+						return false;
+					}
+				}
+				else
+				{
+					Sides[Side].Factor = FLinearColor(Constants[Side], Constants[Side], Constants[Side], 1.0f);
+				}
+			}
+			if (Sides[0].Texture && Sides[1].Texture)
+			{
+				OutWhy = TEXT("its glow multiplies two textures");
+				return false;
+			}
+			Out.Texture = Sides[0].Texture ? Sides[0].Texture : Sides[1].Texture;
+			Out.Factor = FLinearColor(Sides[0].Factor.R * Sides[1].Factor.R, Sides[0].Factor.G * Sides[1].Factor.G, Sides[0].Factor.B * Sides[1].Factor.B, 1.0f);
+			return true;
+		}
+		FString Node = Expression->GetClass()->GetName();
+		Node.RemoveFromStart(TEXT("MaterialExpression"));
+		OutWhy = FString::Printf(TEXT("its glow is computed in the material (%s)"), *Node);
+		return false;
+	}
+
 	/** True for an instance of Mantle's own M_MantlePlace (what the converter writes): its textures are read by name, as they are. */
 	bool IsMantlePlaceMaterial(UMaterialInterface* Material)
 	{
@@ -1737,9 +1850,10 @@ namespace MantleCosmeticExportPrivate
 		UTexture* Albedo = nullptr;
 		UTexture* Normal = nullptr;
 		UTexture* Orm = nullptr;
-		/** #326 3b: the glow of a converter bake (Mantle's own material). */
+		/** #326 3b: the glow of a converter bake (Mantle's own material), or a plain emissive read as it is (3b2). */
 		UTexture* Emissive = nullptr;
 		float EmissiveStrength = 1.0f;
+		TOptional<FLinearColor> EmissiveFlat;
 		/** A separate opacity texture (hair cards' T_*_alpha); hair packs it into the albedo's alpha. */
 		UTexture* Opacity = nullptr;
 		TArray<uint8> BakedAlbedo;
@@ -1934,8 +2048,11 @@ namespace MantleCosmeticExportPrivate
 		Out.Orm = Found.OrmParameter.Contains(TEXT("SRMF"), ESearchCase::IgnoreCase) ? nullptr : Found.Orm;
 		Out.Opacity = Found.Opacity;
 		Out.Emissive = Found.Emissive;
-		if (Out.Emissive)
+		Out.EmissiveFlat = Found.EmissiveFlat;
+		Out.EmissiveStrength = Found.EmissiveStrength;
+		if (Out.Emissive && Found.EmissivePath.IsEmpty())
 		{
+			// A converter bake's own material: its strength is a parameter of it.
 			float Strength = 1.0f;
 			if (Material->GetScalarParameterValue(FHashedMaterialParameterInfo(FName(MantlePlaceMaterialParameters::EmissiveStrength)), Strength))
 			{
@@ -2649,11 +2766,26 @@ namespace MantleCosmeticExportPrivate
 				Ref.OrmKey = AddTexture(Package, Textures.Orm, nullptr, ETextureUse::Data, OrmLimit,
 					FString::Printf(TEXT("%s \"%s\" ORM"), *Prefix, *Section), Contract);
 			}
-			if ((bOrm || bGlow) && Textures.Emissive && (Ref.Role == TEXT("eyes") || Ref.Role == TEXT("hair_cards")))
+			if ((bOrm || bGlow) && (Textures.Emissive || Textures.EmissiveFlat.IsSet()) && (Ref.Role == TEXT("eyes") || Ref.Role == TEXT("hair_cards")))
 			{
 				// The API refuses a glow on eyes and hair cards (their materials cannot draw it): the section keeps its look without it.
 				UE_LOG(LogMantle, Log, TEXT("MANTLE_ATLAS_EMISSIVE %s \"%s\": glow skipped, a %s section cannot show it"), *Prefix, *Section, *Ref.Role);
 				Package.Notes.Add(FString::Printf(TEXT("%s \"%s\": its glow is not uploaded, an %s section cannot show it"), *Prefix, *Section, *Ref.Role));
+			}
+			else if ((bOrm || bGlow) && !Textures.Emissive && Textures.EmissiveFlat.IsSet())
+			{
+				// A flat glow: a small image of its colour, which the strength then brightens.
+				const FColor Flat = Textures.EmissiveFlat.GetValue().ToFColorSRGB();
+				const FString Key = FString::Printf(TEXT("texture.flat.%02x%02x%02x%02x.emissive"), Flat.R, Flat.G, Flat.B, Flat.A);
+				FMantleAssetUploadOptions Options;
+				Options.Kind = TEXT("texture");
+				Options.Role = TEXT("color");
+				if (!Package.FindAsset(Key))
+				{
+					Package.AddAsset(Key, FString::Printf(TEXT("Flat glow #%02x%02x%02x"), Flat.R, Flat.G, Flat.B), Options, FMantlePng::EncodeSolid(4, 4, Flat));
+				}
+				Ref.EmissiveKey = Key;
+				Ref.EmissiveStrength = Textures.EmissiveStrength;
 			}
 			else if ((bOrm || bGlow) && Textures.Emissive)
 			{
@@ -5132,6 +5264,54 @@ FMantleMaterialTextures FMantleCosmeticExport::ResolveMaterialTextures(UMaterial
 			Out.bPlain = PlainBaseColor != nullptr;
 			FString NormalWhy;
 			PlainNormal = PlainInputTexture(Editor->Normal, Material, TEXT("normal"), NormalWhy);
+			// #326 3b2: a glow the material has. A texture times a grey tint, or one flat colour, is read as it is (no bake, the creator's
+			// own texture); anything else computed makes the section a bake candidate, whose bake keeps the glow as an image.
+			if (Editor->EmissiveColor.GetTracedInput().Expression)
+			{
+				FGlowTerm Glow;
+				FString GlowWhy;
+				if (ReadPlainGlow(Editor->EmissiveColor, Material, 0, Glow, GlowWhy))
+				{
+					const float Peak = FMath::Max3(Glow.Factor.R, Glow.Factor.G, Glow.Factor.B);
+					const bool bGrey = FMath::IsNearlyEqual(Glow.Factor.R, Glow.Factor.G, 0.01f) && FMath::IsNearlyEqual(Glow.Factor.G, Glow.Factor.B, 0.01f);
+					if (Peak <= 0.004f)
+					{
+						// Multiplied by nothing: no glow.
+					}
+					else if (Glow.Texture && bGrey)
+					{
+						Out.Emissive = Glow.Texture;
+						Out.EmissiveStrength = FMath::Clamp(Glow.Factor.R, 0.0f, 100.0f);
+						Out.EmissivePath = TEXT("direct");
+					}
+					else if (!Glow.Texture)
+					{
+						Out.EmissiveFlat = FLinearColor(Glow.Factor.R / Peak, Glow.Factor.G / Peak, Glow.Factor.B / Peak, 1.0f);
+						Out.EmissiveStrength = FMath::Clamp(Peak, 0.0f, 100.0f);
+						Out.EmissivePath = TEXT("direct");
+					}
+					else
+					{
+						GlowWhy = TEXT("its glow texture has a coloured tint");
+					}
+					if (Out.EmissivePath.IsEmpty() && Peak > 0.004f)
+					{
+						Out.EmissivePath = TEXT("bake");
+						Out.bPlain = false;
+						Out.Why = Out.Why.IsEmpty() ? GlowWhy : Out.Why + TEXT("; ") + GlowWhy;
+					}
+				}
+				else
+				{
+					Out.EmissivePath = TEXT("bake");
+					Out.bPlain = false;
+					Out.Why = Out.Why.IsEmpty() ? GlowWhy : Out.Why + TEXT("; ") + GlowWhy;
+				}
+				UE_LOG(LogMantle, Log, TEXT("MANTLE_ATLAS_EMISSIVE %s: glow path %s%s"), *Material->GetName(),
+					Out.EmissivePath.IsEmpty() ? TEXT("none (nothing lit)") : *Out.EmissivePath,
+					Out.EmissivePath == TEXT("direct") ? *FString::Printf(TEXT(" (%s x %.2f)"), Out.Emissive ? *Out.Emissive->GetName() : TEXT("flat colour"), Out.EmissiveStrength)
+						: (Out.EmissivePath == TEXT("bake") ? *FString::Printf(TEXT(" (%s)"), *GlowWhy) : TEXT("")));
+			}
 		}
 	}
 	else

@@ -1,7 +1,16 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleAvatarAtlasFixer.h"
 
+#include "MantleCosmeticExport.h"
+
 #include "Engine/EngineTypes.h"
+#include "Engine/Texture2D.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialExpressionConstant.h"
+#include "Materials/MaterialExpressionConstant3Vector.h"
+#include "Materials/MaterialExpressionMultiply.h"
+#include "Materials/MaterialExpressionTextureSample.h"
+#include "UObject/Package.h"
 #include "Engine/Texture.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Misc/AutomationTest.h"
@@ -82,6 +91,86 @@ bool FMantleBakeGlowTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("a bake without a glow sets no Emissive texture"), bOverridden);
 	}
 	FMantleAvatarAtlasFixer::DiscardMade(Made);
+	return true;
+}
+
+
+// #326 3b2: a creator's own glow, texture x grey tint, is read as it is (no bake); a coloured tint, or a computed glow, sends the
+// section to the bake. A transient material graph, no assets.
+namespace MantleGlowReadTestPrivate
+{
+	UTexture2D* MakeTexture(const FColor Color)
+	{
+		UTexture2D* Texture = NewObject<UTexture2D>(GetTransientPackage(), NAME_None, RF_Transient);
+		TArray<FColor> Pixels;
+		Pixels.Init(Color, 16);
+		Texture->Source.Init(4, 4, 1, 1, TSF_BGRA8, reinterpret_cast<const uint8*>(Pixels.GetData()));
+		Texture->SRGB = true;
+		Texture->UpdateResource();
+		return Texture;
+	}
+
+	/** A material whose base color is one texture and whose glow is Glow x a tint (a constant or a colour). */
+	UMaterial* MakeGlowMaterial(UTexture2D* Base, UTexture2D* Glow, const bool bColoredTint, const float Grey)
+	{
+		UMaterial* Material = NewObject<UMaterial>(GetTransientPackage(), NAME_None, RF_Transient);
+		UMaterialEditorOnlyData* Inputs = Material->GetEditorOnlyData();
+		UMaterialExpressionTextureSample* Color = NewObject<UMaterialExpressionTextureSample>(Material);
+		Color->Texture = Base;
+		Material->GetExpressionCollection().AddExpression(Color);
+		Inputs->BaseColor.Connect(0, Color);
+		UMaterialExpressionTextureSample* Light = NewObject<UMaterialExpressionTextureSample>(Material);
+		Light->Texture = Glow;
+		Material->GetExpressionCollection().AddExpression(Light);
+		UMaterialExpressionMultiply* Product = NewObject<UMaterialExpressionMultiply>(Material);
+		Product->A.Connect(0, Light);
+		if (bColoredTint)
+		{
+			UMaterialExpressionConstant3Vector* Tint = NewObject<UMaterialExpressionConstant3Vector>(Material);
+			Tint->Constant = FLinearColor(1.0f, 0.2f, 0.0f);
+			Material->GetExpressionCollection().AddExpression(Tint);
+			Product->B.Connect(0, Tint);
+		}
+		else
+		{
+			UMaterialExpressionConstant* Tint = NewObject<UMaterialExpressionConstant>(Material);
+			Tint->R = Grey;
+			Material->GetExpressionCollection().AddExpression(Tint);
+			Product->B.Connect(0, Tint);
+		}
+		Material->GetExpressionCollection().AddExpression(Product);
+		Inputs->EmissiveColor.Connect(0, Product);
+		return Material;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleGlowReadTest,
+	"Mantle.Editor.AvatarAtlas.GlowRead",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleGlowReadTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleGlowReadTestPrivate;
+	UTexture2D* Base = MakeTexture(FColor(200, 200, 200, 255));
+	UTexture2D* Glow = MakeTexture(FColor(255, 120, 20, 255));
+
+	UMaterial* Grey = MakeGlowMaterial(Base, Glow, false, 2.5f);
+	const FMantleMaterialTextures Direct = FMantleCosmeticExport::ResolveMaterialTextures(Grey);
+	TestTrue(TEXT("a texture x grey tint glow leaves the section plain (no bake)"), Direct.bPlain);
+	TestTrue(TEXT("its glow texture is the creator's own"), Direct.Emissive == Glow);
+	TestTrue(TEXT("the grey tint is the strength"), FMath::IsNearlyEqual(Direct.EmissiveStrength, 2.5f));
+	TestEqual(TEXT("the path is direct"), Direct.EmissivePath, FString(TEXT("direct")));
+
+	UMaterial* Coloured = MakeGlowMaterial(Base, Glow, true, 1.0f);
+	const FMantleMaterialTextures Tinted = FMantleCosmeticExport::ResolveMaterialTextures(Coloured);
+	TestFalse(TEXT("a coloured tint sends the section to the bake"), Tinted.bPlain);
+	TestEqual(TEXT("the path is bake"), Tinted.EmissivePath, FString(TEXT("bake")));
+
+	UMaterial* Off = MakeGlowMaterial(Base, Glow, false, 0.0f);
+	const FMantleMaterialTextures None = FMantleCosmeticExport::ResolveMaterialTextures(Off);
+	TestTrue(TEXT("a glow multiplied by nothing leaves the section plain"), None.bPlain);
+	TestTrue(TEXT("and carries no glow"), None.Emissive == nullptr && None.EmissivePath.IsEmpty());
 	return true;
 }
 

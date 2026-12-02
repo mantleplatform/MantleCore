@@ -388,8 +388,17 @@ struct MANTLEEDITOR_API FMantleMaterialTextures
 	/** An occlusion / roughness / metallic texture, and the parameter it was found by ("ORM", "RMA", "SRMF Baked VT"). */
 	UTexture* Orm = nullptr;
 	FString OrmParameter;
-	/** #326 3b: the "Emissive" texture of Mantle's own material (a converter bake of a lit material that glows); null otherwise. */
+	/**
+	 * #326 3b: the glow. The "Emissive" texture of Mantle's own material (a converter bake of a lit material that glows), or the creator's
+	 * own plain emissive (3b2: a texture times a grey tint, read as it is); null when there is none or it is a flat colour.
+	 */
 	UTexture* Emissive = nullptr;
+	/** The glow's strength: a grey tint on the emissive texture, or the brightest channel of a flat colour. 1 when the material says none. */
+	float EmissiveStrength = 1.0f;
+	/** A glow that is one flat colour (a constant, normalized by its brightest channel): uploaded as a small image of that colour. */
+	TOptional<FLinearColor> EmissiveFlat;
+	/** Which way the glow was found: "direct" (read as it is), "bake" (computed in the material, so the section bakes) or empty (none). */
+	FString EmissivePath;
 	/** #481: a separate opacity texture (FMantleCosmeticExport::PickOpacityTexture), found only when asked for. */
 	UTexture* Opacity = nullptr;
 	/** Texture parameters the material samples only with tiled UVs (detail maps): never its base color, normal or ORM. */
