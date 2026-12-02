@@ -59,7 +59,12 @@ namespace MantlePreviewClient
 	 * local data, kept between runs) and -windowed. Stops this editor's previous preview first. The process dies with the
 	 * editor (a Windows job object with kill-on-close).
 	 */
-	bool Launch(const FMantlePreviewClientInfo& Client, const FString& ManifestFile, const FString& LevelName, FString& OutError);
+	bool Launch(const FMantlePreviewClientInfo& Client, const FString& ManifestFile, const FString& LevelName, FString& OutError,
+		const TMap<FString, FString>& ChildEnvironment = TMap<FString, FString>());
+
+	/** The environment variable names the avatar-item resolve of a preview reads (mantle#296): the creator's token and the API it belongs to. */
+	extern const TCHAR* const AvatarResolveTokenVariable;
+	extern const TCHAR* const AvatarResolveApiVariable;
 
 	/**
 	 * Reads a client's -MantlePreviewCapabilities answer into Info: protocol, manifest schemas, script API, version and

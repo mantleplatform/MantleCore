@@ -1,5 +1,10 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantlePreviewExport.h"
+#include "MantleApiClient.h"
+#include "MantleCreatorSignIn.h"
+#include "MantlePlaceSettingsActor.h"
+#include "MantlePlaceTypes.h"
+#include "MantleSettings.h"
 #include "MantleSha256.h"
 #include "MantlePlaceSecrets.h"
 #include "MantleAssetStore.h"
@@ -1186,8 +1191,23 @@ namespace MantlePreviewExportPrivate
 		{
 			return false;
 		}
+		// mantle#296: a level that was published carries its real place id, so a preview can resolve the avatar items the place
+		// stores through the owner route (the client asks only for a real uuid). Nothing else reads the preview's own id.
+		const FString KnownPlaceId = LevelPlaceId(World);
+		int32 NumStoredAvatarItems = 0;
+		if (const AMantlePlaceSettingsActor* PlaceSettings = AMantlePlaceSettingsActor::Find(World))
+		{
+			NumStoredAvatarItems = PlaceSettings->AvatarStorage.Num();
+		}
 		FMantleExportOptions ExportOptions;
-		ExportOptions.PlaceId = TEXT("plc_preview01");
+		ExportOptions.PlaceId = ExportPlaceId(KnownPlaceId);
+		Result.PlaceId = ExportOptions.PlaceId;
+		Result.bResolvesAvatarItems = NumStoredAvatarItems > 0 && !KnownPlaceId.IsEmpty();
+		const FString StoredLine = DescribeStoredAvatarItems(NumStoredAvatarItems, FMantleCreatorSignIn::IsSignedIn(), !KnownPlaceId.IsEmpty());
+		if (!StoredLine.IsEmpty())
+		{
+			Result.Warnings.Add(StoredLine);
+		}
 		ExportOptions.Name = World->GetName();
 		ExportOptions.AuthorId = TEXT("usr_preview");
 		ExportOptions.Assets = &Set;
@@ -2099,4 +2119,38 @@ namespace MantlePreviewExportPrivate
 				UE_LOG(LogMantle, Error, TEXT("MANTLE_PREVIEW_EXPORT_FAILED %s"), *PreviewOneLine(Error));
 			}
 		}));
+}
+
+FString FMantlePreviewExport::ExportPlaceId(const FString& KnownPlaceId)
+{
+	return MantleLooksLikePlaceId(KnownPlaceId) ? KnownPlaceId.TrimStartAndEnd().ToLower() : FString(TEXT("plc_preview01"));
+}
+
+FString FMantlePreviewExport::LevelPlaceId(UWorld* World)
+{
+	FString Account;
+	FString WhyNot;
+	if (!World || !FMantleCreatorSignIn::ResolveAccountId(Account, WhyNot))
+	{
+		return FString();
+	}
+	const FString Found = UMantleSettings::Get()->FindPlaceForLevel(FMantleApiClient::BaseUrlResolver(), Account, UMantleSettings::LevelKey(World));
+	return MantleLooksLikePlaceId(Found) ? Found : FString();
+}
+
+FString FMantlePreviewExport::DescribeStoredAvatarItems(const int32 NumStored, const bool bSignedIn, const bool bPublishedBefore)
+{
+	if (NumStored <= 0)
+	{
+		return FString();
+	}
+	if (!bSignedIn)
+	{
+		return TEXT("This level stores avatar items. Sign in to Mantle (Tools > Mantle) and test again to load them; until then the test runs without them.");
+	}
+	if (!bPublishedBefore)
+	{
+		return TEXT("This level stores avatar items. They load in Test Locally after its first publish; until then the test runs without them.");
+	}
+	return FString();
 }

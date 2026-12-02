@@ -2,7 +2,10 @@
 #include "MantleTestLocally.h"
 #include "MantleAvatarContract.h"
 #include "MantleCosmeticExport.h"
+#include "MantleApiClient.h"
+#include "MantleConnection.h"
 #include "MantleCosmeticPackage.h"
+#include "MantleCreatorSignIn.h"
 #include "MantleEditorActions.h"
 
 #include "MantlePlaceSecrets.h"
@@ -677,7 +680,15 @@ bool FMantleTestLocally::RunInternal(UWorld* World, const TArray<FMantleWeaponTo
 	State = EMantleTestLocallyState::Starting;
 	++Revision;
 	FString LaunchError;
-	if (!MantlePreviewClient::Launch(ClientInfo, ManifestFile, LevelName, LaunchError))
+	// mantle#296: a level that stores avatar items and was published before lets the preview client resolve them for its owner, with
+	// the creator's token handed to that one child through its environment (never the command line, never the log).
+	TMap<FString, FString> ChildEnvironment;
+	if (Export.bResolvesAvatarItems && FMantleCreatorSignIn::IsSignedIn())
+	{
+		ChildEnvironment.Add(MantlePreviewClient::AvatarResolveTokenVariable, FMantleConnection::ResolveAuthToken());
+		ChildEnvironment.Add(MantlePreviewClient::AvatarResolveApiVariable, FMantleApiClient::BaseUrlResolver());
+	}
+	if (!MantlePreviewClient::Launch(ClientInfo, ManifestFile, LevelName, LaunchError, ChildEnvironment))
 	{
 		return Failed(LaunchError, OutError);
 	}

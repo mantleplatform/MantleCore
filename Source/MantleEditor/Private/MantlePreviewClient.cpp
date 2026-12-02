@@ -746,7 +746,11 @@ bool MantlePreviewClient::Find(FMantlePreviewClientInfo& OutClient, FString& Out
 	return false;
 }
 
-bool MantlePreviewClient::Launch(const FMantlePreviewClientInfo& Client, const FString& ManifestFile, const FString& LevelName, FString& OutError)
+const TCHAR* const MantlePreviewClient::AvatarResolveTokenVariable = TEXT("MANTLE_PREVIEW_AUTH_TOKEN");
+const TCHAR* const MantlePreviewClient::AvatarResolveApiVariable = TEXT("MANTLE_PREVIEW_API_URL");
+
+bool MantlePreviewClient::Launch(const FMantlePreviewClientInfo& Client, const FString& ManifestFile, const FString& LevelName, FString& OutError,
+	const TMap<FString, FString>& ChildEnvironment)
 {
 	using namespace MantlePreviewClientPrivate;
 	OutError.Reset();
@@ -780,8 +784,18 @@ bool MantlePreviewClient::Launch(const FMantlePreviewClientInfo& Client, const F
 	const FString Arguments = ClientJoinArgs(Args);
 
 	uint32 ProcessId = 0;
+	// A secret never goes on the command line: it is set in this editor's environment only while the child is created, which
+	// inherits it, and removed again at once (the child keeps its own copy).
+	for (const TPair<FString, FString>& Variable : ChildEnvironment)
+	{
+		FPlatformMisc::SetEnvironmentVar(*Variable.Key, *Variable.Value);
+	}
 	FProcHandle Process = FPlatformProcess::CreateProc(*Client.Executable, *Arguments, /*bLaunchDetached*/ false, /*bLaunchHidden*/ false,
 		/*bLaunchReallyHidden*/ false, &ProcessId, /*PriorityModifier*/ 0, /*OptionalWorkingDirectory*/ nullptr, /*PipeWriteChild*/ nullptr);
+	for (const TPair<FString, FString>& Variable : ChildEnvironment)
+	{
+		FPlatformMisc::SetEnvironmentVar(*Variable.Key, TEXT(""));
+	}
 	if (!Process.IsValid())
 	{
 		OutError = FString::Printf(TEXT("Could not start the Mantle client %s."), *Client.Executable);

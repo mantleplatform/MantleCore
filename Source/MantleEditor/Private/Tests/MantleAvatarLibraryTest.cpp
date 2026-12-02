@@ -9,6 +9,7 @@
 #include "MantleCosmeticUpload.h"
 #include "MantleAvatarContract.h"
 #include "MantlePlaceLimits.h"
+#include "MantlePreviewExport.h"
 #include "MantlePlaceStorage.h"
 #include "MantleSha256.h"
 
@@ -830,6 +831,27 @@ bool FMantleBulkOutfitFitBodiesTest::RunTest(const FString& Parameters)
 	{
 		AddWarning(TEXT("The Montana shirt is not in this project; that case is skipped"));
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantlePreviewPlaceIdTest, "Mantle.Library.AvatarItems.TestLocallyCarriesTheRealPlaceId",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantlePreviewPlaceIdTest::RunTest(const FString& Parameters)
+{
+	// The client resolves a preview's stored avatar items only for a real place id (a uuid), so a published level's local export
+	// carries its own id; a level never published keeps the preview's.
+	const FString Real = TEXT("3f2b8c1e-9a4d-4e57-8b6a-1c2d3e4f5a6b");
+	TestEqual(TEXT("the level's real id is written when known"), FMantlePreviewExport::ExportPlaceId(Real), Real);
+	TestEqual(TEXT("an upper-case id is written as the client reads it"), FMantlePreviewExport::ExportPlaceId(Real.ToUpper()), Real);
+	TestEqual(TEXT("no id keeps the preview's own"), FMantlePreviewExport::ExportPlaceId(FString()), FString(TEXT("plc_preview01")));
+	TestEqual(TEXT("something that is not a place id keeps the preview's own"), FMantlePreviewExport::ExportPlaceId(TEXT("plc_abc")), FString(TEXT("plc_preview01")));
+
+	// What Test Locally says: nothing when there is nothing stored, or when the items will load; else one plain line.
+	TestTrue(TEXT("no stored items: nothing to say"), FMantlePreviewExport::DescribeStoredAvatarItems(0, true, false).IsEmpty());
+	TestTrue(TEXT("published and signed in: they load, nothing to say"), FMantlePreviewExport::DescribeStoredAvatarItems(3, true, true).IsEmpty());
+	TestTrue(TEXT("never published: says they load after the first publish"), FMantlePreviewExport::DescribeStoredAvatarItems(3, true, false).Contains(TEXT("after its first publish")));
+	TestTrue(TEXT("signed out: says to sign in"), FMantlePreviewExport::DescribeStoredAvatarItems(3, false, true).Contains(TEXT("Sign in")));
 	return true;
 }
 
