@@ -4,6 +4,7 @@
 #include "MantleBulkUpload.h"
 #include "MantleBulkUploadWork.h"
 #include "MantleEditorActions.h"
+#include "MantleParametricOutfit.h"
 #include "MantleCosmeticPackage.h"
 #include "MantleCosmeticUpload.h"
 #include "MantleAvatarContract.h"
@@ -17,6 +18,7 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/Guid.h"
 #include "Misc/Paths.h"
+#include "UObject/StrongObjectPtr.h"
 #include "UObject/MetaData.h"
 #include "UObject/Package.h"
 #include "Serialization/JsonReader.h"
@@ -782,8 +784,23 @@ bool FMantleBulkOutfitFitBodiesTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	TestTrue(TEXT("the panel's draft has fit bodies"), Panel.OutfitTargets.Num() > 0);
-	TestEqual(TEXT("the bulk draft has the same fit bodies"), Bulk.OutfitTargets.Num(), Panel.OutfitTargets.Num());
+	// This shirt is not a parametric Outfit: its sizes come from the standard-body route at check time (PrepareWrapped), not from
+	// the draft's own fit bodies. So the same draft must give the same three sizes whichever of the two made it.
+	const auto Sizes = [&Contract](const FMantleCosmeticDraft& Draft, FString& OutWhy)
+	{
+		FMantleCosmeticDraft Wrapped;
+		TArray<TStrongObjectPtr<UObject>> KeepAlive;
+		TSharedPtr<void> Lease;
+		FString RouteId, Note;
+		const bool bWrapped = FMantleParametricOutfit::PrepareWrapped(Draft, *Contract, Wrapped, KeepAlive, Lease, OutWhy, nullptr, &RouteId, &Note);
+		return bWrapped ? Wrapped.OutfitTargets.Num() : -1;
+	};
+	FString PanelWhy, BulkWhy;
+	const int32 PanelSizes = Sizes(Panel, PanelWhy);
+	const int32 BulkSizes = Sizes(Bulk, BulkWhy);
+	TestTrue(*FString::Printf(TEXT("the panel's draft is made in sizes (%s)"), *PanelWhy), PanelSizes > 0);
+	TestEqual(*FString::Printf(TEXT("the bulk draft is made in the same sizes (%s)"), *BulkWhy), BulkSizes, PanelSizes);
+	TestEqual(TEXT("and has the same fit bodies of its own"), Bulk.OutfitTargets.Num(), Panel.OutfitTargets.Num());
 	return true;
 }
 
