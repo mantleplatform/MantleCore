@@ -29,7 +29,7 @@ private:
 	FReply OnAddSelected();
 	FReply OnAddFolder();
 	void AddAssets(const TArray<FAssetData>& Assets);
-	EActiveTimerReturnType Tick(double InCurrentTime, float InDeltaTime);
+	EActiveTimerReturnType TickBulkUpload(double InCurrentTime, float InDeltaTime);
 	TSharedRef<ITableRow> MakeRow(TSharedPtr<int32> Index, const TSharedRef<STableViewBase>& Owner);
 	void RefreshRows();
 
