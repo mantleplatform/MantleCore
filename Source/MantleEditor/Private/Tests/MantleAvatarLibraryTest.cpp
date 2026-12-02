@@ -760,47 +760,76 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleBulkOutfitFitBodiesTest, "Mantle.Library
 
 bool FMantleBulkOutfitFitBodiesTest::RunTest(const FString& Parameters)
 {
-	// Clothing from an Outfit uploads in sizes: the draft a bulk job makes has the same standard fit bodies MakeCosmeticDraft gives the
-	// panel. (Bulk once built a bare draft, and such clothing went up in one size.) Runs where the shirt is in the project
-	// (the MantleAvatars project, /Game/Montana); skipped elsewhere.
-	const FString Path = TEXT("/Game/Montana/SKM_M_LSleeveShirt.SKM_M_LSleeveShirt");
-	USkeletalMesh* Shirt = LoadObject<USkeletalMesh>(nullptr, *Path);
+	// Clothing from an Outfit uploads in sizes: the draft a bulk job makes gets the same fit bodies the panel's draft does
+	// (MakeCosmeticDraft). Bulk once built a bare draft, and such clothing went up in one size. Both cases need their assets in
+	// the project (the MantleAvatars project) and skip with a warning elsewhere.
 	const FMantleAvatarContract* Contract = FMantleAvatarContract::Get();
-	if (!Shirt || !Contract)
+	if (!Contract)
 	{
-		AddWarning(TEXT("The Outfit shirt is not in this project; skipped"));
+		AddWarning(TEXT("The avatar contract is not available; skipped"));
 		return true;
 	}
-	const FMantleCosmeticDraft Panel = FMantleEditorActions::MakeCosmeticDraft(EMantleCosmeticClass::Garment, Shirt, TEXT("top"), FString(), *Contract, EMantleFitSex::Auto);
-	FMantleBulkJob Job;
-	Job.AssetPath = Path;
-	Job.ClassName = LexToString(EMantleCosmeticClass::Garment);
-	Job.Slot = TEXT("top");
-	Job.WearOffer = TEXT("owner");
-	Job.PlaceOffer = TEXT("off");
-	FMantleCosmeticDraft Bulk;
-	FString Error;
-	if (!TestTrue(*FString::Printf(TEXT("the bulk draft is made (%s)"), *Error), MantleBulkUploadWork::MakeDraft(Job, Bulk, Error)))
+	const auto BulkDraftOf = [this](const FString& Path, FMantleCosmeticDraft& OutDraft)
 	{
-		return false;
-	}
-	// This shirt is not a parametric Outfit: its sizes come from the standard-body route at check time (PrepareWrapped), not from
-	// the draft's own fit bodies. So the same draft must give the same three sizes whichever of the two made it.
-	const auto Sizes = [&Contract](const FMantleCosmeticDraft& Draft, FString& OutWhy)
-	{
-		FMantleCosmeticDraft Wrapped;
-		TArray<TStrongObjectPtr<UObject>> KeepAlive;
-		TSharedPtr<void> Lease;
-		FString RouteId, Note;
-		const bool bWrapped = FMantleParametricOutfit::PrepareWrapped(Draft, *Contract, Wrapped, KeepAlive, Lease, OutWhy, nullptr, &RouteId, &Note);
-		return bWrapped ? Wrapped.OutfitTargets.Num() : -1;
+		FMantleBulkJob Job;
+		Job.AssetPath = Path;
+		Job.ClassName = LexToString(EMantleCosmeticClass::Garment);
+		Job.Slot = TEXT("top");
+		Job.WearOffer = TEXT("owner");
+		Job.PlaceOffer = TEXT("off");
+		FString Error;
+		const bool bMade = MantleBulkUploadWork::MakeDraft(Job, OutDraft, Error);
+		TestTrue(*FString::Printf(TEXT("the bulk draft is made (%s)"), *Error), bMade);
+		return bMade;
 	};
-	FString PanelWhy, BulkWhy;
-	const int32 PanelSizes = Sizes(Panel, PanelWhy);
-	const int32 BulkSizes = Sizes(Bulk, BulkWhy);
-	TestTrue(*FString::Printf(TEXT("the panel's draft is made in sizes (%s)"), *PanelWhy), PanelSizes > 0);
-	TestEqual(*FString::Printf(TEXT("the bulk draft is made in the same sizes (%s)"), *BulkWhy), BulkSizes, PanelSizes);
-	TestEqual(TEXT("and has the same fit bodies of its own"), Bulk.OutfitTargets.Num(), Panel.OutfitTargets.Num());
+
+	// A true parametric Outfit: the draft itself carries the standard fit bodies.
+	const FString OutfitPath = TEXT("/Game/Girl/Mesh/Separated/Converted/SK_Girl_Body_Outfit/OA_SK_Clothes_Shirt.OA_SK_Clothes_Shirt");
+	if (UObject* Outfit = LoadObject<UObject>(nullptr, *OutfitPath))
+	{
+		const FMantleCosmeticDraft Panel = FMantleEditorActions::MakeCosmeticDraft(EMantleCosmeticClass::Garment, Outfit, TEXT("top"), FString(), *Contract, EMantleFitSex::Auto);
+		FMantleCosmeticDraft Bulk;
+		if (BulkDraftOf(OutfitPath, Bulk))
+		{
+			TestTrue(TEXT("the panel's Outfit draft has fit bodies"), Panel.OutfitTargets.Num() > 0);
+			TestEqual(TEXT("the bulk Outfit draft has the same fit bodies"), Bulk.OutfitTargets.Num(), Panel.OutfitTargets.Num());
+		}
+	}
+	else
+	{
+		AddWarning(TEXT("The OA_ Outfit is not in this project; that case is skipped"));
+	}
+
+	// A plain skinned shirt is not a parametric Outfit: its sizes come from the standard-body route at check time (PrepareWrapped), not
+	// from the draft's own fit bodies. So the same draft must give the same sizes whichever of the two made it.
+	const FString ShirtPath = TEXT("/Game/Montana/SKM_M_LSleeveShirt.SKM_M_LSleeveShirt");
+	if (USkeletalMesh* Shirt = LoadObject<USkeletalMesh>(nullptr, *ShirtPath))
+	{
+		const FMantleCosmeticDraft Panel = FMantleEditorActions::MakeCosmeticDraft(EMantleCosmeticClass::Garment, Shirt, TEXT("top"), FString(), *Contract, EMantleFitSex::Auto);
+		FMantleCosmeticDraft Bulk;
+		if (BulkDraftOf(ShirtPath, Bulk))
+		{
+			const auto Sizes = [&Contract](const FMantleCosmeticDraft& Draft, FString& OutWhy)
+			{
+				FMantleCosmeticDraft Wrapped;
+				TArray<TStrongObjectPtr<UObject>> KeepAlive;
+				TSharedPtr<void> Lease;
+				FString RouteId, Note;
+				const bool bWrapped = FMantleParametricOutfit::PrepareWrapped(Draft, *Contract, Wrapped, KeepAlive, Lease, OutWhy, nullptr, &RouteId, &Note);
+				return bWrapped ? Wrapped.OutfitTargets.Num() : -1;
+			};
+			FString PanelWhy, BulkWhy;
+			const int32 PanelSizes = Sizes(Panel, PanelWhy);
+			const int32 BulkSizes = Sizes(Bulk, BulkWhy);
+			TestTrue(*FString::Printf(TEXT("the panel's shirt draft is made in sizes (%s)"), *PanelWhy), PanelSizes > 0);
+			TestEqual(*FString::Printf(TEXT("the bulk shirt draft is made in the same sizes (%s)"), *BulkWhy), BulkSizes, PanelSizes);
+			TestEqual(TEXT("and has the same fit bodies of its own"), Bulk.OutfitTargets.Num(), Panel.OutfitTargets.Num());
+		}
+	}
+	else
+	{
+		AddWarning(TEXT("The Montana shirt is not in this project; that case is skipped"));
+	}
 	return true;
 }
 
