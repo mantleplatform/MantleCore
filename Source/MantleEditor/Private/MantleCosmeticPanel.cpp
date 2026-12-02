@@ -13,6 +13,7 @@
 #include "MantleCosmeticPreviewViewport.h"
 #include "MantleAvatarRefitFixer.h"
 #include "MantleCosmeticThumbnail.h"
+#include "MantleModelThumbnail.h"
 #include "MantleThumbnailStore.h"
 #include "MantleUnriggedAsIs.h"
 #include "SMantleThumbnailSection.h"
@@ -5934,6 +5935,15 @@ namespace MantleCosmeticPanelDevShot
 }
 
 // Named, not anonymous: MantleEditor builds as a unity build.
+namespace MantleCosmeticPanelDevCustomShot
+{
+	FAutoConsoleCommand Command(
+		TEXT("Mantle.Dev.CustomAvatarShots"),
+		TEXT("Mantle.Dev.CustomAvatarShots <SkeletalMesh> <Directory>: converts a model on the Custom route in the Cosmetics panel (into /Game/CustomAvatarTest) and renders the Custom section and the model before and after. Nothing uploads."),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&SMantleCosmeticPanel::DevCustomShot));
+}
+
+// Named, not anonymous: MantleEditor builds as a unity build.
 namespace MantleCosmeticPanelDevShot
 {
 	FAutoConsoleCommand PanelShotCommand(
@@ -6044,6 +6054,98 @@ void SMantleCosmeticPanel::DevPanelShot(const TArray<FString>& Args)
 	{
 		FPlatformMisc::RequestExit(false);
 	}
+}
+
+void SMantleCosmeticPanel::DevCustomShot(const TArray<FString>& Args)
+{
+	using namespace MantleCosmeticPanelDevShot;
+	if (Args.Num() < 2)
+	{
+		UE_LOG(LogMantle, Error, TEXT("MANTLE_CUSTOM_SHOT usage: Mantle.Dev.CustomAvatarShots <SkeletalMesh> <Directory>"));
+		return;
+	}
+	FString Path = Args[0];
+	if (!FPackageName::GetShortName(Path).Contains(TEXT(".")))
+	{
+		Path += TEXT(".") + FPackageName::GetShortName(Path);
+	}
+	USkeletalMesh* Source = LoadObject<USkeletalMesh>(nullptr, *Path);
+	const TSharedPtr<SDockTab> Tab = FGlobalTabmanager::Get()->TryInvokeTab(TabName);
+	if (!Source || !Tab.IsValid())
+	{
+		UE_LOG(LogMantle, Error, TEXT("MANTLE_CUSTOM_SHOT failed: %s did not load, or the panel did not open"), *Path);
+		return;
+	}
+	const TSharedRef<SMantleCosmeticPanel> Panel = StaticCastSharedRef<SMantleCosmeticPanel>(Tab->GetContent());
+	IFileManager::Get().MakeDirectory(*Args[1], true);
+	Panel->SetClass(EMantleCosmeticClass::Avatar);
+	Panel->PickAvatar(Source);
+	Panel->ConvertRoute = EMantleAvatarRoute::Custom;
+	Panel->ResetConvert();
+	Panel->OnAnalyzeConvert();
+	if (!Panel->ConvertContext.IsValid() || Panel->ConvertContext->Route != EMantleAvatarRoute::Custom)
+	{
+		UE_LOG(LogMantle, Error, TEXT("MANTLE_CUSTOM_SHOT %s: %s"), *Path, *Panel->ConvertStatus);
+		return;
+	}
+	Panel->ConvertContext->OutputFolder = TEXT("/Game/CustomAvatarTest");
+	Save(Panel->ConvertSectionBox.ToSharedRef(), FPaths::Combine(Args[1], TEXT("custom_1_before_convert.png")), 900.0f, 9000.0f);
+	Panel->OnRunConvert();
+	UE_LOG(LogMantle, Display, TEXT("MANTLE_CUSTOM_SHOT converted: %s"), *Panel->ConvertStatus);
+	Save(Panel->ConvertSectionBox.ToSharedRef(), FPaths::Combine(Args[1], TEXT("custom_2_section.png")), 900.0f, 9000.0f);
+
+	USkeletalMesh* Body = Panel->ConvertContext->Parts.IsValidIndex(0) ? Panel->ConvertContext->Parts[0].Mesh.Get() : nullptr;
+	if (!Body)
+	{
+		UE_LOG(LogMantle, Error, TEXT("MANTLE_CUSTOM_SHOT failed: nothing was converted"));
+		return;
+	}
+	// The catalog's thumbnail capture: each model from the front and from the side, 1024 pixels, and its glass section alone.
+	auto SaveRender = [&Args](const FString& Name, USkeletalMesh* Model, const FRotator& Angle, const float Zoom, const bool bGlassOnly)
+	{
+		FMantleThumbnailChoice Choice;
+		Choice.Mode = EMantleThumbnailMode::Angle;
+		Choice.Angle = Angle;
+		Choice.Zoom = Zoom;
+		FMantleThumbnailSubject Shot = FMantleModelThumbnail::Subject(Model);
+		if (bGlassOnly)
+		{
+			TArray<int32> Hidden;
+			for (int32 Slot = 0; Slot < Model->GetMaterials().Num(); ++Slot)
+			{
+				if (!Model->GetMaterials()[Slot].ImportedMaterialSlotName.ToString().Contains(TEXT("Glass")) && !Model->GetMaterials()[Slot].MaterialSlotName.ToString().Contains(TEXT("Glass")))
+				{
+					Hidden.Add(Slot);
+				}
+			}
+			Shot.HiddenSlots.Add(Hidden);
+		}
+		FMantleModelThumbnail::ApplyChoice(Shot, Choice);
+		TArray<FColor> Pixels;
+		FString Error;
+		if (!FMantleCosmeticThumbnail::CanCapture(&Error) || !FMantleCosmeticThumbnail::Capture(Shot, 1024, Pixels, Error))
+		{
+			UE_LOG(LogMantle, Error, TEXT("MANTLE_CUSTOM_SHOT %s: %s"), *Name, *Error);
+			return;
+		}
+		const FString File = FPaths::Combine(Args[1], Name);
+		const bool bSaved = FFileHelper::SaveArrayToFile(FMantlePng::EncodeRGBA8(1024, 1024, Pixels), *File);
+		UE_LOG(LogMantle, Display, TEXT("MANTLE_CUSTOM_SHOT %s 1024x1024 %s"), *File, bSaved ? TEXT("saved") : TEXT("not saved"));
+	};
+	const FRotator Front = FMantleModelThumbnail::DefaultView();
+	for (const TPair<const TCHAR*, float> View : { TPair<const TCHAR*, float>(TEXT("a"), 0.0f), TPair<const TCHAR*, float>(TEXT("b"), 90.0f), TPair<const TCHAR*, float>(TEXT("c"), 180.0f), TPair<const TCHAR*, float>(TEXT("d"), 270.0f) })
+	{
+		const FRotator Angle(0.0f, View.Value, 0.0f);
+		SaveRender(FString::Printf(TEXT("beast_source_%s.png"), View.Key), Source, Angle, 1.0f, false);
+		SaveRender(FString::Printf(TEXT("beast_custom_%s.png"), View.Key), Body, Angle, 1.0f, false);
+	}
+	SaveRender(TEXT("glass_source_default.png"), Source, Front, 1.0f, true);
+	SaveRender(TEXT("glass_custom_default.png"), Body, Front, 1.0f, true);
+	SaveRender(TEXT("glass_source_zoom.png"), Source, Front, 2.5f, true);
+	SaveRender(TEXT("glass_custom_zoom.png"), Body, Front, 2.5f, true);
+	SaveRender(TEXT("beast_source_default.png"), Source, Front, 1.0f, false);
+	SaveRender(TEXT("beast_custom_default.png"), Body, Front, 1.0f, false);
+	UE_LOG(LogMantle, Display, TEXT("MANTLE_CUSTOM_SHOT_DONE"));
 }
 
 void SMantleCosmeticPanel::DevConvertShot(const TArray<FString>& Args)

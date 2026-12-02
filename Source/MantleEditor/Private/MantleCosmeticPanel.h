@@ -227,6 +227,14 @@ public:
 	static void DevConvertShot(const TArray<FString>& Args);
 
 	/**
+	 * #326: maintainer command Mantle.Dev.CustomAvatarShots <SkeletalMesh> <Directory>: opens the panel, picks the model under Avatar on the
+	 * Custom route, converts it into /Game/CustomAvatarTest (the clips filled by name as a creator sees them), and renders the Custom section
+	 * offscreen, then the model before and after from the front and the side, and its glass section alone before and after, with the catalog's
+	 * thumbnail capture (needs a renderer). Nothing uploads.
+	 */
+	static void DevCustomShot(const TArray<FString>& Args);
+
+	/**
 	 * #124: maintainer command Mantle.Dev.CosmeticPanelShot <File.png> [Source=<asset>] [Class=<number>] [SaveCustom=<png>] [Angle] [Exit]: opens the panel
 	 * (with Source as the item, as that class) and renders it offscreen, to show the shared Thumbnail section as the cosmetic uploader has it; SaveCustom first
 	 * chooses that custom image for the item, saved as the creator's choice would be.
