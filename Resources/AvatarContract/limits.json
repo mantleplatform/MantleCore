@@ -1007,6 +1007,13 @@
     "any_upload": {
       "maxBytes": 67108864,
       "maxTextureSize": 2048
+    },
+    "customAvatar": {
+      "maxClipTotalBytes": 134217728,
+      "maxClips": 55,
+      "maxBones": 256,
+      "maxBoxCm": 250,
+      "comment": "A Custom avatar (#326), read by the plugin and the backend alike: at most maxClips clips in all (named slots and extras), the body and its clips together at most maxClipTotalBytes cooked, the body at most maxBones bones, and its bounds inside a maxBoxCm cube. Per-clip limits are placeAssets.animClip's; the slot lists, body triangle and section caps and document size are placeAssets.customAvatar's."
     }
   },
   "lods": {
@@ -1099,7 +1106,66 @@
       "maxFrameRate": 60,
       "maxBones": 256,
       "maxCookedBytes": 8388608,
-      "comment": "One uploaded animation clip for a place skeletal mesh (#469): MAN1 with flag bit 0, carrying the bone table of the skeleton it was authored on and that table's skeleton hash, which the cook recomputes and must match. Tracks name bones of that table. A clip plays only on a mesh with the same skeleton hash. No events. maxCookedBytes (8 MiB) is the canonical re-encoding's size."
+      "markers": {
+        "names": [
+          "footstep_l",
+          "footstep_r",
+          "impact",
+          "loop_start"
+        ],
+        "max": 64
+      },
+      "comment": "One uploaded animation clip for a place skeletal mesh (#469): MAN1 with flag bit 0, carrying the bone table of the skeleton it was authored on and that table's skeleton hash, which the cook recomputes and must match. Tracks name bones of that table. A clip plays only on a mesh with the same skeleton hash. A place SkeletalMesh entity refuses a clip with events; only a customAvatar document's clips may carry markers (placeAssets.animClip.markers). maxCookedBytes (8 MiB) is the canonical re-encoding's size."
+    },
+    "customAvatar": {
+      "format": "mantle.customavatar/1",
+      "maxDocumentBytes": 65536,
+      "maxMaterials": 8,
+      "body": {
+        "maxTriangles": 20000,
+        "maxSections": 8,
+        "maxTextureSize": "contentLimits.any_upload.maxTextureSize"
+      },
+      "requiredSlots": [
+        "idle",
+        "walk",
+        "run",
+        "jump",
+        "fall",
+        "land"
+      ],
+      "singleSlots": [
+        "walk_left",
+        "walk_right",
+        "walk_back",
+        "sprint",
+        "crouch_idle",
+        "crouch_walk",
+        "turn_left",
+        "turn_right",
+        "swim_idle",
+        "swim",
+        "seated",
+        "climb",
+        "vault",
+        "dodge",
+        "slide"
+      ],
+      "multiSlots": {
+        "hit": 4,
+        "death": 4,
+        "fidget": 4,
+        "attack": 8,
+        "emote": 8
+      },
+      "extraNamePattern": "^[a-z0-9_]{1,32}$",
+      "boneFields": [
+        "eyeBone",
+        "headBone",
+        "jawBone",
+        "upperBodyBone"
+      ],
+      "comment": "A Custom avatar (#326): a library item of kind customAvatar whose primary asset is a small document (cook kind customavatar, format above) naming a place skeletal mesh, its materials and place clips by uploaded asset id; the body and each clip are ordinary place assets uploaded on their own. The cook checks the document's shape against the slot lists here; the version check (gamelib.checkVersion) checks across the assets from their cook_info, with the numbers of contentLimits.customAvatar: every clip's skeleton hash is the body's, the six requiredSlots have a clip, each slot is within its count (singleSlots one clip each, multiSlots up to the count, extras by extraNamePattern; contentLimits.customAvatar.maxClips clips in all), the body's bounds fit maxBoxCm on every side, the bone fields name bones of the body, the body keeps body.maxTriangles and maxSections and contentLimits.customAvatar.maxBones, and the clips and body together (their cooked bytes) are at most contentLimits.customAvatar.maxClipTotalBytes. Per-clip limits are placeAssets.animClip's. Textures keep the upload-wide contentLimits.any_upload.maxTextureSize. A clip may carry markers (placeAssets.animClip.markers); a place SkeletalMesh entity refuses a clip that has any, and only a customAvatar document's clips keep them. The plugin and the version check read these numbers; neither hard-codes them."
     },
     "heightfield": {
       "format": "MHF1",
