@@ -6,6 +6,7 @@
 #include "MantleEditorActions.h"
 #include "MantleCosmeticPackage.h"
 #include "MantleCosmeticUpload.h"
+#include "MantleAvatarContract.h"
 #include "MantlePlaceLimits.h"
 #include "MantlePlaceStorage.h"
 #include "MantleSha256.h"
@@ -677,6 +678,76 @@ bool FMantleBulkPrepareDraftTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("a converted body is published converted"), Prepared(Converted, EMantleCosmeticClass::Avatar, true), FString(TEXT("converted")));
 	TestEqual(TEXT("an as-is body is published as-is"), Prepared(AsIs, EMantleCosmeticClass::Avatar, true), FString(TEXT("as_is")));
 	TestTrue(TEXT("hair has none"), Prepared(Converted, EMantleCosmeticClass::Hair, true).IsEmpty());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleBulkAuthoredOnTest, "Mantle.Library.AvatarItems.BulkJobsCarryAuthoredOn",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleBulkAuthoredOnTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleAvatarLibraryTestPrivate;
+	const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Mantle") / TEXT("Tests") / (FGuid::NewGuid().ToString(EGuidFormats::Digits) + TEXT("-authored.json")));
+	ON_SCOPE_EXIT { IFileManager::Get().Delete(*File); };
+	const TSharedRef<FScriptedWork::FShared> Shared = MakeShared<FScriptedWork::FShared>();
+	Shared->Outcomes = { TEXT("fail") };
+	double Now = 100.0;
+	const auto MakeRunner = [&]() { return MakeShared<FMantleBulkRunner>(File, [Shared]() -> TSharedRef<IMantleBulkWork> { return MakeShared<FScriptedWork>(Shared); }, [&Now] { return Now; }); };
+
+	// A job carries the panel's Authored on body, and it survives a restart.
+	const FString Body = TEXT("/Game/Bodies/SK_Body.SK_Body");
+	{
+		const TSharedRef<FMantleBulkRunner> Runner = MakeRunner();
+		FMantleBulkJob Job = MakeJob(1);
+		Job.AuthoredOn = Body;
+		FString Error;
+		TestTrue(TEXT("the job is added"), Runner->Add(Job, Error));
+		Runner->Start();
+		Drive(*Runner, Now, 8);
+		TestTrue(TEXT("the job failed"), Runner->GetList().Jobs[0].State == EMantleBulkJobState::Failed);
+		// The creator changes Authored on for the failed job, then retries it.
+		const FString Other = TEXT("/Game/Bodies/SK_Other.SK_Other");
+		TestTrue(TEXT("a failed job's Authored on can be changed"), Runner->SetAuthoredOn(0, Other));
+		Runner->RetryOne(0);
+		TestTrue(TEXT("and it is waiting again"), Runner->GetList().Jobs[0].State == EMantleBulkJobState::Waiting);
+		TestEqual(TEXT("with the new body"), Runner->GetList().Jobs[0].AuthoredOn, Other);
+		Drive(*Runner, Now, 8);
+		TestTrue(TEXT("the retry went through"), Runner->GetList().Jobs[0].State == EMantleBulkJobState::Done);
+		TestFalse(TEXT("a done job's Authored on is not changed"), Runner->SetAuthoredOn(0, Body));
+		TestFalse(TEXT("nor one that is not in the list"), Runner->SetAuthoredOn(7, Body));
+	}
+	{
+		const TSharedRef<FMantleBulkRunner> Resumed = MakeRunner();
+		FString LoadError;
+		TestTrue(TEXT("the list loads again"), Resumed->LoadSaved(LoadError));
+		TestEqual(TEXT("Authored on was saved with the job"), Resumed->GetList().Jobs.Num() == 1 ? Resumed->GetList().Jobs[0].AuthoredOn : FString(), FString(TEXT("/Game/Bodies/SK_Other.SK_Other")));
+	}
+
+	// The draft takes it: an unknown body is refused in plain words; a real one is the draft's body.
+	FMantleBulkJob Cube;
+	Cube.AssetPath = TEXT("/Engine/BasicShapes/Cube.Cube");
+	Cube.ClassName = TEXT("accessory");
+	Cube.Slot = TEXT("hat");
+	Cube.WearOffer = TEXT("owner");
+	Cube.PlaceOffer = TEXT("off");
+	if (FMantleAvatarContract::Get() && LoadObject<UObject>(nullptr, *Cube.AssetPath))
+	{
+		FMantleCosmeticDraft Draft;
+		FString Error;
+		Cube.AuthoredOn = TEXT("/Game/NoSuchBody.NoSuchBody");
+		TestFalse(TEXT("an unknown Authored on body is refused"), MantleBulkUploadWork::MakeDraft(Cube, Draft, Error));
+		TestTrue(TEXT("naming Authored on"), Error.Contains(TEXT("Authored on")));
+		const FString Skeletal = TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube");
+		if (LoadObject<USkeletalMesh>(nullptr, *Skeletal))
+		{
+			Cube.AuthoredOn = Skeletal;
+			FMantleCosmeticDraft WithBody;
+			if (TestTrue(TEXT("a known body is accepted"), MantleBulkUploadWork::MakeDraft(Cube, WithBody, Error)))
+			{
+				TestTrue(TEXT("and is the draft's Authored on"), WithBody.AuthoringBody.IsValid() && WithBody.AuthoringBody->GetPathName() == Skeletal);
+			}
+		}
+	}
 	return true;
 }
 

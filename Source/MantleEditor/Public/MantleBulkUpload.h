@@ -37,6 +37,8 @@ struct MANTLEEDITOR_API FMantleBulkJob
 	/** The tags as typed, comma separated. */
 	FString TagsText;
 	bool bRightsDeclared = false;
+	/** The panel's "Authored on" body (a skeletal mesh asset path) for clothing and hair; empty lets the upload find it, as the panel does. */
+	FString AuthoredOn;
 
 	EMantleBulkJobState State = EMantleBulkJobState::Waiting;
 	/** The item's id once it is created. */
@@ -130,6 +132,8 @@ public:
 	void RetryFailed();
 	/** One failed job goes back to Waiting. */
 	void RetryOne(int32 Index);
+	/** Changes the body a Failed or Waiting job was authored on (saved with the list); false for a job that is running or done. */
+	bool SetAuthoredOn(int32 Index, const FString& AssetPath);
 	void ClearDone();
 
 	/** Drives the run; the panel calls it on a timer, tests with a fake clock. */

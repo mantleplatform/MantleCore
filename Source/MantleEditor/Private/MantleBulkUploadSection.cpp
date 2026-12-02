@@ -13,6 +13,8 @@
 #include "IContentBrowserSingleton.h"
 #include "Modules/ModuleManager.h"
 #include "Styling/AppStyle.h"
+#include "Engine/SkeletalMesh.h"
+#include "PropertyCustomizationHelpers.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Layout/SBox.h"
@@ -201,6 +203,29 @@ TSharedRef<ITableRow> SMantleBulkUploadSection::MakeRow(TSharedPtr<int32> Index,
 					return FText::FromString(Job.Message.IsEmpty() ? FString(Word) : FString::Printf(TEXT("%s: %s"), Word, *Job.Message));
 				})
 			]
+			+ SHorizontalBox::Slot().FillWidth(0.5f).Padding(2.0f)
+			[
+				// A job refused because the garment was not authored on the body it was matched to: pick the right body, then Retry.
+				SNew(SObjectPropertyEntryBox)
+				.AllowedClass(USkeletalMesh::StaticClass())
+				.AllowClear(true)
+				.DisplayThumbnail(false)
+				.Visibility_Lambda([this, JobIndex]
+				{
+					const FMantleBulkJobList& Jobs = Runner->GetList();
+					return Jobs.Jobs.IsValidIndex(JobIndex) && Jobs.Jobs[JobIndex].State == EMantleBulkJobState::Failed
+						&& Jobs.Jobs[JobIndex].Message.Contains(TEXT("Authored on")) ? EVisibility::Visible : EVisibility::Collapsed;
+				})
+				.ObjectPath_Lambda([this, JobIndex]
+				{
+					const FMantleBulkJobList& Jobs = Runner->GetList();
+					return Jobs.Jobs.IsValidIndex(JobIndex) ? Jobs.Jobs[JobIndex].AuthoredOn : FString();
+				})
+				.OnObjectChanged_Lambda([this, JobIndex](const FAssetData& Asset)
+				{
+					Runner->SetAuthoredOn(JobIndex, Asset.IsValid() ? Asset.GetObjectPathString() : FString());
+				})
+			]
 			+ SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
 			[
 				SNew(SButton)
@@ -235,6 +260,7 @@ void SMantleBulkUploadSection::AddAssets(const TArray<FAssetData>& Assets)
 		Job.PlaceOffer = Draft.PlaceOffer;
 		Job.TagsText = Draft.TagsText;
 		Job.bRightsDeclared = Draft.bRightsDeclared;
+		Job.AuthoredOn = Draft.AuthoringBody.IsValid() ? Draft.AuthoringBody->GetPathName() : FString();
 		FString Error;
 		if (Runner->Add(MoveTemp(Job), Error))
 		{

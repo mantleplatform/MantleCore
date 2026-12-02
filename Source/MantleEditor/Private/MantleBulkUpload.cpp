@@ -55,6 +55,7 @@ FString FMantleBulkJobList::ToJson() const
 		Object->SetStringField(TEXT("placeOffer"), Job.PlaceOffer);
 		Object->SetStringField(TEXT("tags"), Job.TagsText);
 		Object->SetBoolField(TEXT("rightsDeclared"), Job.bRightsDeclared);
+		Object->SetStringField(TEXT("authoredOn"), Job.AuthoredOn);
 		Object->SetStringField(TEXT("state"), StateName(Job.State));
 		Object->SetStringField(TEXT("itemId"), Job.ItemId);
 		Object->SetStringField(TEXT("message"), Job.Message);
@@ -105,6 +106,7 @@ bool FMantleBulkJobList::FromJson(const FString& Json, FMantleBulkJobList& OutLi
 		Job.PlaceOffer = Object->GetStringField(TEXT("placeOffer"));
 		Job.TagsText = Object->GetStringField(TEXT("tags"));
 		Job.bRightsDeclared = Object->GetBoolField(TEXT("rightsDeclared"));
+		Object->TryGetStringField(TEXT("authoredOn"), Job.AuthoredOn);
 		Job.State = StateFromName(Object->GetStringField(TEXT("state")));
 		Job.ItemId = Object->GetStringField(TEXT("itemId"));
 		Job.Message = Object->GetStringField(TEXT("message"));
@@ -310,6 +312,17 @@ void FMantleBulkRunner::RetryOne(int32 Index)
 		List.Jobs[Index].Message.Reset();
 		Persist();
 	}
+}
+
+bool FMantleBulkRunner::SetAuthoredOn(int32 Index, const FString& AssetPath)
+{
+	if (!List.Jobs.IsValidIndex(Index) || (List.Jobs[Index].State != EMantleBulkJobState::Failed && List.Jobs[Index].State != EMantleBulkJobState::Waiting))
+	{
+		return false;
+	}
+	List.Jobs[Index].AuthoredOn = AssetPath;
+	Persist();
+	return true;
 }
 
 void FMantleBulkRunner::ClearDone()

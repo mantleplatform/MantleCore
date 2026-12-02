@@ -8,6 +8,7 @@
 #include "MantleCosmeticValidation.h"
 #include "MantleCreatorSignIn.h"
 #include "MantleEditorActions.h"
+#include "Engine/SkeletalMesh.h"
 #include "UObject/UObjectGlobals.h"
 
 namespace MantleBulkUploadWork
@@ -40,9 +41,26 @@ namespace MantleBulkUploadWork
 			OutError = FString::Printf(TEXT("%s was not found in this project."), *Job.AssetPath);
 			return false;
 		}
-		OutDraft.Source = Source;
-		OutDraft.Slot = Job.Slot;
-		OutDraft.Name = Job.Name.IsEmpty() ? Source->GetName() : Job.Name;
+		// The same draft the panel's source pick and the agent tools build (SetSource's defaults: the body found, sections,
+		// sockets, jaw, secondary motion, Outfit fit bodies, roles, accessory placement), then this job's own choices.
+		const FMantleAvatarContract* Contract = FMantleAvatarContract::Get(&OutError);
+		if (!Contract)
+		{
+			return false;
+		}
+		OutDraft = FMantleEditorActions::MakeCosmeticDraft(OutDraft.Class, Source, Job.Slot,
+			Job.Name.IsEmpty() ? Source->GetName() : Job.Name, *Contract, EMantleFitSex::Auto);
+		if (!Job.AuthoredOn.IsEmpty())
+		{
+			USkeletalMesh* Body = LoadObject<USkeletalMesh>(nullptr, *Job.AuthoredOn);
+			if (!Body)
+			{
+				OutError = FString::Printf(TEXT("The \"Authored on\" body %s was not found in this project."), *Job.AuthoredOn);
+				return false;
+			}
+			OutDraft.AuthoringBody = Body;
+			OutDraft.AuthoringFace.Reset();
+		}
 		OutDraft.WearOffer = Job.WearOffer;
 		OutDraft.PlaceOffer = Job.PlaceOffer;
 		OutDraft.TagsText = Job.TagsText;
