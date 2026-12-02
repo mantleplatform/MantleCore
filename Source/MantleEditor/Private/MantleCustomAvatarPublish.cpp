@@ -17,6 +17,7 @@
 #include "MantleThumbnailStore.h"
 
 #include "Animation/AnimSequence.h"
+#include "Misc/App.h"
 #include "Engine/SkeletalMesh.h"
 #include "AssetRegistry/IAssetRegistry.h"
 #include "HAL/IConsoleManager.h"
@@ -40,6 +41,16 @@ namespace MantleCustomAvatarPublishPrivate
 
 // =============================================================================================
 // The input
+
+FString FMantleCustomAvatarInput::RendererProblem(const bool bCanRender)
+{
+	return bCanRender ? FString() : FString(TEXT("Materials can't be read without a renderer; publish from a normal editor."));
+}
+
+FString FMantleCustomAvatarInput::RendererProblem()
+{
+	return RendererProblem(FApp::CanEverRender() && !GUsingNullRHI);
+}
 
 FString FMantleCustomAvatarInput::Problem() const
 {
@@ -473,6 +484,11 @@ bool FMantleCustomAvatarPublish::Start(FMantleCustomAvatarInput Input, const FMa
 	if (IsBusy())
 	{
 		OutError = FString::Printf(TEXT("'%s' is still publishing. Wait for it to finish, then try again."), *Name);
+		return false;
+	}
+	OutError = FMantleCustomAvatarInput::RendererProblem();
+	if (!OutError.IsEmpty())
+	{
 		return false;
 	}
 	if (!Choice.IsReady())

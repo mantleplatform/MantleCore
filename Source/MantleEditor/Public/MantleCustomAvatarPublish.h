@@ -43,6 +43,13 @@ struct MANTLEEDITOR_API FMantleCustomAvatarInput
 
 	/** Why this input cannot be published, in plain words; empty when it can (the set, the body and the clips are all checked again at conversion). */
 	FString Problem() const;
+
+	/**
+	 * Why materials cannot be read here: without a renderer (-nullrhi, or an editor that cannot render) a material's images cannot be
+	 * baked, and a publish would upload white. Empty when a renderer is there. The bool form is pure (tested).
+	 */
+	static FString RendererProblem(bool bCanRender);
+	static FString RendererProblem();
 };
 
 /**

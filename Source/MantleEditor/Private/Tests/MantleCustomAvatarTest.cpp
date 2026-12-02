@@ -2,6 +2,9 @@
 #include "MantleAvatarContract.h"
 #include "MantleCosmeticPanel.h"
 #include "MantleCustomAvatar.h"
+#include "MantleCustomAvatarPublish.h"
+#include "MantleTestLocally.h"
+#include "Misc/App.h"
 #include "MantlePlaceAssetConverter.h"
 #include "MantlePreviewClient.h"
 #include "MantleSettings.h"
@@ -589,6 +592,33 @@ bool FMantleClipPreviewTest::RunTest(const FString& Parameters)
 	Clip->SetSkeleton(Body->GetSkeleton());
 	Control->Preview(Clip);
 	TestTrue(TEXT("the selected clip is on the stage"), Stage->GetAnimation() == Clip);
+	return true;
+}
+
+
+// A publish or Test locally where materials cannot be read (no renderer) is refused in plain words instead of uploading white.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleCustomAvatarRendererTest,
+	"Mantle.Editor.CustomAvatar.RendererRefusal",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleCustomAvatarRendererTest::RunTest(const FString& Parameters)
+{
+	TestEqual(TEXT("with a renderer nothing is refused"), FMantleCustomAvatarInput::RendererProblem(true), FString());
+	const FString Refusal = FMantleCustomAvatarInput::RendererProblem(false);
+	TestEqual(TEXT("without one the message says what to do"), Refusal, FString(TEXT("Materials can't be read without a renderer; publish from a normal editor.")));
+	if (GUsingNullRHI || !FApp::CanEverRender())
+	{
+		// This run has no renderer: the real entry points refuse before looking at anything else.
+		FString Error;
+		FMantleVehicleLibraryChoice Choice;
+		Choice.bPublic = false;
+		TestFalse(TEXT("Publish refuses"), FMantleCustomAvatarPublish::Get().Start(FMantleCustomAvatarInput(), Choice, Error));
+		TestEqual(TEXT("with that message"), Error, Refusal);
+		FString Notice;
+		TestFalse(TEXT("Test locally refuses"), FMantleTestLocally::Get().RunWithCustomAvatar(FMantleCustomAvatarInput(), Error, Notice));
+		TestEqual(TEXT("with that message too"), Error, Refusal);
+	}
 	return true;
 }
 
