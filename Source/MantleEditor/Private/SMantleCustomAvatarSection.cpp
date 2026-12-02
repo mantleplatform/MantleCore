@@ -5,6 +5,7 @@
 #include "MantleCustomAvatar.h"
 #include "MantleModelThumbnail.h"
 #include "MantleRuntime.h"
+#include "MantleTestLocally.h"
 #include "MantleThumbnailStore.h"
 #include "SMantleThumbnailSection.h"
 
@@ -389,12 +390,27 @@ void SMantleCustomAvatarSection::Construct(const FArguments& InArgs)
 				.ToolTipText(LOCTEXT("PublishTip", "Uploads this avatar and its clips and adds it to your Mantle library. Publishing again after a change adds a new version; only what changed is uploaded."))
 				.OnClicked(this, &SMantleCustomAvatarSection::OnPublish)
 			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8, 0, 0, 0)
+			[
+				SNew(SButton)
+				.Text(LOCTEXT("TestLocally", "Test locally"))
+				.IsEnabled_Lambda([this] { return Problem().IsEmpty() && !FMantleTestLocally::Get().IsBusy(); })
+				.ToolTipText(LOCTEXT("TestLocallyTip", "Open the Mantle app offline with you playing as this avatar. Nothing is uploaded: its body, materials and clips are prepared on this computer."))
+				.OnClicked(this, &SMantleCustomAvatarSection::OnTestLocally)
+			]
 			+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(12, 0, 0, 0)
 			[
 				SNew(STextBlock).AutoWrapText(true)
 				.ColorAndOpacity_Lambda([this] { return FSlateColor(Problem().IsEmpty() ? GoodColor() : WarnColor()); })
 				.Text_Lambda([this] { return FText::FromString(StatusLine()); })
 			]
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 6, 0, 0)
+		[
+			SNew(STextBlock).AutoWrapText(true)
+			.Visibility_Lambda([this] { return TestResult.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
+			.ColorAndOpacity_Lambda([this] { return FSlateColor(bTestError ? WarnColor() : GoodColor()); })
+			.Text_Lambda([this] { return TestResult; })
 		]
 	];
 	RebuildExtras();
@@ -777,6 +793,24 @@ FString SMantleCustomAvatarSection::StatusLine() const
 		return Said;
 	}
 	return TEXT("Ready: adds this avatar to your library. A place stores it in Place Settings > Storage.");
+}
+
+FReply SMantleCustomAvatarSection::OnTestLocally()
+{
+	TestResult = FText::GetEmpty();
+	bTestError = false;
+	FString Error;
+	FString Notice;
+	if (FMantleTestLocally::Get().RunWithCustomAvatar(MakeInput(), Error, Notice))
+	{
+		TestResult = FText::FromString(Notice.IsEmpty() ? FString(TEXT("The Mantle app is opening with you as this avatar.")) : Notice);
+	}
+	else
+	{
+		TestResult = FText::FromString(Error.IsEmpty() ? FString(TEXT("The test was canceled.")) : Error);
+		bTestError = !Error.IsEmpty();
+	}
+	return FReply::Handled();
 }
 
 FReply SMantleCustomAvatarSection::OnPublish()

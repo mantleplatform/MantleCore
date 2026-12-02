@@ -3,6 +3,7 @@
 #include "MantleCosmeticPanel.h"
 #include "MantleCustomAvatar.h"
 #include "MantlePlaceAssetConverter.h"
+#include "MantlePreviewClient.h"
 #include "MantleSettings.h"
 #include "SMantleCustomAvatarSection.h"
 
@@ -511,6 +512,27 @@ bool FMantleCustomAvatarLimitsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("55 clips"), Contract->CustomAvatarMaxClips, 55);
 	TestEqual(TEXT("256 bones"), Contract->CustomAvatarMaxBones, 256);
 	TestEqual(TEXT("a 250 cm box"), Contract->CustomAvatarMaxBoxCm, 250.0);
+	return true;
+}
+
+// Test locally: the client is launched with the avatar's name, and the document's key is the one the export looks it up by.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleCustomAvatarLaunchTest,
+	"Mantle.Editor.CustomAvatar.Launch",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleCustomAvatarLaunchTest::RunTest(const FString& Parameters)
+{
+	FMantlePreviewClientInfo Client;
+	const FString Plain = MantlePreviewClient::MakeLaunchArguments(Client, TEXT("C:/Bundle/manifest.json"), TEXT("C:/User"));
+	TestFalse(TEXT("no avatar: no argument"), Plain.Contains(TEXT("MantlePreviewCustomAvatar")));
+	const FString With = MantlePreviewClient::MakeLaunchArguments(Client, TEXT("C:/Bundle/manifest.json"), TEXT("C:/User"), FString(), TEXT("Beast"));
+	TestTrue(TEXT("the avatar's name goes on the command line"), With.Contains(TEXT("-MantlePreviewCustomAvatar=Beast")));
+	TestEqual(TEXT("the document's key"), FMantleCustomAvatarPublishSource::KeyFor(TEXT("Beast")), FString(TEXT("customavatar:/Game/MantleCustomAvatars/Beast")));
+	const FString Id = FMantlePlaceAssets::ProvisionalId(FMantleCustomAvatarPublishSource::KeyFor(TEXT("Beast")));
+	TestTrue(TEXT("its provisional id is an asset id"), Id.StartsWith(TEXT("ast_u")) && Id.Len() == 37);
+	TestEqual(TEXT("the same key gives the same id"), Id, FMantlePlaceAssets::ProvisionalId(FMantleCustomAvatarPublishSource::KeyFor(TEXT("Beast"))));
+	TestNotEqual(TEXT("another avatar another id"), Id, FMantlePlaceAssets::ProvisionalId(FMantleCustomAvatarPublishSource::KeyFor(TEXT("Wolf"))));
 	return true;
 }
 

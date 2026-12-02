@@ -2,6 +2,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "MantleCustomAvatarPublish.h"
 #include "MantleCoverage.h"
 #include "MantlePreviewClient.h"
 #include "MantlePreviewExport.h"
@@ -92,6 +93,13 @@ public:
 	 */
 	bool RunWithDraftAvatar(const TSharedRef<const FMantleCosmeticPackage>& Avatar, FString& OutError, FString& OutNotice);
 
+	/**
+	 * The Custom section's Test locally (#326): the same flow as RunWithDraftAvatar with Avatar, a Custom avatar the creator has not
+	 * published, bundled and made the local player by -MantlePreviewCustomAvatar=<name>. Its document, body, materials and clips are cooked
+	 * into the bundle by asset id (nothing is uploaded), the level is chosen as for a weapon.
+	 */
+	bool RunWithCustomAvatar(const FMantleCustomAvatarInput& Avatar, FString& OutError, FString& OutNotice);
+
 	/** Stops the preview process this editor started (never another Mantle). */
 	void Stop();
 
@@ -149,7 +157,7 @@ private:
 
 	/** Run's flow, with the weapons (if any) to bundle and the draft avatar (if any) the player wears. */
 	bool RunInternal(UWorld* World, const TArray<FMantleWeaponToTry>& Weapons, FString& OutError,
-		const TSharedPtr<const FMantleCosmeticPackage>& DraftAvatar = nullptr);
+		const TSharedPtr<const FMantleCosmeticPackage>& DraftAvatar = nullptr, const TArray<FMantleCustomAvatarInput>& CustomAvatars = TArray<FMantleCustomAvatarInput>());
 
 	/** The level a weapon or draft avatar test runs in (ChooseWeaponTestLevel), opening or making the test range; null with OutError. */
 	UWorld* PrepareTestLevel(const FString& RangeNotice, FString& OutError, FString& OutNotice);

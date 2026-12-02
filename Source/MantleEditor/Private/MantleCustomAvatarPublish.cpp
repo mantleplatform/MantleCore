@@ -120,9 +120,10 @@ FString FMantleCustomAvatarInput::Problem() const
 // =============================================================================================
 // One Custom avatar, as a publish source
 
-FMantleCustomAvatarPublishSource::FMantleCustomAvatarPublishSource(FMantleCustomAvatarInput InInput, TSharedPtr<FMantlePlaceAssetConverter> InConverter)
+FMantleCustomAvatarPublishSource::FMantleCustomAvatarPublishSource(FMantleCustomAvatarInput InInput, TSharedPtr<FMantlePlaceAssetConverter> InConverter, const bool bInPreview)
 	: Input(MoveTemp(InInput))
 	, Converter(MoveTemp(InConverter))
+	, bPreview(bInPreview)
 {
 }
 
@@ -142,13 +143,16 @@ bool FMantleCustomAvatarPublishSource::Prepare(FMantleValidationResult& OutValid
 		OutMessage = FString::Join(BodyProblems, TEXT(" "));
 		return false;
 	}
-	// The item is remembered per API and account, as a place's vehicles and weapons are.
-	LinkApi = FMantleApiClient::BaseUrlResolver();
+	// The item is remembered per API and account, as a place's vehicles and weapons are (a preview remembers nothing).
 	FString WhyNot;
-	if (!FMantleCreatorSignIn::ResolveAccountId(LinkAccount, WhyNot))
+	if (!bPreview)
 	{
-		OutMessage = WhyNot + TEXT(" Sign in again (Tools > Mantle) and choose Publish again; nothing was uploaded.");
-		return false;
+		LinkApi = FMantleApiClient::BaseUrlResolver();
+		if (!FMantleCreatorSignIn::ResolveAccountId(LinkAccount, WhyNot))
+		{
+			OutMessage = WhyNot + TEXT(" Sign in again (Tools > Mantle) and choose Publish again; nothing was uploaded.");
+			return false;
+		}
 	}
 	Held.Reset();
 	for (const TPair<FName, TArray<TWeakObjectPtr<UAnimSequence>>>& Slot : Input.SlotClips)
@@ -320,7 +324,7 @@ void FMantleCustomAvatarPublishSource::ConvertClipsAndAvatar(FMantlePlaceAssetSe
 
 	FMantleConvertedCustomAvatar Avatar;
 	Avatar.Path = FMantleCustomAvatarPublishSource::PathFor(Input.Name);
-	Avatar.Key = FString::Printf(TEXT("customavatar:%s"), *Avatar.Path);
+	Avatar.Key = KeyFor(Input.Name);
 	Avatar.Name = Input.Name;
 	Avatar.ImportFilename = FMantleProvenance::ImportFilenameOf(Body);
 	Avatar.MeshKey = SkeletalKey;

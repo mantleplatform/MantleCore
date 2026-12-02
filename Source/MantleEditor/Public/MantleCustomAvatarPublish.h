@@ -56,10 +56,14 @@ class MANTLEEDITOR_API FMantleCustomAvatarPublishSource : public IMantlePlacePub
 public:
 	UE_NONCOPYABLE(FMantleCustomAvatarPublishSource);
 
-	explicit FMantleCustomAvatarPublishSource(FMantleCustomAvatarInput InInput, TSharedPtr<FMantlePlaceAssetConverter> InConverter = nullptr);
+	/** bPreview: Test locally's offline use, which makes no account lookup (nothing is remembered or sent); only its conversion steps run. */
+	explicit FMantleCustomAvatarPublishSource(FMantleCustomAvatarInput InInput, TSharedPtr<FMantlePlaceAssetConverter> InConverter = nullptr, bool bInPreview = false);
 
 	/** What a Custom avatar named Name is remembered under. */
 	static FString PathFor(const FString& Name) { return TEXT("/Game/MantleCustomAvatars/") + Name; }
+
+	/** The key its document goes by in a FMantlePlaceAssetSet (FMantleConvertedCustomAvatar::Key). */
+	static FString KeyFor(const FString& Name) { return TEXT("customavatar:") + PathFor(Name); }
 
 	virtual FString GetLevelName() const override { return Input.Name; }
 	virtual bool Prepare(FMantleValidationResult& OutValidation, FString& OutMessage) override;
@@ -97,6 +101,7 @@ private:
 	TArray<FString> ClipNotes;
 	FString LinkApi;
 	FString LinkAccount;
+	bool bPreview = false;
 };
 
 /**

@@ -100,6 +100,7 @@ private:
 	void RebuildExtras();
 	void FillBoneDefaults(const USkeletalMesh& Mesh);
 	FReply OnPublish();
+	FReply OnTestLocally();
 
 	TFunction<USkeletalMesh*()> GetSource;
 	TFunction<USkeletalMesh*()> GetConverted;
@@ -127,4 +128,6 @@ private:
 
 	FString AutoFindStatus;
 	FText PublishRefusal;
+	FText TestResult;
+	bool bTestError = false;
 };
