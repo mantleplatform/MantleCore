@@ -74,8 +74,12 @@ bool FMantleBakeGlowTest::RunTest(const FString& Parameters)
 		EMantleAtlasBlend::Opaque, false, Made, Error);
 	if (TestNotNull(TEXT("the plain bake makes a material"), Plain))
 	{
-		UTexture* Glow = nullptr;
-		TestFalse(TEXT("a bake without a glow has no Emissive texture"), Plain->GetTextureParameterValue(FHashedMaterialParameterInfo(FName(TEXT("Emissive"))), Glow) && Glow != nullptr);
+		// The parent may carry its own default Emissive texture: only an override of this instance counts.
+		const bool bOverridden = Plain->TextureParameterValues.ContainsByPredicate([](const FTextureParameterValue& Value)
+		{
+			return Value.ParameterInfo.Name == TEXT("Emissive") && Value.ParameterValue != nullptr;
+		});
+		TestFalse(TEXT("a bake without a glow sets no Emissive texture"), bOverridden);
 	}
 	FMantleAvatarAtlasFixer::DiscardMade(Made);
 	return true;
