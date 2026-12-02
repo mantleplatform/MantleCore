@@ -601,6 +601,30 @@ void FMantleCustomAvatar::DropReferencePose(FMantleAnimClipData& Clip, const FRe
 	}
 }
 
+void FMantleCustomAvatar::ApplyExtraMarkers(FMantleAnimClipData& Clip, const TConstArrayView<TPair<FString, float>> Markers, TArray<FString>& OutDropped)
+{
+	for (const TPair<FString, float>& Marker : Markers)
+	{
+		if (Marker.Key == TEXT("impact"))
+		{
+			Clip.Events.RemoveAll([](const FMantleAnimClipEventData& Event) { return Event.Name == TEXT("impact"); });
+		}
+	}
+	for (const TPair<FString, float>& Marker : Markers)
+	{
+		if (IsMarkerAllowed(Marker.Key) && Clip.Events.Num() < MaxMarkersPerClip)
+		{
+			FMantleAnimClipEventData& Event = Clip.Events.AddDefaulted_GetRef();
+			Event.Name = Marker.Key;
+			Event.TimeSeconds = FMath::Clamp(Marker.Value, 0.0f, static_cast<float>(Clip.DurationSeconds()));
+		}
+		else
+		{
+			OutDropped.AddUnique(Marker.Key);
+		}
+	}
+}
+
 void FMantleCustomAvatar::ReadMarkers(const UAnimSequence& Sequence, FMantleAnimClipData& Clip, TArray<FString>& OutDropped)
 {
 	Clip.Events.Reset();
@@ -680,19 +704,7 @@ bool FMantleCustomAvatar::ConvertClip(const FClipRequest& Request, const FLimits
 		Result.FrameRate = Rates[Attempt];
 		TArray<FString> Dropped;
 		ReadMarkers(*Request.Sequence, Clip, Dropped);
-		for (const TPair<FString, float>& Marker : Request.ExtraMarkers)
-		{
-			if (IsMarkerAllowed(Marker.Key) && Clip.Events.Num() < MaxMarkersPerClip)
-			{
-				FMantleAnimClipEventData& Event = Clip.Events.AddDefaulted_GetRef();
-				Event.Name = Marker.Key;
-				Event.TimeSeconds = FMath::Clamp(Marker.Value, 0.0f, static_cast<float>(Clip.DurationSeconds()));
-			}
-			else
-			{
-				Dropped.AddUnique(Marker.Key);
-			}
-		}
+		ApplyExtraMarkers(Clip, Request.ExtraMarkers, Dropped);
 		if (Dropped.Num() > 0)
 		{
 			Result.Notes.Add(FString::Printf(TEXT("%s: notifies left out (only footstep_l, footstep_r, impact and loop_start are kept): %s."),

@@ -335,6 +335,10 @@ void FMantleCustomAvatarPublishSource::ConvertClipsAndAvatar(FMantlePlaceAssetSe
 			Request.Scale = Input.Scale;
 			Request.FeetZ = Input.FeetZ;
 			Request.StandingUpCm = Standing;
+			if (const double* Impact = Input.ImpactSeconds.Find(Entry.Sequence->GetPathName()))
+			{
+				Request.ExtraMarkers.Add(TPair<FString, float>(TEXT("impact"), static_cast<float>(*Impact)));
+			}
 			FMantleCustomAvatar::FClipResult Result;
 			FString Error;
 			if (!FMantleCustomAvatar::ConvertClip(Request, Limits, Result, Error))

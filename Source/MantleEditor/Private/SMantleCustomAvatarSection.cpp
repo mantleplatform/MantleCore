@@ -59,6 +59,7 @@ namespace MantleCustomAvatarSectionPrivate
 			Def.MaxClips = Slot.MaxClips;
 			Def.bRequired = Slot.bRequired;
 			Def.bSpeed = Slot.bLocomotion;
+			Def.bImpact = Slot.Name == FName(TEXT("attack"));
 		}
 		Model.Conversion = EMantleClipConversion::SampleOnOwnMesh;
 	}
@@ -92,6 +93,12 @@ FString FMantleCustomAvatarDraft::ToJson() const
 		Speeds->SetNumberField(Speed.Key.ToString(), Speed.Value);
 	}
 	Root->SetObjectField(TEXT("speeds"), Speeds);
+	const TSharedRef<FJsonObject> Impacts = MakeShared<FJsonObject>();
+	for (const TPair<FString, double>& Impact : Clips->Impacts)
+	{
+		Impacts->SetNumberField(Impact.Key, Impact.Value);
+	}
+	Root->SetObjectField(TEXT("impacts"), Impacts);
 	TArray<TSharedPtr<FJsonValue>> ExtraValues;
 	for (const FExtra& Extra : Extras)
 	{
@@ -122,6 +129,7 @@ bool FMantleCustomAvatarDraft::FromJson(const FString& Text)
 	SizeCm = Root->HasField(TEXT("sizeCm")) ? Root->GetNumberField(TEXT("sizeCm")) : 0.0;
 	Clips->Clips.Reset();
 	Clips->Speeds.Reset();
+	Clips->Impacts.Reset();
 	const TSharedPtr<FJsonObject>* Slots = nullptr;
 	if (Root->TryGetObjectField(TEXT("clips"), Slots) && Slots)
 	{
@@ -151,6 +159,18 @@ bool FMantleCustomAvatarDraft::FromJson(const FString& Text)
 			if (Speed.Value->TryGetNumber(Value) && Value > 0.0)
 			{
 				Clips->Speeds.Add(FName(*Speed.Key), Value);
+			}
+		}
+	}
+	const TSharedPtr<FJsonObject>* ImpactValues = nullptr;
+	if (Root->TryGetObjectField(TEXT("impacts"), ImpactValues) && ImpactValues)
+	{
+		for (const TPair<FString, TSharedPtr<FJsonValue>>& Impact : (*ImpactValues)->Values)
+		{
+			double Value = 0.0;
+			if (Impact.Value->TryGetNumber(Value) && Value >= 0.0)
+			{
+				Clips->Impacts.Add(Impact.Key, Value);
 			}
 		}
 	}
@@ -468,6 +488,7 @@ void SMantleCustomAvatarSection::SourceChanged()
 	Draft.SizeCm = Fresh.SizeCm;
 	Draft.Clips->Clips = Fresh.Clips->Clips;
 	Draft.Clips->Speeds = Fresh.Clips->Speeds;
+	Draft.Clips->Impacts = Fresh.Clips->Impacts;
 	Draft.Extras = Fresh.Extras;
 	Draft.EyeBone = Fresh.EyeBone;
 	Draft.HeadBone = Fresh.HeadBone;
@@ -749,6 +770,10 @@ FMantleCustomAvatarInput SMantleCustomAvatarSection::MakeInput() const
 		}
 	}
 	Input.SpeedOverrides = Draft.Clips->Speeds;
+	for (const TPair<FString, double>& Impact : Draft.Clips->Impacts)
+	{
+		Input.ImpactSeconds.Add(Impact.Key, Impact.Value);
+	}
 	Input.EyeBone = Draft.EyeBone;
 	Input.HeadBone = Draft.HeadBone;
 	Input.JawBone = Draft.JawBone;

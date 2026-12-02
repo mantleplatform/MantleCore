@@ -91,6 +91,43 @@ void FMantleClipSlotsModel::SetSpeed(const FName Slot, const TOptional<double> S
 	OnChanged.ExecuteIfBound();
 }
 
+void FMantleClipSlotsModel::SetImpact(const FSoftObjectPath& Clip, const TOptional<double> Seconds)
+{
+	if (Seconds.IsSet() && Seconds.GetValue() >= 0.0 && FMath::IsFinite(Seconds.GetValue()))
+	{
+		Impacts.Add(Clip.ToString(), Seconds.GetValue());
+	}
+	else
+	{
+		Impacts.Remove(Clip.ToString());
+	}
+	OnChanged.ExecuteIfBound();
+}
+
+TOptional<double> FMantleClipSlotsModel::ImpactNotifyOf(const UAnimSequence* Sequence)
+{
+	if (Sequence)
+	{
+		for (const FAnimNotifyEvent& Notify : Sequence->Notifies)
+		{
+			if (Notify.NotifyName == FName(TEXT("impact")))
+			{
+				return static_cast<double>(Notify.GetTime());
+			}
+		}
+	}
+	return TOptional<double>();
+}
+
+TOptional<double> FMantleClipSlotsModel::ImpactOf(const FSoftObjectPath& Clip) const
+{
+	if (const double* Typed = Impacts.Find(Clip.ToString()))
+	{
+		return *Typed;
+	}
+	return ImpactNotifyOf(Cast<UAnimSequence>(Clip.TryLoad()));
+}
+
 UAnimSequence* FMantleClipSlotsModel::Load(const FName Slot, const int32 Index) const
 {
 	const TArray<FSoftObjectPath>* Held = Clips.Find(Slot);
@@ -241,7 +278,8 @@ TSharedRef<SWidget> SMantleClipSlots::MakeSlotRow(const FMantleClipSlotDef& Def)
 	for (int32 Index = 0; Index < Shown; ++Index)
 	{
 		const bool bFilled = Index < Filled;
-		Pickers->AddSlot().AutoHeight().Padding(0, 1)
+		TSharedRef<SVerticalBox> One = SNew(SVerticalBox);
+		One->AddSlot().AutoHeight()
 		[
 			SNew(SHorizontalBox)
 			+ SHorizontalBox::Slot().FillWidth(1.0f)
@@ -260,6 +298,56 @@ TSharedRef<SWidget> SMantleClipSlots::MakeSlotRow(const FMantleClipSlotDef& Def)
 					return FReply::Handled();
 				})
 			]
+		];
+		if (Def.bImpact && bFilled)
+		{
+			// Where the blow lands in this clip: typed here, else read from the clip's own "impact" notify.
+			const FSoftObjectPath ClipPath = (*Held->Clips.Find(Slot))[Index];
+			One->AddSlot().AutoHeight().Padding(0, 1, 0, 3)
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 6, 0)
+				[
+					SNew(STextBlock)
+					.ColorAndOpacity(FSlateColor::UseSubduedForeground())
+					.Text(LOCTEXT("ImpactLabel", "Impact at (s)"))
+					.ToolTipText(LOCTEXT("ImpactTip", "When the blow lands. Without it, damage lands as the swing starts."))
+				]
+				+ SHorizontalBox::Slot().AutoWidth()
+				[
+					SNew(SBox).WidthOverride(90.0f)
+					[
+						SNew(SEditableTextBox)
+						.ToolTipText(LOCTEXT("ImpactTip2", "When the blow lands. Without it, damage lands as the swing starts."))
+						.Text_Lambda([Held, ClipPath]
+						{
+							const TOptional<double> Time = Held->ImpactOf(ClipPath);
+							return Time.IsSet() ? FText::AsNumber(Time.GetValue()) : FText::GetEmpty();
+						})
+						.OnTextCommitted_Lambda([Held, ClipPath](const FText& Text, ETextCommit::Type)
+						{
+							const FString Trimmed = Text.ToString().TrimStartAndEnd();
+							TOptional<double> Time;
+							if (!Trimmed.IsEmpty() && Trimmed.IsNumeric())
+							{
+								Time = FCString::Atod(*Trimmed);
+							}
+							Held->SetImpact(ClipPath, Time);
+						})
+					]
+				]
+				+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(8, 0, 0, 0)
+				[
+					SNew(STextBlock)
+					.ColorAndOpacity(FSlateColor::UseSubduedForeground())
+					.AutoWrapText(true)
+					.Text(LOCTEXT("ImpactHint", "When the blow lands. Without it, damage lands as the swing starts."))
+				]
+			];
+		}
+		Pickers->AddSlot().AutoHeight().Padding(0, 1)
+		[
+			One
 		];
 	}
 	TSharedRef<SHorizontalBox> Header = SNew(SHorizontalBox)

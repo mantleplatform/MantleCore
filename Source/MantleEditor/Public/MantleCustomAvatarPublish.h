@@ -35,6 +35,9 @@ struct MANTLEEDITOR_API FMantleCustomAvatarInput
 	/** Speeds (cm/s) the creator typed, by slot; they replace what the clips measure. */
 	TMap<FName, double> SpeedOverrides;
 
+	/** Impact times (seconds) the creator typed, by the clip's path name (UAnimSequence::GetPathName); each becomes the clip's "impact" marker. */
+	TMap<FString, double> ImpactSeconds;
+
 	/** Bones by name; None for unset. */
 	FName EyeBone;
 	FName HeadBone;

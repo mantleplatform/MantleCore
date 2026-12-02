@@ -626,4 +626,62 @@ bool FMantleCustomAvatarRendererTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+
+// A typed impact time reaches the clip's markers: it replaces the clip's own impact notify, is clamped to the clip's length, and the
+// model keeps the number with its clip.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleImpactMarkerTest,
+	"Mantle.Editor.CustomAvatar.ImpactMarker",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleImpactMarkerTest::RunTest(const FString& Parameters)
+{
+	FMantleAnimClipData Clip;
+	Clip.FrameRate = 30.0f;
+	Clip.FrameCount = 31; // one second
+	FMantleAnimClipEventData& Footstep = Clip.Events.AddDefaulted_GetRef();
+	Footstep.Name = TEXT("footstep_l");
+	Footstep.TimeSeconds = 0.1f;
+	FMantleAnimClipEventData& Old = Clip.Events.AddDefaulted_GetRef();
+	Old.Name = TEXT("impact");
+	Old.TimeSeconds = 0.2f;
+
+	TArray<FString> Dropped;
+	const TArray<TPair<FString, float>> Typed = { TPair<FString, float>(TEXT("impact"), 0.5f), TPair<FString, float>(TEXT("boom"), 0.3f) };
+	FMantleCustomAvatar::ApplyExtraMarkers(Clip, Typed, Dropped);
+	int32 Impacts = 0;
+	float ImpactTime = -1.0f;
+	for (const FMantleAnimClipEventData& Event : Clip.Events)
+	{
+		if (Event.Name == TEXT("impact"))
+		{
+			++Impacts;
+			ImpactTime = Event.TimeSeconds;
+		}
+	}
+	TestEqual(TEXT("one impact marker"), Impacts, 1);
+	TestTrue(TEXT("at the typed time"), FMath::IsNearlyEqual(ImpactTime, 0.5f));
+	TestEqual(TEXT("the footstep stays"), Clip.Events.Num(), 2);
+	TestTrue(TEXT("a name that is not a marker is dropped"), Dropped.Contains(TEXT("boom")));
+
+	FMantleAnimClipData Short;
+	Short.FrameRate = 30.0f;
+	Short.FrameCount = 16; // half a second
+	TArray<FString> NoDrops;
+	FMantleCustomAvatar::ApplyExtraMarkers(Short, { TPair<FString, float>(TEXT("impact"), 9.0f) }, NoDrops);
+	if (TestEqual(TEXT("an impact on a clip with none"), Short.Events.Num(), 1))
+	{
+		TestTrue(TEXT("is clamped to the clip's length"), FMath::IsNearlyEqual(Short.Events[0].TimeSeconds, static_cast<float>(Short.DurationSeconds())));
+	}
+
+	FMantleClipSlotsModel Model;
+	const FSoftObjectPath Path(TEXT("/Game/Test/Anim_Attack.Anim_Attack"));
+	TestFalse(TEXT("no number typed, no notify: nothing"), Model.ImpactOf(Path).IsSet());
+	Model.SetImpact(Path, 0.42);
+	TestTrue(TEXT("a typed number is kept with its clip"), Model.ImpactOf(Path).IsSet() && FMath::IsNearlyEqual(Model.ImpactOf(Path).GetValue(), 0.42));
+	Model.SetImpact(Path, TOptional<double>());
+	TestFalse(TEXT("cleared"), Model.ImpactOf(Path).IsSet());
+	return true;
+}
+
 #endif

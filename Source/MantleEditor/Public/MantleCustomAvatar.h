@@ -214,6 +214,12 @@ public:
 	/** Reads the allowed markers from the sequence's notifies into the clip; the names it dropped go in OutDropped. */
 	static void ReadMarkers(const UAnimSequence& Sequence, FMantleAnimClipData& Clip, TArray<FString>& OutDropped);
 
+	/**
+	 * Adds markers a creator typed (name, seconds), clamped to the clip's length, under the same names and limit as the notifies. A typed
+	 * "impact" replaces the impact the clip's own notify made. Names not allowed go to OutDropped. Pure (tested).
+	 */
+	static void ApplyExtraMarkers(FMantleAnimClipData& Clip, TConstArrayView<TPair<FString, float>> Markers, TArray<FString>& OutDropped);
+
 	// ---- the document ----
 
 	/** One slot's clips, by their uploaded ids, in the order the creator gave them. */

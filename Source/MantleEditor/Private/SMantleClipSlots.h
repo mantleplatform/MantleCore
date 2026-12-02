@@ -33,6 +33,9 @@ struct FMantleClipSlotDef
 
 	/** A "cm/s" box beside the slot (a clip that moves across the floor), empty until it is measured or typed. */
 	bool bSpeed = false;
+
+	/** An "Impact at (s)" box under each clip (an attack): when the blow lands. */
+	bool bImpact = false;
 };
 
 /**
@@ -48,6 +51,9 @@ struct FMantleClipSlotsModel
 
 	/** Speeds (cm/s) by slot, set only for a slot whose box has a number in it. */
 	TMap<FName, double> Speeds;
+
+	/** Impact times (seconds) typed for a clip, by the clip's path (the number follows the clip, not its place in the list). */
+	TMap<FString, double> Impacts;
 
 	EMantleClipConversion Conversion = EMantleClipConversion::SampleOnOwnMesh;
 
@@ -68,6 +74,15 @@ struct FMantleClipSlotsModel
 	void SetClip(FName Slot, int32 Index, const FSoftObjectPath& Path);
 	void RemoveClip(FName Slot, int32 Index);
 	void SetSpeed(FName Slot, TOptional<double> Speed);
+
+	/** Sets (or, with an unset or negative time, clears) the impact time typed for a clip. */
+	void SetImpact(const FSoftObjectPath& Clip, TOptional<double> Seconds);
+
+	/** The impact time of a clip: the one typed, else the time of an "impact" notify it already carries; unset when neither. */
+	TOptional<double> ImpactOf(const FSoftObjectPath& Clip) const;
+
+	/** The time of the first "impact" notify of Sequence, if it has one. Pure on the sequence (tested). */
+	static TOptional<double> ImpactNotifyOf(const UAnimSequence* Sequence);
 
 	/** The loaded animation, or null. */
 	UAnimSequence* Load(FName Slot, int32 Index) const;
