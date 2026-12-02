@@ -552,6 +552,8 @@ end
 
 --- A character NPCs:Spawn made. The server walks and animates it; every player sees it.
 declare extern type NPC with
+	--- How much of every hit the NPC shrugs off, as a percent from 0 (none, the default) to 100 (all of it), as Player.Armor. Armor works before the Shield and health. Setting it (server only) clamps to 0..100 and lasts through Respawn. (server only)
+	Armor: number
 	--- False once the NPC has been destroyed (Destroy, Entity:Destroy, or it fell out of the world). (server only)
 	Exists: boolean
 	--- The NPC's health, from 0 to MaxHealth. Weapons, TakeDamage and Heal change this same value. Setting it clamps to 0..MaxHealth, and 0 kills the NPC with no killer. Setting it on a dead NPC does nothing: use Respawn to bring it back. (server only)
@@ -562,10 +564,14 @@ declare extern type NPC with
 	Liftable: boolean
 	--- The most health the NPC can have (100 unless a script changes it). Setting it clamps to 1..10000; lowering it below Health lowers Health too, and raising it does not heal. Respawn refills health to this maximum. (server only)
 	MaxHealth: number
+	--- The size of the shield pool (0, no shield, unless a script changes it), as Player.MaxShield. Setting it (server only) clamps to 0..10000. A shield above the new size drops to it; raising an existing shield does not fill the pool (set Shield for that), but giving a shield to an NPC that had none starts it full. (server only)
+	MaxShield: number
 	--- Where the NPC stands: the middle of its body, in centimeters, as Player.Position reads a character. Read-only: use MoveTo to walk it. (server only)
 	Position: Vector3
 	--- Which way the NPC faces, in degrees as (pitch, yaw, roll). It turns to face the way it walks. Read-only. (server only)
 	Rotation: Vector3
+	--- The NPC's shield: a pool that soaks up damage (after Armor) before health is touched, as Player.Shield. 0 to MaxShield. Setting it (server only) changes the pool now and clamps to 0..MaxShield; Respawn refills it. (server only)
+	Shield: number
 	--- The entity the NPC is attacking now (a player's character entity, or an NPC's entity), or nil. Read-only; set it with Attack and ClearTarget. TargetPlayer gives the player when the target is one. (server only)
 	Target: Entity?
 	--- The player the NPC is attacking now, or nil when it has no target or the target is not a player. Read-only. (server only)
@@ -598,6 +604,8 @@ declare extern type NPC with
 	TargetChanged: Signal<(NPC, Entity?, Player?)>
 	--- The water closed over the NPC's head (IsUnderwater turned true). Always after EnteredWater. Fires on the server only.
 	WentUnderwater: Signal<(NPC)>
+	--- 1.115. Hurt everything inside a shape placed on the NPC, right now, once each: a tail sweep, a frontal arc, a slam. Call it when the swing lands, for example from a ClipEvent. The shape follows the NPC's position and facing: Shape is "sphere" (Radius, 10 to 5000 cm, 200 by default), "box" (Size, a Vector3 of its full length forward (X), width (Y) and height (Z), 10 to 10000 cm each, turned with the NPC) or "cone" (Range, its length, and Angle, its full opening in degrees, 1 to 360, opening along the way the NPC faces; 300 cm and 90 by default; "arc" means the same). Offset moves the shape in the NPC's own space (X forward, Y right, Z up, up to 5000 cm). Damage (10 by default) and DamageType ("Melee" by default) go through the same path as Attack, so Armor, Shield, friendly fire, dimensions and the Damaged and Died signals apply, and the NPC is the attacker (a kill credits nobody). Each target is hit once per call; the NPC itself is never hit. Impulse (cm/s, 0 to 5000, none by default) throws props and characters away from the NPC (a player is only launched, or knocked down with Ragdoll), and Ragdoll (with RagdollSeconds) knocks a player down. LineOfSight (true by default, as Explosions:Create's) keeps a target behind a wall or a hill from being hit: the shape's centre has to see its nearest point or its middle; pass false for a hit that goes through walls. Returns the Entities it hit, nearest first, at most 64; Attacked fires for each. Fails for a dead NPC. Example: boss:AreaAttack({Shape = "cone", Range = 500, Angle = 120, Damage = 35, Impulse = 800, Ragdoll = true}) (server only)
+	function AreaAttack(self, options: {Shape: string, Radius: number?, Size: Vector3?, Range: number?, Angle: number?, Offset: Vector3?, Damage: number?, DamageType: string?, Impulse: number?, Ragdoll: boolean?, RagdollSeconds: number?, LineOfSight: boolean?}): {Entity}
 	--- Make target the NPC's enemy: it walks up to it and hurts it every Interval until it dies, goes away or you call ClearTarget. TargetChanged fires now, and Attacked fires at every swing or shot. It replaces whatever the NPC was doing. Melee by default: options Range (how close it gets before it swings, centimeters, 150 by default; 50 to 500), Damage (10 by default), DamageType ("Melee" by default) and Interval (seconds between swings, 1 by default; 0.1 to 60). The damage goes through the weapons' path, so armor, shield and the Damaged and Died signals apply to a player it hits; a kill credits nobody (the NPC is not a player), and friendly fire does not protect against an NPC. Chase (true by default): false makes it stand still and attack only what comes into Range. Give Projectile (the options of Projectiles:Fire, minus Position, Velocity, Target and Attacker) to make it a ranged attacker: it stops within Range (2000 by default, up to 5000) with a clear line to the target and fires that projectile at it, aimed for gravity, every Interval; Damage and DamageType then come from the projectile. Once a player target dies the NPC stops and TargetChanged fires with no target; attack them again after they respawn, or let SetAggroRange do it. Example: zombie:Attack(player, {Damage = 15, Interval = 1.2}) or turret:Attack(player, {Range = 3000, Interval = 0.5, Projectile = {Speed = 4000, Damage = 8, Look = "Ball"}}) (server only)
 	function Attack(self, target: Entity | Player | NPC, options: {Range: number?, Damage: number?, DamageType: string?, Interval: number?, Chase: boolean?, Projectile: {Speed: number?, GravityScale: number?, Lifetime: number?, Look: string?, Color: string?, Scale: number?, Rotation: Vector3?, Spin: Vector3?, Damage: number?, DamageType: string?, Explosion: {Radius: number?, Damage: number?, InnerRadius: number?, Falloff: number?, DamageType: string?, Impulse: number?, Ragdoll: boolean?, RagdollSeconds: number?, LineOfSight: boolean?, Effect: string?, Sound: boolean?}?, ExplodeOnExpire: boolean?, Tag: string?}?}?): ()
 	--- Call the NPC off: it stops attacking or following and stands where it is, and TargetChanged fires with no target. Returns false when it had nothing to stop. An aggro range (SetAggroRange) stays on and may pick a new target. (server only)
@@ -638,8 +646,8 @@ declare extern type NPC with
 	function StopDriving(self): ()
 	--- End the follow Follow started: the NPC stops where it is. Returns false when the NPC was not following. An Attack is ended with ClearTarget. (server only)
 	function StopFollowing(self): boolean
-	--- Hurt the NPC through the same path weapons use. source is the player to credit: if this hit kills, Died names them as the killer. Returns false when the NPC is already dead or the damage was refused. (server only)
-	function TakeDamage(self, amount: number, source: Player?): boolean
+	--- Hurt the NPC through the same path weapons use, so Armor, then Shield, then health apply. source is the player to credit: if this hit kills, Died names them as the killer. 1.115: damageType tags the hit for Damaged ("Generic" when left out); use a built-in such as "Bullet", "Melee", "Explosion", "Fall", "Vehicle", "Area", "Magic" or "Drown", or any word of your own up to 32 characters, such as "Poison". Returns false when the NPC is already dead or nothing got through (the damage was refused, or Armor was 100). (server only)
+	function TakeDamage(self, amount: number, source: Player?, damageType: string?): boolean
 end
 
 --- A named store of whole-number values for this place, read back sorted: a leaderboard. Get one with DataStore:GetOrderedDataStore (server only). Every method returns a Signal that fires once with a result table {ok, error?, ...}: call :Wait() on it straight away, or :Once(handler).

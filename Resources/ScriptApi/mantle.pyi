@@ -465,13 +465,16 @@ class Marker:
 
 class NPC:
     """A character NPCs:Spawn made. The server walks and animates it; every player sees it."""
+    armor: float
     exists: bool
     health: float
     is_underwater: bool
     liftable: bool
     max_health: float
+    max_shield: float
     position: Vector3
     rotation: Vector3
+    shield: float
     target: Optional[Entity]
     target_player: Optional[Player]
     walk_speed: float
@@ -488,6 +491,9 @@ class NPC:
     surfaced: Signal
     target_changed: Signal
     went_underwater: Signal
+    def area_attack(self, options: dict[str, Any], /) -> list[Entity]:
+        """1.115. Hurt everything inside a shape placed on the NPC, right now, once each: a tail sweep, a frontal arc, a slam. Call it when the swing lands, for example from a ClipEvent. The shape follows the NPC's position and facing: Shape is 'sphere' (Radius, 10 to 5000 cm, 200 by default), 'box' (Size, a Vector3 of its full length forward (X), width (Y) and height (Z), 10 to 10000 cm each, turned with the NPC) or 'cone' (Range, its length, and Angle, its full opening in degrees, 1 to 360, opening along the way the NPC faces; 300 cm and 90 by default; 'arc' means the same). Offset moves the shape in the NPC's own space (X forward, Y right, Z up, up to 5000 cm). Damage (10 by default) and DamageType ('Melee' by default) go through the same path as Attack, so Armor, Shield, friendly fire, dimensions and the Damaged and Died signals apply, and the NPC is the attacker (a kill credits nobody). Each target is hit once per call; the NPC itself is never hit. Impulse (cm/s, 0 to 5000, none by default) throws props and characters away from the NPC (a player is only launched, or knocked down with Ragdoll), and Ragdoll (with RagdollSeconds) knocks a player down. LineOfSight (true by default, as Explosions:Create's) keeps a target behind a wall or a hill from being hit: the shape's centre has to see its nearest point or its middle; pass false for a hit that goes through walls. Returns the Entities it hit, nearest first, at most 64; Attacked fires for each. Fails for a dead NPC. Example: boss:AreaAttack({Shape = 'cone', Range = 500, Angle = 120, Damage = 35, Impulse = 800, Ragdoll = true})"""
+        ...
     def attack(self, target: Entity | Player | NPC, options: dict[str, Any] = ..., /) -> None:
         """Make target the NPC's enemy: it walks up to it and hurts it every Interval until it dies, goes away or you call ClearTarget. TargetChanged fires now, and Attacked fires at every swing or shot. It replaces whatever the NPC was doing. Melee by default: options Range (how close it gets before it swings, centimeters, 150 by default; 50 to 500), Damage (10 by default), DamageType ('Melee' by default) and Interval (seconds between swings, 1 by default; 0.1 to 60). The damage goes through the weapons' path, so armor, shield and the Damaged and Died signals apply to a player it hits; a kill credits nobody (the NPC is not a player), and friendly fire does not protect against an NPC. Chase (true by default): false makes it stand still and attack only what comes into Range. Give Projectile (the options of Projectiles:Fire, minus Position, Velocity, Target and Attacker) to make it a ranged attacker: it stops within Range (2000 by default, up to 5000) with a clear line to the target and fires that projectile at it, aimed for gravity, every Interval; Damage and DamageType then come from the projectile. Once a player target dies the NPC stops and TargetChanged fires with no target; attack them again after they respawn, or let SetAggroRange do it. Example: zombie:Attack(player, {Damage = 15, Interval = 1.2}) or turret:Attack(player, {Range = 3000, Interval = 0.5, Projectile = {Speed = 4000, Damage = 8, Look = 'Ball'}})"""
         ...
@@ -548,8 +554,8 @@ class NPC:
     def stop_following(self) -> bool:
         """End the follow Follow started: the NPC stops where it is. Returns false when the NPC was not following. An Attack is ended with ClearTarget."""
         ...
-    def take_damage(self, amount: float, source: Optional[Player] = ..., /) -> bool:
-        """Hurt the NPC through the same path weapons use. source is the player to credit: if this hit kills, Died names them as the killer. Returns false when the NPC is already dead or the damage was refused."""
+    def take_damage(self, amount: float, source: Optional[Player] = ..., damageType: Optional[str] = ..., /) -> bool:
+        """Hurt the NPC through the same path weapons use, so Armor, then Shield, then health apply. source is the player to credit: if this hit kills, Died names them as the killer. 1.115: damageType tags the hit for Damaged ('Generic' when left out); use a built-in such as 'Bullet', 'Melee', 'Explosion', 'Fall', 'Vehicle', 'Area', 'Magic' or 'Drown', or any word of your own up to 32 characters, such as 'Poison'. Returns false when the NPC is already dead or nothing got through (the damage was refused, or Armor was 100)."""
         ...
 
 class OrderedDataStore:
