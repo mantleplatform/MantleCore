@@ -593,7 +593,11 @@ bool FMantleTestLocally::RunWithCustomAvatar(const FMantleCustomAvatarInput& Ava
 		OutError = TEXT("Test Locally is still working on the last request; wait for it to finish.");
 		return false;
 	}
-	const FString NoRenderer = FMantleCustomAvatarInput::RendererProblem();
+	FString NoRenderer = FMantleCustomAvatarInput::RendererProblem();
+	if (NoRenderer.IsEmpty())
+	{
+		NoRenderer = Avatar.MaterialProblem();
+	}
 	if (!NoRenderer.IsEmpty())
 	{
 		OutError = NoRenderer;

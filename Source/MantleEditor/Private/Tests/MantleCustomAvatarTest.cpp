@@ -607,6 +607,10 @@ bool FMantleCustomAvatarRendererTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("with a renderer nothing is refused"), FMantleCustomAvatarInput::RendererProblem(true), FString());
 	const FString Refusal = FMantleCustomAvatarInput::RendererProblem(false);
 	TestEqual(TEXT("without one the message says what to do"), Refusal, FString(TEXT("Materials can't be read without a renderer; publish from a normal editor.")));
+	TestEqual(TEXT("a sound material is not refused"), FMantleCustomAvatarInput::MaterialProblemFor(TEXT("Mat_Armor"), 2, false), FString());
+	TestEqual(TEXT("a material that did not compile is named with its section"), FMantleCustomAvatarInput::MaterialProblemFor(TEXT("Mat_Armor"), 2, true),
+		FString(TEXT("Material Mat_Armor on section 2 didn't compile; fix it in the editor and publish again.")));
+	TestEqual(TEXT("no body, no material problem"), FMantleCustomAvatarInput().MaterialProblem(), FString());
 	if (GUsingNullRHI || !FApp::CanEverRender())
 	{
 		// This run has no renderer: the real entry points refuse before looking at anything else.

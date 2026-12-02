@@ -14,10 +14,13 @@
 #include "MantleRuntime.h"
 #include "MantleSettings.h"
 #include "MantleSha256.h"
+#include "MantleTestLocally.h"
 #include "MantleThumbnailStore.h"
 
 #include "Animation/AnimSequence.h"
 #include "Misc/App.h"
+#include "MaterialShared.h"
+#include "Materials/MaterialInterface.h"
 #include "Engine/SkeletalMesh.h"
 #include "AssetRegistry/IAssetRegistry.h"
 #include "HAL/IConsoleManager.h"
@@ -50,6 +53,35 @@ FString FMantleCustomAvatarInput::RendererProblem(const bool bCanRender)
 FString FMantleCustomAvatarInput::RendererProblem()
 {
 	return RendererProblem(FApp::CanEverRender() && !GUsingNullRHI);
+}
+
+FString FMantleCustomAvatarInput::MaterialProblemFor(const FString& MaterialName, const int32 SectionNumber, const bool bFailed)
+{
+	return bFailed ? FString::Printf(TEXT("Material %s on section %d didn't compile; fix it in the editor and publish again."), *MaterialName, SectionNumber) : FString();
+}
+
+FString FMantleCustomAvatarInput::MaterialProblem() const
+{
+	const USkeletalMesh* Mesh = Body.Get();
+	if (!Mesh)
+	{
+		return FString();
+	}
+	const TArray<FSkeletalMaterial>& Materials = Mesh->GetMaterials();
+	for (int32 Index = 0; Index < Materials.Num(); ++Index)
+	{
+		const UMaterialInterface* Material = Materials[Index].MaterialInterface;
+		if (!Material)
+		{
+			return FString::Printf(TEXT("Section %d has no material; give it one and publish again."), Index + 1);
+		}
+		const FMaterialResource* Resource = Material->GetMaterialResource(ERHIFeatureLevel::SM5);
+		if (Resource && (Resource->IsDefaultMaterial() || Resource->GetCompileErrors().Num() > 0))
+		{
+			return MaterialProblemFor(Material->GetName(), Index + 1, true);
+		}
+	}
+	return FString();
 }
 
 FString FMantleCustomAvatarInput::Problem() const
@@ -487,6 +519,10 @@ bool FMantleCustomAvatarPublish::Start(FMantleCustomAvatarInput Input, const FMa
 		return false;
 	}
 	OutError = FMantleCustomAvatarInput::RendererProblem();
+	if (OutError.IsEmpty())
+	{
+		OutError = Input.MaterialProblem();
+	}
 	if (!OutError.IsEmpty())
 	{
 		return false;
@@ -723,6 +759,21 @@ namespace MantleCustomAvatarPublishPrivate
 				{
 					FMantleCustomAvatarPublish::Get().ExitWhenDone();
 				}
+				return;
+			}
+			if (Args.IsValidIndex(2) && Args[2] == TEXT("testlocally"))
+			{
+				// The section's Test locally for a harness: bundles the avatar into the open level's preview and launches the client with
+				// -MantlePreviewCustomAvatar=<name>. The editor stays up; stop the client with Mantle.Preview.Stop (or by its process).
+				FMantleTestLocally& TestLocally = FMantleTestLocally::Get();
+				FString Notice;
+				if (!TestLocally.RunWithCustomAvatar(Input, Error, Notice))
+				{
+					Fail(Error);
+					return;
+				}
+				UE_LOG(LogMantle, Display, TEXT("MANTLE_TEST_LOCALLY_LAUNCHED %s client=%s %s%s%s"), *TestLocally.GetManifestFile(),
+					*TestLocally.GetClient().Source, *TestLocally.GetClient().ClientVersion, Notice.IsEmpty() ? TEXT("") : TEXT(" notice="), *Notice.Replace(TEXT("\n"), TEXT(" ")));
 				return;
 			}
 			UE_LOG(LogMantle, Log, TEXT("MANTLE_CUSTOM_AVATAR_RUN_DONE ok=1"));

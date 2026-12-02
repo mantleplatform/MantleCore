@@ -841,7 +841,12 @@ bool MantlePreviewClient::Launch(const FMantlePreviewClientInfo& Client, const F
 		return false;
 	}
 
-	const FString Arguments = MakeLaunchArguments(Client, Manifest, UserDir, ApiBase, CustomAvatarName);
+	FString Arguments = MakeLaunchArguments(Client, Manifest, UserDir, ApiBase, CustomAvatarName);
+	// A harness that runs this editor offscreen runs the client the same way, and keeps its log where it can be read.
+	if (FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen")))
+	{
+		Arguments += TEXT(" -RenderOffscreen -NoSound -abslog=\"") + MantlePreviewShared::PlatformPath(UserDir / TEXT("client.log")) + TEXT("\"");
+	}
 
 	uint32 ProcessId = 0;
 	// A secret never goes on the command line: it is set in this editor's environment only while the child is created, which

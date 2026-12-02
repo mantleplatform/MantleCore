@@ -50,6 +50,14 @@ struct MANTLEEDITOR_API FMantleCustomAvatarInput
 	 */
 	static FString RendererProblem(bool bCanRender);
 	static FString RendererProblem();
+
+	/**
+	 * A body section whose material failed to compile (the engine draws its default material instead), or that has no material, would
+	 * upload as the default. Names the first such section in plain words; empty when every section's material is sound. The text form is
+	 * pure (tested); the other reads the body's materials, which needs a renderer.
+	 */
+	static FString MaterialProblemFor(const FString& MaterialName, int32 SectionNumber, bool bFailed);
+	FString MaterialProblem() const;
 };
 
 /**
