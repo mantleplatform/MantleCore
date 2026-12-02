@@ -533,12 +533,26 @@ namespace MantleCustomAvatarPublishPrivate
 	// Convert on the Custom route, fill the slots by name, make every clip, and say what came out. With "publish public|private", the section's Publish.
 	FAutoConsoleCommand GMantleCustomAvatarRunCommand(
 		TEXT("Mantle.CustomAvatar.Run"),
-		TEXT("Mantle.CustomAvatar.Run <SourceSkeletalMesh> [<SizeCm|0> [publish public|private]] -- converts the model on the Custom route (its own size when 0), fills the movement ")
+		TEXT("Mantle.CustomAvatar.Run <SourceSkeletalMesh> [<SizeCm|0> [publish public|private]] [out=<package folder>] -- converts the model on the Custom route (its own size when 0), fills the movement ")
 		TEXT("slots by name (the section's Find clips), makes every clip as the publish does and logs each one (MANTLE_CUSTOM_AVATAR clip ...), then with publish adds it to the library. ")
 		TEXT("Logs MANTLE_CUSTOM_AVATAR_RUN_DONE ok=1 or MANTLE_CUSTOM_AVATAR_RUN_FAILED <why>."),
-		FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+		FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& AllArgs)
 		{
 			auto Fail = [](const FString& Why) { UE_LOG(LogMantle, Error, TEXT("MANTLE_CUSTOM_AVATAR_RUN_FAILED %s"), *Why); };
+			// out=<package folder> sends what the conversion writes there instead of next to the source.
+			TArray<FString> Args;
+			FString OutFolder;
+			for (const FString& Arg : AllArgs)
+			{
+				if (Arg.StartsWith(TEXT("out=")))
+				{
+					OutFolder = Arg.Mid(4);
+				}
+				else
+				{
+					Args.Add(Arg);
+				}
+			}
 			if (Args.IsEmpty())
 			{
 				Fail(TEXT("usage: Mantle.CustomAvatar.Run <SourceSkeletalMesh> [<SizeCm|0> [publish public|private]]"));
@@ -565,6 +579,7 @@ namespace MantleCustomAvatarPublishPrivate
 			Options.Slot = TEXT("avatar");
 			Options.Route = EMantleAvatarRoute::Custom;
 			Options.CustomSizeCm = Args.IsValidIndex(1) ? FCString::Atod(*Args[1]) : 0.0;
+			Options.OutputFolder = OutFolder;
 			FMantleConvertContext Context;
 			FString Error;
 			if (!FMantleAvatarConverter::MakeContext(Source, Options, *Contract, Context, Error))

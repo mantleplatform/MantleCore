@@ -199,12 +199,12 @@ bool FMantleCustomAvatarClipStepsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("sideways is untouched"), Out[2].X, 1.0f);
 	TestEqual(TEXT("a bone with no track: nothing to remove"), FMantleCustomAvatar::RemoveBakedHeight(Jump, TEXT("nothing"), FVector::UpVector, 100.0), 0.0);
 	// A hips-rooted rig: the straight drift across the floor goes, the sway stays, the height is untouched.
-	FMantleAnimClipData Hips;
-	Hips.FrameRate = 30.0f;
-	Hips.FrameCount = 5;
-	Hips.Tracks.Add(TrackAt(TEXT("hips"), { FVector3f(0, 0, 100), FVector3f(20, 5, 101), FVector3f(40, -5, 100), FVector3f(60, 5, 101), FVector3f(80, 0, 100) }));
-	TestEqual(TEXT("the drift"), FMantleCustomAvatar::RemoveHorizontalDrift(Hips, TEXT("hips"), FVector::UpVector), 80.0, 1.0e-4);
-	const TArray<FVector3f>& Swayed = Hips.Tracks[0].Translations;
+	FMantleAnimClipData HipsClip;
+	HipsClip.FrameRate = 30.0f;
+	HipsClip.FrameCount = 5;
+	HipsClip.Tracks.Add(TrackAt(TEXT("hips"), { FVector3f(0, 0, 100), FVector3f(20, 5, 101), FVector3f(40, -5, 100), FVector3f(60, 5, 101), FVector3f(80, 0, 100) }));
+	TestEqual(TEXT("the drift"), FMantleCustomAvatar::RemoveHorizontalDrift(HipsClip, TEXT("hips"), FVector::UpVector), 80.0, 1.0e-4);
+	const TArray<FVector3f>& Swayed = HipsClip.Tracks[0].Translations;
 	TestEqual(TEXT("it ends where it began"), Swayed.Last().X, 0.0f, 1.0e-4f);
 	TestEqual(TEXT("the sway stays"), Swayed[1].Y, 5.0f, 1.0e-4f);
 	TestEqual(TEXT("the height stays"), Swayed[1].Z, 101.0f, 1.0e-4f);
