@@ -15,7 +15,6 @@ namespace MantleBulkUploadWork
 	/** A worker that talks to Mantle. */
 	MANTLEEDITOR_API TSharedRef<IMantleBulkWork> Make();
 
-	/** The draft a job stands for: its asset, kind, slot, name, offers, tags and declaration. False with a sentence when the kind or asset is unknown. */
 	/**
 	 * What the Cosmetics panel does to a draft right before Build (FMantleEditorActions::PrepareCosmeticBuild, for the route the
 	 * source body was converted on): an avatar's publication mode and converted face, the Outfit fit check. False with the
@@ -23,5 +22,10 @@ namespace MantleBulkUploadWork
 	 */
 	MANTLEEDITOR_API bool PrepareDraft(FMantleCosmeticDraft& Draft, TArray<FMantleCosmeticIssue>& OutBlockers);
 
+	/**
+	 * The draft a job stands for: the panel's own defaults for its asset (MakeCosmeticDraft), its saved thumbnail and accessory
+	 * placement, then its kind, slot, name, Authored on, offers, tags and declaration. False with a sentence when the kind, asset
+	 * or Authored on body is unknown.
+	 */
 	MANTLEEDITOR_API bool MakeDraft(const FMantleBulkJob& Job, FMantleCosmeticDraft& OutDraft, FString& OutError);
 }
