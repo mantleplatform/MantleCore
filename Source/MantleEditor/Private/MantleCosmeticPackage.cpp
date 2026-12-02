@@ -439,7 +439,7 @@ bool FMantleCosmeticPackage::MakeItemJson(const TMap<FString, FString>& IdsByKey
 				Material->SetStringField(TEXT("ormAssetId"), IdOf(Ref.OrmKey));
 			}
 			// The API refuses a glow on sections whose material cannot draw it (eyes, hair cards, dyeable sections): never sent for those.
-			if (!Ref.EmissiveKey.IsEmpty() && Class == EMantleCosmeticClass::Avatar && Ref.Role != TEXT("eyes") && Ref.Role != TEXT("hair_cards")
+			if (!Ref.EmissiveKey.IsEmpty() && (Class == EMantleCosmeticClass::Avatar || Class == EMantleCosmeticClass::Garment) && Ref.Role != TEXT("eyes") && Ref.Role != TEXT("hair_cards")
 				&& Ref.ColorMaskKey.IsEmpty() && Ref.ColorRegions.IsEmpty())
 			{
 				// #326 3b: an avatar section's glow (mantle step 3c reads these two fields).

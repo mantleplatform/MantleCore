@@ -2545,7 +2545,7 @@ namespace MantleCosmeticExportPrivate
 	 */
 	void AddSectionMaterials(FMantleCosmeticPackage& Package, const FMeshSource& Source, bool bNormal, bool bOrm, const FMantleContractClass& Class,
 		const TArray<FString>& Roles, const FString& Prefix, TArray<FMantleCosmeticMaterialRef>& OutRefs, const FMantleAvatarContract& Contract,
-		bool bOpacityInAlpha = false, bool bAvatarFace = false, bool bNativeEyeOptimization = false)
+		bool bOpacityInAlpha = false, bool bAvatarFace = false, bool bNativeEyeOptimization = false, bool bGlow = false)
 	{
 		for (int32 Index = 0; Index < Source.Materials.Num(); ++Index)
 		{
@@ -2649,13 +2649,13 @@ namespace MantleCosmeticExportPrivate
 				Ref.OrmKey = AddTexture(Package, Textures.Orm, nullptr, ETextureUse::Data, OrmLimit,
 					FString::Printf(TEXT("%s \"%s\" ORM"), *Prefix, *Section), Contract);
 			}
-			if (bOrm && Textures.Emissive && (Ref.Role == TEXT("eyes") || Ref.Role == TEXT("hair_cards")))
+			if ((bOrm || bGlow) && Textures.Emissive && (Ref.Role == TEXT("eyes") || Ref.Role == TEXT("hair_cards")))
 			{
 				// The API refuses a glow on eyes and hair cards (their materials cannot draw it): the section keeps its look without it.
 				UE_LOG(LogMantle, Log, TEXT("MANTLE_ATLAS_EMISSIVE %s \"%s\": glow skipped, a %s section cannot show it"), *Prefix, *Section, *Ref.Role);
 				Package.Notes.Add(FString::Printf(TEXT("%s \"%s\": its glow is not uploaded, an %s section cannot show it"), *Prefix, *Section, *Ref.Role));
 			}
-			else if (bOrm && Textures.Emissive)
+			else if ((bOrm || bGlow) && Textures.Emissive)
 			{
 				// #326 3b: the section's glow, as the same size class as its base color.
 				Ref.EmissiveKey = AddTexture(Package, Textures.Emissive, nullptr, ETextureUse::Color, AlbedoLimit,
@@ -2663,6 +2663,40 @@ namespace MantleCosmeticExportPrivate
 				Ref.EmissiveStrength = Textures.EmissiveStrength;
 			}
 			OutRefs.Add(Ref);
+		}
+	}
+
+	/**
+	 * #326 3b: a section's glow is not uploaded (the API refuses it on dyeable sections and on items with garment variants):
+	 * the key goes, so does its image, and the creator is told.
+	 */
+	void DropGlow(FMantleCosmeticPackage& Package, FMantleCosmeticMaterialRef& Ref, const TCHAR* Why)
+	{
+		if (Ref.EmissiveKey.IsEmpty())
+		{
+			return;
+		}
+		const FString Gone = Ref.EmissiveKey;
+		const bool bShared = Package.Materials.ContainsByPredicate([&Gone, &Ref](const FMantleCosmeticMaterialRef& Other) { return &Other != &Ref && Other.EmissiveKey == Gone; });
+		Ref.EmissiveKey.Reset();
+		Ref.EmissiveStrength = 1.0f;
+		if (!bShared)
+		{
+			Package.Assets.RemoveAll([&Gone](const FMantleCosmeticUploadAsset& Asset) { return Asset.Key == Gone; });
+		}
+		UE_LOG(LogMantle, Log, TEXT("MANTLE_ATLAS_EMISSIVE glow skipped: %s"), Why);
+		Package.Notes.Add(FString::Printf(TEXT("A section's glow is not uploaded: %s."), Why));
+	}
+
+	/** #326 3b: the garment's sections that turned out dyeable keep no glow. */
+	void DropGlowOfDyeableSections(FMantleCosmeticPackage& Package)
+	{
+		for (FMantleCosmeticMaterialRef& Ref : Package.Materials)
+		{
+			if (!Ref.ColorMaskKey.IsEmpty() || !Ref.ColorRegions.IsEmpty())
+			{
+				DropGlow(Package, Ref, TEXT("a recolourable section cannot show it"));
+			}
 		}
 	}
 
@@ -5383,6 +5417,7 @@ void FMantleCosmeticExport::AddDetectedClothingColors(FMantleCosmeticPackage& Pa
 
 FMantleCosmeticPackage FMantleCosmeticExport::BuildCore(const FMantleCosmeticDraft& Draft, const FMantleAvatarContract& Contract, FMantleSkinnedMesh* OutHairPreview, FMantleSkinnedMesh* OutHairSourceFace)
 {
+	using namespace MantleCosmeticExportPrivate;
 	if (Draft.Class != EMantleCosmeticClass::Garment || !Draft.OutfitTargets.IsEmpty() || !FMantleParametricOutfit::IsGarmentSource(Draft.Source.Get()))
 	{
 		FMantleCosmeticPackage Result = BuildPrepared(Draft, Contract, OutHairPreview, OutHairSourceFace);
@@ -5559,6 +5594,24 @@ FMantleCosmeticPackage FMantleCosmeticExport::BuildPrepared(const FMantleCosmeti
 			else { Result.Assets.Append(MoveTemp(Part.Assets)); Result.Issues.Append(Part.Issues); Result.Notes.Append(Part.Notes); }
 			Result.GarmentVariants.Add(MoveTemp(Variant));
 			Result.Notes.Add(FString::Printf(TEXT("Clothing source %s: native auto-selected %s; one catalog item, runtime policy body-rms-v1."), *Target.Id, *Prepared.OutfitSourceSize));
+		}
+		// #326 3b: an item with garment variants shows no glow (the API refuses it there): none of its sections upload one.
+		for (FMantleCosmeticMaterialRef& Ref : Result.Materials)
+		{
+			DropGlow(Result, Ref, TEXT("an item with garment variants cannot show it"));
+		}
+		for (FMantleCosmeticGarmentVariantExport& Variant : Result.GarmentVariants)
+		{
+			for (FMantleCosmeticMaterialRef& Ref : Variant.Materials)
+			{
+				const FString Gone = Ref.EmissiveKey;
+				Ref.EmissiveKey.Reset();
+				Ref.EmissiveStrength = 1.0f;
+				if (!Gone.IsEmpty())
+				{
+					Result.Assets.RemoveAll([&Gone](const FMantleCosmeticUploadAsset& Asset) { return Asset.Key == Gone; });
+				}
+			}
 		}
 		if (!Draft.FitBodiesStatus.IsEmpty()) { Result.Notes.Insert(Draft.FitBodyNotes, 0); Result.Notes.Insert(Draft.FitBodiesStatus, 0); }
 		return Result;
@@ -6376,13 +6429,15 @@ FMantleCosmeticPackage FMantleCosmeticExport::BuildPrepared(const FMantleCosmeti
 			else
 			{
 				// Hair keeps a separate opacity texture in its albedo's alpha (the shipped client's hair mask).
-				AddSectionMaterials(Package, Mesh, true, false, Class, TArray<FString>(), bHair ? TEXT("Hair") : TEXT("Garment"), Package.Materials, Contract, bHair);
+				AddSectionMaterials(Package, Mesh, true, false, Class, TArray<FString>(), bHair ? TEXT("Hair") : TEXT("Garment"), Package.Materials, Contract, bHair,
+					false, false, !bHair);
 			}
 			if (!bHair)
 			{
 				Package.MaterialNames = Mesh.Glb.MaterialNames;
 				AddClothingColors(Package, Mesh, Draft.ClothingColors, Class, Contract);
 				AddDetectedClothingColors(Package, Mesh.Glb, Mesh.Materials, Draft, Class.AlbedoMax, Contract);
+				DropGlowOfDyeableSections(Package);
 			}
 			Package.Notes.Add(FString::Printf(TEXT("Mesh: %d vertices, %d triangles, %d sections, %d bones"),
 				Mesh.Glb.Positions.Num(), Mesh.NumTriangles, Mesh.Glb.MaterialNames.Num(), Mesh.Glb.Joints.Num()));
