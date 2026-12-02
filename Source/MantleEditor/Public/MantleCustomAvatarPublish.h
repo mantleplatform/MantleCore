@@ -118,6 +118,9 @@ public:
 
 	bool IsBusy() const { return Session.IsValid() && !Session->IsFinished(); }
 
+	/** For a harness: the editor exits when the running publish ends (MANTLE_CUSTOM_AVATAR_PUBLISH_DONE or _FAILED is logged first). */
+	void ExitWhenDone() { bExitWhenDone = true; }
+
 	TSharedPtr<FMantlePlacePublishSession> GetSession() const { return Session; }
 	const FString& GetName() const { return Name; }
 	TSharedPtr<FMantleCustomAvatarPublishSource> GetSource() const { return Source; }
@@ -128,5 +131,6 @@ private:
 	TSharedPtr<FMantlePlacePublishSession> Session;
 	TSharedPtr<FMantleCustomAvatarPublishSource> Source;
 	FString Name;
+	bool bExitWhenDone = false;
 	FTSTicker::FDelegateHandle TickerHandle;
 };
