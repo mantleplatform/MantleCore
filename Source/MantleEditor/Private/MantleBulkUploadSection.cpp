@@ -142,7 +142,7 @@ void SMantleBulkUploadSection::Construct(const FArguments& InArgs)
 		]
 	];
 
-	RegisterActiveTimer(0.25f, FWidgetActiveTimerDelegate::CreateSP(this, &SMantleBulkUploadSection::Tick));
+	RegisterActiveTimer(0.25f, FWidgetActiveTimerDelegate::CreateSP(this, &SMantleBulkUploadSection::TickBulkUpload));
 }
 
 void SMantleBulkUploadSection::RefreshRows()
@@ -158,7 +158,7 @@ void SMantleBulkUploadSection::RefreshRows()
 	}
 }
 
-EActiveTimerReturnType SMantleBulkUploadSection::Tick(double, float)
+EActiveTimerReturnType SMantleBulkUploadSection::TickBulkUpload(double, float)
 {
 	if (Runner->IsRunning())
 	{
