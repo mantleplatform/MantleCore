@@ -2272,10 +2272,10 @@ bool FMantleAvatarAtlasFixer::ApplyToPart(FMantleConvertContext& Context, int32 
 		FMantleAtlasGroup LitGroup = Rewrite.Group;
 		for (const int32 GroupSlot : LitGroup.Slots)
 		{
-			UMaterialInterface* Source = OldMaterials.IsValidIndex(GroupSlot) ? OldMaterials[GroupSlot].MaterialInterface.Get() : nullptr;
-			if (Source && Source->GetMaterial() && AtlasBlendOf(Source) == EMantleAtlasBlend::Translucent)
+			UMaterialInterface* LitSource = OldMaterials.IsValidIndex(GroupSlot) ? OldMaterials[GroupSlot].MaterialInterface.Get() : nullptr;
+			if (LitSource && LitSource->GetMaterial() && AtlasBlendOf(LitSource) == EMantleAtlasBlend::Translucent)
 			{
-				LitGroup.TranslucencyLighting = static_cast<int32>(Source->GetMaterial()->TranslucencyLightingMode.GetValue());
+				LitGroup.TranslucencyLighting = static_cast<int32>(LitSource->GetMaterial()->TranslucencyLightingMode.GetValue());
 				break;
 			}
 		}
