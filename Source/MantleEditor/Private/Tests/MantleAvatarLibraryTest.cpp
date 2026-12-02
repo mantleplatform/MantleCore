@@ -751,4 +751,38 @@ bool FMantleBulkAuthoredOnTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleBulkOutfitFitBodiesTest, "Mantle.Library.AvatarItems.BulkOutfitGarmentGetsTheStandardFitBodies",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleBulkOutfitFitBodiesTest::RunTest(const FString& Parameters)
+{
+	// Clothing from an Outfit uploads in sizes: the draft a bulk job makes has the same standard fit bodies MakeCosmeticDraft gives the
+	// panel. (Bulk once built a bare draft, and such clothing went up in one size.) Runs where the shirt is in the project
+	// (the MantleAvatars project, /Game/Montana); skipped elsewhere.
+	const FString Path = TEXT("/Game/Montana/SKM_M_LSleeveShirt.SKM_M_LSleeveShirt");
+	USkeletalMesh* Shirt = LoadObject<USkeletalMesh>(nullptr, *Path);
+	const FMantleAvatarContract* Contract = FMantleAvatarContract::Get();
+	if (!Shirt || !Contract)
+	{
+		AddWarning(TEXT("The Outfit shirt is not in this project; skipped"));
+		return true;
+	}
+	const FMantleCosmeticDraft Panel = FMantleEditorActions::MakeCosmeticDraft(EMantleCosmeticClass::Garment, Shirt, TEXT("top"), FString(), *Contract, EMantleFitSex::Auto);
+	FMantleBulkJob Job;
+	Job.AssetPath = Path;
+	Job.ClassName = TEXT("garment");
+	Job.Slot = TEXT("top");
+	Job.WearOffer = TEXT("owner");
+	Job.PlaceOffer = TEXT("off");
+	FMantleCosmeticDraft Bulk;
+	FString Error;
+	if (!TestTrue(*FString::Printf(TEXT("the bulk draft is made (%s)"), *Error), MantleBulkUploadWork::MakeDraft(Job, Bulk, Error)))
+	{
+		return false;
+	}
+	TestTrue(TEXT("the panel's draft has fit bodies"), Panel.OutfitTargets.Num() > 0);
+	TestEqual(TEXT("the bulk draft has the same fit bodies"), Bulk.OutfitTargets.Num(), Panel.OutfitTargets.Num());
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

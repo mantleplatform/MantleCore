@@ -7,7 +7,9 @@
 #include "MantleCosmeticUpload.h"
 #include "MantleCosmeticValidation.h"
 #include "MantleCreatorSignIn.h"
+#include "MantleAccessorySettings.h"
 #include "MantleEditorActions.h"
+#include "MantleThumbnailStore.h"
 #include "Engine/SkeletalMesh.h"
 #include "UObject/UObjectGlobals.h"
 
@@ -50,6 +52,10 @@ namespace MantleBulkUploadWork
 		}
 		OutDraft = FMantleEditorActions::MakeCosmeticDraft(OutDraft.Class, Source, Job.Slot,
 			Job.Name.IsEmpty() ? Source->GetName() : Job.Name, *Contract, EMantleFitSex::Auto);
+		// What the creator saved for this asset in the panel (both live in files, not in the panel's memory): its thumbnail
+		// choice (the project's Config/MantleThumbnailChoices.ini) and the accessory's placement.
+		FMantleThumbnailStore::Load(Source->GetPathName(), FString::FromInt(static_cast<int32>(OutDraft.Class)), OutDraft.Thumbnail, FMantleThumbnailStore::DefaultConfigFile());
+		FMantleAccessorySettings::Load(OutDraft, FMantleAccessorySettings::DefaultConfigFile());
 		if (!Job.AuthoredOn.IsEmpty())
 		{
 			USkeletalMesh* Body = LoadObject<USkeletalMesh>(nullptr, *Job.AuthoredOn);
