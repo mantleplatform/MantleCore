@@ -6101,7 +6101,7 @@ void SMantleCosmeticPanel::DevCustomShot(const TArray<FString>& Args)
 		return;
 	}
 	// The catalog's thumbnail capture: each model from the front and from the side, 1024 pixels, and its glass section alone.
-	auto SaveRender = [&Args](const FString& Name, USkeletalMesh* Model, const FRotator& Angle, const float Zoom, const bool bGlassOnly)
+	auto SaveRender = [&Args](const FString& Name, USkeletalMesh* Model, const FRotator& Angle, const float Zoom, const bool bGlassOnly, const bool bNoGlass = false)
 	{
 		FMantleThumbnailChoice Choice;
 		Choice.Mode = EMantleThumbnailMode::Angle;
@@ -6114,6 +6114,19 @@ void SMantleCosmeticPanel::DevCustomShot(const TArray<FString>& Args)
 			for (int32 Slot = 0; Slot < Model->GetMaterials().Num(); ++Slot)
 			{
 				if (!Model->GetMaterials()[Slot].ImportedMaterialSlotName.ToString().Contains(TEXT("Glass")) && !Model->GetMaterials()[Slot].MaterialSlotName.ToString().Contains(TEXT("Glass")))
+				{
+					Hidden.Add(Slot);
+				}
+			}
+			Shot.HiddenSlots.Add(Hidden);
+		}
+		if (bNoGlass)
+		{
+			// Everything but the glass: shows whether the glass is what changes the look (the eyes behind it).
+			TArray<int32> Hidden;
+			for (int32 Slot = 0; Slot < Model->GetMaterials().Num(); ++Slot)
+			{
+				if (Model->GetMaterials()[Slot].ImportedMaterialSlotName.ToString().Contains(TEXT("Glass")) || Model->GetMaterials()[Slot].MaterialSlotName.ToString().Contains(TEXT("Glass")))
 				{
 					Hidden.Add(Slot);
 				}
@@ -6143,6 +6156,16 @@ void SMantleCosmeticPanel::DevCustomShot(const TArray<FString>& Args)
 	SaveRender(TEXT("glass_custom_default.png"), Body, Front, 1.0f, true);
 	SaveRender(TEXT("glass_source_zoom.png"), Source, Front, 2.5f, true);
 	SaveRender(TEXT("glass_custom_zoom.png"), Body, Front, 2.5f, true);
+	// The head, with and without the glass, source and converted (the eye the converted copy shows white).
+	for (const float HeadYaw : { 0.0f, 180.0f })
+	{
+		const FRotator Angle(0.0f, HeadYaw, 0.0f);
+		const TCHAR* Side = HeadYaw == 0.0f ? TEXT("a") : TEXT("c");
+		SaveRender(FString::Printf(TEXT("head_source_%s.png"), Side), Source, Angle, 3.0f, false);
+		SaveRender(FString::Printf(TEXT("head_custom_%s.png"), Side), Body, Angle, 3.0f, false);
+		SaveRender(FString::Printf(TEXT("head_source_%s_noglass.png"), Side), Source, Angle, 3.0f, false, true);
+		SaveRender(FString::Printf(TEXT("head_custom_%s_noglass.png"), Side), Body, Angle, 3.0f, false, true);
+	}
 	SaveRender(TEXT("beast_source_default.png"), Source, Front, 1.0f, false);
 	SaveRender(TEXT("beast_custom_default.png"), Body, Front, 1.0f, false);
 	UE_LOG(LogMantle, Display, TEXT("MANTLE_CUSTOM_SHOT_DONE"));

@@ -53,6 +53,8 @@ struct MANTLEEDITOR_API FMantleAtlasGroup
 	bool bTwoSided = false;
 	FString Role;
 	bool bHair = false;
+	/** A translucent bake's lighting mode (ETranslucencyLightingMode as an int), copied from its source material so the converted copy shades like it; INDEX_NONE keeps the engine default. */
+	int32 TranslucencyLighting = INDEX_NONE;
 };
 
 /** One rectangle of an atlas: one slot's UVs, or one UV tile of a UDIM slot, and the atlas pixels they move to. */
@@ -233,7 +235,7 @@ public:
 	 * them: what the upload reads as a plain material. Everything made is added to InOutMade. Null with the reason.
 	 */
 	static UMaterialInstanceConstant* CreateBakedMaterial(const FString& Folder, const FString& Stem, const FMantleBakedTextures& Textures,
-		EMantleAtlasBlend Blend, bool bTwoSided, TArray<UObject*>& InOutMade, FString& OutError);
+		EMantleAtlasBlend Blend, bool bTwoSided, TArray<UObject*>& InOutMade, FString& OutError, int32 TranslucencyLighting = INDEX_NONE);
 
 	/** Deletes assets a failed fix made (CreateBakedMaterial's), as a failed atlas deletes its own. */
 	static void DiscardMade(TArray<UObject*>& Made);

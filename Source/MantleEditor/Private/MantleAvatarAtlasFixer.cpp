@@ -1274,6 +1274,11 @@ namespace MantleAvatarAtlasFixerPrivate
 		UPackage* Package = CreatePackage(*PackageName);
 		UMaterial* Material = NewObject<UMaterial>(Package, FName(*AssetName), RF_Public | RF_Standalone | RF_Transactional);
 		Material->BlendMode = Group.Blend == EMantleAtlasBlend::Masked ? BLEND_Masked : Group.Blend == EMantleAtlasBlend::Translucent ? BLEND_Translucent : BLEND_Opaque;
+		if (Group.Blend == EMantleAtlasBlend::Translucent && Group.TranslucencyLighting != INDEX_NONE)
+		{
+			// The source's own lighting mode, so the converted copy shades the glass as the source did.
+			Material->TranslucencyLightingMode = static_cast<ETranslucencyLightingMode>(Group.TranslucencyLighting);
+		}
 		Material->TwoSided = Group.bTwoSided;
 		Material->SetUsageByFlag(MATUSAGE_SkeletalMesh, true);
 		UMaterialEditorOnlyData* Inputs = Material->GetEditorOnlyData();
@@ -2264,7 +2269,17 @@ bool FMantleAvatarAtlasFixer::ApplyToPart(FMantleConvertContext& Context, int32 
 				TEXTUREGROUP_Character, false);
 			Made.Add(Emissive);
 		}
-		UMaterialInstanceConstant* Material = AtlasCreateMaterial(Context.OutputFolder, TEXT("MI_") + Stem, Rewrite.Group, BaseColor, Normal, Orm, Emissive, Images.EmissiveStrength, OutError, &Made);
+		FMantleAtlasGroup LitGroup = Rewrite.Group;
+		for (const int32 GroupSlot : LitGroup.Slots)
+		{
+			UMaterialInterface* Source = OldMaterials.IsValidIndex(GroupSlot) ? OldMaterials[GroupSlot].MaterialInterface.Get() : nullptr;
+			if (Source && Source->GetMaterial() && AtlasBlendOf(Source) == EMantleAtlasBlend::Translucent)
+			{
+				LitGroup.TranslucencyLighting = static_cast<int32>(Source->GetMaterial()->TranslucencyLightingMode.GetValue());
+				break;
+			}
+		}
+		UMaterialInstanceConstant* Material = AtlasCreateMaterial(Context.OutputFolder, TEXT("MI_") + Stem, LitGroup, BaseColor, Normal, Orm, Emissive, Images.EmissiveStrength, OutError, &Made);
 		if (!Material)
 		{
 			AtlasDiscard(Made);
@@ -2535,7 +2550,7 @@ bool FMantleAvatarAtlasFixer::WouldRender(const UMaterialInterface* Material, co
 }
 
 UMaterialInstanceConstant* FMantleAvatarAtlasFixer::CreateBakedMaterial(const FString& Folder, const FString& Stem, const FMantleBakedTextures& Textures,
-	EMantleAtlasBlend Blend, bool bTwoSided, TArray<UObject*>& InOutMade, FString& OutError)
+	EMantleAtlasBlend Blend, bool bTwoSided, TArray<UObject*>& InOutMade, FString& OutError, int32 TranslucencyLighting)
 {
 	using namespace MantleAvatarAtlasFixerPrivate;
 	const int32 Count = Textures.Size * Textures.Size;
@@ -2562,6 +2577,7 @@ UMaterialInstanceConstant* FMantleAvatarAtlasFixer::CreateBakedMaterial(const FS
 	FMantleAtlasGroup Group;
 	Group.Blend = Blend;
 	Group.bTwoSided = bTwoSided;
+	Group.TranslucencyLighting = TranslucencyLighting;
 	UMaterialInstanceConstant* Material = AtlasCreateMaterial(Folder, TEXT("MI_") + Stem, Group, BaseColor, Normal, Orm, Emissive, Textures.EmissiveStrength, OutError, &InOutMade);
 	if (Material)
 	{
