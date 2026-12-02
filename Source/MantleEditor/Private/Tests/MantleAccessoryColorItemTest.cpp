@@ -83,4 +83,57 @@ bool FMantleAccessoryColorItemTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+
+// #326 3b: a plain glowing garment writes emissiveAssetId and (when not 1) emissiveStrength; a recolourable section never does.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleGarmentGlowItemTest,
+	"Mantle.Editor.AvatarAtlas.GarmentGlowItem",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleGarmentGlowItemTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleAccessoryColorItemTestPrivate;
+	TMap<FString, FString> Ids = CapIds();
+	Ids.Add(TEXT("glow"), TEXT("ast_u55555555555555555555555555555555"));
+
+	FMantleCosmeticPackage Plain = CapPackage();
+	Plain.Class = EMantleCosmeticClass::Garment;
+	Plain.Slot = TEXT("top");
+	Plain.Materials[0].ColorMaskKey.Reset();
+	Plain.Materials[0].ColorRegions.Reset();
+	Plain.Materials[0].EmissiveKey = TEXT("glow");
+	Plain.Materials[0].EmissiveStrength = 2.5f;
+	FString Json, Error;
+	if (TestTrue(TEXT("a plain glowing garment makes its item"), Plain.MakeItemJson(Ids, Json, Error)))
+	{
+		TSharedPtr<FJsonObject> Item;
+		FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Item);
+		const TArray<TSharedPtr<FJsonValue>>* Materials = nullptr;
+		if (TestTrue(TEXT("with materials"), Item.IsValid() && Item->TryGetArrayField(TEXT("materials"), Materials) && Materials->Num() == 1))
+		{
+			const TSharedPtr<FJsonObject> Material = (*Materials)[0]->AsObject();
+			TestEqual(TEXT("its glow is written"), Material->GetStringField(TEXT("emissiveAssetId")), FString(TEXT("ast_u55555555555555555555555555555555")));
+			TestEqual(TEXT("with its strength"), Material->GetNumberField(TEXT("emissiveStrength")), 2.5);
+		}
+	}
+
+	FMantleCosmeticPackage Dyeable = CapPackage();
+	Dyeable.Class = EMantleCosmeticClass::Garment;
+	Dyeable.Slot = TEXT("top");
+	Dyeable.Materials[0].EmissiveKey = TEXT("glow");
+	if (TestTrue(TEXT("a recolourable garment makes its item"), Dyeable.MakeItemJson(Ids, Json, Error)))
+	{
+		TSharedPtr<FJsonObject> Item;
+		FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Item);
+		const TArray<TSharedPtr<FJsonValue>>* Materials = nullptr;
+		if (TestTrue(TEXT("with materials"), Item.IsValid() && Item->TryGetArrayField(TEXT("materials"), Materials) && Materials->Num() == 1))
+		{
+			TestFalse(TEXT("but no glow"), (*Materials)[0]->AsObject()->HasField(TEXT("emissiveAssetId")));
+			TestFalse(TEXT("and no strength"), (*Materials)[0]->AsObject()->HasField(TEXT("emissiveStrength")));
+		}
+	}
+	return true;
+}
+
+
 #endif
