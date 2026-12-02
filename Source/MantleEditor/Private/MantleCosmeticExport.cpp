@@ -1939,7 +1939,7 @@ namespace MantleCosmeticExportPrivate
 			float Strength = 1.0f;
 			if (Material->GetScalarParameterValue(FHashedMaterialParameterInfo(FName(MantlePlaceMaterialParameters::EmissiveStrength)), Strength))
 			{
-				Out.EmissiveStrength = FMath::Clamp(Strength, 0.0f, 50.0f);
+				Out.EmissiveStrength = FMath::Clamp(Strength, 0.0f, 100.0f);
 			}
 		}
 		if (Out.Albedo && Found.bBaseColorFromLargest)

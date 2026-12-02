@@ -971,7 +971,7 @@ namespace MantleAvatarAtlasFixerPrivate
 					// #326 3b: a lit material that glows keeps its base color and its emissive as an image of its own.
 					Pixels.Emissive = MoveTemp(Emissive);
 					// The baking module divides a glow brighter than 1 by its peak and reports the peak: it is the strength, so it never clips.
-					Pixels.EmissiveStrength = FMath::Clamp(Output.EmissiveScale, 1.0f, 50.0f);
+					Pixels.EmissiveStrength = FMath::Clamp(Output.EmissiveScale, 1.0f, 100.0f);
 				}
 			}
 			// #167: the Hair and Eye shading models put other things in the Metallic and Normal pins (Scatter, the strand Tangent,
