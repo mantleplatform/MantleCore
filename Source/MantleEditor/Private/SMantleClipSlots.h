@@ -98,6 +98,12 @@ public:
 	/** Shows Animation looping on the preview body; null holds the reference pose. */
 	void Preview(UAnimationAsset* Animation);
 
+	/** Puts the model's preview body on the stage (reference pose, camera framed on it) when it is not there already. */
+	void ShowPreviewBody();
+
+	/** The stage, for tests. */
+	TSharedPtr<SMantleCosmeticPreviewViewport> GetPreviewViewport() const { return Viewport; }
+
 private:
 	void RebuildNow();
 	TSharedRef<SWidget> MakePicker(FName Slot, int32 Index);

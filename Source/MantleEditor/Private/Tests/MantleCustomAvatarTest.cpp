@@ -9,6 +9,12 @@
 
 #include "Dom/JsonObject.h"
 #include "Misc/AutomationTest.h"
+#include "SMantleClipSlots.h"
+#include "MantleCosmeticPreviewViewport.h"
+#include "Animation/AnimSequence.h"
+#include "Engine/SkeletalMesh.h"
+#include "Framework/Application/SlateApplication.h"
+#include "UObject/Package.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 
@@ -533,6 +539,56 @@ bool FMantleCustomAvatarLaunchTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("its provisional id is an asset id"), Id.StartsWith(TEXT("ast_u")) && Id.Len() == 37);
 	TestEqual(TEXT("the same key gives the same id"), Id, FMantlePlaceAssets::ProvisionalId(FMantleCustomAvatarPublishSource::KeyFor(TEXT("Beast"))));
 	TestNotEqual(TEXT("another avatar another id"), Id, FMantlePlaceAssets::ProvisionalId(FMantleCustomAvatarPublishSource::KeyFor(TEXT("Wolf"))));
+	return true;
+}
+
+
+// The Clips control's preview: a model set on it is on the stage (the body mesh, the camera framed on it) before any clip plays, and
+// a clip played goes to the stage. Needs Slate (a normal editor); under -nullrhi without Slate it says so and passes.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleClipPreviewTest,
+	"Mantle.Editor.CustomAvatar.ClipPreview",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleClipPreviewTest::RunTest(const FString& Parameters)
+{
+	if (!FSlateApplication::IsInitialized())
+	{
+		AddInfo(TEXT("Slate is not running here; the preview was not built."));
+		return true;
+	}
+	USkeletalMesh* Body = LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"));
+	if (!TestNotNull(TEXT("a skeletal mesh to stand in for the body"), Body))
+	{
+		return false;
+	}
+	TSharedRef<FMantleClipSlotsModel> Model = MakeShared<FMantleClipSlotsModel>();
+	Model->PreviewMesh = Body;
+	TSharedRef<SMantleClipSlots> Control = SNew(SMantleClipSlots).Model(Model);
+	const TSharedPtr<SMantleCosmeticPreviewViewport> Stage = Control->GetPreviewViewport();
+	if (!TestTrue(TEXT("the control has a preview stage"), Stage.IsValid()))
+	{
+		return false;
+	}
+	// Built with a model already set: it shows at once.
+	TestTrue(TEXT("the stage shows the body mesh"), Stage->GetShownBody() == Body);
+	TestEqual(TEXT("the camera was framed on it"), Stage->GetFramedTarget(), Body->GetPathName());
+	TestTrue(TEXT("no clip plays yet (reference pose)"), Stage->GetAnimation() == nullptr);
+
+	// A model set later (a new source): the next draw puts it on the stage.
+	USkeletalMesh* Other = LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"));
+	Model->PreviewMesh = nullptr;
+	Control->ShowPreviewBody();
+	TestTrue(TEXT("with no model the stage keeps what it had"), Stage->GetShownBody() == Body);
+	Model->PreviewMesh = Other;
+	Control->ShowPreviewBody();
+	TestTrue(TEXT("with a model again it shows its body"), Stage->GetShownBody() == Other);
+
+	// The selected clip plays on the stage.
+	UAnimSequence* Clip = NewObject<UAnimSequence>(GetTransientPackage(), NAME_None, RF_Transient);
+	Clip->SetSkeleton(Body->GetSkeleton());
+	Control->Preview(Clip);
+	TestTrue(TEXT("the selected clip is on the stage"), Stage->GetAnimation() == Clip);
 	return true;
 }
 
