@@ -763,6 +763,35 @@ MantlePreviewClient::FScopedChildEnvironment::~FScopedChildEnvironment()
 	}
 }
 
+FString MantlePreviewClient::PreviewApiOrigin(const FString& ApiBase)
+{
+	FString Base = ApiBase.TrimStartAndEnd();
+	while (Base.EndsWith(TEXT("/")))
+	{
+		Base.LeftChopInline(1);
+	}
+	FString Scheme;
+	FString Rest;
+	if (!Base.Split(TEXT("://"), &Scheme, &Rest) || Rest.IsEmpty() || Rest.Contains(TEXT("/")) || Rest.Contains(TEXT("?")) || Rest.Contains(TEXT("#")) || Rest.Contains(TEXT("@")))
+	{
+		return FString();
+	}
+	Scheme = Scheme.ToLower();
+	FString Host = Rest;
+	FString Port;
+	Rest.Split(TEXT(":"), &Host, &Port);
+	Host = Host.ToLower();
+	if (Scheme == TEXT("https"))
+	{
+		return Scheme + TEXT("://") + Rest.ToLower();
+	}
+	if (Scheme == TEXT("http") && (Host == TEXT("localhost") || Host == TEXT("127.0.0.1")))
+	{
+		return Scheme + TEXT("://") + Rest.ToLower();
+	}
+	return FString();
+}
+
 FString MantlePreviewClient::MakeLaunchArguments(const FMantlePreviewClientInfo& Client, const FString& Manifest, const FString& UserDir)
 {
 	using namespace MantlePreviewClientPrivate;

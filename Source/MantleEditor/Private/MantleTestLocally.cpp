@@ -685,8 +685,21 @@ bool FMantleTestLocally::RunInternal(UWorld* World, const TArray<FMantleWeaponTo
 	TMap<FString, FString> ChildEnvironment;
 	if (Export.bResolvesAvatarItems && FMantleCreatorSignIn::IsSignedIn())
 	{
-		ChildEnvironment.Add(MantlePreviewClient::AvatarResolveTokenVariable, FMantleConnection::ResolveAuthToken());
-		ChildEnvironment.Add(MantlePreviewClient::AvatarResolveApiVariable, FMantleApiClient::BaseUrlResolver());
+		const FString ApiOrigin = MantlePreviewClient::PreviewApiOrigin(FMantleApiClient::BaseUrlResolver());
+		if (!ApiOrigin.IsEmpty())
+		{
+			ChildEnvironment.Add(MantlePreviewClient::AvatarResolveTokenVariable, FMantleConnection::ResolveAuthToken());
+			ChildEnvironment.Add(MantlePreviewClient::AvatarResolveApiVariable, ApiOrigin);
+		}
+		else
+		{
+			// Nothing is handed over: the client takes only a plain address, and a token must not go to one it would refuse.
+			FMessage& Message = EditorMessages.AddDefaulted_GetRef();
+			Message.Level = TEXT("warn");
+			Message.Source = TEXT("export");
+			Message.Text = TEXT("This level stores avatar items, but the Mantle address in use is not one the local test can use for them (it needs https, or http on localhost, with no path). The test runs without them.");
+			LogStep(TEXT("export-warning"), Message.Text);
+		}
 	}
 	if (!MantlePreviewClient::Launch(ClientInfo, ManifestFile, LevelName, LaunchError, ChildEnvironment))
 	{

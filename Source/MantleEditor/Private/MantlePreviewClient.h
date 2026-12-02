@@ -77,6 +77,13 @@ namespace MantlePreviewClient
 		TArray<FString> Names;
 	};
 
+	/**
+	 * The API base as the preview client accepts it: scheme and host (and port), no path, no trailing slash; https for any host,
+	 * http only for localhost or 127.0.0.1. Empty for anything else (a path, another http host, no scheme): then no token is handed
+	 * to the client. Pure (tested).
+	 */
+	FString PreviewApiOrigin(const FString& ApiBase);
+
 	/** The command line the client is started with (the preview manifest, user dir, window flags). Never carries a secret. */
 	FString MakeLaunchArguments(const FMantlePreviewClientInfo& Client, const FString& Manifest, const FString& UserDir);
 

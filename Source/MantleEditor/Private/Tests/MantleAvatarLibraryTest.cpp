@@ -880,6 +880,15 @@ bool FMantlePreviewTokenHandoffTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("the launch of a missing client fails"), MantlePreviewClient::Launch(Missing, TEXT("C:/NoSuchFolder/manifest.json"), TEXT("Level"), Error, Environment));
 	TestTrue(TEXT("and the token is not left in the editor's environment"), FPlatformMisc::GetEnvironmentVariable(MantlePreviewClient::AvatarResolveTokenVariable).IsEmpty());
 
+	// The API base is handed over as the client accepts it.
+	TestEqual(TEXT("https host"), MantlePreviewClient::PreviewApiOrigin(TEXT("https://api.example")), FString(TEXT("https://api.example")));
+	TestEqual(TEXT("a trailing slash is trimmed"), MantlePreviewClient::PreviewApiOrigin(TEXT("https://api.example/")), FString(TEXT("https://api.example")));
+	TestEqual(TEXT("http on localhost with a port"), MantlePreviewClient::PreviewApiOrigin(TEXT("http://127.0.0.1:8089/")), FString(TEXT("http://127.0.0.1:8089")));
+	TestEqual(TEXT("http on localhost"), MantlePreviewClient::PreviewApiOrigin(TEXT("http://localhost")), FString(TEXT("http://localhost")));
+	TestTrue(TEXT("http on another host is refused"), MantlePreviewClient::PreviewApiOrigin(TEXT("http://api.example")).IsEmpty());
+	TestTrue(TEXT("a path is refused, not cut"), MantlePreviewClient::PreviewApiOrigin(TEXT("https://api.example/v1")).IsEmpty());
+	TestTrue(TEXT("no scheme is refused"), MantlePreviewClient::PreviewApiOrigin(TEXT("api.example")).IsEmpty());
+
 	// The command line has the manifest and user folder, never the token.
 	FMantlePreviewClientInfo Client;
 	Client.Executable = TEXT("C:/Mantle/Client.exe");
