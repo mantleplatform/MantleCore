@@ -2649,7 +2649,13 @@ namespace MantleCosmeticExportPrivate
 				Ref.OrmKey = AddTexture(Package, Textures.Orm, nullptr, ETextureUse::Data, OrmLimit,
 					FString::Printf(TEXT("%s \"%s\" ORM"), *Prefix, *Section), Contract);
 			}
-			if (bOrm && Textures.Emissive)
+			if (bOrm && Textures.Emissive && (Ref.Role == TEXT("eyes") || Ref.Role == TEXT("hair_cards")))
+			{
+				// The API refuses a glow on eyes and hair cards (their materials cannot draw it): the section keeps its look without it.
+				UE_LOG(LogMantle, Log, TEXT("MANTLE_ATLAS_EMISSIVE %s \"%s\": glow skipped, a %s section cannot show it"), *Prefix, *Section, *Ref.Role);
+				Package.Notes.Add(FString::Printf(TEXT("%s \"%s\": its glow is not uploaded, an %s section cannot show it"), *Prefix, *Section, *Ref.Role));
+			}
+			else if (bOrm && Textures.Emissive)
 			{
 				// #326 3b: the section's glow, as the same size class as its base color.
 				Ref.EmissiveKey = AddTexture(Package, Textures.Emissive, nullptr, ETextureUse::Color, AlbedoLimit,
