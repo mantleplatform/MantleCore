@@ -19,6 +19,10 @@
 
 #include "Animation/AnimSequence.h"
 #include "Misc/App.h"
+#include "Misc/FileHelper.h"
+#include "Dom/JsonObject.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
 #include "MaterialShared.h"
 #include "Materials/MaterialInterface.h"
 #include "Engine/SkeletalMesh.h"
@@ -607,12 +611,18 @@ namespace MantleCustomAvatarPublishPrivate
 			TArray<FString> Args;
 			FString OutFolder;
 			FString NameOverride;
+			FString ImpactsFile;
 			bool bExit = false;
 			for (const FString& Arg : AllArgs)
 			{
 				if (Arg.StartsWith(TEXT("out=")))
 				{
 					OutFolder = Arg.Mid(4);
+				}
+				else if (Arg.StartsWith(TEXT("impacts=")))
+				{
+					// A json file {"<animation path>": seconds}: impact times for a harness (what the section's boxes type).
+					ImpactsFile = Arg.Mid(8);
 				}
 				else if (Arg.StartsWith(TEXT("name=")))
 				{
@@ -693,6 +703,24 @@ namespace MantleCustomAvatarPublishPrivate
 
 			FMantleCustomAvatarInput Input;
 			Input.Name = NameOverride.IsEmpty() ? Context.Parts[0].Name : NameOverride;
+			FString ImpactText;
+			TSharedPtr<FJsonObject> ImpactJson;
+			if (!ImpactsFile.IsEmpty() && FFileHelper::LoadFileToString(ImpactText, *ImpactsFile) && FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(ImpactText), ImpactJson) && ImpactJson.IsValid())
+			{
+				for (const auto& Impact : ImpactJson->Values)
+				{
+					double Seconds = 0.0;
+					if (Impact.Value->TryGetNumber(Seconds))
+					{
+						FString Key = *Impact.Key;
+						if (!Key.Contains(TEXT(".")))
+						{
+							Key += TEXT(".") + FPackageName::GetShortName(Key);
+						}
+						Input.ImpactSeconds.Add(Key, Seconds);
+					}
+				}
+			}
 			Input.Body = Body;
 			Input.Scale = Context.CustomScale;
 			Input.FeetZ = Context.CustomFeetZ;
