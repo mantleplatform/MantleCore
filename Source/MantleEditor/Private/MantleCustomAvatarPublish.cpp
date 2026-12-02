@@ -602,12 +602,18 @@ namespace MantleCustomAvatarPublishPrivate
 			// out=<package folder> sends what the conversion writes there instead of next to the source.
 			TArray<FString> Args;
 			FString OutFolder;
+			FString NameOverride;
 			bool bExit = false;
 			for (const FString& Arg : AllArgs)
 			{
 				if (Arg.StartsWith(TEXT("out=")))
 				{
 					OutFolder = Arg.Mid(4);
+				}
+				else if (Arg.StartsWith(TEXT("name=")))
+				{
+					// The avatar's name for a harness (Test locally wants letters, digits and underscores only).
+					NameOverride = Arg.Mid(5);
 				}
 				else if (Arg == TEXT("exit"))
 				{
@@ -682,7 +688,7 @@ namespace MantleCustomAvatarPublishPrivate
 			UE_LOG(LogMantle, Log, TEXT("MANTLE_CUSTOM_AVATAR body %s bones=%d size=%.1f x %.1f x %.1f"), *Body->GetName(), Body->GetRefSkeleton().GetRawBoneNum(), Extents.X, Extents.Y, Extents.Z);
 
 			FMantleCustomAvatarInput Input;
-			Input.Name = Context.Parts[0].Name;
+			Input.Name = NameOverride.IsEmpty() ? Context.Parts[0].Name : NameOverride;
 			Input.Body = Body;
 			Input.Scale = Context.CustomScale;
 			Input.FeetZ = Context.CustomFeetZ;
