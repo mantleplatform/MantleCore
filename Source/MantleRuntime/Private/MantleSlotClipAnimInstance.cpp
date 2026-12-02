@@ -311,16 +311,17 @@ bool FMantleSlotClipPlay::HasEnded(const double ServerSeconds) const
 	return StartOffset + (ServerSeconds - StartServerSeconds) * Rate >= static_cast<double>(Clip->GetDuration());
 }
 
-void UMantleSlotClipAnimInstance::PlayBase(const FMantleSlotClipPlay& Play)
+void UMantleSlotClipAnimInstance::PlayBase(const FMantleSlotClipPlay& Play, const bool bForceRestart, const double BlendSeconds)
 {
-	if (Base.Clip == Play.Clip && Play.IsValid() && Play.bLoop && Base.bLoop)
+	if (!bForceRestart && Base.Clip == Play.Clip && Play.IsValid() && Play.bLoop && Base.bLoop)
 	{
 		// The same looping clip again only changes how fast it goes, from where it is now. A one-shot (or a clip another slot shares,
 		// like a fall that is also the land) starts again.
 		SetBaseRate(Play.Rate);
 		return;
 	}
-	if (Base.IsValid())
+	BaseBlendSeconds = FMantleSlotBlend::Clamp(BlendSeconds);
+	if (Base.IsValid() && BaseBlendSeconds > 0.0f)
 	{
 		Previous = Base;
 		BlendAlpha = 0.0f;
@@ -351,20 +352,26 @@ void UMantleSlotClipAnimInstance::SetBaseRate(const double Rate)
 	Base.Rate = Rate;
 }
 
-void UMantleSlotClipAnimInstance::PlayOverlay(const FMantleSlotClipPlay& Play, const FName Bone)
+void UMantleSlotClipAnimInstance::PlayOverlay(const FMantleSlotClipPlay& Play, const FName Bone, const double BlendIn, const double BlendOut)
 {
 	Overlay = Play;
 	OverlayBone = Bone;
 	bOverlayStopping = false;
+	OverlayInSeconds = BlendIn >= 0.0 ? FMantleSlotBlend::Clamp(BlendIn) : MantleSlotClipPrivate::OverlayBlendSeconds;
+	OverlayOutSeconds = BlendOut >= 0.0 ? FMantleSlotBlend::Clamp(BlendOut) : MantleSlotClipPrivate::OverlayBlendSeconds;
 	if (OverlayWeight <= 0.0f)
 	{
 		OverlayWeight = 0.001f;
 	}
 }
 
-void UMantleSlotClipAnimInstance::StopOverlay()
+void UMantleSlotClipAnimInstance::StopOverlay(const double BlendOut)
 {
 	bOverlayStopping = true;
+	if (BlendOut >= 0.0)
+	{
+		OverlayOutSeconds = FMantleSlotBlend::Clamp(BlendOut);
+	}
 }
 
 float UMantleSlotClipAnimInstance::GetBaseTime() const
@@ -395,7 +402,7 @@ void UMantleSlotClipAnimInstance::NativeUpdateAnimation(const float DeltaSeconds
 	Super::NativeUpdateAnimation(DeltaSeconds);
 	if (BlendAlpha < 1.0f)
 	{
-		BlendAlpha = FMath::Min(1.0f, BlendAlpha + DeltaSeconds / FMantleCustomAvatarSlots::BlendSeconds);
+		BlendAlpha = FMantleSlotBlend::Advance(BlendAlpha, DeltaSeconds, BaseBlendSeconds);
 		if (BlendAlpha >= 1.0f)
 		{
 			Previous = FMantleSlotClipPlay();
@@ -405,8 +412,10 @@ void UMantleSlotClipAnimInstance::NativeUpdateAnimation(const float DeltaSeconds
 	if (Overlay.IsValid())
 	{
 		const bool bDone = Overlay.HasEnded(Now);
-		const float Step = DeltaSeconds / MantleSlotClipPrivate::OverlayBlendSeconds;
-		OverlayWeight = (bOverlayStopping || bDone) ? FMath::Max(0.0f, OverlayWeight - Step) : FMath::Min(1.0f, OverlayWeight + Step);
+		const bool bFadingOut = bOverlayStopping || bDone;
+		const float Seconds = bFadingOut ? OverlayOutSeconds : OverlayInSeconds;
+		const float Step = Seconds <= 0.0f ? 1.0f : DeltaSeconds / Seconds;
+		OverlayWeight = bFadingOut ? FMath::Max(0.0f, OverlayWeight - Step) : FMath::Min(1.0f, OverlayWeight + Step);
 		if (OverlayWeight <= 0.0f && (bOverlayStopping || bDone))
 		{
 			Overlay = FMantleSlotClipPlay();

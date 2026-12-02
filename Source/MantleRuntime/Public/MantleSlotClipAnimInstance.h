@@ -36,6 +36,27 @@ struct MANTLERUNTIME_API FMantleSlotClipPlay
 /** A play of Clip for Slot (its looping rule and loop_start marker) starting at Start on the server clock. Shared by Custom players and NPCs. */
 MANTLERUNTIME_API FMantleSlotClipPlay MakeSlotClipPlay(const TSharedPtr<const FMantleAnimClip>& Clip, FName Slot, double Start, double Rate);
 
+/**
+ * How long the clip player fades between clips (#326 step 9B, #333's BlendIn and BlendOut): a duration in seconds, 0 (switch at once) to 2, and 0.2 when a caller
+ * names none (a negative number). Pure, so a test drives it.
+ */
+struct FMantleSlotBlend
+{
+	static constexpr float DefaultSeconds = 0.2f;
+	static constexpr float MaxSeconds = 2.0f;
+
+	static float Clamp(const double Seconds)
+	{
+		return Seconds < 0.0 || !FMath::IsFinite(Seconds) ? DefaultSeconds : static_cast<float>(FMath::Min(Seconds, static_cast<double>(MaxSeconds)));
+	}
+
+	/** The blend's progress (0 to 1) after DeltaSeconds more of a fade lasting Seconds; a fade of no length is over at once. */
+	static float Advance(const float Alpha, const float DeltaSeconds, const float Seconds)
+	{
+		return Seconds <= 0.0f ? 1.0f : FMath::Min(1.0f, Alpha + DeltaSeconds / Seconds);
+	}
+};
+
 /** A footstep marker (footstep_l or footstep_r) the base clip crossed. */
 DECLARE_MULTICAST_DELEGATE_OneParam(FMantleFootstepSignature, FName /*Marker*/);
 
@@ -56,15 +77,15 @@ class MANTLERUNTIME_API UMantleSlotClipAnimInstance : public UAnimInstance
 	GENERATED_BODY()
 
 public:
-	/** Plays Base, fading out of what played before over FMantleCustomAvatarSlots::BlendSeconds. The same clip again only changes the rate. */
-	void PlayBase(const FMantleSlotClipPlay& Play);
+	/** Plays Base, fading out of what played before over FMantleCustomAvatarSlots::BlendSeconds. The same looping clip again only changes the rate, unless bForceRestart (a script's clip, which brings its own start time). */
+	void PlayBase(const FMantleSlotClipPlay& Play, bool bForceRestart = false, double BlendSeconds = -1.0);
 
 	/** Changes the base clip's rate without a jump (the phase is kept). */
 	void SetBaseRate(double Rate);
 
 	/** Plays Play on Bone and its children over the base clip; fades in and out over 0.1 s. */
-	void PlayOverlay(const FMantleSlotClipPlay& Play, FName Bone);
-	void StopOverlay();
+	void PlayOverlay(const FMantleSlotClipPlay& Play, FName Bone, double BlendIn = -1.0, double BlendOut = -1.0);
+	void StopOverlay(double BlendOut = -1.0);
 
 	/**
 	 * #326 step 6: two small turns put on top of the clips, each only while its bone is named and the bone exists. The jaw's is a rotation in the bone's own frame
@@ -109,6 +130,11 @@ private:
 	FMantleSlotClipPlay Previous;
 	/** 0 shows the previous clip, 1 the base clip. */
 	float BlendAlpha = 1.0f;
+
+	/** How long the fade into the base clip takes (FMantleSlotBlend), and the overlay's fades in and out (0.1 s unless the caller named them). */
+	float BaseBlendSeconds = FMantleSlotBlend::DefaultSeconds;
+	float OverlayInSeconds = 0.1f;
+	float OverlayOutSeconds = 0.1f;
 
 	FMantleSlotClipPlay Overlay;
 	FName OverlayBone;
