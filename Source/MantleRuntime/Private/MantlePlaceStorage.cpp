@@ -1,6 +1,7 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantlePlaceStorage.h"
 
+#include "MantleAvatarCheck.h"
 #include "MantleCosmeticItem.h"
 #include "MantlePlaceAssets.h"
 #include "MantlePlaceLimits.h"
@@ -1257,7 +1258,7 @@ void FMantleStorage::ResolveLocalAvatarStorageAsync(const FString& PlaceId, cons
 	UE_LOG(LogMantle, Log, TEXT("MANTLE_AVATAR_STORAGE resolving %d stored avatar item version(s) of place %s (local run)"),
 		Place.AvatarStorage.Num(), *PlaceId);
 	FMantleApiClient::ResolveAvatarStorageAsync(PlaceId, Place.AvatarStorage, FMantleApiCallback::CreateLambda(
-		[PlaceId, OnDone = MoveTemp(OnDone)](const FMantleApiResult& Response)
+		[PlaceId, PlaceEntries = Place.AvatarStorage, OnDone = MoveTemp(OnDone)](const FMantleApiResult& Response)
 		{
 			TArray<FMantleCosmeticItem> Items;
 			TArray<FString> Missing;
@@ -1270,6 +1271,40 @@ void FMantleStorage::ResolveLocalAvatarStorageAsync(const FString& PlaceId, cons
 				return;
 			}
 			MantleCosmetic::RegisterPinnedItems(Items);
+			// The owner resolve also answers a place's Custom avatars (#326): {custom: [{item, version, route, facts}]}. A local run has no
+			// server check, so what the check route would say is recorded here, by the storage name each item is stored under.
+			TSharedPtr<FJsonObject> Root;
+			const TArray<TSharedPtr<FJsonValue>>* Customs = nullptr;
+			if (FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Response.Body), Root) && Root.IsValid() && Root->TryGetArrayField(TEXT("custom"), Customs))
+			{
+				for (const TSharedPtr<FJsonValue>& Value : *Customs)
+				{
+					const TSharedPtr<FJsonObject>* Object = nullptr;
+					const TSharedPtr<FJsonObject>* FactsObject = nullptr;
+					FString Item;
+					double Version = 0.0;
+					if (!Value.IsValid() || !Value->TryGetObject(Object) || !(*Object)->TryGetStringField(TEXT("item"), Item)
+						|| !(*Object)->TryGetObjectField(TEXT("facts"), FactsObject) || !FactsObject)
+					{
+						continue;
+					}
+					(*Object)->TryGetNumberField(TEXT("version"), Version);
+					const TSharedRef<FMantleCustomAvatarFacts> Facts = MakeShared<FMantleCustomAvatarFacts>();
+					FString FactsError;
+					if (!FMantleCustomAvatarFacts::FromJson(**FactsObject, *Facts, FactsError))
+					{
+						UE_LOG(LogMantle, Warning, TEXT("MANTLE_AVATAR_STORAGE place %s: custom avatar %s facts unusable: %s"), *PlaceId, *Item, *FactsError);
+						continue;
+					}
+					for (const FMantleAvatarStorageEntry& Stored : PlaceEntries)
+					{
+						if (Stored.Kind == TEXT("customAvatar") && Stored.Item == Item)
+						{
+							FMantleAvatarCheck::Get().RecordCustom(Stored.Name, Item, static_cast<int32>(Version), Facts);
+						}
+					}
+				}
+			}
 			for (const FString& Item : Missing)
 			{
 				UE_LOG(LogMantle, Warning, TEXT("MANTLE_AVATAR_STORAGE place %s: item %s did not resolve (unknown, not usable by the owner, or a custom avatar)"),

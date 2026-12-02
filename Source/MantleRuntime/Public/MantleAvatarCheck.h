@@ -2,6 +2,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "MantleCustomAvatar.h"
 
 /**
  * One answer of POST /server/avatar/check (#296 L4b): whether this server's place may use an avatar item, and which
@@ -26,6 +27,9 @@ struct MANTLERUNTIME_API FMantleAvatarCheckEntry
 	/** A body's answer to "can it take hair, eyebrows, eyelashes and facial hair" (hairEligible: a converted body); bHasHairFlag as above. */
 	bool bHasHairFlag = false;
 	bool bHairEligible = true;
+
+	/** A Custom avatar's facts (#326), when Kind is "customAvatar": the capsule's bounds, clip lengths and marker times. */
+	TSharedPtr<const FMantleCustomAvatarFacts> Custom;
 };
 
 /**
@@ -46,6 +50,9 @@ public:
 
 	/** The cached answer for Key (a storage name or item id), or null when it was not asked yet or the ask failed. */
 	const FMantleAvatarCheckEntry* Find(const FString& Key) const;
+
+	/** A local run's (or a preview's) Custom avatar: Name answers as an allowed customAvatar with Facts, as the check route would (#326). */
+	void RecordCustom(const FString& Name, const FString& Item, int32 Version, TSharedRef<const FMantleCustomAvatarFacts> Facts);
 
 	/** True when every one of Keys has an answer (allowed or refused). */
 	bool AreKnown(const TArray<FString>& Keys) const;

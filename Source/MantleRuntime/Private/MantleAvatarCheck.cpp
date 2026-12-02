@@ -71,6 +71,21 @@ bool FMantleAvatarCheck::ParseResponse(const FString& Json, const TArray<FString
 			(*Object)->TryGetStringField(TEXT("skeleton"), Entry.Skeleton);
 			Entry.bHasGarmentFlag = (*Object)->TryGetBoolField(TEXT("garmentCompatible"), Entry.bGarmentCompatible);
 			Entry.bHasHairFlag = (*Object)->TryGetBoolField(TEXT("hairEligible"), Entry.bHairEligible);
+			const TSharedPtr<FJsonObject>* CustomFacts = nullptr;
+			if (Entry.Kind == TEXT("customAvatar") && (*Object)->TryGetObjectField(TEXT("custom"), CustomFacts) && CustomFacts)
+			{
+				TSharedRef<FMantleCustomAvatarFacts> Facts = MakeShared<FMantleCustomAvatarFacts>();
+				FString FactsError;
+				if (FMantleCustomAvatarFacts::FromJson(**CustomFacts, *Facts, FactsError))
+				{
+					Entry.Custom = Facts;
+				}
+				else
+				{
+					UE_LOG(LogMantle, Warning, TEXT("MANTLE_AVATAR_CHECK %s: the custom avatar facts are unusable: %s"), *Entry.Key, *FactsError);
+					Entry.bAllowed = false;
+				}
+			}
 			if (Entry.Item.IsEmpty() || Entry.Version < 1)
 			{
 				// An allowed answer that names no item or version cannot be drawn: refused.
@@ -129,6 +144,18 @@ void FMantleAvatarCheck::Record(const TArray<FMantleAvatarCheckEntry>& Entries)
 	{
 		Known.Add(MantleAvatarCheckPrivate::ExactKey(Entry.Key), Entry);
 	}
+}
+
+void FMantleAvatarCheck::RecordCustom(const FString& Name, const FString& Item, const int32 Version, TSharedRef<const FMantleCustomAvatarFacts> Facts)
+{
+	FMantleAvatarCheckEntry Entry;
+	Entry.Key = Name;
+	Entry.bAllowed = true;
+	Entry.Item = Item;
+	Entry.Version = Version;
+	Entry.Kind = TEXT("customAvatar");
+	Entry.Custom = Facts;
+	Known.Add(MantleAvatarCheckPrivate::ExactKey(Name), MoveTemp(Entry));
 }
 
 void FMantleAvatarCheck::ResetForTesting()

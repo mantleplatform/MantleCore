@@ -24,6 +24,21 @@ namespace MantleAnimClipPrivate
 	/** Slack on an event's time past the end of the clip (float32 seconds). */
 	constexpr float EventTimeSlack = 1.0e-4f;
 
+	/** Markers a place clip may carry (limits.json placeAssets.animClip.markers). */
+	constexpr int32 MaxPlaceClipEvents = 64;
+	bool IsPlaceClipMarker(const FName Name)
+	{
+		static const FName Names[] = { FName(TEXT("footstep_l")), FName(TEXT("footstep_r")), FName(TEXT("impact")), FName(TEXT("loop_start")) };
+		for (const FName Allowed : Names)
+		{
+			if (Allowed == Name)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
 	bool RejectClip(FString& OutError, const FString& Error)
 	{
 		OutError = Error;
@@ -261,9 +276,18 @@ bool FMantleAnimClip::Validate(FString& OutError) const
 			return RejectClip(OutError, FString::Printf(TEXT("track %s is not a bone of the clip's skeleton"), *Track.Bone.ToString()));
 		}
 	}
-	if (Events.Num() > 0)
+	// A place clip may carry markers (a Custom avatar's footstep_l, footstep_r, impact and loop_start, #326): at most 64, each
+	// one of those names. The backend decides which place clips may have them (only those a customAvatar document names).
+	if (Events.Num() > MaxPlaceClipEvents)
 	{
-		return RejectClip(OutError, TEXT("a place clip has events"));
+		return RejectClip(OutError, FString::Printf(TEXT("a place clip has %d events (at most %d)"), Events.Num(), MaxPlaceClipEvents));
+	}
+	for (const FMantleAnimClipEvent& Event : Events)
+	{
+		if (!IsPlaceClipMarker(Event.Name))
+		{
+			return RejectClip(OutError, FString::Printf(TEXT("a place clip's event '%s' is not footstep_l, footstep_r, impact or loop_start"), *Event.Name.ToString()));
+		}
 	}
 	return true;
 }

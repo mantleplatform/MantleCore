@@ -6,6 +6,7 @@
 #include "MantleApiClient.h"
 #include "MantleAssetStore.h"
 #include "MantleCellAssetUse.h"
+#include "MantleCustomAvatar.h"
 #include "MantleHeightfieldReader.h"
 #include "MantleNaniteSideFile.h"
 #include "MantlePlaceMaterial.h"
@@ -435,6 +436,12 @@ public:
 	 * textures are wanted: the set's built textures go with it. OnDone fires once on the game thread, from a later Pump. Log marker: MANTLE_PLACE_ASSETS on-demand textures.
 	 */
 	static TSharedRef<FMantlePlaceAssets> PrepareTextures(const TArray<FString>& Ids, const FMantlePlaceAssetSettings& Settings, FMantlePlaceAssetsDone OnDone);
+
+	/**
+	 * A Custom avatar's parts (#326): its body (a skeletal mesh), materials and clips, which Doc names, as an on-demand set (nothing on
+	 * a machine that draws nothing). FindLiveSkeletalMesh / FindLiveMaterial / FindLiveClip answer for them while the set lives.
+	 */
+	static TSharedRef<FMantlePlaceAssets> PrepareCustomAvatar(const FMantleCustomAvatarDoc& Doc, const FMantlePlaceAssetSettings& Settings, FMantlePlaceAssetsDone OnDone);
 
 	/** PrepareTextures with this process's settings (a preview process uses MantlePreviewAssets::PrepareTextures). Logs a summary when it completes. */
 	static TSharedPtr<FMantlePlaceAssets> PrepareTexturesForThisProcess(const TArray<FString>& Ids);
@@ -961,6 +968,9 @@ private:
 	void StartManifestOnly(const FMantlePlace& Place);
 	/** PrepareManifestMeshes's Start: every uploaded mesh in the manifest, with collision. */
 	void StartManifestMeshes(const FMantlePlace& Place);
+	/** PrepareCustomAvatar's Start: records for the body, its materials and every clip the document names. */
+	void StartCustomAvatar(const FMantleCustomAvatarDoc& Doc);
+
 	/** PrepareTextures's Start: a Color texture record for each uploaded id (none on a machine that draws nothing). */
 	void StartTextures(const TArray<FString>& Ids);
 
