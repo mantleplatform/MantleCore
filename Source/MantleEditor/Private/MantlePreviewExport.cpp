@@ -1193,17 +1193,17 @@ namespace MantlePreviewExportPrivate
 		}
 		// mantle#296: a level that was published carries its real place id, so a preview can resolve the avatar items the place
 		// stores through the owner route (the client asks only for a real uuid). Nothing else reads the preview's own id.
-		const FString KnownPlaceId = LevelPlaceId(World);
+		const FString KnownPlaceId = FMantlePreviewExport::LevelPlaceId(World);
 		int32 NumStoredAvatarItems = 0;
 		if (const AMantlePlaceSettingsActor* PlaceSettings = AMantlePlaceSettingsActor::Find(World))
 		{
 			NumStoredAvatarItems = PlaceSettings->AvatarStorage.Num();
 		}
 		FMantleExportOptions ExportOptions;
-		ExportOptions.PlaceId = ExportPlaceId(KnownPlaceId);
+		ExportOptions.PlaceId = FMantlePreviewExport::ExportPlaceId(KnownPlaceId);
 		Result.PlaceId = ExportOptions.PlaceId;
 		Result.bResolvesAvatarItems = NumStoredAvatarItems > 0 && !KnownPlaceId.IsEmpty();
-		const FString StoredLine = DescribeStoredAvatarItems(NumStoredAvatarItems, FMantleCreatorSignIn::IsSignedIn(), !KnownPlaceId.IsEmpty());
+		const FString StoredLine = FMantlePreviewExport::DescribeStoredAvatarItems(NumStoredAvatarItems, FMantleCreatorSignIn::IsSignedIn(), !KnownPlaceId.IsEmpty());
 		if (!StoredLine.IsEmpty())
 		{
 			Result.Warnings.Add(StoredLine);
