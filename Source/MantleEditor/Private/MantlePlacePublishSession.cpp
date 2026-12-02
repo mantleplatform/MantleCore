@@ -1546,11 +1546,13 @@ void FMantlePlacePublishSession::TickChecking()
 		bAvatarStorageChecked = true;
 		StoredAvatarEntries.Reset();
 		Source->GetAvatarStorage(StoredAvatarEntries);
-		if (!StoredAvatarEntries.IsEmpty() && !Result.PlaceId.IsEmpty())
+		// Result.PlaceId is only set when saving begins, so the level's remembered place is asked for here.
+		const FString ExistingPlaceId = Source->FindPlaceId();
+		if (!StoredAvatarEntries.IsEmpty() && !ExistingPlaceId.IsEmpty())
 		{
 			FMantleUploadCallRequest Request;
 			Request.Call = EMantleUploadCall::ResolveAvatarStorage;
-			Request.Id = Result.PlaceId;
+			Request.Id = ExistingPlaceId;
 			Request.Json = FMantleAvatarStorage::MakeResolveBody(StoredAvatarEntries);
 			SendPlaceCall(Request);
 			return;
