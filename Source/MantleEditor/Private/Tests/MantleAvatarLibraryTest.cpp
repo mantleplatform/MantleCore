@@ -1,6 +1,9 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleAvatarLibrary.h"
+#include "MantleAvatarConverter.h"
 #include "MantleBulkUpload.h"
+#include "MantleBulkUploadWork.h"
+#include "MantleEditorActions.h"
 #include "MantleCosmeticPackage.h"
 #include "MantleCosmeticUpload.h"
 #include "MantlePlaceLimits.h"
@@ -8,10 +11,13 @@
 #include "MantleSha256.h"
 
 #include "Dom/JsonObject.h"
+#include "Engine/SkeletalMesh.h"
 #include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/Guid.h"
 #include "Misc/Paths.h"
+#include "UObject/MetaData.h"
+#include "UObject/Package.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 
@@ -632,6 +638,45 @@ bool FMantleBulkUploadFailAndLimitTest::RunTest(const FString& Parameters)
 	Runner.Start();
 	Drive(Runner, Now, 8);
 	TestTrue(TEXT("job 1 is done on the retry"), (Runner.GetList().Jobs[0].State) == EMantleBulkJobState::Done);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleBulkPrepareDraftTest, "Mantle.Library.AvatarItems.BulkDraftIsPreparedLikeThePanels",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleBulkPrepareDraftTest::RunTest(const FString& Parameters)
+{
+	// A bulk body job's draft gets its publication mode the way the panel's does (PrepareCosmeticBuild for the body's route), so the
+	// two cannot drift: without it a body went up with no mode.
+	USkeletalMesh* Converted = NewObject<USkeletalMesh>(GetTransientPackage(), NAME_None, RF_Transient);
+	USkeletalMesh* AsIs = NewObject<USkeletalMesh>(GetTransientPackage(), NAME_None, RF_Transient);
+	AsIs->GetPackage()->GetMetaData().SetValue(AsIs, FMantleAvatarConverter::RouteKey, *LexToString(EMantleAvatarRoute::AsIs));
+
+	const auto Prepared = [](UObject* Source, const EMantleCosmeticClass Class, const bool bThroughBulk)
+	{
+		FMantleCosmeticDraft Draft;
+		Draft.Class = Class;
+		Draft.Source = Source;
+		TArray<FMantleCosmeticIssue> Blockers;
+		if (bThroughBulk)
+		{
+			MantleBulkUploadWork::PrepareDraft(Draft, Blockers);
+		}
+		else
+		{
+			FMantleEditorActions::PrepareCosmeticBuild(Draft, FMantleEditorActions::CosmeticRouteOf(Source), Blockers);
+		}
+		return Draft.AvatarPublicationMode;
+	};
+	for (USkeletalMesh* Body : { Converted, AsIs })
+	{
+		const FString Panel = Prepared(Body, EMantleCosmeticClass::Avatar, false);
+		TestEqual(TEXT("a bulk body gets the panel's publication mode"), Prepared(Body, EMantleCosmeticClass::Avatar, true), Panel);
+		TestFalse(TEXT("and it has one"), Panel.IsEmpty());
+	}
+	TestEqual(TEXT("a converted body is published converted"), Prepared(Converted, EMantleCosmeticClass::Avatar, true), FString(TEXT("converted")));
+	TestEqual(TEXT("an as-is body is published as-is"), Prepared(AsIs, EMantleCosmeticClass::Avatar, true), FString(TEXT("as_is")));
+	TestTrue(TEXT("hair has none"), Prepared(Converted, EMantleCosmeticClass::Hair, true).IsEmpty());
 	return true;
 }
 

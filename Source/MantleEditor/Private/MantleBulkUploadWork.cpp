@@ -12,6 +12,11 @@
 
 namespace MantleBulkUploadWork
 {
+	bool PrepareDraft(FMantleCosmeticDraft& Draft, TArray<FMantleCosmeticIssue>& OutBlockers)
+	{
+		return FMantleEditorActions::PrepareCosmeticBuild(Draft, FMantleEditorActions::CosmeticRouteOf(Draft.Source.Get()), OutBlockers);
+	}
+
 	bool MakeDraft(const FMantleBulkJob& Job, FMantleCosmeticDraft& OutDraft, FString& OutError)
 	{
 		bool bKnown = false;
@@ -71,7 +76,7 @@ namespace MantleBulkUploadWork
 			// and the Outfit fit-source refusal. Without it a body would go up with no mode and no face.
 			TArray<FMantleCosmeticIssue> Blockers;
 			FMantleCosmeticPackage Package;
-			if (FMantleEditorActions::PrepareCosmeticBuild(Draft, FMantleEditorActions::CosmeticRouteOf(Draft.Source.Get()), Blockers))
+			if (MantleBulkUploadWork::PrepareDraft(Draft, Blockers))
 			{
 				Package = FMantleCosmeticExport::Build(Draft, *Contract);
 			}
