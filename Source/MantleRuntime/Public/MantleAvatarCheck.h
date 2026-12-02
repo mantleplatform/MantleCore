@@ -20,6 +20,12 @@ struct MANTLERUNTIME_API FMantleAvatarCheckEntry
 	/** The item's slot ("avatar", "top", "emote", ...), as the backend names it. */
 	FString Slot;
 	FString Skeleton;
+	/** A body's answer to "can it wear clothing" (garmentCompatible); bHasGarmentFlag is false for anything else, and for a local run. */
+	bool bHasGarmentFlag = false;
+	bool bGarmentCompatible = true;
+	/** A body's answer to "can it take hair, eyebrows, eyelashes and facial hair" (hairEligible: a converted body); bHasHairFlag as above. */
+	bool bHasHairFlag = false;
+	bool bHairEligible = true;
 };
 
 /**

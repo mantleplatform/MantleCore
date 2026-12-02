@@ -69,6 +69,8 @@ bool FMantleAvatarCheck::ParseResponse(const FString& Json, const TArray<FString
 			(*Object)->TryGetStringField(TEXT("kind"), Entry.Kind);
 			(*Object)->TryGetStringField(TEXT("slot"), Entry.Slot);
 			(*Object)->TryGetStringField(TEXT("skeleton"), Entry.Skeleton);
+			Entry.bHasGarmentFlag = (*Object)->TryGetBoolField(TEXT("garmentCompatible"), Entry.bGarmentCompatible);
+			Entry.bHasHairFlag = (*Object)->TryGetBoolField(TEXT("hairEligible"), Entry.bHairEligible);
 			if (Entry.Item.IsEmpty() || Entry.Version < 1)
 			{
 				// An allowed answer that names no item or version cannot be drawn: refused.

@@ -853,6 +853,39 @@ void FMantleApiClient::ReportSessionLookAsync(const FString& PlayerId, const TAr
 	SendServerTokenRequest(TEXT("/server/avatar/session-look"), MakeSessionLookReportBody(PlayerId, ItemIds), OnDone, TEXT("PUT"));
 }
 
+FString FMantleApiClient::MakeServerAvatarLookPath(const FString& PlayerId)
+{
+	return TEXT("/server/avatar/look?user=") + FGenericPlatformHttp::UrlEncode(PlayerId);
+}
+
+void FMantleApiClient::GetServerAvatarLookAsync(const FString& PlayerId, FMantleApiCallback OnDone)
+{
+	SendServerTokenRequest(MakeServerAvatarLookPath(PlayerId), FString(), OnDone, TEXT("GET"));
+}
+
+FString FMantleApiClient::MakePlaceAvatarItemsPath(const FString& Slot, const TArray<FString>& Tags, const FString& Cursor, const int32 Limit)
+{
+	FString Path = FString::Printf(TEXT("/server/avatar/items?limit=%d"), FMath::Clamp(Limit, 1, 50));
+	if (!Slot.IsEmpty())
+	{
+		Path += TEXT("&slot=") + FGenericPlatformHttp::UrlEncode(Slot);
+	}
+	if (!Tags.IsEmpty())
+	{
+		Path += TEXT("&tags=") + FGenericPlatformHttp::UrlEncode(FString::Join(Tags, TEXT(",")));
+	}
+	if (!Cursor.IsEmpty())
+	{
+		Path += TEXT("&cursor=") + FGenericPlatformHttp::UrlEncode(Cursor);
+	}
+	return Path;
+}
+
+void FMantleApiClient::ListPlaceAvatarItemsAsync(const FString& Slot, const TArray<FString>& Tags, const FString& Cursor, const int32 Limit, FMantleApiCallback OnDone)
+{
+	SendServerTokenRequest(MakePlaceAvatarItemsPath(Slot, Tags, Cursor, Limit), FString(), OnDone, TEXT("GET"));
+}
+
 void FMantleApiClient::CreateAvatarItemAsync(const FString& ItemJson, const FString& IdempotencyKey, FMantleApiCallback OnDone)
 {
 	const FString Verb = TEXT("POST");

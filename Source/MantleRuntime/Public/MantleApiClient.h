@@ -283,6 +283,20 @@ struct FMantleLibraryCard
 	/** GET /library/items/{id} only: the caller's own places that store this item; empty when none or absent. */
 	TArray<FMantleLibraryPlaceRef> StoredByMyPlaces;
 
+	/** Avatar items (Kind "avatar", #296): the slot, the approved tags, and which uses the caller holds. A held
+	 *  use is a Get of that use; a retired item stays held and cannot be got again. bAcquired is either use. */
+	FString Slot;
+	TArray<FString> Tags;
+	/** What the reader may Get: "public" for a use offered to everyone, otherwise empty; only the item's owner reads their own "owner" or "off". */
+	FString WearOffer;
+	FString PlaceOffer;
+	bool bHeldWear = false;
+	bool bHeldPlace = false;
+	bool bRetired = false;
+
+	/** True for an avatar item (Kind "avatar"): it has two uses, wear and place, each its own Get. */
+	bool IsAvatarItem() const { return Kind.Equals(TEXT("avatar"), ESearchCase::CaseSensitive); }
+
 	/** True when the item costs nothing. */
 	bool IsFree() const { return Price <= 0; }
 
@@ -444,6 +458,21 @@ public:
 	 */
 	static void ReportSessionLookAsync(const FString& PlayerId, const TArray<FString>& ItemIds, FMantleApiCallback OnDone);
 	static FString MakeSessionLookReportBody(const FString& PlayerId, const TArray<FString>& ItemIds);
+
+	/**
+	 * GET /server/avatar/look?user=<PlayerId> (#296 L8c): a seated player's saved account look, in the shape of GET /me/avatar
+	 * (FMantleAvatarContract::FromMyAvatarResponse). The dedicated server loads each player's look from here itself and never
+	 * wears the look a client sends. Refused (403) for a player not seated on this server. Never falls back to a player credential.
+	 */
+	static void GetServerAvatarLookAsync(const FString& PlayerId, FMantleApiCallback OnDone);
+	static FString MakeServerAvatarLookPath(const FString& PlayerId);
+
+	/**
+	 * GET /server/avatar/items (#296 L5): the avatar items this server's place stores, at their pinned versions, in the place
+	 * document's order (Avatar:ListPlaceItems). Slot and Tags (all must match) may be empty; Limit is clamped to 1..50.
+	 */
+	static void ListPlaceAvatarItemsAsync(const FString& Slot, const TArray<FString>& Tags, const FString& Cursor, int32 Limit, FMantleApiCallback OnDone);
+	static FString MakePlaceAvatarItemsPath(const FString& Slot, const TArray<FString>& Tags, const FString& Cursor, int32 Limit);
 
 	/**
 	 * The library routes, all with the caller's token, all asynchronous.
