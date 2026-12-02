@@ -1708,11 +1708,37 @@ namespace MantleCosmeticExportPrivate
 		return MantleBase && Material && Material->GetBaseMaterial() == MantleBase;
 	}
 
+	/**
+	 * #326 3b: whether Material carries the converter's own texture parameters (BaseColor, Normal and ORM, by those exact names):
+	 * the bake's parent outside the Mantle game project is a plain graph of its own, not M_MantlePlace, and its Emissive is read too.
+	 */
+	bool HasMantleBakeParameters(UMaterialInterface* Material)
+	{
+		if (!Material)
+		{
+			return false;
+		}
+		TArray<FMaterialParameterInfo> Infos;
+		TArray<FGuid> Ids;
+		Material->GetAllTextureParameterInfo(Infos, Ids);
+		int32 Found = 0;
+		for (const FMaterialParameterInfo& Info : Infos)
+		{
+			const FString Name = Info.Name.ToString();
+			Found += Name.Equals(MantlePlaceMaterialParameters::BaseColor, ESearchCase::CaseSensitive)
+				|| Name.Equals(MantlePlaceMaterialParameters::Normal, ESearchCase::CaseSensitive)
+				|| Name.Equals(MantlePlaceMaterialParameters::ORM, ESearchCase::CaseSensitive) ? 1 : 0;
+		}
+		return Found == 3;
+	}
+
 	struct FSectionTextures
 	{
 		UTexture* Albedo = nullptr;
 		UTexture* Normal = nullptr;
 		UTexture* Orm = nullptr;
+		/** #326 3b: the glow of a converter bake (Mantle's own material). */
+		UTexture* Emissive = nullptr;
 		/** A separate opacity texture (hair cards' T_*_alpha); hair packs it into the albedo's alpha. */
 		UTexture* Opacity = nullptr;
 		TArray<uint8> BakedAlbedo;
@@ -1906,6 +1932,7 @@ namespace MantleCosmeticExportPrivate
 		// An SRMF map (specular, roughness, metallic, fuzz) is not an ORM; the converter's bake reads it, the upload does not.
 		Out.Orm = Found.OrmParameter.Contains(TEXT("SRMF"), ESearchCase::IgnoreCase) ? nullptr : Found.Orm;
 		Out.Opacity = Found.Opacity;
+		Out.Emissive = Found.Emissive;
 		if (Out.Albedo && Found.bBaseColorFromLargest)
 		{
 			OutNotes.Add(FString::Printf(TEXT("%s: base color taken from %s (largest color texture it uses)"), *Material->GetName(), *Out.Albedo->GetName()));
@@ -2613,6 +2640,12 @@ namespace MantleCosmeticExportPrivate
 				Ref.OrmKey = AddTexture(Package, Textures.Orm, nullptr, ETextureUse::Data, OrmLimit,
 					FString::Printf(TEXT("%s \"%s\" ORM"), *Prefix, *Section), Contract);
 			}
+			if (bOrm && Textures.Emissive)
+			{
+				// #326 3b: the section's glow, as the same size class as its base color.
+				Ref.EmissiveKey = AddTexture(Package, Textures.Emissive, nullptr, ETextureUse::Color, AlbedoLimit,
+					FString::Printf(TEXT("%s \"%s\" emissive"), *Prefix, *Section), Contract);
+			}
 			OutRefs.Add(Ref);
 		}
 	}
@@ -2664,7 +2697,7 @@ namespace MantleCosmeticExportPrivate
 		for (const FString& OldAlbedo : ReplacedAlbedos)
 		{
 			if (!Package.Materials.ContainsByPredicate([&OldAlbedo](const FMantleCosmeticMaterialRef& Ref)
-				{ return Ref.AlbedoKey == OldAlbedo || Ref.NormalKey == OldAlbedo || Ref.OrmKey == OldAlbedo || Ref.ColorMaskKey == OldAlbedo; }))
+				{ return Ref.AlbedoKey == OldAlbedo || Ref.NormalKey == OldAlbedo || Ref.OrmKey == OldAlbedo || Ref.EmissiveKey == OldAlbedo || Ref.ColorMaskKey == OldAlbedo; }))
 				Package.Assets.RemoveAll([&OldAlbedo](const FMantleCosmeticUploadAsset& Asset) { return Asset.Key == OldAlbedo; });
 		}
 	}
@@ -5084,6 +5117,11 @@ FMantleMaterialTextures FMantleCosmeticExport::ResolveMaterialTextures(UMaterial
 		{
 			continue;
 		}
+		if (Name.Equals(MantlePlaceMaterialParameters::Emissive, ESearchCase::CaseSensitive) && (IsMantlePlaceMaterial(Material) || HasMantleBakeParameters(Material)))
+		{
+			Out.Emissive = Texture;
+			continue;
+		}
 		if (bNormal)
 		{
 			Out.Normal = Out.Normal ? Out.Normal : Texture;
@@ -5489,7 +5527,7 @@ FMantleCosmeticPackage FMantleCosmeticExport::BuildPrepared(const FMantleCosmeti
 			NamespaceKey(Part.CoverageKey);
 			for (FMantleCosmeticMaterialRef& Material : Part.Materials)
 			{
-				NamespaceKey(Material.AlbedoKey); NamespaceKey(Material.NormalKey); NamespaceKey(Material.OrmKey); NamespaceKey(Material.ColorMaskKey);
+				NamespaceKey(Material.AlbedoKey); NamespaceKey(Material.NormalKey); NamespaceKey(Material.OrmKey); NamespaceKey(Material.EmissiveKey); NamespaceKey(Material.ColorMaskKey);
 			}
 			for (FMantleCosmeticUploadAsset& Asset : Part.Assets) { NamespaceKey(Asset.Key); NamespaceKey(Asset.SourceKey); }
 			FMantleCosmeticGarmentVariantExport Variant;

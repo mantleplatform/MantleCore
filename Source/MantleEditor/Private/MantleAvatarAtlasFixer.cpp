@@ -508,6 +508,8 @@ namespace MantleAvatarAtlasFixerPrivate
 		TArray<FColor> BaseColor;
 		TArray<FColor> Normal;
 		TArray<FColor> Orm;
+		/** Emissive color of a lit material that glows; empty when it does not (#326 3b). */
+		TArray<FColor> Emissive;
 	};
 
 	/** A source texture's pixels for sampling: one block, or a UDIM texture's blocks by tile. */
@@ -939,12 +941,31 @@ namespace MantleAvatarAtlasFixerPrivate
 				}
 				const bool bUnlit = Request.Material->GetShadingModels().IsUnlit();
 				const bool bEmissive = FMantleAvatarAtlasFixer::BakesEmissiveAsColor(bUnlit, Pixels.BaseColor, Emissive);
+				{
+					auto Brightest = [](const TArray<FColor>& Texels)
+					{
+						int32 Max = 0;
+						for (const FColor& Texel : Texels)
+						{
+							Max = FMath::Max(Max, static_cast<int32>(FMath::Max3(Texel.R, Texel.G, Texel.B)));
+						}
+						return Max;
+					};
+					UE_LOG(LogMantle, Log, TEXT("MANTLE_ATLAS_EMISSIVE %s: brightest emissive %d, brightest base color %d, unlit %d -> %s"), *Request.Material->GetName(),
+						Brightest(Emissive), Brightest(Pixels.BaseColor), bUnlit ? 1 : 0,
+						bEmissive ? TEXT("used as the base color") : FMantleAvatarAtlasFixer::HasGlow(Emissive) ? TEXT("kept as a glow image") : TEXT("no glow"));
+				}
 				if (bEmissive)
 				{
 					for (int32 Texel = 0; Texel < Pixels.BaseColor.Num(); ++Texel)
 					{
 						Pixels.BaseColor[Texel] = FColor(Emissive[Texel].R, Emissive[Texel].G, Emissive[Texel].B, Pixels.BaseColor[Texel].A);
 					}
+				}
+				else if (FMantleAvatarAtlasFixer::HasGlow(Emissive))
+				{
+					// #326 3b: a lit material that glows keeps its base color and its emissive as an image of its own.
+					Pixels.Emissive = MoveTemp(Emissive);
 				}
 			}
 			// #167: the Hair and Eye shading models put other things in the Metallic and Normal pins (Scatter, the strand Tangent,
@@ -985,6 +1006,8 @@ namespace MantleAvatarAtlasFixerPrivate
 		TArray<FColor> BaseColor;
 		TArray<FColor> Normal;
 		TArray<FColor> Orm;
+		/** Empty until a cell glows (then Size x Size, black where nothing does). */
+		TArray<FColor> Emissive;
 		TBitArray<> Filled;
 
 		void Init(int32 InSize)
@@ -1018,6 +1041,14 @@ namespace MantleAvatarAtlasFixerPrivate
 					BaseColor[To] = Pixels.BaseColor[From];
 					Normal[To] = Pixels.Normal[From];
 					Orm[To] = Pixels.Orm[From];
+					if (Pixels.Emissive.Num() > 0)
+					{
+						if (Emissive.IsEmpty())
+						{
+							Emissive.Init(FColor(0, 0, 0, 255), Size * Size);
+						}
+						Emissive[To] = Pixels.Emissive[From];
+					}
 					Filled[To] = true;
 				}
 			}
@@ -1039,7 +1070,7 @@ namespace MantleAvatarAtlasFixerPrivate
 						{
 							continue;
 						}
-						FVector4f Sum[3] = { FVector4f(0.0f, 0.0f, 0.0f, 0.0f), FVector4f(0.0f, 0.0f, 0.0f, 0.0f), FVector4f(0.0f, 0.0f, 0.0f, 0.0f) };
+						FVector4f Sum[4] = { FVector4f(0.0f, 0.0f, 0.0f, 0.0f), FVector4f(0.0f, 0.0f, 0.0f, 0.0f), FVector4f(0.0f, 0.0f, 0.0f, 0.0f), FVector4f(0.0f, 0.0f, 0.0f, 0.0f) };
 						int32 Count = 0;
 						const FIntPoint Neighbors[4] = { FIntPoint(X - 1, Y), FIntPoint(X + 1, Y), FIntPoint(X, Y - 1), FIntPoint(X, Y + 1) };
 						for (const FIntPoint& Next : Neighbors)
@@ -1052,6 +1083,10 @@ namespace MantleAvatarAtlasFixerPrivate
 							Sum[0] += FVector4f(BaseColor[From].R, BaseColor[From].G, BaseColor[From].B, BaseColor[From].A);
 							Sum[1] += FVector4f(Normal[From].R, Normal[From].G, Normal[From].B, Normal[From].A);
 							Sum[2] += FVector4f(Orm[From].R, Orm[From].G, Orm[From].B, Orm[From].A);
+							if (!Emissive.IsEmpty())
+							{
+								Sum[3] += FVector4f(Emissive[From].R, Emissive[From].G, Emissive[From].B, Emissive[From].A);
+							}
 							++Count;
 						}
 						if (Count > 0)
@@ -1059,6 +1094,10 @@ namespace MantleAvatarAtlasFixerPrivate
 							BaseColor[Index] = AtlasToColor(Sum[0] / static_cast<float>(Count));
 							Normal[Index] = AtlasToColor(Sum[1] / static_cast<float>(Count));
 							Orm[Index] = AtlasToColor(Sum[2] / static_cast<float>(Count));
+							if (!Emissive.IsEmpty())
+							{
+								Emissive[Index] = AtlasToColor(Sum[3] / static_cast<float>(Count));
+							}
 							Grown.Add(Index);
 						}
 					}
@@ -1209,7 +1248,7 @@ namespace MantleAvatarAtlasFixerPrivate
 	 * as it reads M_MantlePlace's.
 	 */
 	UMaterial* AtlasCreateParentMaterial(const FString& Folder, const FString& BaseName, const FMantleAtlasGroup& Group, UTexture2D* BaseColor,
-		UTexture2D* Normal, UTexture2D* Orm)
+		UTexture2D* Normal, UTexture2D* Orm, UTexture2D* Emissive)
 	{
 		FString PackageName, AssetName;
 		AtlasUniqueAssetName(Folder, BaseName, PackageName, AssetName);
@@ -1235,6 +1274,11 @@ namespace MantleAvatarAtlasFixerPrivate
 		Inputs->AmbientOcclusion.Connect(1, Masks);
 		Inputs->Roughness.Connect(2, Masks);
 		Inputs->Metallic.Connect(3, Masks);
+		if (Emissive)
+		{
+			// #326 3b: the glow, read by the upload under M_MantlePlace's own parameter name.
+			Inputs->EmissiveColor.Connect(0, AtlasAddTextureParameter(*Material, MantlePlaceMaterialParameters::Emissive, Emissive, 3));
+		}
 		Material->PreEditChange(nullptr);
 		Material->PostEditChange();
 		FAssetRegistryModule::AssetCreated(Material);
@@ -1243,7 +1287,7 @@ namespace MantleAvatarAtlasFixerPrivate
 	}
 
 	UMaterialInstanceConstant* AtlasCreateMaterial(const FString& Folder, const FString& BaseName, const FMantleAtlasGroup& Group,
-		UTexture2D* BaseColor, UTexture2D* Normal, UTexture2D* Orm, FString& OutError, TArray<UObject*>* InOutMade = nullptr)
+		UTexture2D* BaseColor, UTexture2D* Normal, UTexture2D* Orm, UTexture2D* Emissive, FString& OutError, TArray<UObject*>* InOutMade = nullptr)
 	{
 		const EMantlePlaceAlphaMode Mode = Group.Blend == EMantleAtlasBlend::Masked ? EMantlePlaceAlphaMode::Mask
 			: Group.Blend == EMantleAtlasBlend::Translucent ? EMantlePlaceAlphaMode::Blend : EMantlePlaceAlphaMode::Opaque;
@@ -1254,7 +1298,7 @@ namespace MantleAvatarAtlasFixerPrivate
 			// Outside the Mantle game project: a parent of the bake's own, next to it.
 			FString ParentName = BaseName;
 			ParentName.RemoveFromStart(TEXT("MI_"));
-			UMaterial* Own = AtlasCreateParentMaterial(Folder, TEXT("M_") + ParentName, Group, BaseColor, Normal, Orm);
+			UMaterial* Own = AtlasCreateParentMaterial(Folder, TEXT("M_") + ParentName, Group, BaseColor, Normal, Orm, Emissive);
 			if (!Own)
 			{
 				OutError = FString::Printf(TEXT("the bake's material for %s could not be made"), *BaseName);
@@ -1276,6 +1320,12 @@ namespace MantleAvatarAtlasFixerPrivate
 		Material->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(FName(MantlePlaceMaterialParameters::BaseColor)), BaseColor);
 		Material->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(FName(MantlePlaceMaterialParameters::Normal)), Normal);
 		Material->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(FName(MantlePlaceMaterialParameters::ORM)), Orm);
+		if (Emissive)
+		{
+			Material->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(FName(MantlePlaceMaterialParameters::Emissive)), Emissive);
+			Material->SetVectorParameterValueEditorOnly(FMaterialParameterInfo(FName(MantlePlaceMaterialParameters::EmissiveFactor)), FLinearColor::White);
+			Material->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(FName(MantlePlaceMaterialParameters::EmissiveStrength)), 1.0f);
+		}
 		Material->PostEditChange();
 		FAssetRegistryModule::AssetCreated(Material);
 		Package->MarkPackageDirty();
@@ -2175,7 +2225,14 @@ bool FMantleAvatarAtlasFixer::ApplyToPart(FMantleConvertContext& Context, int32 
 		UTexture2D* Orm = AtlasCreateTexture(Context.OutputFolder, TEXT("T_") + Stem + TEXT("_ORM"), Images.Size, Images.Orm, false,
 			TC_Masks, TEXTUREGROUP_CharacterSpecular, false);
 		Made.Append({ BaseColor, Normal, Orm });
-		UMaterialInstanceConstant* Material = AtlasCreateMaterial(Context.OutputFolder, TEXT("MI_") + Stem, Rewrite.Group, BaseColor, Normal, Orm, OutError, &Made);
+		UTexture2D* Emissive = nullptr;
+		if (Images.Emissive.Num() > 0)
+		{
+			Emissive = AtlasCreateTexture(Context.OutputFolder, TEXT("T_") + Stem + TEXT("_Emissive"), Images.Size, Images.Emissive, true, TC_Default,
+				TEXTUREGROUP_Character, false);
+			Made.Add(Emissive);
+		}
+		UMaterialInstanceConstant* Material = AtlasCreateMaterial(Context.OutputFolder, TEXT("MI_") + Stem, Rewrite.Group, BaseColor, Normal, Orm, Emissive, OutError, &Made);
 		if (!Material)
 		{
 			AtlasDiscard(Made);
@@ -2401,6 +2458,21 @@ void FMantleAvatarAtlasFixer::BakeMaterial(UMaterialInterface* Material, const F
 	Out.BaseColor = MoveTemp(Images.BaseColor);
 	Out.Normal = MoveTemp(Images.Normal);
 	Out.Orm = MoveTemp(Images.Orm);
+	Out.Emissive = MoveTemp(Images.Emissive);
+}
+
+bool FMantleAvatarAtlasFixer::HasGlow(const TConstArrayView<FColor> Emissive)
+{
+	// Any texel with a channel past a few levels: a lit material that really glows (black, or near it, is no glow).
+	constexpr uint8 BlackLevel = 4;
+	for (const FColor& Pixel : Emissive)
+	{
+		if (FMath::Max3(Pixel.R, Pixel.G, Pixel.B) > BlackLevel)
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 bool FMantleAvatarAtlasFixer::BakesEmissiveAsColor(const bool bUnlit, const TConstArrayView<FColor> BaseColor, const TConstArrayView<FColor> Emissive)
@@ -2447,10 +2519,17 @@ UMaterialInstanceConstant* FMantleAvatarAtlasFixer::CreateBakedMaterial(const FS
 	UTexture2D* Orm = AtlasCreateTexture(Folder, TEXT("T_") + Stem + TEXT("_ORM"), Textures.Size, Textures.Orm, false, TC_Masks,
 		TEXTUREGROUP_CharacterSpecular, false);
 	InOutMade.Append({ BaseColor, Normal, Orm });
+	UTexture2D* Emissive = nullptr;
+	if (Textures.Emissive.Num() == Count)
+	{
+		Emissive = AtlasCreateTexture(Folder, TEXT("T_") + Stem + TEXT("_Emissive"), Textures.Size, Textures.Emissive, true, TC_Default,
+			TEXTUREGROUP_Character, false);
+		InOutMade.Add(Emissive);
+	}
 	FMantleAtlasGroup Group;
 	Group.Blend = Blend;
 	Group.bTwoSided = bTwoSided;
-	UMaterialInstanceConstant* Material = AtlasCreateMaterial(Folder, TEXT("MI_") + Stem, Group, BaseColor, Normal, Orm, OutError, &InOutMade);
+	UMaterialInstanceConstant* Material = AtlasCreateMaterial(Folder, TEXT("MI_") + Stem, Group, BaseColor, Normal, Orm, Emissive, OutError, &InOutMade);
 	if (Material)
 	{
 		InOutMade.Add(Material);

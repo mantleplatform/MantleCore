@@ -388,6 +388,8 @@ struct MANTLEEDITOR_API FMantleMaterialTextures
 	/** An occlusion / roughness / metallic texture, and the parameter it was found by ("ORM", "RMA", "SRMF Baked VT"). */
 	UTexture* Orm = nullptr;
 	FString OrmParameter;
+	/** #326 3b: the "Emissive" texture of Mantle's own material (a converter bake of a lit material that glows); null otherwise. */
+	UTexture* Emissive = nullptr;
 	/** #481: a separate opacity texture (FMantleCosmeticExport::PickOpacityTexture), found only when asked for. */
 	UTexture* Opacity = nullptr;
 	/** Texture parameters the material samples only with tiled UVs (detail maps): never its base color, normal or ORM. */

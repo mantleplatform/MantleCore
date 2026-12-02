@@ -2,6 +2,8 @@
 #include "MantleAvatarAtlasFixer.h"
 
 #include "Engine/EngineTypes.h"
+#include "Engine/Texture.h"
+#include "Materials/MaterialInstanceConstant.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -28,6 +30,54 @@ bool FMantleBakeEmissiveColorTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("dark fabric with glowing trim keeps its fabric"), FMantleAvatarAtlasFixer::BakesEmissiveAsColor(false, DarkFabric, Glow));
 	TestFalse(TEXT("an unlit material with no emissive keeps what it has"), FMantleAvatarAtlasFixer::BakesEmissiveAsColor(true, Gray, Black));
 	TestFalse(TEXT("no emissive baked, nothing changes"), FMantleAvatarAtlasFixer::BakesEmissiveAsColor(true, Gray, TArray<FColor>()));
+	return true;
+}
+
+
+// #326 3b: a lit material that glows keeps its base color and its emissive as an image of its own; one that does not glow has none.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleBakeGlowTest,
+	"Mantle.Editor.AvatarAtlas.Glow",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleBakeGlowTest::RunTest(const FString& Parameters)
+{
+	const TArray<FColor> Dark = { FColor(0, 0, 0), FColor(1, 2, 0), FColor(0, 0, 4) };
+	const TArray<FColor> Orange = { FColor(0, 0, 0), FColor(255, 120, 20), FColor(0, 0, 0) };
+	TestFalse(TEXT("a black emissive is no glow"), FMantleAvatarAtlasFixer::HasGlow(Dark));
+	TestFalse(TEXT("nothing baked is no glow"), FMantleAvatarAtlasFixer::HasGlow(TArray<FColor>()));
+	TestTrue(TEXT("one lit texel is a glow"), FMantleAvatarAtlasFixer::HasGlow(Orange));
+
+	// The baked material carries the glow as the Emissive texture parameter (and none when the bake had none).
+	const int32 Size = 4;
+	FMantleBakedTextures Textures;
+	Textures.Size = Size;
+	Textures.BaseColor.Init(FColor(200, 200, 200, 255), Size * Size);
+	Textures.Normal.Init(FColor(128, 128, 255, 255), Size * Size);
+	Textures.Orm.Init(FColor(255, 128, 0, 255), Size * Size);
+	Textures.Emissive.Init(FColor(255, 120, 20, 255), Size * Size);
+	TArray<UObject*> Made;
+	FString Error;
+	UMaterialInstanceConstant* Glowing = FMantleAvatarAtlasFixer::CreateBakedMaterial(TEXT("/Game/MantleAutomation/_GlowBakeTest"), TEXT("Glow"), Textures,
+		EMantleAtlasBlend::Translucent, false, Made, Error);
+	if (TestNotNull(TEXT("the glowing bake makes a material"), Glowing))
+	{
+		UTexture* Glow = nullptr;
+		TestTrue(TEXT("the material has an Emissive texture"), Glowing->GetTextureParameterValue(FHashedMaterialParameterInfo(FName(TEXT("Emissive"))), Glow) && Glow != nullptr);
+		float Strength = 0.0f;
+		TestTrue(TEXT("and an emissive strength of 1"), Glowing->GetScalarParameterValue(FHashedMaterialParameterInfo(FName(TEXT("EmissiveStrength"))), Strength) && FMath::IsNearlyEqual(Strength, 1.0f));
+	}
+	FMantleAvatarAtlasFixer::DiscardMade(Made);
+	Textures.Emissive.Reset();
+	Made.Reset();
+	UMaterialInstanceConstant* Plain = FMantleAvatarAtlasFixer::CreateBakedMaterial(TEXT("/Game/MantleAutomation/_GlowBakeTest"), TEXT("Plain"), Textures,
+		EMantleAtlasBlend::Opaque, false, Made, Error);
+	if (TestNotNull(TEXT("the plain bake makes a material"), Plain))
+	{
+		UTexture* Glow = nullptr;
+		TestFalse(TEXT("a bake without a glow has no Emissive texture"), Plain->GetTextureParameterValue(FHashedMaterialParameterInfo(FName(TEXT("Emissive"))), Glow) && Glow != nullptr);
+	}
+	FMantleAvatarAtlasFixer::DiscardMade(Made);
 	return true;
 }
 

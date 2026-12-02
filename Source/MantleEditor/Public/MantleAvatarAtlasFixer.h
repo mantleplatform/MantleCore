@@ -118,6 +118,8 @@ struct MANTLEEDITOR_API FMantleBakedTextures
 	TArray<FColor> Normal;
 	/** Occlusion, roughness, metallic. */
 	TArray<FColor> Orm;
+	/** sRGB emissive color of a lit material that glows (#326 3b); empty when it does not glow (or already shows as its base color). */
+	TArray<FColor> Emissive;
 };
 
 /**
@@ -208,6 +210,9 @@ public:
 	 * color. A lit material with a real base color keeps it. Pure (tested).
 	 */
 	static bool BakesEmissiveAsColor(bool bUnlit, TConstArrayView<FColor> BaseColor, TConstArrayView<FColor> Emissive);
+
+	/** #326 3b: whether a baked emissive image glows anywhere (some texel past a few levels). Pure (tested). */
+	static bool HasGlow(TConstArrayView<FColor> Emissive);
 
 	/**
 	 * #167: whether a rendered bake takes a material's Metallic pin as metal, and its Normal pin as a normal map. The Hair shading

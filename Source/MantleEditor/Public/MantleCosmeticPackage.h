@@ -84,6 +84,9 @@ struct MANTLEEDITOR_API FMantleCosmeticMaterialRef
 	FString AlbedoKey;
 	FString NormalKey;
 	FString OrmKey;
+	/** #326 3b: an avatar section's glow (sRGB), optional; EmissiveStrength multiplies it (default 1). */
+	FString EmissiveKey;
+	float EmissiveStrength = 1.0f;
 	FString ColorMaskKey;
 	TArray<FMantleClothingColorRegion> ColorRegions;
 

@@ -252,7 +252,7 @@ bool FMantleCosmeticPackage::MakeItemJson(const TMap<FString, FString>& IdsByKey
 					? Ref.ClientMaterial == TEXT("skin_body_v1")
 					: Ref.ClientMaterial == TEXT("skin_face_v1") || Ref.ClientMaterial == TEXT("eye_left_v1")
 						|| Ref.ClientMaterial == TEXT("eye_right_v1") || bFaceAuxiliaryMaterial;
-				const bool bAppearanceDependency = !Ref.AlbedoKey.IsEmpty() || !Ref.NormalKey.IsEmpty() || !Ref.OrmKey.IsEmpty()
+				const bool bAppearanceDependency = !Ref.AlbedoKey.IsEmpty() || !Ref.NormalKey.IsEmpty() || !Ref.OrmKey.IsEmpty() || !Ref.EmissiveKey.IsEmpty()
 					|| !Ref.ColorMaskKey.IsEmpty() || !Ref.ColorRegions.IsEmpty() || Ref.HairColor.IsSet() || Ref.NativeEye.IsSet()
 					|| !Ref.NativeEyeTextureKeys.IsEmpty() || !Ref.NativeHairProfile.IsEmpty() || Ref.NativeHair.IsSet()
 					|| !Ref.NativeHairTangentKey.IsEmpty();
@@ -437,6 +437,15 @@ bool FMantleCosmeticPackage::MakeItemJson(const TMap<FString, FString>& IdsByKey
 			if (!Ref.OrmKey.IsEmpty() && Class == EMantleCosmeticClass::Avatar)
 			{
 				Material->SetStringField(TEXT("ormAssetId"), IdOf(Ref.OrmKey));
+			}
+			if (!Ref.EmissiveKey.IsEmpty() && Class == EMantleCosmeticClass::Avatar)
+			{
+				// #326 3b: an avatar section's glow (mantle step 3c reads these two fields).
+				Material->SetStringField(TEXT("emissiveAssetId"), IdOf(Ref.EmissiveKey));
+				if (!FMath::IsNearlyEqual(Ref.EmissiveStrength, 1.0f))
+				{
+					Material->SetNumberField(TEXT("emissiveStrength"), Ref.EmissiveStrength);
+				}
 			}
 			// Only avatars may say skin or eyes; other is the default and never needs saying.
 			if (Class == EMantleCosmeticClass::Avatar && (Ref.Role == TEXT("skin") || Ref.Role == TEXT("eyes")))
