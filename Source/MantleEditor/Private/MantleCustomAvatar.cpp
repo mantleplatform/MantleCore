@@ -680,6 +680,19 @@ bool FMantleCustomAvatar::ConvertClip(const FClipRequest& Request, const FLimits
 		Result.FrameRate = Rates[Attempt];
 		TArray<FString> Dropped;
 		ReadMarkers(*Request.Sequence, Clip, Dropped);
+		for (const TPair<FString, float>& Marker : Request.ExtraMarkers)
+		{
+			if (IsMarkerAllowed(Marker.Key) && Clip.Events.Num() < MaxMarkersPerClip)
+			{
+				FMantleAnimClipEventData& Event = Clip.Events.AddDefaulted_GetRef();
+				Event.Name = Marker.Key;
+				Event.TimeSeconds = FMath::Clamp(Marker.Value, 0.0f, static_cast<float>(Clip.DurationSeconds()));
+			}
+			else
+			{
+				Dropped.AddUnique(Marker.Key);
+			}
+		}
 		if (Dropped.Num() > 0)
 		{
 			Result.Notes.Add(FString::Printf(TEXT("%s: notifies left out (only footstep_l, footstep_r, impact and loop_start are kept): %s."),

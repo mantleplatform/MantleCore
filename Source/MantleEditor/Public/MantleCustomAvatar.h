@@ -119,6 +119,8 @@ public:
 		double FeetZ = 0.0;
 		/** The standing height of the pelvis (up axis, cm, at the body's size) a jump, fall or land clip returns to; unset reads it from the body's reference pose. */
 		TOptional<double> StandingUpCm;
+		/** Markers (name, seconds) added after the notifies are read, under the same names and limit (a script that cannot name a notify gives them). */
+		TArray<TPair<FString, float>> ExtraMarkers;
 	};
 
 	/** The per-clip and total limits (limits.json), from the contract. */
