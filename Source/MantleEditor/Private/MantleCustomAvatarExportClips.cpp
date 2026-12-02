@@ -158,7 +158,8 @@ namespace
 			TArray<FExportClip> Clips;
 			for (const FMantleCustomSlot& Slot : FMantleCustomAvatar::Slots())
 			{
-				const TSharedPtr<FJsonValue>* Value = (*ClipsObject)->Values.Find(Slot.Name.ToString());
+				const FString SlotName = Slot.Name.ToString();
+				const TSharedPtr<FJsonValue>* Value = (*ClipsObject)->Values.Find(SlotName);
 				if (!Value)
 				{
 					continue;
