@@ -339,12 +339,8 @@ void SMantleCustomAvatarSection::Construct(const FArguments& InArgs)
 				LOCTEXT("UpperBodyBoneTip", "Attack and hit clips play on this bone and everything under it while the legs keep walking. Empty: they play on the whole body."),
 				&FMantleCustomAvatarDraft::UpperBodyBone)
 		]
-		// The thumbnail.
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 4)
-		[
-			SNew(STextBlock).Font(FAppStyle::GetFontStyle("BoldFont")).Text(LOCTEXT("ThumbnailHeading", "Thumbnail"))
-		]
-		+ SVerticalBox::Slot().AutoHeight()
+		// The thumbnail (its own control draws the "Thumbnail" heading).
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 0)
 		[
 			SAssignNew(Thumbnail, SMantleThumbnailSection)
 			.Target(FMantleThumbnailTarget::Square())
