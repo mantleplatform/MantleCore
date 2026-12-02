@@ -198,6 +198,16 @@ bool FMantleCustomAvatarClipStepsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("a hair above standing comes down to it"), Out[3].Z, 100.0f);
 	TestEqual(TEXT("sideways is untouched"), Out[2].X, 1.0f);
 	TestEqual(TEXT("a bone with no track: nothing to remove"), FMantleCustomAvatar::RemoveBakedHeight(Jump, TEXT("nothing"), FVector::UpVector, 100.0), 0.0);
+	// A hips-rooted rig: the straight drift across the floor goes, the sway stays, the height is untouched.
+	FMantleAnimClipData Hips;
+	Hips.FrameRate = 30.0f;
+	Hips.FrameCount = 5;
+	Hips.Tracks.Add(TrackAt(TEXT("hips"), { FVector3f(0, 0, 100), FVector3f(20, 5, 101), FVector3f(40, -5, 100), FVector3f(60, 5, 101), FVector3f(80, 0, 100) }));
+	TestEqual(TEXT("the drift"), FMantleCustomAvatar::RemoveHorizontalDrift(Hips, TEXT("hips"), FVector::UpVector), 80.0, 1.0e-4);
+	const TArray<FVector3f>& Swayed = Hips.Tracks[0].Translations;
+	TestEqual(TEXT("it ends where it began"), Swayed.Last().X, 0.0f, 1.0e-4f);
+	TestEqual(TEXT("the sway stays"), Swayed[1].Y, 5.0f, 1.0e-4f);
+	TestEqual(TEXT("the height stays"), Swayed[1].Z, 101.0f, 1.0e-4f);
 	// Up in another space: a bone keyed with Y up.
 	FMantleAnimClipData Sideways;
 	Sideways.Tracks.Add(TrackAt(TEXT("hips"), { FVector3f(0, 100, 0), FVector3f(0, 240, 0) }));
@@ -395,6 +405,7 @@ bool FMantleCustomAvatarDraftTest::RunTest(const FString& Parameters)
 		FMantleClipSlotDef& Def = Draft.Clips->Slots.AddDefaulted_GetRef();
 		Def.Name = Slot.Name;
 		Def.MaxClips = Slot.MaxClips;
+		Def.bRequired = Slot.bRequired;
 	}
 	Draft.SizeCm = 150.0;
 	Draft.Clips->SetClip(TEXT("idle"), 0, FSoftObjectPath(TEXT("/Game/Beast/Anim_Idle1.Anim_Idle1")));

@@ -194,6 +194,7 @@ void SMantleCustomAvatarSection::Construct(const FArguments& InArgs)
 	GetSource = InArgs._GetSource;
 	GetConverted = InArgs._GetConverted;
 	GetScale = InArgs._GetScale;
+	GetFeetZ = InArgs._GetFeetZ;
 	GetNameFn = InArgs._GetName;
 	OnSizeChanged = InArgs._OnSizeChanged;
 
@@ -397,6 +398,7 @@ void SMantleCustomAvatarSection::Construct(const FArguments& InArgs)
 		]
 	];
 	RebuildExtras();
+	Recompute();
 }
 
 FString SMantleCustomAvatarSection::Name() const
@@ -469,6 +471,13 @@ void SMantleCustomAvatarSection::SourceChanged()
 		if (!bHadSaved)
 		{
 			FillBoneDefaults(*Source);
+		}
+	}
+	for (const TSharedPtr<SComboBox<TSharedPtr<FString>>>& Combo : BoneCombos)
+	{
+		if (Combo.IsValid())
+		{
+			Combo->RefreshOptions();
 		}
 	}
 	AutoFindStatus.Reset();
@@ -560,6 +569,27 @@ void SMantleCustomAvatarSection::Refresh()
 
 TSharedRef<SWidget> SMantleCustomAvatarSection::MakeBoneRow(const FText& Label, const FText& Tooltip, FName FMantleCustomAvatarDraft::* Member)
 {
+	TSharedPtr<SComboBox<TSharedPtr<FString>>> Combo;
+	SAssignNew(Combo, SComboBox<TSharedPtr<FString>>)
+		.OptionsSource(&BoneChoices)
+		.ToolTipText(Tooltip)
+		.OnGenerateWidget_Lambda([](TSharedPtr<FString> Item) { return SNew(STextBlock).Text(FText::FromString(*Item)); })
+		.OnSelectionChanged_Lambda([this, Member](TSharedPtr<FString> Item, ESelectInfo::Type)
+		{
+			if (Item.IsValid())
+			{
+				Draft.*Member = *Item == TEXT("(none)") ? FName() : FName(**Item);
+				Save();
+			}
+		})
+		[
+			SNew(STextBlock).Text_Lambda([this, Member]
+			{
+				const FName Bone = Draft.*Member;
+				return Bone.IsNone() ? LOCTEXT("NoBone", "(none)") : FText::FromName(Bone);
+			})
+		];
+	BoneCombos.Add(Combo);
 	return SNew(SHorizontalBox)
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 		[
@@ -570,25 +600,7 @@ TSharedRef<SWidget> SMantleCustomAvatarSection::MakeBoneRow(const FText& Label, 
 		]
 		+ SHorizontalBox::Slot().FillWidth(1.0f)
 		[
-			SNew(SComboBox<TSharedPtr<FString>>)
-			.OptionsSource(&BoneChoices)
-			.ToolTipText(Tooltip)
-			.OnGenerateWidget_Lambda([](TSharedPtr<FString> Item) { return SNew(STextBlock).Text(FText::FromString(*Item)); })
-			.OnSelectionChanged_Lambda([this, Member](TSharedPtr<FString> Item, ESelectInfo::Type)
-			{
-				if (Item.IsValid())
-				{
-					Draft.*Member = *Item == TEXT("(none)") ? FName() : FName(**Item);
-					Save();
-				}
-			})
-			[
-				SNew(STextBlock).Text_Lambda([this, Member]
-				{
-					const FName Bone = Draft.*Member;
-					return Bone.IsNone() ? LOCTEXT("NoBone", "(none)") : FText::FromName(Bone);
-				})
-			]
+			Combo.ToSharedRef()
 		];
 }
 
@@ -698,6 +710,7 @@ FMantleCustomAvatarInput SMantleCustomAvatarSection::MakeInput() const
 	Input.Name = Name();
 	Input.Body = GetConverted ? GetConverted() : nullptr;
 	Input.Scale = GetScale ? GetScale() : 1.0;
+	Input.FeetZ = GetFeetZ ? GetFeetZ() : 0.0;
 	for (const FMantleCustomSlot& Slot : FMantleCustomAvatar::Slots())
 	{
 		const TArray<FSoftObjectPath>* Paths = Draft.Clips->Clips.Find(Slot.Name);

@@ -9,6 +9,7 @@
 #include "Widgets/DeclarativeSyntaxSupport.h"
 #include "Widgets/SCompoundWidget.h"
 
+template <typename OptionType> class SComboBox;
 class SMantleThumbnailSection;
 class SVerticalBox;
 class USkeletalMesh;
@@ -58,8 +59,9 @@ public:
 		SLATE_ARGUMENT(TFunction<USkeletalMesh*()>, GetSource)
 		/** The body the Custom route's Convert made, or null before it ran. */
 		SLATE_ARGUMENT(TFunction<USkeletalMesh*()>, GetConverted)
-		/** The scale the size step applied (FMantleConvertContext::CustomScale). */
+		/** The scale the size step applied (FMantleConvertContext::CustomScale), and the Z it scaled about (CustomFeetZ). */
 		SLATE_ARGUMENT(TFunction<double()>, GetScale)
+		SLATE_ARGUMENT(TFunction<double()>, GetFeetZ)
 		/** What the avatar is called in the library. */
 		SLATE_ARGUMENT(TFunction<FString()>, GetName)
 		SLATE_EVENT(FOnSizeChanged, OnSizeChanged)
@@ -102,6 +104,7 @@ private:
 	TFunction<USkeletalMesh*()> GetSource;
 	TFunction<USkeletalMesh*()> GetConverted;
 	TFunction<double()> GetScale;
+	TFunction<double()> GetFeetZ;
 	TFunction<FString()> GetNameFn;
 	FOnSizeChanged OnSizeChanged;
 
@@ -116,6 +119,7 @@ private:
 
 	/** The bones of the source, for the pickers; the first entry is "(none)". */
 	TArray<TSharedPtr<FString>> BoneChoices;
+	TArray<TSharedPtr<SComboBox<TSharedPtr<FString>>>> BoneCombos;
 
 	/** The body's own problems (bones, triangles, box), read when the converted body changes; and the last answer of Problem. */
 	FString BodyProblem;

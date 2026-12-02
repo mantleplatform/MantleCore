@@ -286,6 +286,7 @@ void FMantleCustomAvatarPublishSource::ConvertClipsAndAvatar(FMantlePlaceAssetSe
 			Request.Mesh = Body;
 			Request.Slot = Entry.Slot;
 			Request.Scale = Input.Scale;
+			Request.FeetZ = Input.FeetZ;
 			Request.StandingUpCm = Standing;
 			FMantleCustomAvatar::FClipResult Result;
 			FString Error;
@@ -604,6 +605,7 @@ namespace MantleCustomAvatarPublishPrivate
 			Input.Name = Context.Parts[0].Name;
 			Input.Body = Body;
 			Input.Scale = Context.CustomScale;
+			Input.FeetZ = Context.CustomFeetZ;
 			const FMantleCustomAvatar::FPicked Picked = FMantleCustomAvatar::AutoPick(*Source);
 			for (const TPair<FName, TArray<FSoftObjectPath>>& Slot : Picked.Slots)
 			{
@@ -640,6 +642,7 @@ namespace MantleCustomAvatarPublishPrivate
 					Request.Mesh = Body;
 					Request.Slot = Slot.Name;
 					Request.Scale = Context.CustomScale;
+					Request.FeetZ = Context.CustomFeetZ;
 					Request.StandingUpCm = Standing;
 					FMantleCustomAvatar::FClipResult Clip;
 					if (!FMantleCustomAvatar::ConvertClip(Request, Limits, Clip, Error))

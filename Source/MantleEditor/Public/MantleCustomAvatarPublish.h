@@ -23,6 +23,9 @@ struct MANTLEEDITOR_API FMantleCustomAvatarInput
 	/** The scale the size step applied to the body (FMantleAvatarConverter::CustomScaleOf); the clips take the same. */
 	double Scale = 1.0;
 
+	/** The Z the size step scaled the body about (FMantleConvertContext::CustomFeetZ). */
+	double FeetZ = 0.0;
+
 	/** Each slot's clips, in the order the creator gave them. Idle, walk, run, jump, fall and land are required. */
 	TArray<TPair<FName, TArray<TWeakObjectPtr<UAnimSequence>>>> SlotClips;
 

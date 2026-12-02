@@ -261,8 +261,35 @@ bool FMantleCustomAvatar::SkeletonMatches(const UAnimSequence& Sequence, const U
 	{
 		return false;
 	}
+	// The body's own skeleton asset: the clip was made for it.
+	if (Skeleton == Mesh.GetSkeleton())
+	{
+		return true;
+	}
 	const FString Own = FMantleSkeletonHash::Compute(Mesh.GetRefSkeleton());
-	return !Own.IsEmpty() && Own == FMantleSkeletonHash::Compute(Skeleton->GetReferenceSkeleton());
+	if (!Own.IsEmpty() && Own == FMantleSkeletonHash::Compute(Skeleton->GetReferenceSkeleton()))
+	{
+		return true;
+	}
+	// Another skeleton that holds every bone of the body, each under the same parent: the clip animates it by bone name, and the
+	// bone table the cook compares is the body's own (SampleOnMesh writes that).
+	const FReferenceSkeleton& Body = Mesh.GetRefSkeleton();
+	const FReferenceSkeleton& Other = Skeleton->GetReferenceSkeleton();
+	for (const FMeshBoneInfo& Bone : Body.GetRawRefBoneInfo())
+	{
+		const int32 OtherIndex = Other.FindRawBoneIndex(Bone.Name);
+		if (OtherIndex == INDEX_NONE)
+		{
+			return false;
+		}
+		const FName BodyParent = Bone.ParentIndex >= 0 ? Body.GetBoneName(Bone.ParentIndex) : FName();
+		const FName OtherParent = Other.GetParentIndex(OtherIndex) >= 0 ? Other.GetBoneName(Other.GetParentIndex(OtherIndex)) : FName();
+		if (BodyParent != OtherParent)
+		{
+			return false;
+		}
+	}
+	return true;
 }
 
 FMantleCustomAvatar::FFound FMantleCustomAvatar::AutoFind(const USkeletalMesh& Mesh)
@@ -488,6 +515,51 @@ double FMantleCustomAvatar::RemoveBakedHeight(FMantleAnimClipData& Clip, const F
 	return LargestRise;
 }
 
+double FMantleCustomAvatar::RemoveHorizontalDrift(FMantleAnimClipData& Clip, const FName Bone, const FVector& Up)
+{
+	FMantleAnimClipTrackData* Track = Clip.Tracks.FindByPredicate([Bone](const FMantleAnimClipTrackData& Candidate) { return Candidate.Bone == Bone; });
+	if (!Track || Track->Translations.Num() < 2 || Up.IsNearlyZero())
+	{
+		return 0.0;
+	}
+	const FVector UpUnit = Up.GetSafeNormal();
+	const FVector Net = FVector(Track->Translations.Last()) - FVector(Track->Translations[0]);
+	const FVector Drift = Net - UpUnit * FVector::DotProduct(Net, UpUnit);
+	const int32 Last = Track->Translations.Num() - 1;
+	for (int32 Index = 0; Index <= Last; ++Index)
+	{
+		Track->Translations[Index] = FVector3f(FVector(Track->Translations[Index]) - Drift * (static_cast<double>(Index) / Last));
+	}
+	return Drift.Size();
+}
+
+void FMantleCustomAvatar::EnsureKeys(FMantleAnimClipData& Clip, const FReferenceSkeleton& Reference, TConstArrayView<FName> Bones)
+{
+	const TArray<FTransform>& BonePose = Reference.GetRawRefBonePose();
+	for (const FName Bone : Bones)
+	{
+		const int32 BoneIndex = Reference.FindRawBoneIndex(Bone);
+		if (BoneIndex == INDEX_NONE)
+		{
+			continue;
+		}
+		FMantleAnimClipTrackData* Track = Clip.Tracks.FindByPredicate([Bone](const FMantleAnimClipTrackData& Candidate) { return Candidate.Bone == Bone; });
+		if (!Track)
+		{
+			Track = &Clip.Tracks.AddDefaulted_GetRef();
+			Track->Bone = Bone;
+		}
+		if (Track->Rotations.Num() == 0)
+		{
+			Track->Rotations.Add(FQuat4f(BonePose[BoneIndex].GetRotation().GetNormalized()));
+		}
+		if (Track->Translations.Num() == 0)
+		{
+			Track->Translations.Add(FVector3f(BonePose[BoneIndex].GetTranslation()));
+		}
+	}
+}
+
 void FMantleCustomAvatar::DropReferencePose(FMantleAnimClipData& Clip, const FReferenceSkeleton& Reference)
 {
 	const TArray<FTransform>& BonePose = Reference.GetRawRefBonePose();
@@ -591,6 +663,7 @@ bool FMantleCustomAvatar::ConvertClip(const FClipRequest& Request, const FLimits
 	FName HeightBoneName;
 	FVector Up = FVector::UpVector;
 	HeightBoneOf(*Request.Mesh, HeightBoneName, Up);
+	const int32 HeightIndex = Reference.FindRawBoneIndex(HeightBoneName);
 
 	const TArray<float> Rates = RatesFor(Model->GetFrameRate().AsDecimal(), Limits.MaxClipFrameRate);
 	int64 LastBytes = 0;
@@ -613,6 +686,21 @@ bool FMantleCustomAvatar::ConvertClip(const FClipRequest& Request, const FLimits
 				*Request.Sequence->GetName(), *FString::Join(Dropped, TEXT(", "))));
 		}
 		ScaleTranslations(Clip, Request.Scale);
+		// The body was scaled about its feet, which moves its root's reference by FeetZ * (1 - scale) beyond the scale: its keys move with it.
+		if (!FMath::IsNearlyEqual(Request.Scale, 1.0, 1.0e-9) && Request.FeetZ != 0.0)
+		{
+			const FVector3f Shift(0.0f, 0.0f, static_cast<float>(Request.FeetZ * (1.0 - Request.Scale)));
+			for (FMantleAnimClipTrackData& Track : Clip.Tracks)
+			{
+				if (Track.Bone == RootName)
+				{
+					for (FVector3f& Translation : Track.Translations)
+					{
+						Translation += Shift;
+					}
+				}
+			}
+		}
 
 		// How fast it moves, from what the root does before that is taken out.
 		const double Duration = Clip.DurationSeconds();
@@ -625,11 +713,25 @@ bool FMantleCustomAvatar::ConvertClip(const FClipRequest& Request, const FLimits
 			}
 		}
 		// The root stays on the spot (the player's movement is the capsule's); its height and turn move onto its children.
-		FMantleAnimClipWriter::MoveRootOntoChildren(Clip, RootName, RootChildren, Reference.GetRawRefBonePose()[0], 0.5);
-		if (Clip.RootMotion.bInPlace)
+		if (HeightIndex == 0)
 		{
-			Result.Notes.Add(FString::Printf(TEXT("%s: it travelled %.0f cm across the floor; that is taken out so it plays on the spot."),
-				*Request.Sequence->GetName(), Clip.RootMotion.TravelCm));
+			// A rig whose root is its hips: what the root does is the pelvis's own sway, so only the straight drift across the floor goes.
+			const double Drift = RemoveHorizontalDrift(Clip, RootName, FVector::UpVector);
+			if (Drift > 0.5)
+			{
+				Result.Notes.Add(FString::Printf(TEXT("%s: it travelled %.0f cm across the floor; that is taken out so it plays on the spot."),
+					*Request.Sequence->GetName(), Drift));
+			}
+		}
+		else
+		{
+			EnsureKeys(Clip, Reference, RootChildren);
+			FMantleAnimClipWriter::MoveRootOntoChildren(Clip, RootName, RootChildren, Reference.GetRawRefBonePose()[0], 0.5);
+			if (Clip.RootMotion.bInPlace)
+			{
+				Result.Notes.Add(FString::Printf(TEXT("%s: it travelled %.0f cm across the floor; that is taken out so it plays on the spot."),
+					*Request.Sequence->GetName(), Clip.RootMotion.TravelCm));
+			}
 		}
 		if (Slot && Slot->bAirborne)
 		{
@@ -640,7 +742,6 @@ bool FMantleCustomAvatar::ConvertClip(const FClipRequest& Request, const FLimits
 			}
 			else
 			{
-				const int32 HeightIndex = Reference.FindRawBoneIndex(HeightBoneName);
 				Standing = HeightIndex != INDEX_NONE ? FVector::DotProduct(Reference.GetRawRefBonePose()[HeightIndex].GetTranslation(), Up.GetSafeNormal()) : 0.0;
 			}
 			Result.RemovedRiseCm = RemoveBakedHeight(Clip, HeightBoneName, Up, Standing);

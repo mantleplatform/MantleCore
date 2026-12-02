@@ -4605,6 +4605,7 @@ TSharedRef<SWidget> SMantleCosmeticPanel::MakeConvertSection()
 						? ConvertContext->Parts[0].Mesh.Get() : nullptr;
 				})
 				.GetScale([this]() { return ConvertContext.IsValid() ? ConvertContext->CustomScale : 1.0; })
+				.GetFeetZ([this]() { return ConvertContext.IsValid() ? ConvertContext->CustomFeetZ : 0.0; })
 				.GetName([this]() -> FString
 				{
 					const UObject* Source = GetConvertSelection();
@@ -4612,8 +4613,9 @@ TSharedRef<SWidget> SMantleCosmeticPanel::MakeConvertSection()
 				})
 				.OnSizeChanged_Lambda([this]
 				{
-					// The fix list quotes the scale, so it is made again for the new size (nothing is written yet).
-					if (DoorRoute() == EMantleAvatarRoute::Custom && ConvertContext.IsValid() && !ConvertResult.IsSet())
+					// The fix list quotes the scale, so it is made again for the new size (nothing is written yet). A body already converted is
+					// the old size: the list comes back, and Publish waits for Convert again.
+					if (DoorRoute() == EMantleAvatarRoute::Custom && ConvertContext.IsValid())
 					{
 						AnalyzeConvertBody();
 					}

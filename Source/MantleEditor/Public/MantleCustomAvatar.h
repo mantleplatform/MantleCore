@@ -115,6 +115,8 @@ public:
 		FName Slot;
 		/** The scale the size step applied to the body (the clip's translations are scaled by it). */
 		double Scale = 1.0;
+		/** The Z the body was scaled about (its feet, before the scale): the root's keys move with its reference, by FeetZ * (1 - Scale) up. */
+		double FeetZ = 0.0;
 		/** The standing height of the pelvis (up axis, cm, at the body's size) a jump, fall or land clip returns to; unset reads it from the body's reference pose. */
 		TOptional<double> StandingUpCm;
 	};
@@ -187,6 +189,19 @@ public:
 
 	/** The mean of the height bone's position on UpAxis over the clip (cm); unset when the bone has no translation keys. Pure (tested). */
 	static TOptional<double> MeanUpCm(const FMantleAnimClipData& Clip, FName HeightBone, const FVector& UpAxis);
+
+	/**
+	 * For a rig whose root is its hips: takes the straight-line drift across the floor (first key to last, perpendicular to Up) out of
+	 * Bone's keys, so the clip plays on the spot but keeps its sway. Returns the drift (cm). Pure (tested).
+	 */
+	static double RemoveHorizontalDrift(FMantleAnimClipData& Clip, FName Bone, const FVector& Up);
+
+	/**
+	 * Makes sure each of Bones has a rotation and a translation key in Clip (its reference ones when SampleOnMesh left them out as being at
+	 * the reference), so a move of the root onto its children (MoveRootOntoChildren) reaches them. DropReferencePose takes the ones that
+	 * stay at the reference out again.
+	 */
+	static void EnsureKeys(FMantleAnimClipData& Clip, const FReferenceSkeleton& Reference, TConstArrayView<FName> Bones);
 
 	/**
 	 * Drops a translation that never leaves its bone's reference translation (0.01 cm) and then a whole track that also never

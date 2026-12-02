@@ -318,6 +318,12 @@ TOptional<TArray<int32>> FMantleEditorActions::CosmeticKeepSlots(TConstArrayView
 bool FMantleEditorActions::PrepareCosmeticBuild(FMantleCosmeticDraft& Draft, const EMantleAvatarRoute Route, TArray<FMantleCosmeticIssue>& OutBlockers)
 {
 	OutBlockers.Reset();
+	if (Draft.Class == EMantleCosmeticClass::Avatar && Route == EMantleAvatarRoute::Custom)
+	{
+		OutBlockers.Add(FMantleCosmeticChecks::Error(TEXT("A Custom avatar goes to your library, not the avatar catalog."),
+			TEXT("Open its Custom section in the Cosmetics panel and choose Publish there.")));
+		return false;
+	}
 	Draft.AvatarPublicationMode = AvatarPublicationMode(Draft.Class, Route);
 	if (Draft.Class == EMantleCosmeticClass::Avatar && !Draft.Face.IsValid())
 	{

@@ -261,6 +261,9 @@ struct MANTLEEDITOR_API FMantleConvertContext
 	/** #326, Custom: the uniform scale the size step applied to the body (1 until it ran). The clips are scaled by the same amount. */
 	double CustomScale = 1.0;
 
+	/** #326, Custom: the Z the size step scaled the body about (its lowest point before the scale); the clips' root keys shift with it. */
+	double CustomFeetZ = 0.0;
+
 	/** Long package path of the folder the converted assets go in, e.g. /Game/Vampire/Converted. Never the source's. */
 	FString OutputFolder;
 

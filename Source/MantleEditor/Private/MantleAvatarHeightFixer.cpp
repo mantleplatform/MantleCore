@@ -1,6 +1,7 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleAvatarHeightFixer.h"
 #include "MantleAvatarHeight.h"
+#include "MantleAvatarContract.h"
 #include "MantleCustomAvatar.h"
 #include "MantleAvatarReposeFixer.h"
 #include "MantleBodyTopologyData.h"
@@ -19,6 +20,13 @@
 // Named, not anonymous: MantleEditor builds as a unity build.
 namespace MantleAvatarHeightFixerPrivate
 {
+	/** limits.json's box for a Custom avatar (contentLimits.customAvatar.maxBoxCm), the built-in one when the contract can't be read. */
+	double CustomBoxCm()
+	{
+		const FMantleAvatarContract* Contract = FMantleAvatarContract::Get();
+		return Contract ? Contract->CustomAvatarMaxBoxCm : FMantleCustomAvatar::MaxBoxCm;
+	}
+
 	bool HeightIsAvatar(const FMantleConvertPart& Part)
 	{
 		return Part.Mesh.IsValid() && Part.Slot.Equals(TEXT("avatar"), ESearchCase::CaseSensitive);
@@ -168,7 +176,7 @@ void FMantleAvatarHeightFixer::Analyze(const FMantleConvertContext& Context, TAr
 			{
 				continue;
 			}
-			const double K = FMantleCustomAvatar::ScaleFor(Extents, Context.CustomSizeCm);
+			const double K = FMantleCustomAvatar::ScaleFor(Extents, Context.CustomSizeCm, MantleAvatarHeightFixerPrivate::CustomBoxCm());
 			if (FMath::IsNearlyEqual(K, 1.0, 1.0e-4))
 			{
 				continue;
@@ -239,7 +247,7 @@ bool FMantleAvatarHeightFixer::Apply(const FMantleConvertFix& Fix, FMantleConver
 			OutError = FString::Printf(TEXT("%s has no readable geometry to measure"), *Mesh->GetName());
 			return false;
 		}
-		K = FMantleCustomAvatar::ScaleFor(Extents, Context.CustomSizeCm);
+		K = FMantleCustomAvatar::ScaleFor(Extents, Context.CustomSizeCm, MantleAvatarHeightFixerPrivate::CustomBoxCm());
 		Target = Height * K;
 		if (FMath::IsNearlyEqual(K, 1.0, 1.0e-4))
 		{
@@ -277,8 +285,9 @@ bool FMantleAvatarHeightFixer::Apply(const FMantleConvertFix& Fix, FMantleConver
 	Part.Mesh = Scaled;
 	if (bCustom)
 	{
-		// The clips of a Custom avatar are scaled by the same amount.
+		// The clips of a Custom avatar are scaled by the same amount, about the same feet.
 		Context.CustomScale *= K;
+		Context.CustomFeetZ = FeetZ;
 	}
 	return true;
 }

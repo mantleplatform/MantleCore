@@ -43,6 +43,16 @@ const FName FMantleAvatarConverter::RouteKey(TEXT("MantleAvatarRoute"));
 const FName FMantleAvatarConverter::BuiltKey(TEXT("MantleConvertBuilt"));
 const FName FMantleAvatarConverter::CustomScaleKey(TEXT("MantleCustomScale"));
 
+const FName FMantleAvatarConverter::CustomFeetKey(TEXT("MantleCustomFeetZ"));
+
+double FMantleAvatarConverter::CustomFeetOf(const UObject* Asset)
+{
+	UPackage* Package = Asset ? Asset->GetPackage() : nullptr;
+	const FString* Text = Package ? Package->GetMetaData().FindValue(Asset, CustomFeetKey) : nullptr;
+	const double Feet = Text ? FCString::Atod(**Text) : 0.0;
+	return FMath::IsFinite(Feet) ? Feet : 0.0;
+}
+
 double FMantleAvatarConverter::CustomScaleOf(const UObject* Asset)
 {
 	UPackage* Package = Asset ? Asset->GetPackage() : nullptr;
@@ -924,6 +934,7 @@ FMantleConvertResult FMantleAvatarConverter::Convert(FMantleConvertContext& Cont
 		{
 			// The clips are scaled by what the body was, at full precision.
 			Package->GetMetaData().SetValue(Asset, CustomScaleKey, *FString::Printf(TEXT("%.17g"), Context.CustomScale));
+			Package->GetMetaData().SetValue(Asset, CustomFeetKey, *FString::Printf(TEXT("%.17g"), Context.CustomFeetZ));
 		}
 		Package->MarkPackageDirty();
 		if (!Options.bSave || Saved.Contains(Package))

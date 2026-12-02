@@ -160,6 +160,10 @@ public:
 	/** The scale CustomScaleKey holds on Asset; 1 when it has none. */
 	static double CustomScaleOf(const UObject* Asset);
 
+	/** #326: package metadata key beside CustomScaleKey: the Z the body was scaled about. */
+	static const FName CustomFeetKey;
+	static double CustomFeetOf(const UObject* Asset);
+
 	/**
 	 * #625: package metadata key on a MetaHuman Convert built and handed on (FMantleMetaHumanBuild::HandOff writes it on the
 	 * built body and face, and nothing else does): its build root.
