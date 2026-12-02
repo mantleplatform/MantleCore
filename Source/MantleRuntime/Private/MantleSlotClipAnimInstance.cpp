@@ -129,6 +129,10 @@ namespace MantleSlotClipPrivate
 				Previous = Instance->GetPrevious();
 				PreviousTime = Previous.TimeAt(Now);
 			}
+			JawBone = Instance->GetJawBone();
+			JawDelta = Instance->GetJawDelta();
+			HeadBone = Instance->GetHeadBone();
+			HeadDelta = Instance->GetHeadDelta();
 			OverlayWeight = Instance->GetOverlayWeight();
 			if (OverlayWeight > 0.0f)
 			{
@@ -159,10 +163,44 @@ namespace MantleSlotClipPrivate
 				BuildMask(Bones);
 				SampleInto(BoundOverlay, OverlayTime, Output.Pose, FMath::Clamp(OverlayWeight, 0.0f, 1.0f), &OverlayMask);
 			}
+			ApplyTurns(Output.Pose);
 			return true;
 		}
 
 	private:
+		static FCompactPoseBoneIndex FindBone(const FBoneContainer& Bones, const FName Bone)
+		{
+			if (Bone.IsNone())
+			{
+				return FCompactPoseBoneIndex(INDEX_NONE);
+			}
+			const int32 MeshIndex = Bones.GetReferenceSkeleton().FindBoneIndex(Bone);
+			return MeshIndex == INDEX_NONE ? FCompactPoseBoneIndex(INDEX_NONE) : Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(MeshIndex));
+		}
+
+		/** The jaw's and the head's turns, on top of what the clips left (#326 step 6). A bone that is not there, or a turn of nothing, changes nothing. */
+		void ApplyTurns(FCompactPose& Pose) const
+		{
+			const FBoneContainer& Bones = Pose.GetBoneContainer();
+			const FCompactPoseBoneIndex Jaw = FindBone(Bones, JawBone);
+			if (Jaw.GetInt() != INDEX_NONE && !JawDelta.Equals(FQuat::Identity, 1.0e-5f))
+			{
+				Pose[Jaw].SetRotation((Pose[Jaw].GetRotation() * JawDelta).GetNormalized());
+			}
+			const FCompactPoseBoneIndex Head = FindBone(Bones, HeadBone);
+			if (Head.GetInt() != INDEX_NONE && !HeadDelta.Equals(FQuat::Identity, 1.0e-5f))
+			{
+				// The turn is in mesh space, so it goes through the parents' own rotation: local' = P^-1 * D * P * local.
+				FQuat ParentToMesh = FQuat::Identity;
+				for (FCompactPoseBoneIndex Up = Bones.GetParentBoneIndex(Head); Up.GetInt() != INDEX_NONE; Up = Bones.GetParentBoneIndex(Up))
+				{
+					ParentToMesh = Pose[Up].GetRotation() * ParentToMesh;
+				}
+				const FQuat Local = ParentToMesh.Inverse() * HeadDelta * ParentToMesh * Pose[Head].GetRotation();
+				Pose[Head].SetRotation(Local.GetNormalized());
+			}
+		}
+
 		/** The overlay bone and everything under it, as a mask over compact pose indices. */
 		void BuildMask(const FBoneContainer& Bones)
 		{
@@ -203,6 +241,10 @@ namespace MantleSlotClipPrivate
 		float BlendAlpha = 1.0f;
 		float OverlayWeight = 0.0f;
 		FName OverlayBone;
+		FName JawBone;
+		FQuat JawDelta = FQuat::Identity;
+		FName HeadBone;
+		FQuat HeadDelta = FQuat::Identity;
 
 		FBoundTracks BoundBase;
 		FBoundTracks BoundPrevious;

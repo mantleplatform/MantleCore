@@ -18,7 +18,7 @@ namespace MantleClientAppearancePrivate
 	};
 	bool HasAppearanceInput(const FMantleCosmeticMaterial& Material)
 	{
-		return Material.Albedo.IsPresent() || Material.Normal.IsPresent() || Material.ORM.IsPresent()
+		return Material.Albedo.IsPresent() || Material.Normal.IsPresent() || Material.ORM.IsPresent() || Material.Emissive.IsPresent()
 			|| Material.ColorMask.IsPresent() || !Material.ColorRegions.IsEmpty() || Material.HairColor.IsSet()
 			|| Material.NativeEye.IsSet() || Material.NativeHair.IsSet() || !Material.NativeHairProfile.IsEmpty();
 	}

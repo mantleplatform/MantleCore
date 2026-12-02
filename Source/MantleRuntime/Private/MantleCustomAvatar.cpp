@@ -135,6 +135,15 @@ FName FMantleCustomAvatarSlots::SplitIndex(const FString& Name, int32& OutIndex)
 	return FName(*Name);
 }
 
+float FMantleCustomCapsule::CameraScale(const float HalfHeight, const float DefaultHalfHeight)
+{
+	if (!(HalfHeight > 0.0f) || !(DefaultHalfHeight > 0.0f) || !FMath::IsFinite(HalfHeight))
+	{
+		return 1.0f;
+	}
+	return FMath::Clamp(HalfHeight / DefaultHalfHeight, 0.35f, 3.0f);
+}
+
 FMantleCustomCapsule FMantleCustomCapsule::Fit(const FVector3f& Min, const FVector3f& Max, const float DriverHangs)
 {
 	constexpr float Floor = 15.0f;

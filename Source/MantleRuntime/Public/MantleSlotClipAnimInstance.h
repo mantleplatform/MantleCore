@@ -63,6 +63,17 @@ public:
 	void PlayOverlay(const FMantleSlotClipPlay& Play, FName Bone);
 	void StopOverlay();
 
+	/**
+	 * #326 step 6: two small turns put on top of the clips, each only while its bone is named and the bone exists. The jaw's is a rotation in the bone's own frame
+	 * (voice opens the mouth); the head's is a rotation in mesh space about the head (a look at someone). The character works them out each frame.
+	 */
+	void SetJawTurn(FName Bone, const FQuat& LocalDelta) { JawBone = Bone; JawDelta = LocalDelta; }
+	void SetHeadTurn(FName Bone, const FQuat& MeshDelta) { HeadBone = Bone; HeadDelta = MeshDelta; }
+	FName GetJawBone() const { return JawBone; }
+	const FQuat& GetJawDelta() const { return JawDelta; }
+	FName GetHeadBone() const { return HeadBone; }
+	const FQuat& GetHeadDelta() const { return HeadDelta; }
+
 	const FMantleSlotClipPlay& GetBase() const { return Base; }
 	const FMantleSlotClipPlay& GetOverlay() const { return Overlay; }
 	bool IsOverlayPlaying() const { return Overlay.IsValid() && OverlayWeight > 0.0f; }
@@ -100,6 +111,11 @@ private:
 	FName OverlayBone;
 	float OverlayWeight = 0.0f;
 	bool bOverlayStopping = false;
+
+	FName JawBone;
+	FQuat JawDelta = FQuat::Identity;
+	FName HeadBone;
+	FQuat HeadDelta = FQuat::Identity;
 
 	TFunction<double()> TimeSource;
 	float LastBaseTime = -1.0f;

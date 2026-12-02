@@ -51,6 +51,12 @@ struct MANTLERUNTIME_API FMantleCustomCapsule
 	/** half-height = height / 2, radius = narrower side / 2 capped at the half-height, both at least 15 cm (Fable, step 1). */
 	static FMantleCustomCapsule Fit(const FVector3f& Min, const FVector3f& Max, float DriverHangs);
 
+	/**
+	 * Step 6: how far back and how high a third-person camera sits compared with a human's: this capsule's height over the default capsule's,
+	 * kept between 0.35 and 3 so a mouse-sized or a house-sized creature still has a usable view.
+	 */
+	static float CameraScale(float HalfHeight, float DefaultHalfHeight);
+
 	/** The step height a Custom body may climb: the engine's own, but never more than the half-height. */
 	float ClampStepHeight(float StepHeight) const { return FMath::Min(StepHeight, HalfHeight); }
 };

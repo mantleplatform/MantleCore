@@ -409,7 +409,7 @@ class Constraint:
         ...
 
 class Crowd:
-    """One CrowdSpawner's ambient crowd, from Crowds:Get (server only)."""
+    """One CrowdSpawner's ambient crowd, from Crowds:Get (server only). A backdrop or cinematic crowd, not a gameplay one: use script NPCs for anything players interact with."""
     density: float
     enabled: bool
     paused: bool
@@ -1149,7 +1149,7 @@ class _CraftingService:
 Crafting: _CraftingService
 
 class _CrowdsService:
-    """Control the ambient crowds a place's CrowdSpawners walk: how many, on or off, moving or frozen (server only). Hear where their people go (client only)."""
+    """Control the ambient crowds a place's CrowdSpawners walk: how many, on or off, moving or frozen (server only). Hear where their people go (client only). Crowds are for backdrops and cinematics: they run on each client, have no collision and can't be hit, talked to or possessed, so use script NPCs for anything players interact with."""
     point_reached: Signal
     def get(self, spawner: Entity, /) -> Crowd:
         """The crowd of a CrowdSpawner the place placed. Every player sees what you set on it. Errors if the entity is not a CrowdSpawner (a clone of one has no crowd) or no longer exists."""

@@ -494,7 +494,7 @@ declare extern type Constraint with
 	function SetMotor(self, params: {Mode: string?, Target: number?, MaxForce: number?, MaxSpeed: number?}?): ()
 end
 
---- One CrowdSpawner's ambient crowd, from Crowds:Get (server only).
+--- One CrowdSpawner's ambient crowd, from Crowds:Get (server only). A backdrop or cinematic crowd, not a gameplay one: use script NPCs for anything players interact with.
 declare extern type Crowd with
 	--- How much of the spawner's crowd walks, from 0 (nobody) to 1 (the full count the place set, the default). 0.5 of a crowd of 40 is 20 people. (server only)
 	Density: number
@@ -1119,7 +1119,7 @@ declare extern type CraftingService with
 end
 declare Crafting: CraftingService
 
---- Control the ambient crowds a place's CrowdSpawners walk: how many, on or off, moving or frozen (server only). Hear where their people go (client only).
+--- Control the ambient crowds a place's CrowdSpawners walk: how many, on or off, moving or frozen (server only). Hear where their people go (client only). Crowds are for backdrops and cinematics: they run on each client, have no collision and can't be hit, talked to or possessed, so use script NPCs for anything players interact with.
 declare extern type CrowdsService with
 	--- One of a CrowdSpawner's people arrived at one of its points of interest and stops there a while (client only). npc says which of the crowd's people it was: the same number is the same person on every player's screen, and they all see the arrival at about the same moment. Play a greeting, open a shop's door, count visitors. Arrivals during a clock re-sync right after joining are not reported.
 	PointReached: Signal<(Entity, Entity, number)>
