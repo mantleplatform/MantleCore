@@ -78,11 +78,6 @@ struct FMantleAvatarStorage
 	/** The sentence shown when the list is over the cap: how many to remove. Empty when within it. */
 	static FString OverCapWarning(int32 Count);
 
-	/** The entry names of Missing item ids (from the owner resolve's "missing"), for "X is not in your library for place use." */
-	static FString DescribeUnheld(const TArray<FMantleAvatarStorageEntry>& Entries, const TArray<FString>& MissingItemIds);
-
-	/** What a refused publish says for one avatarStorage issue at Path ("/avatarStorage/<i>/item"): the entry named, and what to do. Empty when Path is not one. */
-	static FString DescribeGateIssue(const TArray<FMantleAvatarStorageEntry>& Entries, const FString& Path);
 };
 
 /**

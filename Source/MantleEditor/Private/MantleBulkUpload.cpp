@@ -172,9 +172,13 @@ bool FMantleBulkJobList::Add(FMantleBulkJob Job, FString& OutError)
 	// The same source and slot waiting twice is one item, not two.
 	for (const FMantleBulkJob& Other : Jobs)
 	{
-		if (Other.AssetPath == Job.AssetPath && Other.Slot == Job.Slot && Other.State != EMantleBulkJobState::Done)
+		if (Other.AssetPath == Job.AssetPath && Other.Slot == Job.Slot)
 		{
-			OutError = FString::Printf(TEXT("%s is already in the list for this slot."), *Job.AssetPath);
+			// A finished one counts too: adding a finished folder again would upload every item a second time. Clear finished
+			// removes it from the list when a fresh upload is wanted.
+			OutError = Other.State == EMantleBulkJobState::Done
+				? FString::Printf(TEXT("%s was already uploaded for this slot. Clear finished uploads to upload it again."), *Job.AssetPath)
+				: FString::Printf(TEXT("%s is already in the list for this slot."), *Job.AssetPath);
 			return false;
 		}
 	}

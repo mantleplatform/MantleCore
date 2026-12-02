@@ -286,6 +286,8 @@ private:
 	/** A Wear or Place-use choice: Off, Only me, Public, bound to the draft's offer Member. */
 	TSharedRef<SWidget> MakeOfferRow(const FText& Label, FString FMantleCosmeticDraft::* Member);
 	/** What stops the offers from being sent (an unchosen use, or both off), or empty. */
+	/** The draft publishes into an existing item: a new version, which leaves the offers, tags and declaration alone. */
+	bool IsVersionUpdate() const;
 	FString OffersError() const;
 	/** What is wrong with the tags typed, or empty. */
 	FString TagsMessage() const;

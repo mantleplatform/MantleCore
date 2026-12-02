@@ -134,6 +134,9 @@ void FMantleApiUploadTransport::Send(const FMantleUploadCallRequest& Request, FM
 	case EMantleUploadCall::UpdateLibraryItem:
 		FMantleApiClient::SendAsync(TEXT("PATCH"), TEXT("/library/items/") + FGenericPlatformHttp::UrlEncode(Request.Id), Request.Json, OnDone);
 		return;
+	case EMantleUploadCall::ResolveAvatarStorage:
+		FMantleApiClient::SendAsync(TEXT("POST"), FString::Printf(TEXT("/places/%s/avatar-storage/resolve"), *FGenericPlatformHttp::UrlEncode(Request.Id)), Request.Json, OnDone);
+		return;
 	default:
 		{
 			FMantleApiResult Unknown;

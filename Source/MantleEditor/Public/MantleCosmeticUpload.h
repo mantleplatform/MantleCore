@@ -41,6 +41,8 @@ enum class EMantleUploadCall : uint8
 	CreateLibraryVersion,
 	/** PATCH /library/items/<Id>, Json = FMantleLibraryPublish::MakeVisibilityPatchBody: the visibility an existing item takes (#614 stage 6). */
 	UpdateLibraryItem,
+	/** POST /places/<Id>/avatar-storage/resolve, Json = FMantleAvatarStorage::MakeResolveBody (mantle#296). */
+	ResolveAvatarStorage,
 };
 
 /** One call as the session asks for it. Bytes points into the session's package and lives as long as the session. */

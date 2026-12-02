@@ -599,6 +599,9 @@ private:
 	void FinishLibrary();
 	void SendPlaceCall(const FMantleUploadCallRequest& Request);
 	void OnPlaceResponse(uint32 ForGeneration, const FMantleApiResult& Response);
+	void HandleAvatarStorageResolved(const FMantleApiResult& Response);
+	/** The rest of Checking, once the avatar storage answer (if one was asked for) is in. */
+	void FinishChecking();
 	void HandleScriptUploaded(const FMantleApiResult& Response);
 	void HandleCreated(const FMantleApiResult& Response);
 	void HandleSaved(const FMantleApiResult& Response);
@@ -660,6 +663,7 @@ private:
 	/** GhzGarage/mantle#818: the place file's size was checked (once; a regather does not repeat it). */
 	bool bSizeChecked = false;
 	bool bAvatarStorageChecked = false;
+	TArray<FMantleAvatarStorageEntry> StoredAvatarEntries;
 	bool bHadUploads = false;
 
 	/** The PUT /assets/attributions bodies still to send, and how many assets carry an attribution. */

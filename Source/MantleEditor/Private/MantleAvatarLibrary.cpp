@@ -168,7 +168,8 @@ FMantleLibraryCard FMantleAvatarLibrary::ToCard(const FMantleAvatarLibraryItem& 
 	}
 	else
 	{
-		// A retired item someone holds can still be stored: it is held, not offered (the tile says so).
+		// A held item can still be stored, retired by its creator or not: the card says "active", and the held-retired mark
+		// stays on the FMantleAvatarLibraryItem (the runtime card has no field for it; the storage row asks the item).
 		Card.Status = TEXT("active");
 	}
 	return Card;
@@ -394,45 +395,6 @@ FString FMantleAvatarStorage::OverCapWarning(const int32 Count)
 	}
 	return FString::Printf(TEXT("This place stores %d avatar items. A place may store at most %d, so it cannot be published until you remove %d."),
 		Count, FMantlePlaceLimits::MaxAvatarStorageEntries, Count - FMantlePlaceLimits::MaxAvatarStorageEntries);
-}
-
-FString FMantleAvatarStorage::DescribeUnheld(const TArray<FMantleAvatarStorageEntry>& Entries, const TArray<FString>& MissingItemIds)
-{
-	TArray<FString> Names;
-	for (const FString& Id : MissingItemIds)
-	{
-		const int32 Index = FindItem(Entries, Id);
-		Names.Add(Index != INDEX_NONE ? FString::Printf(TEXT("\"%s\""), *Entries[Index].Name) : FString::Printf(TEXT("an item (%s)"), *Id));
-	}
-	if (Names.IsEmpty())
-	{
-		return FString();
-	}
-	return FString::Printf(TEXT("%s %s not in your library for place use. Get %s from the Library (Avatar items), or remove %s from this place's avatar storage."),
-		*FString::Join(Names, TEXT(", ")), Names.Num() == 1 ? TEXT("is") : TEXT("are"), Names.Num() == 1 ? TEXT("it") : TEXT("them"), Names.Num() == 1 ? TEXT("it") : TEXT("them"));
-}
-
-FString FMantleAvatarStorage::DescribeGateIssue(const TArray<FMantleAvatarStorageEntry>& Entries, const FString& Path)
-{
-	// "/avatarStorage/<index>/item"
-	const FString Prefix = TEXT("/avatarStorage/");
-	if (!Path.StartsWith(Prefix))
-	{
-		return FString();
-	}
-	FString Rest = Path.Mid(Prefix.Len());
-	FString IndexText;
-	FString Field;
-	if (!Rest.Split(TEXT("/"), &IndexText, &Field) || !IndexText.IsNumeric())
-	{
-		return FString();
-	}
-	const int32 Index = FCString::Atoi(*IndexText);
-	if (!Entries.IsValidIndex(Index))
-	{
-		return FString();
-	}
-	return FString::Printf(TEXT("\"%s\" is not available to you for place use."), *Entries[Index].Name);
 }
 
 FString FMantleAvatarStorage::MakeResolveBody(const TArray<FMantleAvatarStorageEntry>& Entries)

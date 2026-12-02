@@ -170,11 +170,11 @@ bool FMantleProvenanceItemBodyTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("the file name only"), (*Provenance)->GetStringField(TEXT("importFilename")), FString(TEXT("A_Wave.fbx")));
 	TestEqual(TEXT("and nothing else in it"), (*Provenance)->Values.Num(), 2);
 
-	// The same on a new version of an existing item.
+	// A new version of an existing item leaves who can use it, and what it says about where it came from, as they are.
 	if (TestTrue(TEXT("a public version patch is made"), Public.MakeItemPatchJson(EmoteIds(), Json, Error)))
 	{
 		Item = ReadProvenanceObject(Json);
-		TestTrue(TEXT("it carries the provenance too"), Item.IsValid() && Item->HasTypedField<EJson::Object>(TEXT("provenance")));
+		TestFalse(TEXT("it sends no provenance"), Item.IsValid() && Item->HasField(TEXT("provenance")));
 	}
 
 	// Private: absent, even when the package has it.

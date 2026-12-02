@@ -862,6 +862,8 @@ void SMantleLibraryPanel::SetKind(const FString& Kind)
 	if (!Query.Kind.Equals(Kind, ESearchCase::CaseSensitive))
 	{
 		Query.Kind = Kind;
+		// Held belongs to Avatar items; leaving it puts Mine or All back in charge of the scope.
+		bHeld = false;
 		Refresh();
 	}
 }
@@ -2160,7 +2162,10 @@ void SMantleLibraryPanel::AddAvatarStorageRows(TArray<FString>& ToLookUp)
 			{
 				Detail += FString::Printf(TEXT(" (v%d is out; Update moves it)"), Item->LatestVersion);
 			}
-			if (Item->Status == TEXT("retired"))
+			// The card's status says "active" for a held item (the runtime card has no field for retired-by-creator), so the
+			// avatar list's own record is asked too.
+			const FMantleAvatarLibraryItem* AvatarRecord = AvatarItems.Find(Entry.Item);
+			if (Item->Status == TEXT("retired") || (AvatarRecord && AvatarRecord->bHeldRetired))
 			{
 				Detail += TEXT("  -  retired by its creator; it keeps working here");
 			}
@@ -2590,6 +2595,8 @@ void SMantleLibraryPanel::FinishRetire(const FString& ItemId, const FString& Ite
 		SetTileNote(ItemId, Deleted.Message.IsEmpty() ? FString(TEXT("Mantle did not remove the item.")) : Deleted.Message, true);
 		return;
 	}
+	// Deleted is said only when Mantle answers the read-back with "not found"; any other failure leaves it unknown.
+	const bool bGone = !Reread.bSuccess && Reread.StatusCode == 404;
 	FString StatusAfter;
 	FMantleAvatarLibraryItem Fresh;
 	TSharedPtr<FJsonObject> Object;
@@ -2597,7 +2604,10 @@ void SMantleLibraryPanel::FinishRetire(const FString& ItemId, const FString& Ite
 	{
 		StatusAfter = Fresh.Status;
 	}
-	const FString Said = FMantleAvatarLibrary::DescribeRetireResult(ItemName, StatusAfter);
+	const bool bUnknown = StatusAfter.IsEmpty() && !bGone;
+	const FString Said = bUnknown
+		? FString::Printf(TEXT("\"%s\" was removed or retired. Press Refresh to see which."), *ItemName)
+		: FMantleAvatarLibrary::DescribeRetireResult(ItemName, StatusAfter);
 	if (StatusAfter == TEXT("retired"))
 	{
 		// Held by others: it stays in the list, marked retired.

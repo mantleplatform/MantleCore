@@ -2233,4 +2233,73 @@ bool FMantleConvertCollectsGarbageTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleAvatarStoragePreCheckTest,
+	"Mantle.Editor.PublishMemory.TheAvatarStorageCheckGoesThroughTheTransportAndWaitsForItsAnswer",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleAvatarStoragePreCheckTest::RunTest(const FString& Parameters)
+{
+	using namespace MantlePublishMemoryTestPrivate;
+	const FString ItemId = TEXT("itm_u00000000000000000000000000000001");
+
+	/** Mantle that holds the resolve answer until the test gives it. */
+	class FResolveMantle : public FFakeMantle
+	{
+	public:
+		int32 ResolveCalls = 0;
+		FString ResolveId;
+		FString ResolveBody;
+		FMantleApiCallback Held;
+
+		virtual void Send(const FMantleUploadCallRequest& Request, FMantleApiCallback OnDone) override
+		{
+			if (Request.Call == EMantleUploadCall::ResolveAvatarStorage)
+			{
+				++ResolveCalls;
+				ResolveId = Request.Id;
+				ResolveBody = Request.Json;
+				Held = OnDone;
+				return;
+			}
+			FFakeMantle::Send(Request, OnDone);
+		}
+	};
+	class FStoringSource : public FFakeSource
+	{
+	public:
+		FMantleAvatarStorageEntry Entry;
+		virtual void GetAvatarStorage(TArray<FMantleAvatarStorageEntry>& Out) const override { Out.Add(Entry); }
+	};
+
+	const TSharedRef<FResolveMantle> Mantle = MakeShared<FResolveMantle>();
+	const TSharedRef<FStoringSource> Source = MakeShared<FStoringSource>();
+	Source->Entry.Name = TEXT("Red_jacket");
+	Source->Entry.Kind = TEXT("avatarItem");
+	Source->Entry.Item = ItemId;
+	Source->Entry.Version = 1;
+	double Now = 1000.0;
+	const TSharedRef<FMantlePlacePublishSession> Session = MakeShared<FMantlePlacePublishSession>(Source, Mantle, false, FString(), [&Now] { return Now; });
+	Session->Timing.ConvertBudgetSeconds = 1.0e6;
+	Session->Start();
+	for (int32 Index = 0; Index < 20; ++Index)
+	{
+		Mantle->Flush();
+		Session->Tick();
+		Now += 0.5;
+	}
+	TestEqual(TEXT("the check was asked through the transport, once"), Mantle->ResolveCalls, 1);
+	TestEqual(TEXT("for the existing place"), Mantle->ResolveId, FString(TEXT("plc_00000000000000000000000000000001")));
+	TestTrue(TEXT("with the stored entry in the body"), Mantle->ResolveBody.Contains(ItemId));
+	TestEqual(TEXT("the session waits for the answer"), static_cast<int32>(Session->GetPhase()), static_cast<int32>(EMantlePublishPhase::Checking));
+	TestEqual(TEXT("and has uploaded nothing"), Mantle->UploadsByHash.Num(), 0);
+
+	// The answer names an item the owner cannot use: the publish stops there, naming it.
+	Mantle->Held.ExecuteIfBound(OkResult(FString::Printf(TEXT("{\"items\":[],\"missing\":[{\"kind\":\"avatarItem\",\"item\":\"%s\",\"version\":1,\"reason\":\"not_held\"}]}"), *ItemId)));
+	TestEqual(TEXT("it fails"), static_cast<int32>(Session->GetPhase()), static_cast<int32>(EMantlePublishPhase::Failed));
+	TestTrue(TEXT("naming the entry"), Session->GetAttention().Num() == 1 && Session->GetAttention()[0].Problem.Contains(TEXT("Red_jacket")));
+	TestEqual(TEXT("with nothing uploaded"), Mantle->UploadsByHash.Num(), 0);
+	return true;
+}
+
 #endif

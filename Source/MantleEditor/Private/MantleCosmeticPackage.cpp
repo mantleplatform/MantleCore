@@ -675,8 +675,16 @@ bool FMantleCosmeticPackage::MakeItemJson(const TMap<FString, FString>& IdsByKey
 
 bool FMantleCosmeticPackage::MakeItemPatchJson(const TMap<FString, FString>& IdsByKey, FString& OutJson, FString& OutError) const
 {
+	// A new version leaves who can use the item alone: the offers, tags and rights declaration are changed from the Library's
+	// own menu (mantle#296), never by a version, so a draft with fresh picks cannot lower a public item. Stood in by valid
+	// values here, and taken out of the body below.
+	FMantleCosmeticPackage Version = *this;
+	Version.WearOffer = TEXT("owner");
+	Version.PlaceOffer = TEXT("off");
+	Version.Tags.Reset();
+	Version.RightsDeclarationVersion.Reset();
 	FString CreateJson;
-	if (!MakeItemJson(IdsByKey, CreateJson, OutError))
+	if (!Version.MakeItemJson(IdsByKey, CreateJson, OutError))
 	{
 		OutJson.Reset();
 		return false;
@@ -690,10 +698,9 @@ bool FMantleCosmeticPackage::MakeItemPatchJson(const TMap<FString, FString>& Ids
 		return false;
 	}
 	Item->RemoveField(TEXT("slot"));
-	// A version with no public offer carries no declaration; this clears the one a public version made.
-	if (!AnyPublic())
+	for (const TCHAR* Field : { TEXT("wearOffer"), TEXT("placeOffer"), TEXT("tags"), TEXT("rightsDeclarationVersion"), TEXT("provenance") })
 	{
-		Item->SetStringField(TEXT("rightsDeclarationVersion"), FString());
+		Item->RemoveField(Field);
 	}
 
 	// Every optional field of this kind the package leaves out is cleared, so the new version

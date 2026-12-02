@@ -212,14 +212,26 @@ bool FMantleAvatarUploadBodyTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("a symbol is refused"), FMantleCosmeticPackage::TagsError(FMantleCosmeticPackage::ParseTags(TEXT("hat!"))).IsEmpty());
 	TestFalse(TEXT("two spaces in a row are refused"), FMantleCosmeticPackage::TagsError(FMantleCosmeticPackage::ParseTags(TEXT("red  hat"))).IsEmpty());
 
-	// A new version of an item with no public offer clears the declaration a public version made.
-	const FMantleCosmeticPackage Version = MakeItem(TEXT("owner"), TEXT("off"), false);
-	if (TestTrue(TEXT("the version body is made"), Version.MakeItemPatchJson(Ids(Version), Json, Error)))
+	// A new version leaves who can use the item alone: a draft with fresh picks (or none at all) cannot lower a public item.
+	for (const bool bPublicDraft : { false, true })
 	{
-		const TSharedPtr<FJsonObject> Item = Read(Json);
-		TestEqual(TEXT("the declaration is cleared"), Item->GetStringField(TEXT("rightsDeclarationVersion")), FString());
-		TestEqual(TEXT("the offers are sent"), Item->GetStringField(TEXT("wearOffer")), FString(TEXT("owner")));
+		FMantleCosmeticPackage Version = bPublicDraft ? MakeItem(TEXT("public"), TEXT("public"), true) : MakeItem(TEXT("owner"), TEXT("off"), false);
+		Version.Tags = FMantleCosmeticPackage::ParseTags(TEXT("red"));
+		if (TestTrue(TEXT("the version body is made"), Version.MakeItemPatchJson(Ids(Version), Json, Error)))
+		{
+			const TSharedPtr<FJsonObject> Item = Read(Json);
+			TestFalse(TEXT("no wearOffer is sent"), Item->HasField(TEXT("wearOffer")));
+			TestFalse(TEXT("no placeOffer is sent"), Item->HasField(TEXT("placeOffer")));
+			TestFalse(TEXT("no tags are sent"), Item->HasField(TEXT("tags")));
+			TestFalse(TEXT("no declaration is sent or cleared"), Item->HasField(TEXT("rightsDeclarationVersion")));
+			TestTrue(TEXT("the new files are"), Item->HasField(TEXT("thumbnailAssetId")));
+		}
 	}
+	// Even a draft that never picked an offer makes a version body: the picks are not read.
+	FMantleCosmeticPackage Unpicked = MakeItem(TEXT("owner"), TEXT("off"), false);
+	Unpicked.WearOffer.Reset();
+	Unpicked.PlaceOffer.Reset();
+	TestTrue(TEXT("a version with no offers picked is made"), Unpicked.MakeItemPatchJson(Ids(Unpicked), Json, Error));
 	return true;
 }
 
@@ -441,12 +453,6 @@ bool FMantleAvatarStorageRulesTest::RunTest(const FString& Parameters)
 		&& FMantleAvatarStorage::DescribeMissing(Entries, FMantleAvatarMissing{ TEXT("avatarItem"), ItemId(1), 1, TEXT("no_approved_version") }).Contains(TEXT("no approved version")));
 	const TSharedPtr<FJsonObject> ResolveBody = MantleAvatarLibraryTestPrivate::Read(FMantleAvatarStorage::MakeResolveBody(Entries));
 	TestTrue(TEXT("the resolve body carries every entry"), ResolveBody.IsValid() && ResolveBody->GetArrayField(TEXT("entries")).Num() == Entries.Num());
-
-	// An unheld item is reported by the entry's name.
-	const FString Unheld = FMantleAvatarStorage::DescribeUnheld(Entries, { ItemId(1) });
-	TestTrue(TEXT("named"), Unheld.Contains(TEXT("\"Red_jacket\"")));
-	TestEqual(TEXT("a gate issue path names the entry"), FMantleAvatarStorage::DescribeGateIssue(Entries, TEXT("/avatarStorage/1/item")).Contains(TEXT("red_jacket_2")) ? 1 : 0, 0);
-	TestTrue(TEXT("entry 0"), FMantleAvatarStorage::DescribeGateIssue(Entries, TEXT("/avatarStorage/0/item")).Contains(TEXT("Red_jacket")));
 	return true;
 }
 
@@ -567,6 +573,11 @@ bool FMantleBulkUploadResumeTest::RunTest(const FString& Parameters)
 	Resumed->Start();
 	Drive(*Resumed, Now, 40);
 	TestEqual(TEXT("all five are done"), Resumed->GetList().Count(EMantleBulkJobState::Done), 5);
+	// Adding a finished one again is refused, so a folder added twice does not upload every item twice.
+	FString AgainError;
+	TestFalse(TEXT("a finished asset and slot added again is refused"), Resumed->Add(MakeJob(1), AgainError));
+	TestTrue(TEXT("and it says it was already uploaded"), AgainError.Contains(TEXT("already uploaded")));
+	TestEqual(TEXT("the list did not grow"), Resumed->GetList().Count(EMantleBulkJobState::Done), 5);
 
 	// Nothing finished before the restart was sent again.
 	TArray<FString> Counted;

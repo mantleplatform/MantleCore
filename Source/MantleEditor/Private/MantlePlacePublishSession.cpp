@@ -1540,37 +1540,51 @@ void FMantlePlacePublishSession::TickChecking()
 	}
 	// mantle#296: a place that already exists asks Mantle which of its stored avatar items its owner cannot use, and names
 	// them before anything is converted or uploaded. A first publish has no place yet: the publish gate names them later.
+	// The call goes through the session's transport and the answer carries on from FinishChecking.
 	if (!bAvatarStorageChecked)
 	{
 		bAvatarStorageChecked = true;
-		TArray<FMantleAvatarStorageEntry> Stored;
-		Source->GetAvatarStorage(Stored);
-		if (!Stored.IsEmpty() && !Result.PlaceId.IsEmpty())
+		StoredAvatarEntries.Reset();
+		Source->GetAvatarStorage(StoredAvatarEntries);
+		if (!StoredAvatarEntries.IsEmpty() && !Result.PlaceId.IsEmpty())
 		{
-			const FMantleApiResult Answer = FMantleApiClient::Send(TEXT("POST"),
-				FString::Printf(TEXT("/places/%s/avatar-storage/resolve"), *FGenericPlatformHttp::UrlEncode(Result.PlaceId)),
-				FMantleAvatarStorage::MakeResolveBody(Stored));
-			if (Answer.bSuccess)
-			{
-				const TArray<FMantleAvatarMissing> Missing = FMantleAvatarStorage::ParseMissing(Answer.Body);
-				for (const FMantleAvatarMissing& One : Missing)
-				{
-					AddAttention(EMantleIssueSeverity::Error, FMantleAvatarStorage::DescribeMissing(Stored, One),
-						FMantleAvatarStorage::MissingRemedy(One.Reason));
-				}
-				if (!Missing.IsEmpty())
-				{
-					Fail(FString::Printf(TEXT("%d avatar item(s) this place stores cannot be used. Nothing was prepared or uploaded. The list below names them."), Missing.Num()));
-					return;
-				}
-			}
-			else
-			{
-				// Not a reason to stop: the publish gate checks the same rule at the end.
-				AddLog(TEXT("Could not check the stored avatar items before uploading; Mantle checks them again when the place is published."));
-			}
+			FMantleUploadCallRequest Request;
+			Request.Call = EMantleUploadCall::ResolveAvatarStorage;
+			Request.Id = Result.PlaceId;
+			Request.Json = FMantleAvatarStorage::MakeResolveBody(StoredAvatarEntries);
+			SendPlaceCall(Request);
+			return;
 		}
 	}
+	FinishChecking();
+}
+
+void FMantlePlacePublishSession::HandleAvatarStorageResolved(const FMantleApiResult& Response)
+{
+	if (Response.bSuccess)
+	{
+		const TArray<FMantleAvatarMissing> Missing = FMantleAvatarStorage::ParseMissing(Response.Body);
+		for (const FMantleAvatarMissing& One : Missing)
+		{
+			AddAttention(EMantleIssueSeverity::Error, FMantleAvatarStorage::DescribeMissing(StoredAvatarEntries, One),
+				FMantleAvatarStorage::MissingRemedy(One.Reason));
+		}
+		if (!Missing.IsEmpty())
+		{
+			Fail(FString::Printf(TEXT("%d avatar item(s) this place stores cannot be used. Nothing was prepared or uploaded. The list below names them."), Missing.Num()));
+			return;
+		}
+	}
+	else
+	{
+		// Not a reason to stop: the publish gate checks the same rule at the end.
+		AddLog(TEXT("Could not check the stored avatar items before uploading; Mantle checks them again when the place is published."));
+	}
+	FinishChecking();
+}
+
+void FMantlePlacePublishSession::FinishChecking()
+{
 	ConversionTotal = Source->NumConversionSteps();
 	ConversionDone = 0;
 	const int32 ContentSteps = ConversionTotal - Source->NumNonContentSteps();
@@ -2874,6 +2888,7 @@ void FMantlePlacePublishSession::OnPlaceResponse(uint32 ForGeneration, const FMa
 	bRequestInFlight = false;
 	switch (Phase)
 	{
+	case EMantlePublishPhase::Checking: HandleAvatarStorageResolved(Response); break;
 	case EMantlePublishPhase::Crediting: HandleCredited(Response); break;
 	case EMantlePublishPhase::Scripts: HandleScriptUploaded(Response); break;
 	case EMantlePublishPhase::Library: HandleLibraryResponse(Response); break;

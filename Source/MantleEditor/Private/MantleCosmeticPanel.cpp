@@ -1066,8 +1066,20 @@ void SMantleCosmeticPanel::Construct(const FArguments& InArgs)
 				[
 					MakeSection(LOCTEXT("OffersTitle", "Who can use it"),
 						SNew(SVerticalBox)
+						+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
+						[
+							SNew(STextBlock)
+							.AutoWrapText(true)
+							.Visibility_Lambda([this] { return IsVersionUpdate() ? EVisibility::Visible : EVisibility::Collapsed; })
+							.ColorAndOpacity(FSlateColor::UseSubduedForeground())
+							.Text(LOCTEXT("OffersKeptOnUpdate", "A new version keeps who can use the item as it is. Change it from the item's menu in the Library."))
+						]
 						+ SVerticalBox::Slot().AutoHeight()
 						[
+							SNew(SVerticalBox)
+							.Visibility_Lambda([this] { return IsVersionUpdate() ? EVisibility::Collapsed : EVisibility::Visible; })
+							+ SVerticalBox::Slot().AutoHeight()
+							[
 							MakeOfferRow(LOCTEXT("WearOfferLabel", "Wear: the avatar Catalog"), &FMantleCosmeticDraft::WearOffer)
 						]
 						+ SVerticalBox::Slot().AutoHeight().Padding(0, 6, 0, 0)
@@ -1121,6 +1133,7 @@ void SMantleCosmeticPanel::Construct(const FArguments& InArgs)
 							.Visibility_Lambda([this] { return TagsMessage().IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
 							.ColorAndOpacity(MantleCosmeticPanelPrivate::SeverityColor(EMantleCosmeticSeverity::Warning))
 							.Text_Lambda([this] { return FText::FromString(TagsMessage()); })
+						]
 						])
 				]
 
@@ -1148,7 +1161,7 @@ void SMantleCosmeticPanel::Construct(const FArguments& InArgs)
 					[
 						SNew(SButton)
 						.ButtonStyle(&FAppStyle::Get(), "PrimaryButton")
-						.IsEnabled_Lambda([this] { return !IsRunning() && ContractError.IsEmpty() && OffersError().IsEmpty() && TagsMessage().IsEmpty() && (!Draft.AnyPublic() || Draft.bRightsDeclared); })
+						.IsEnabled_Lambda([this] { return !IsRunning() && ContractError.IsEmpty() && OffersError().IsEmpty() && TagsMessage().IsEmpty() && (IsVersionUpdate() || !Draft.AnyPublic() || Draft.bRightsDeclared); })
 						.Text(LOCTEXT("Upload", "Upload to Mantle"))
 						.ToolTipText(LOCTEXT("UploadTooltip", "Check, export, upload, and publish. Uploading again after a failure continues where it stopped."))
 						.OnClicked(this, &SMantleCosmeticPanel::OnUpload)
@@ -1261,6 +1274,10 @@ void SMantleCosmeticPanel::Construct(const FArguments& InArgs)
 
 FString SMantleCosmeticPanel::OffersError() const
 {
+	if (IsVersionUpdate())
+	{
+		return FString();
+	}
 	if (Draft.WearOffer.IsEmpty() || Draft.PlaceOffer.IsEmpty())
 	{
 		return TEXT("Choose Off, Only me or Public for wearing and for place use.");
@@ -1272,8 +1289,17 @@ FString SMantleCosmeticPanel::OffersError() const
 	return FString();
 }
 
+bool SMantleCosmeticPanel::IsVersionUpdate() const
+{
+	return !Draft.PublishIntoItemId.TrimStartAndEnd().IsEmpty();
+}
+
 FString SMantleCosmeticPanel::TagsMessage() const
 {
+	if (IsVersionUpdate())
+	{
+		return FString();
+	}
 	return FMantleCosmeticPackage::TagsError(FMantleCosmeticPackage::ParseTags(Draft.TagsText));
 }
 
