@@ -55,6 +55,7 @@ bool FMantleNPCClipSets::Has(const FString& SkeletonId)
 	if (Known.Num() < 64)
 	{
 		Known.Add(SkeletonId, bHas);
+		UE_LOG(LogMantle, Log, TEXT("MANTLE_NPC_CLIPSET_HAS skeleton=%s found=%d dir=%s"), *SkeletonId, bHas ? 1 : 0, *FPaths::ConvertRelativePathToFull(DirectoryFor(SkeletonId)));
 	}
 	return bHas;
 }
