@@ -7,6 +7,7 @@
 #include "MantleCosmeticUpload.h"
 #include "MantleCosmeticValidation.h"
 #include "MantleCreatorSignIn.h"
+#include "MantleEditorActions.h"
 #include "UObject/UObjectGlobals.h"
 
 namespace MantleBulkUploadWork
@@ -66,7 +67,18 @@ namespace MantleBulkUploadWork
 				OutError = ContractError;
 				return false;
 			}
-			const FMantleCosmeticPackage Package = FMantleCosmeticExport::Build(Draft, *Contract);
+			// The panel's own preparation: the avatar's publication mode for the route its body was made on, its converted face,
+			// and the Outfit fit-source refusal. Without it a body would go up with no mode and no face.
+			TArray<FMantleCosmeticIssue> Blockers;
+			FMantleCosmeticPackage Package;
+			if (FMantleEditorActions::PrepareCosmeticBuild(Draft, FMantleEditorActions::CosmeticRouteOf(Draft.Source.Get()), Blockers))
+			{
+				Package = FMantleCosmeticExport::Build(Draft, *Contract);
+			}
+			else
+			{
+				Package.Issues = MoveTemp(Blockers);
+			}
 			if (Package.HasErrors())
 			{
 				for (const FMantleCosmeticIssue& Issue : Package.Issues)
