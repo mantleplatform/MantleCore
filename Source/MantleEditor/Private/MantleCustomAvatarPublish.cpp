@@ -339,6 +339,7 @@ void FMantleCustomAvatarPublishSource::ConvertClipsAndAvatar(FMantlePlaceAssetSe
 			Request.Scale = Input.Scale;
 			Request.FeetZ = Input.FeetZ;
 			Request.StandingUpCm = Standing;
+			Request.bAutoImpact = Entry.Slot == TEXT("attack");
 			if (const double* Impact = Input.ImpactSeconds.Find(Entry.Sequence->GetPathName()))
 			{
 				Request.ExtraMarkers.Add(TPair<FString, float>(TEXT("impact"), static_cast<float>(*Impact)));
@@ -350,6 +351,16 @@ void FMantleCustomAvatarPublishSource::ConvertClipsAndAvatar(FMantlePlaceAssetSe
 				Set.Issues.Add(Issue(EMantleIssueSeverity::Error, FString::Printf(TEXT("The clip %s for '%s' could not be made: %s"), *Entry.Sequence->GetName(), *Input.Name, *Error),
 					TEXT("Fix or replace that clip in the Custom section, then publish again.")));
 				return;
+			}
+			if (!Result.ImpactSource.IsEmpty())
+			{
+				for (const FMantleAnimClipEventData& Event : Result.Clip.Events)
+				{
+					if (Event.Name == TEXT("impact"))
+					{
+						UE_LOG(LogMantle, Log, TEXT("MANTLE_CUSTOM_AVATAR impact %s %s: %.3f s (%s)"), *Entry.Slot.ToString(), *Entry.Sequence->GetName(), Event.TimeSeconds, *Result.ImpactSource);
+					}
+				}
 			}
 			if (Entry.Slot == TEXT("idle") && Entry.Index == 0)
 			{

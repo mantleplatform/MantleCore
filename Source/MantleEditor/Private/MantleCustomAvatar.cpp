@@ -6,6 +6,10 @@
 #include "MantleRuntime.h"
 #include "MantleSkeletonHash.h"
 
+#include "Animation/AnimCurveTypes.h"
+#include "Animation/AnimData/IAnimationDataModel.h"
+#include "Animation/AnimNotifies/AnimNotify.h"
+#include "Animation/AnimNotifies/AnimNotifyState.h"
 #include "Animation/AnimSequence.h"
 #include "AssetRegistry/AssetData.h"
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -601,6 +605,180 @@ void FMantleCustomAvatar::DropReferencePose(FMantleAnimClipData& Clip, const FRe
 	}
 }
 
+bool FMantleCustomAvatar::IsImpactName(const FString& Name)
+{
+	for (const TCHAR* Word : { TEXT("hit"), TEXT("impact"), TEXT("damage"), TEXT("strike"), TEXT("attack_hit") })
+	{
+		if (Name.Contains(Word, ESearchCase::IgnoreCase))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+TOptional<FMantleCustomAvatar::FImpactFound> FMantleCustomAvatar::FindImpactIn(const UAnimSequence& Sequence)
+{
+	for (const FAnimNotifyEvent& Notify : Sequence.Notifies)
+	{
+		FString Name = Notify.NotifyName.ToString();
+		if (Name.IsEmpty() || Name == TEXT("None"))
+		{
+			Name = Notify.NotifyStateClass ? Notify.NotifyStateClass->GetName() : (Notify.Notify ? Notify.Notify->GetName() : FString());
+		}
+		if (IsImpactName(Name))
+		{
+			return FImpactFound{ static_cast<double>(Notify.GetTime()), FString::Printf(TEXT("from notify %s"), *Name) };
+		}
+	}
+	if (const IAnimationDataModel* Model = Sequence.GetDataModel())
+	{
+		for (const FFloatCurve& Curve : Model->GetFloatCurves())
+		{
+			const FString Name = Curve.GetName().ToString();
+			if (!IsImpactName(Name) || Curve.FloatCurve.GetNumKeys() == 0)
+			{
+				continue;
+			}
+			float Peak = 0.0f;
+			for (const FRichCurveKey& Key : Curve.FloatCurve.GetConstRefOfKeys())
+			{
+				Peak = FMath::Max(Peak, FMath::Abs(Key.Value));
+			}
+			if (Peak <= UE_SMALL_NUMBER)
+			{
+				continue;
+			}
+			for (const FRichCurveKey& Key : Curve.FloatCurve.GetConstRefOfKeys())
+			{
+				if (FMath::Abs(Key.Value) >= 0.5f * Peak)
+				{
+					return FImpactFound{ static_cast<double>(Key.Time), FString::Printf(TEXT("from curve %s"), *Name) };
+				}
+			}
+		}
+	}
+	return TOptional<FImpactFound>();
+}
+
+TOptional<double> FMantleCustomAvatar::FastestSwingSeconds(const FMantleAnimClipData& Clip, const FReferenceSkeleton& Reference)
+{
+	const TArray<FMeshBoneInfo>& Info = Reference.GetRawRefBoneInfo();
+	const TArray<FTransform>& RefPose = Reference.GetRawRefBonePose();
+	const int32 Bones = Info.Num();
+	if (Bones == 0 || Clip.FrameCount < 2 || Clip.FrameRate <= 0.0f)
+	{
+		return TOptional<double>();
+	}
+	// The end bones that can swing a blow: hands and feet (not fingers or toes) when the body has them, else the leaf farthest from the root.
+	TArray<int32> Children;
+	Children.Init(0, Bones);
+	for (int32 Bone = 1; Bone < Bones; ++Bone)
+	{
+		if (Info[Bone].ParentIndex >= 0)
+		{
+			++Children[Info[Bone].ParentIndex];
+		}
+	}
+	TArray<int32> Candidates;
+	for (int32 Bone = 0; Bone < Bones; ++Bone)
+	{
+		const FString Name = Info[Bone].Name.ToString().ToLower();
+		const bool bLimbEnd = (Name.Contains(TEXT("hand")) || Name.Contains(TEXT("foot")))
+			&& !Name.Contains(TEXT("finger")) && !Name.Contains(TEXT("twist")) && !Name.Contains(TEXT("index")) && !Name.Contains(TEXT("thumb"))
+			&& !Name.Contains(TEXT("middle")) && !Name.Contains(TEXT("ring")) && !Name.Contains(TEXT("pinky"));
+		if (bLimbEnd)
+		{
+			Candidates.Add(Bone);
+		}
+	}
+	TArray<FTransform> Global;
+	Global.SetNum(Bones);
+	auto GlobalPose = [&](int32 Frame)
+	{
+		for (int32 Bone = 0; Bone < Bones; ++Bone)
+		{
+			FTransform Local = RefPose.IsValidIndex(Bone) ? RefPose[Bone] : FTransform::Identity;
+			if (const FMantleAnimClipTrackData* Track = Clip.Tracks.FindByPredicate([&](const FMantleAnimClipTrackData& T) { return T.Bone == Info[Bone].Name; }))
+			{
+				if (Track->Rotations.Num() > 0)
+				{
+					const FQuat4f& Rotation = Track->Rotations[FMath::Min(Frame, Track->Rotations.Num() - 1)];
+					Local.SetRotation(FQuat(Rotation.X, Rotation.Y, Rotation.Z, Rotation.W));
+				}
+				if (Track->Translations.Num() > 0)
+				{
+					const FVector3f& T = Track->Translations[FMath::Min(Frame, Track->Translations.Num() - 1)];
+					Local.SetTranslation(FVector(T.X, T.Y, T.Z));
+				}
+			}
+			Global[Bone] = Info[Bone].ParentIndex >= 0 && Info[Bone].ParentIndex < Bone ? Local * Global[Info[Bone].ParentIndex] : Local;
+		}
+	};
+	if (Candidates.IsEmpty())
+	{
+		GlobalPose(0);
+		double Farthest = -1.0;
+		int32 Best = INDEX_NONE;
+		for (int32 Bone = 1; Bone < Bones; ++Bone)
+		{
+			if (Children[Bone] == 0)
+			{
+				const double Distance = (Global[Bone].GetLocation() - Global[0].GetLocation()).Size();
+				if (Distance > Farthest)
+				{
+					Farthest = Distance;
+					Best = Bone;
+				}
+			}
+		}
+		if (Best == INDEX_NONE)
+		{
+			return TOptional<double>();
+		}
+		Candidates.Add(Best);
+	}
+	TArray<FVector> Previous;
+	double PeakSpeed = 0.0;
+	int32 PeakFrame = INDEX_NONE;
+	for (int32 Frame = 0; Frame < Clip.FrameCount; ++Frame)
+	{
+		GlobalPose(Frame);
+		TArray<FVector> Now;
+		for (const int32 Bone : Candidates)
+		{
+			Now.Add(Global[Bone].GetLocation());
+		}
+		if (Frame > 0)
+		{
+			for (int32 Index = 0; Index < Now.Num(); ++Index)
+			{
+				const double Speed = (Now[Index] - Previous[Index]).Size() * Clip.FrameRate;
+				if (Speed > PeakSpeed)
+				{
+					PeakSpeed = Speed;
+					PeakFrame = Frame;
+				}
+			}
+		}
+		Previous = MoveTemp(Now);
+	}
+	return PeakFrame == INDEX_NONE ? TOptional<double>() : TOptional<double>(PeakFrame / static_cast<double>(Clip.FrameRate));
+}
+
+FMantleCustomAvatar::FImpactFound FMantleCustomAvatar::AutoImpact(const UAnimSequence& Sequence, const FMantleAnimClipData& Clip, const FReferenceSkeleton& Reference)
+{
+	if (const TOptional<FImpactFound> Said = FindImpactIn(Sequence))
+	{
+		return Said.GetValue();
+	}
+	if (const TOptional<double> Swing = FastestSwingSeconds(Clip, Reference))
+	{
+		return FImpactFound{ Swing.GetValue(), TEXT("auto: fastest swing") };
+	}
+	return FImpactFound{ 0.4 * Clip.DurationSeconds(), TEXT("auto: 40%") };
+}
+
 void FMantleCustomAvatar::ApplyExtraMarkers(FMantleAnimClipData& Clip, const TConstArrayView<TPair<FString, float>> Markers, TArray<FString>& OutDropped)
 {
 	for (const TPair<FString, float>& Marker : Markers)
@@ -705,6 +883,27 @@ bool FMantleCustomAvatar::ConvertClip(const FClipRequest& Request, const FLimits
 		TArray<FString> Dropped;
 		ReadMarkers(*Request.Sequence, Clip, Dropped);
 		ApplyExtraMarkers(Clip, Request.ExtraMarkers, Dropped);
+		if (Request.bAutoImpact)
+		{
+			const bool bTyped = Request.ExtraMarkers.ContainsByPredicate([](const TPair<FString, float>& Marker) { return Marker.Key == TEXT("impact"); });
+			if (bTyped)
+			{
+				Result.ImpactSource = TEXT("typed");
+			}
+			else
+			{
+				// An impact notify already made the marker (ReadMarkers); anything else is found: what the clip says, the fastest swing, 40%.
+				const FMantleAnimClipEventData* Existing = Clip.Events.FindByPredicate([](const FMantleAnimClipEventData& Event) { return Event.Name == TEXT("impact"); });
+				const FImpactFound Found = AutoImpact(*Request.Sequence, Clip, Request.Mesh->GetRefSkeleton());
+				if (!Existing && Clip.Events.Num() < MaxMarkersPerClip)
+				{
+					FMantleAnimClipEventData& Event = Clip.Events.AddDefaulted_GetRef();
+					Event.Name = TEXT("impact");
+					Event.TimeSeconds = FMath::Clamp(static_cast<float>(Found.Seconds), 0.0f, static_cast<float>(Clip.DurationSeconds()));
+				}
+				Result.ImpactSource = Existing ? FString(TEXT("from notify impact")) : Found.Source;
+			}
+		}
 		if (Dropped.Num() > 0)
 		{
 			Result.Notes.Add(FString::Printf(TEXT("%s: notifies left out (only footstep_l, footstep_r, impact and loop_start are kept): %s."),

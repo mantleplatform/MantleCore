@@ -121,6 +121,8 @@ public:
 		TOptional<double> StandingUpCm;
 		/** Markers (name, seconds) added after the notifies are read, under the same names and limit (a script that cannot name a notify gives them). */
 		TArray<TPair<FString, float>> ExtraMarkers;
+		/** An attack: with no impact marker typed or made by a notify, one is put where AutoImpact finds the blow. */
+		bool bAutoImpact = false;
 	};
 
 	/** The per-clip and total limits (limits.json), from the contract. */
@@ -152,6 +154,9 @@ public:
 
 		/** Plain-words notes for the creator: root motion removed, rate lowered, markers dropped. */
 		TArray<FString> Notes;
+
+		/** Where an attack's impact marker came from ("typed", "from notify Hit", "auto: fastest swing", ...); empty for a clip with none. */
+		FString ImpactSource;
 	};
 
 	/**
@@ -219,6 +224,32 @@ public:
 	 * "impact" replaces the impact the clip's own notify made. Names not allowed go to OutDropped. Pure (tested).
 	 */
 	static void ApplyExtraMarkers(FMantleAnimClipData& Clip, TConstArrayView<TPair<FString, float>> Markers, TArray<FString>& OutDropped);
+
+	/** When a blow lands, and where that number came from ("from notify Hit", "from curve Damage", "auto: fastest swing", "auto: 40%", "typed"). */
+	struct FImpactFound
+	{
+		double Seconds = 0.0;
+		FString Source;
+	};
+
+	/** Whether an animation notify or curve name says a blow lands: it contains hit, impact, damage, strike or attack_hit, in any case. Pure (tested). */
+	static bool IsImpactName(const FString& Name);
+
+	/**
+	 * The time a clip says its blow lands: the first notify (a notify state counts from its start) or, else, curve whose name IsImpactName
+	 * (a curve from where it first reaches half its peak). Unset when the clip has none.
+	 */
+	static TOptional<FImpactFound> FindImpactIn(const UAnimSequence& Sequence);
+
+	/**
+	 * The time the fastest-moving end bone is at its peak speed: the hands and feet when the body has them, else the leaf bone
+	 * farthest from the root, in the model's space, from the local keys (a missing translation key is the reference pose's). Unset when
+	 * no bone moves or there is nothing to measure. Pure on the clip and the reference skeleton (tested).
+	 */
+	static TOptional<double> FastestSwingSeconds(const FMantleAnimClipData& Clip, const FReferenceSkeleton& Reference);
+
+	/** The impact for a clip: what it says (FindImpactIn), else the fastest swing, else 40% of its length. */
+	static FImpactFound AutoImpact(const UAnimSequence& Sequence, const FMantleAnimClipData& Clip, const FReferenceSkeleton& Reference);
 
 	// ---- the document ----
 

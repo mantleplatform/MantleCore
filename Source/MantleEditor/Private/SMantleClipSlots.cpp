@@ -4,6 +4,8 @@
 #include "MantleCosmeticPreviewViewport.h"
 
 #include "Animation/AnimSequence.h"
+#include "MantleAnimClipWriter.h"
+#include "MantleCustomAvatar.h"
 #include "AssetRegistry/AssetData.h"
 #include "Engine/SkeletalMesh.h"
 #include "PropertyCustomizationHelpers.h"
@@ -125,7 +127,49 @@ TOptional<double> FMantleClipSlotsModel::ImpactOf(const FSoftObjectPath& Clip) c
 	{
 		return *Typed;
 	}
-	return ImpactNotifyOf(Cast<UAnimSequence>(Clip.TryLoad()));
+	if (const TPair<double, FString>* Known = ImpactCache.Find(Clip.ToString()))
+	{
+		return Known->Key;
+	}
+	const UAnimSequence* Sequence = Cast<UAnimSequence>(Clip.TryLoad());
+	if (!Sequence)
+	{
+		return TOptional<double>();
+	}
+	// What the clip says; else the fastest swing sampled on the preview body; else 40% of the clip's length.
+	FMantleCustomAvatar::FImpactFound Found;
+	if (const TOptional<FMantleCustomAvatar::FImpactFound> Said = FMantleCustomAvatar::FindImpactIn(*Sequence))
+	{
+		Found = Said.GetValue();
+	}
+	else
+	{
+		FMantleAnimClipData Sampled;
+		FString Error;
+		const USkeletalMesh* Body = PreviewMesh.Get();
+		if (Body && FMantleAnimClipWriter::SampleOnMesh(Sequence, Body, 30.0f, Sampled, Error))
+		{
+			Found = FMantleCustomAvatar::AutoImpact(*Sequence, Sampled, Body->GetRefSkeleton());
+		}
+		else
+		{
+			Found.Seconds = 0.4 * Sequence->GetPlayLength();
+			Found.Source = TEXT("auto: 40%");
+		}
+	}
+	ImpactCache.Add(Clip.ToString(), TPair<double, FString>(Found.Seconds, Found.Source));
+	return Found.Seconds;
+}
+
+FString FMantleClipSlotsModel::ImpactSourceOf(const FSoftObjectPath& Clip) const
+{
+	if (Impacts.Contains(Clip.ToString()))
+	{
+		return TEXT("typed");
+	}
+	ImpactOf(Clip);
+	const TPair<double, FString>* Known = ImpactCache.Find(Clip.ToString());
+	return Known ? Known->Value : FString();
 }
 
 UAnimSequence* FMantleClipSlotsModel::Load(const FName Slot, const int32 Index) const
@@ -341,7 +385,10 @@ TSharedRef<SWidget> SMantleClipSlots::MakeSlotRow(const FMantleClipSlotDef& Def)
 					SNew(STextBlock)
 					.ColorAndOpacity(FSlateColor::UseSubduedForeground())
 					.AutoWrapText(true)
-					.Text(LOCTEXT("ImpactHint", "When the blow lands. Without it, damage lands as the swing starts."))
+					.Text_Lambda([Held, ClipPath]
+					{
+						return FText::Format(LOCTEXT("ImpactHint", "{0}. Type a time to change it."), FText::FromString(Held->ImpactSourceOf(ClipPath)));
+					})
 				]
 			];
 		}

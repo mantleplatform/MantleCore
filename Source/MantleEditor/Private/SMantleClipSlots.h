@@ -78,11 +78,17 @@ struct FMantleClipSlotsModel
 	/** Sets (or, with an unset or negative time, clears) the impact time typed for a clip. */
 	void SetImpact(const FSoftObjectPath& Clip, TOptional<double> Seconds);
 
-	/** The impact time of a clip: the one typed, else the time of an "impact" notify it already carries; unset when neither. */
+	/** The impact time of a clip: the one typed, else what the clip says (a notify or curve), else the fastest swing, else 40%. */
 	TOptional<double> ImpactOf(const FSoftObjectPath& Clip) const;
+
+	/** Where ImpactOf's number came from ("typed", "from notify Hit", "auto: fastest swing", "auto: 40%"); empty when there is none. */
+	FString ImpactSourceOf(const FSoftObjectPath& Clip) const;
 
 	/** The time of the first "impact" notify of Sequence, if it has one. Pure on the sequence (tested). */
 	static TOptional<double> ImpactNotifyOf(const UAnimSequence* Sequence);
+
+	/** What was found for each clip, so a redraw does not sample it again (by clip path). */
+	mutable TMap<FString, TPair<double, FString>> ImpactCache;
 
 	/** The loaded animation, or null. */
 	UAnimSequence* Load(FName Slot, int32 Index) const;

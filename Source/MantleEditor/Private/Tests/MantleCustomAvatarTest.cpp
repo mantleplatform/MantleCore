@@ -15,6 +15,7 @@
 #include "SMantleClipSlots.h"
 #include "MantleCosmeticPreviewViewport.h"
 #include "Animation/AnimSequence.h"
+#include "ReferenceSkeleton.h"
 #include "Engine/SkeletalMesh.h"
 #include "Framework/Application/SlateApplication.h"
 #include "UObject/Package.h"
@@ -681,6 +682,78 @@ bool FMantleImpactMarkerTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("a typed number is kept with its clip"), Model.ImpactOf(Path).IsSet() && FMath::IsNearlyEqual(Model.ImpactOf(Path).GetValue(), 0.42));
 	Model.SetImpact(Path, TOptional<double>());
 	TestFalse(TEXT("cleared"), Model.ImpactOf(Path).IsSet());
+	return true;
+}
+
+
+// The default for an attack's impact: a notify or curve named like a blow wins; else the frame the fastest end bone peaks; else 40%.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleImpactDefaultTest,
+	"Mantle.Editor.CustomAvatar.ImpactDefault",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleImpactDefaultTest::RunTest(const FString& Parameters)
+{
+	TestTrue(TEXT("hit matches"), FMantleCustomAvatar::IsImpactName(TEXT("Hit")));
+	TestTrue(TEXT("a name containing impact matches, in any case"), FMantleCustomAvatar::IsImpactName(TEXT("AN_ImPacT_Frame")));
+	TestTrue(TEXT("damage matches"), FMantleCustomAvatar::IsImpactName(TEXT("ApplyDamage")));
+	TestTrue(TEXT("strike matches"), FMantleCustomAvatar::IsImpactName(TEXT("Strike_Start")));
+	TestTrue(TEXT("attack_hit matches"), FMantleCustomAvatar::IsImpactName(TEXT("attack_hit_r")));
+	TestFalse(TEXT("a footstep is not an impact"), FMantleCustomAvatar::IsImpactName(TEXT("Footstep_L")));
+
+	// A notify named like a blow gives the time, with its name as the source.
+	UAnimSequence* Sequence = NewObject<UAnimSequence>(GetTransientPackage(), NAME_None, RF_Transient);
+	FAnimNotifyEvent& Notify = Sequence->Notifies.AddDefaulted_GetRef();
+	Notify.NotifyName = FName(TEXT("Hit"));
+	Notify.SetTime(0.5f);
+	const TOptional<FMantleCustomAvatar::FImpactFound> Said = FMantleCustomAvatar::FindImpactIn(*Sequence);
+	if (TestTrue(TEXT("a Hit notify is found"), Said.IsSet()))
+	{
+		TestTrue(TEXT("at its time"), FMath::IsNearlyEqual(Said->Seconds, 0.5, 1.0e-4));
+		TestEqual(TEXT("and says where it came from"), Said->Source, FString(TEXT("from notify Hit")));
+	}
+
+	// A synthetic swing: root, an arm, a hand 50 cm out; the arm sits still, then jumps 90 degrees at frame 20.
+	FReferenceSkeleton Reference;
+	{
+		FReferenceSkeletonModifier Modifier(Reference, nullptr);
+		FMeshBoneInfo Root;
+		Root.Name = FName(TEXT("root"));
+		Root.ParentIndex = INDEX_NONE;
+		Modifier.Add(Root, FTransform::Identity);
+		FMeshBoneInfo Arm;
+		Arm.Name = FName(TEXT("arm_r"));
+		Arm.ParentIndex = 0;
+		Modifier.Add(Arm, FTransform::Identity);
+		FMeshBoneInfo Hand;
+		Hand.Name = FName(TEXT("hand_r"));
+		Hand.ParentIndex = 1;
+		Modifier.Add(Hand, FTransform(FVector(50.0, 0.0, 0.0)));
+	}
+	FMantleAnimClipData Clip;
+	Clip.FrameRate = 30.0f;
+	Clip.FrameCount = 31;
+	FMantleAnimClipTrackData& ArmTrack = Clip.Tracks.AddDefaulted_GetRef();
+	ArmTrack.Bone = FName(TEXT("arm_r"));
+	for (int32 Frame = 0; Frame < Clip.FrameCount; ++Frame)
+	{
+		const FQuat Rotation(FVector::UpVector, Frame < 20 ? 0.0 : UE_HALF_PI);
+		ArmTrack.Rotations.Add(FQuat4f(static_cast<float>(Rotation.X), static_cast<float>(Rotation.Y), static_cast<float>(Rotation.Z), static_cast<float>(Rotation.W)));
+	}
+	const TOptional<double> Swing = FMantleCustomAvatar::FastestSwingSeconds(Clip, Reference);
+	if (TestTrue(TEXT("the swing is found"), Swing.IsSet()))
+	{
+		TestTrue(TEXT("at the frame the hand jumps"), FMath::IsNearlyEqual(Swing.GetValue(), 20.0 / 30.0, 1.0e-4));
+	}
+
+	// With nothing to find (a clip that says nothing, a body that does not move), the default is 40% of its length.
+	UAnimSequence* Quiet = NewObject<UAnimSequence>(GetTransientPackage(), NAME_None, RF_Transient);
+	FMantleAnimClipData Still;
+	Still.FrameRate = 30.0f;
+	Still.FrameCount = 31;
+	const FMantleCustomAvatar::FImpactFound Fallback = FMantleCustomAvatar::AutoImpact(*Quiet, Still, Reference);
+	TestTrue(TEXT("40% of the clip's length"), FMath::IsNearlyEqual(Fallback.Seconds, 0.4 * Still.DurationSeconds(), 1.0e-4));
+	TestEqual(TEXT("with its source"), Fallback.Source, FString(TEXT("auto: 40%")));
 	return true;
 }
 
