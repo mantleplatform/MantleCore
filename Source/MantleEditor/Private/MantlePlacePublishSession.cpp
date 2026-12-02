@@ -11,6 +11,8 @@
 #include "MantlePlaceSettingsActor.h"
 #include "MantlePlaceWorldPartition.h"
 #include "MantlePlaceStorage.h"
+#include "MantleAvatarLibrary.h"
+#include "GenericPlatform/GenericPlatformHttp.h"
 #include "MantlePublishCaches.h"
 #include "MantleRuntime.h"
 #include "MantleScriptCatalogFiles.h"
@@ -184,7 +186,8 @@ namespace MantlePlacePublishSessionPrivate
 	bool IsGateCode(const FString& Code)
 	{
 		return Code == TEXT("assets_rejected") || Code == TEXT("assets_not_owned") || Code == TEXT("assets_missing") || Code == TEXT("assets_pending")
-			|| Code == TEXT("wrong_asset_kind") || Code == TEXT("material_slots") || Code == TEXT("compatibility_failed");
+			|| Code == TEXT("wrong_asset_kind") || Code == TEXT("material_slots") || Code == TEXT("compatibility_failed")
+			|| Code == TEXT("storage_item_unavailable");
 	}
 
 	bool IsUploadedAssetId(const FString& Id)
@@ -653,6 +656,11 @@ bool FMantleLevelPublishSource::WriteRoot(const FMantleCellRoot& Index, FString&
 	}
 	OutPlaceJson = FMantlePlaceExporter::ToJson(CellRootPlace, &Index, &CellRootPrefabs);
 	return true;
+}
+
+void FMantleLevelPublishSource::GetAvatarStorage(TArray<FMantleAvatarStorageEntry>& Out) const
+{
+	AMantlePlaceSettingsActor::ApplyAvatarStorageTo(World.Get(), Out);
 }
 
 bool FMantleLevelPublishSource::CheckPlaceSize(FMantlePlaceSizeCheck& OutCheck)
@@ -1530,6 +1538,55 @@ void FMantlePlacePublishSession::TickChecking()
 		Fail(FString::Printf(TEXT("This place has %d problem(s) to fix first."), Result.Validation.NumErrors()));
 		return;
 	}
+	// mantle#296: a place that already exists asks Mantle which of its stored avatar items its owner cannot use, and names
+	// them before anything is converted or uploaded. A first publish has no place yet: the publish gate names them later.
+	// The call goes through the session's transport and the answer carries on from FinishChecking.
+	if (!bAvatarStorageChecked)
+	{
+		bAvatarStorageChecked = true;
+		StoredAvatarEntries.Reset();
+		Source->GetAvatarStorage(StoredAvatarEntries);
+		// Result.PlaceId is only set when saving begins, so the level's remembered place is asked for here.
+		const FString ExistingPlaceId = Source->FindPlaceId();
+		if (!StoredAvatarEntries.IsEmpty() && !ExistingPlaceId.IsEmpty())
+		{
+			FMantleUploadCallRequest Request;
+			Request.Call = EMantleUploadCall::ResolveAvatarStorage;
+			Request.Id = ExistingPlaceId;
+			Request.Json = FMantleAvatarStorage::MakeResolveBody(StoredAvatarEntries);
+			SendPlaceCall(Request);
+			return;
+		}
+	}
+	FinishChecking();
+}
+
+void FMantlePlacePublishSession::HandleAvatarStorageResolved(const FMantleApiResult& Response)
+{
+	if (Response.bSuccess)
+	{
+		const TArray<FMantleAvatarMissing> Missing = FMantleAvatarStorage::ParseMissing(Response.Body);
+		for (const FMantleAvatarMissing& One : Missing)
+		{
+			AddAttention(EMantleIssueSeverity::Error, FMantleAvatarStorage::DescribeMissing(StoredAvatarEntries, One),
+				FMantleAvatarStorage::MissingRemedy(One.Reason));
+		}
+		if (!Missing.IsEmpty())
+		{
+			Fail(FString::Printf(TEXT("%d avatar item(s) this place stores cannot be used. Nothing was prepared or uploaded. The list below names them."), Missing.Num()));
+			return;
+		}
+	}
+	else
+	{
+		// Not a reason to stop: the publish gate checks the same rule at the end.
+		AddLog(TEXT("Could not check the stored avatar items before uploading; Mantle checks them again when the place is published."));
+	}
+	FinishChecking();
+}
+
+void FMantlePlacePublishSession::FinishChecking()
+{
 	ConversionTotal = Source->NumConversionSteps();
 	ConversionDone = 0;
 	const int32 ContentSteps = ConversionTotal - Source->NumNonContentSteps();
@@ -2833,6 +2890,7 @@ void FMantlePlacePublishSession::OnPlaceResponse(uint32 ForGeneration, const FMa
 	bRequestInFlight = false;
 	switch (Phase)
 	{
+	case EMantlePublishPhase::Checking: HandleAvatarStorageResolved(Response); break;
 	case EMantlePublishPhase::Crediting: HandleCredited(Response); break;
 	case EMantlePublishPhase::Scripts: HandleScriptUploaded(Response); break;
 	case EMantlePublishPhase::Library: HandleLibraryResponse(Response); break;
@@ -3084,6 +3142,39 @@ FString FMantlePlacePublishSession::DescribePlaceRefusal(const FMantleApiResult&
 		return FString::Printf(TEXT("Your changes are saved, but Mantle is still processing %d file(s)%s, so it has not gone live yet. ")
 			TEXT("Choose Publish again in a minute; nothing is uploaded twice."),
 			Count, First.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(" such as '%s'"), *First));
+	}
+	if (Code == TEXT("storage_item_unavailable"))
+	{
+		// The place stores an item its owner may not use (not made by them or got, taken down, or not approved): each is named
+		// by its storage name, so the creator knows which entry to Get or remove. Nothing went live.
+		const TArray<TSharedPtr<FJsonValue>>* Issues = nullptr;
+		int32 Named = 0;
+		if (Body.IsValid() && Body->TryGetArrayField(TEXT("issues"), Issues) && Issues)
+		{
+			for (const TSharedPtr<FJsonValue>& Value : *Issues)
+			{
+				const TSharedPtr<FJsonObject> Issue = Value.IsValid() ? Value->AsObject() : nullptr;
+				FString Path;
+				if (!Issue.IsValid() || !Issue->TryGetStringField(TEXT("path"), Path) || !Path.EndsWith(TEXT("/item")))
+				{
+					continue;
+				}
+				FString EntryName;
+				if (const TSharedPtr<FJsonValue> At = ResolvePointer(Result.PlaceJson, Path.LeftChop(5) + TEXT("/name")))
+				{
+					At->TryGetString(EntryName);
+				}
+				const bool bAvatar = Path.StartsWith(TEXT("/avatarStorage/"));
+				AddAttention(EMantleIssueSeverity::Error,
+					EntryName.IsEmpty() ? FString::Printf(TEXT("An item this place stores (%s) is not available to you."), *Path)
+						: FString::Printf(TEXT("'%s' is not available to you for %s."), *EntryName, bAvatar ? TEXT("place use") : TEXT("this place")),
+					bAvatar ? TEXT("Get it from Tools > Mantle > Library (Avatar items), or remove it from the place's avatar storage, then Publish again.")
+						: TEXT("Get it from Tools > Mantle > Library, or remove it from the place's storage, then Publish again."));
+				++Named;
+			}
+		}
+		return Named > 0 ? FString::Printf(TEXT("%d stored item(s) are not available to your account, so nothing went live. The list below names them."), Named)
+			: FMantlePublisher::DescribeApiFailure(Refused);
 	}
 	if (Code == TEXT("wrong_asset_kind") || Code == TEXT("material_slots"))
 	{

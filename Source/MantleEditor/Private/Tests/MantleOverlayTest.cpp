@@ -218,7 +218,7 @@ bool FMantleOverlayExportTest::RunTest(const FString& Parameters)
 	Draft.Class = EMantleCosmeticClass::Overlay;
 	Draft.Slot = TEXT("scar_face");
 	Draft.Name = TEXT("Test scar");
-	Draft.bPublic = false;
+	Draft.WearOffer = TEXT("owner"); Draft.PlaceOffer = TEXT("off");
 	Draft.bRenderThumbnail = false;
 	Draft.OverlayMaskFile = MaskFile;
 	Draft.OverlayNormalFile = NormalFile;
@@ -279,7 +279,8 @@ bool FMantleOverlayExportTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("mask"), Item->GetStringField(TEXT("textureAssetId")), FString(TEXT("ast_u00000000000000000000000000000001")));
 	TestEqual(TEXT("normal"), Item->GetStringField(TEXT("normalAssetId")), FString(TEXT("ast_u00000000000000000000000000000002")));
 	TestEqual(TEXT("thumbnail"), Item->GetStringField(TEXT("thumbnailAssetId")), FString(TEXT("ast_u00000000000000000000000000000003")));
-	TestEqual(TEXT("private"), Item->GetStringField(TEXT("visibility")), FString(TEXT("private")));
+	TestEqual(TEXT("worn by the creator only"), Item->GetStringField(TEXT("wearOffer")), FString(TEXT("owner")));
+	TestEqual(TEXT("no place use"), Item->GetStringField(TEXT("placeOffer")), FString(TEXT("off")));
 	TestFalse(TEXT("no mesh field"), Item->HasField(TEXT("meshAssetId")));
 
 	// A tattoo with only a mask: no normal field.
@@ -339,7 +340,7 @@ bool FMantleOverlayCustomThumbnailTest::RunTest(const FString& Parameters)
 	Draft.Class = EMantleCosmeticClass::Overlay;
 	Draft.Slot = TEXT("tattoo_body");
 	Draft.Name = TEXT("Test tattoo");
-	Draft.bPublic = false;
+	Draft.WearOffer = TEXT("owner"); Draft.PlaceOffer = TEXT("off");
 	Draft.bRenderThumbnail = false;
 	Draft.OverlayMaskFile = MaskFile;
 	Draft.Thumbnail.Mode = EMantleThumbnailMode::Custom;

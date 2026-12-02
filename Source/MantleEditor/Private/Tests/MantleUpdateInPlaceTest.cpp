@@ -26,7 +26,7 @@ namespace MantleUpdateInPlaceTestPrivate
 		Package.Slot = TEXT("top");
 		Package.Name = TEXT("Jacket");
 		Package.Description = TEXT("A jacket.");
-		Package.Visibility = TEXT("private");
+		Package.WearOffer = TEXT("owner"); Package.PlaceOffer = TEXT("off");
 		Package.TargetItemId = ItemId;
 		Package.ThumbnailKey = TEXT("thumbnail");
 		Package.MeshKey = TEXT("mesh");

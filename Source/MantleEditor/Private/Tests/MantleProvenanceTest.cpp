@@ -50,7 +50,7 @@ namespace MantleProvenanceTestPrivate
 		Package.Description = TEXT("A wave.");
 		Package.ThumbnailKey = TEXT("thumbnail");
 		Package.ClipKey = TEXT("clip");
-		Package.Visibility = bPublic ? TEXT("public") : TEXT("private");
+		Package.WearOffer = bPublic ? TEXT("public") : TEXT("owner"); Package.PlaceOffer = TEXT("off");
 		Package.RightsDeclarationVersion = bPublic ? FString(MantleRights::DeclarationVersion) : FString();
 		Package.Provenance = FMantleProvenance::Make(TEXT("/Game/Packs/Foo/A_Wave.A_Wave"), TEXT("D:\\Art\\Bought\\Foo\\A_Wave.fbx"));
 		return Package;
@@ -170,11 +170,11 @@ bool FMantleProvenanceItemBodyTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("the file name only"), (*Provenance)->GetStringField(TEXT("importFilename")), FString(TEXT("A_Wave.fbx")));
 	TestEqual(TEXT("and nothing else in it"), (*Provenance)->Values.Num(), 2);
 
-	// The same on a new version of an existing item.
+	// A new version of an existing item leaves who can use it, and what it says about where it came from, as they are.
 	if (TestTrue(TEXT("a public version patch is made"), Public.MakeItemPatchJson(EmoteIds(), Json, Error)))
 	{
 		Item = ReadProvenanceObject(Json);
-		TestTrue(TEXT("it carries the provenance too"), Item.IsValid() && Item->HasTypedField<EJson::Object>(TEXT("provenance")));
+		TestFalse(TEXT("it sends no provenance"), Item.IsValid() && Item->HasField(TEXT("provenance")));
 	}
 
 	// Private: absent, even when the package has it.

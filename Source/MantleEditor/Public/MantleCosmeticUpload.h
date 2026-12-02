@@ -41,6 +41,8 @@ enum class EMantleUploadCall : uint8
 	CreateLibraryVersion,
 	/** PATCH /library/items/<Id>, Json = FMantleLibraryPublish::MakeVisibilityPatchBody: the visibility an existing item takes (#614 stage 6). */
 	UpdateLibraryItem,
+	/** POST /places/<Id>/avatar-storage/resolve, Json = FMantleAvatarStorage::MakeResolveBody (mantle#296). */
+	ResolveAvatarStorage,
 };
 
 /** One call as the session asks for it. Bytes points into the session's package and lives as long as the session. */
@@ -50,6 +52,8 @@ struct MANTLEEDITOR_API FMantleUploadCallRequest
 	TArray<FString> Hashes;
 	FMantleAssetUploadOptions Options;
 	const TArray<uint8>* Bytes = nullptr;
+	/** UploadAsset: the file belongs to an item with place use on, so it goes to the place upload bucket (POST /assets?use=place, mantle#296 L5). */
+	bool bPlaceUse = false;
 	FString Id;
 	FString Json;
 	/** UploadScript: luau, javascript, typescript, python or graph; rml or rcss for a place's UI file (#549). */
@@ -213,6 +217,9 @@ public:
 	/** The note the result line carries for an item that may clip in motion. */
 	static FString MayClipInMotionNote();
 
+	/** The run stopped because Mantle's hourly upload limit stayed reached through the retries; waiting a while and starting again is right. */
+	bool FailedByRateLimit() const { return Phase == EMantleUploadPhase::Failed && LastStatusCode == 429; }
+
 	/** Why the run stopped, for the creator; empty unless Failed. */
 	FString GetFailure() const { return Failure; }
 
@@ -293,6 +300,8 @@ private:
 	FString ItemModerationState;
 	bool bItemMayClipInMotion = false;
 	FString Failure;
+	/** The status of the last answer from Mantle (0: none or no connection). */
+	int32 LastStatusCode = 0;
 	FString FinalMessage;
 	TArray<FString> Log;
 };

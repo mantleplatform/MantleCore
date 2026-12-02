@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleCosmeticPanel.h"
+#include "MantleBulkUploadSection.h"
 #include "MantleAccessorySettings.h"
 #include "MantleAssetStore.h"
 #include "MantleAvatarContract.h"
@@ -1059,39 +1060,44 @@ void SMantleCosmeticPanel::Construct(const FArguments& InArgs)
 						])
 				]
 
-				// Who may use the item (#614). Public is preselected and needs the rights declaration;
-				// Private is the quieter alternative and needs none.
+				// Each use is offered on its own (mantle#296), with nothing pre-selected. A public offer needs the
+				// rights declaration; Only me needs none.
 				+ SVerticalBox::Slot().AutoHeight()
 				[
-					MakeSection(LOCTEXT("VisibilityTitle", "Who can use it"),
+					MakeSection(LOCTEXT("OffersTitle", "Who can use it"),
 						SNew(SVerticalBox)
+						+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
+						[
+							SNew(STextBlock)
+							.AutoWrapText(true)
+							.Visibility_Lambda([this] { return IsVersionUpdate() ? EVisibility::Visible : EVisibility::Collapsed; })
+							.ColorAndOpacity(FSlateColor::UseSubduedForeground())
+							.Text(LOCTEXT("OffersKeptOnUpdate", "A new version keeps who can use the item as it is. Change it from the item's menu in the Library."))
+						]
 						+ SVerticalBox::Slot().AutoHeight()
 						[
-							SNew(SCheckBox)
-							.Style(&FAppStyle::Get().GetWidgetStyle<FCheckBoxStyle>("RadioButton"))
-							.IsChecked_Lambda([this] { return Draft.bPublic ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-							.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { if (State == ECheckBoxState::Checked) { Draft.bPublic = true; Package.Reset(); } })
+							SNew(SVerticalBox)
+							.Visibility_Lambda([this] { return IsVersionUpdate() ? EVisibility::Collapsed : EVisibility::Visible; })
+							+ SVerticalBox::Slot().AutoHeight()
 							[
-								SNew(STextBlock).Text(LOCTEXT("VisibilityPublic", "Public: listed in the catalog for every player"))
-							]
+							MakeOfferRow(LOCTEXT("WearOfferLabel", "Wear: the avatar Catalog"), &FMantleCosmeticDraft::WearOffer)
+						]
+						+ SVerticalBox::Slot().AutoHeight().Padding(0, 6, 0, 0)
+						[
+							MakeOfferRow(LOCTEXT("PlaceOfferLabel", "Place use: the Library, for places"), &FMantleCosmeticDraft::PlaceOffer)
 						]
 						+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
 						[
-							SNew(SCheckBox)
-							.Style(&FAppStyle::Get().GetWidgetStyle<FCheckBoxStyle>("RadioButton"))
-							.IsChecked_Lambda([this] { return Draft.bPublic ? ECheckBoxState::Unchecked : ECheckBoxState::Checked; })
-							.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { if (State == ECheckBoxState::Checked) { Draft.bPublic = false; Package.Reset(); } })
-							[
-								SNew(STextBlock)
-								.Font(FAppStyle::GetFontStyle("SmallFont"))
-								.ColorAndOpacity(FSlateColor::UseSubduedForeground())
-								.Text(LOCTEXT("VisibilityPrivate", "Private: only you can use it"))
-							]
+							SNew(STextBlock)
+							.AutoWrapText(true)
+							.Visibility_Lambda([this] { return OffersError().IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
+							.ColorAndOpacity(MantleCosmeticPanelPrivate::SeverityColor(EMantleCosmeticSeverity::Warning))
+							.Text_Lambda([this] { return FText::FromString(OffersError()); })
 						]
 						+ SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 0)
 						[
 							SNew(SCheckBox)
-							.Visibility_Lambda([this] { return Draft.bPublic ? EVisibility::Visible : EVisibility::Collapsed; })
+							.Visibility_Lambda([this] { return Draft.AnyPublic() ? EVisibility::Visible : EVisibility::Collapsed; })
 							.IsChecked_Lambda([this] { return Draft.bRightsDeclared ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
 							.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { Draft.bRightsDeclared = State == ECheckBoxState::Checked; Package.Reset(); })
 							[
@@ -1104,9 +1110,30 @@ void SMantleCosmeticPanel::Construct(const FArguments& InArgs)
 						[
 							SNew(STextBlock)
 							.AutoWrapText(true)
-							.Visibility_Lambda([this] { return Draft.bPublic && !Draft.bRightsDeclared ? EVisibility::Visible : EVisibility::Collapsed; })
+							.Visibility_Lambda([this] { return Draft.AnyPublic() && !Draft.bRightsDeclared ? EVisibility::Visible : EVisibility::Collapsed; })
 							.ColorAndOpacity(MantleCosmeticPanelPrivate::SeverityColor(EMantleCosmeticSeverity::Warning))
-							.Text(LOCTEXT("RightsDeclarationNeeded", "Tick the declaration to publish publicly, or choose Private."))
+							.Text(LOCTEXT("RightsDeclarationNeeded", "Tick the declaration to offer publicly, or choose Only me."))
+						]
+						+ SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 0)
+						[
+							SNew(STextBlock)
+							.Font(FAppStyle::GetFontStyle("SmallFont"))
+							.Text(LOCTEXT("TagsLabel", "Tags (optional, up to 8, separated by commas)"))
+						]
+						+ SVerticalBox::Slot().AutoHeight().Padding(0, 2, 0, 0)
+						[
+							SNew(SEditableTextBox)
+							.Text_Lambda([this] { return FText::FromString(Draft.TagsText); })
+							.OnTextChanged_Lambda([this](const FText& Text) { Draft.TagsText = Text.ToString(); Package.Reset(); })
+						]
+						+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
+						[
+							SNew(STextBlock)
+							.AutoWrapText(true)
+							.Visibility_Lambda([this] { return TagsMessage().IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
+							.ColorAndOpacity(MantleCosmeticPanelPrivate::SeverityColor(EMantleCosmeticSeverity::Warning))
+							.Text_Lambda([this] { return FText::FromString(TagsMessage()); })
+						]
 						])
 				]
 
@@ -1134,7 +1161,7 @@ void SMantleCosmeticPanel::Construct(const FArguments& InArgs)
 					[
 						SNew(SButton)
 						.ButtonStyle(&FAppStyle::Get(), "PrimaryButton")
-						.IsEnabled_Lambda([this] { return !IsRunning() && ContractError.IsEmpty() && (!Draft.bPublic || Draft.bRightsDeclared); })
+						.IsEnabled_Lambda([this] { return !IsRunning() && ContractError.IsEmpty() && OffersError().IsEmpty() && TagsMessage().IsEmpty() && (IsVersionUpdate() || !Draft.AnyPublic() || Draft.bRightsDeclared); })
 						.Text(LOCTEXT("Upload", "Upload to Mantle"))
 						.ToolTipText(LOCTEXT("UploadTooltip", "Check, export, upload, and publish. Uploading again after a failure continues where it stopped."))
 						.OnClicked(this, &SMantleCosmeticPanel::OnUpload)
@@ -1214,6 +1241,18 @@ void SMantleCosmeticPanel::Construct(const FArguments& InArgs)
 				[
 					SAssignNew(IssuesBox, SVerticalBox)
 				]
+				// Many items at once (mantle#296): a saved list that continues after a restart.
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 0)
+				[
+					SNew(SExpandableArea)
+					.InitiallyCollapsed(true)
+					.AreaTitle(LOCTEXT("BulkTitle", "Upload many at once"))
+					.BodyContent()
+					[
+						SNew(SMantleBulkUploadSection)
+						.GetDraft([this] { return Draft; })
+					]
+				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 0)
 				[
 					SNew(SExpandableArea)
@@ -1231,6 +1270,63 @@ void SMantleCosmeticPanel::Construct(const FArguments& InArgs)
 	];
 
 	SetClass(EMantleCosmeticClass::Garment);
+}
+
+FString SMantleCosmeticPanel::OffersError() const
+{
+	if (IsVersionUpdate())
+	{
+		return FString();
+	}
+	if (Draft.WearOffer.IsEmpty() || Draft.PlaceOffer.IsEmpty())
+	{
+		return TEXT("Choose Off, Only me or Public for wearing and for place use.");
+	}
+	if (Draft.WearOffer == TEXT("off") && Draft.PlaceOffer == TEXT("off"))
+	{
+		return TEXT("Turn at least one use on.");
+	}
+	return FString();
+}
+
+bool SMantleCosmeticPanel::IsVersionUpdate() const
+{
+	return !Draft.PublishIntoItemId.TrimStartAndEnd().IsEmpty();
+}
+
+FString SMantleCosmeticPanel::TagsMessage() const
+{
+	if (IsVersionUpdate())
+	{
+		return FString();
+	}
+	return FMantleCosmeticPackage::TagsError(FMantleCosmeticPackage::ParseTags(Draft.TagsText));
+}
+
+TSharedRef<SWidget> SMantleCosmeticPanel::MakeOfferRow(const FText& Label, FString FMantleCosmeticDraft::* Member)
+{
+	const auto Choice = [this, Member](const TCHAR* Value, const FText& Text) -> TSharedRef<SWidget>
+	{
+		return SNew(SCheckBox)
+			.Style(&FAppStyle::Get().GetWidgetStyle<FCheckBoxStyle>("RadioButton"))
+			.IsChecked_Lambda([this, Member, Value] { return Draft.*Member == Value ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+			.OnCheckStateChanged_Lambda([this, Member, Value](ECheckBoxState State) { if (State == ECheckBoxState::Checked) { Draft.*Member = Value; Package.Reset(); } })
+			[
+				SNew(STextBlock).Text(Text)
+			];
+	};
+	return SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(STextBlock).Font(FAppStyle::GetFontStyle("SmallFont")).Text(Label)
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 2, 0, 0)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 12, 0)[Choice(TEXT("off"), LOCTEXT("OfferOff", "Off"))]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 12, 0)[Choice(TEXT("owner"), LOCTEXT("OfferOwner", "Only me"))]
+			+ SHorizontalBox::Slot().AutoWidth()[Choice(TEXT("public"), LOCTEXT("OfferPublic", "Public"))]
+		];
 }
 
 TSharedRef<SWidget> SMantleCosmeticPanel::MakeSection(const FText& Title, const TSharedRef<SWidget>& Content, TAttribute<EVisibility> SectionVisibility)
@@ -3219,7 +3315,7 @@ FReply SMantleCosmeticPanel::OnPreview()
 		ReadingDraft.OutfitTargets.Reset(); ReadingDraft.bGenerateLODs = false; ReadingDraft.bRenderThumbnail = false;
 		// #756: the areas are found the way the upload finds them; a missing name or rights tick must not hide them.
 		if (ReadingDraft.Name.TrimStartAndEnd().IsEmpty()) ReadingDraft.Name = TEXT("Preview");
-		ReadingDraft.bPublic = false;
+		ReadingDraft.WearOffer = TEXT("owner"); ReadingDraft.PlaceOffer = TEXT("off");
 		FMantleCosmeticPackage ColorPackage;
 		{
 			FScopedSlowTask Finding(1.0f, LOCTEXT("PreviewFindingAreas", "Looking for the parts players can recolor..."));

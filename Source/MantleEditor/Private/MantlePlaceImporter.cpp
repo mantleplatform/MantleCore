@@ -164,6 +164,7 @@ FMantleBuildResult FMantlePlaceImporter::Import(
 	AMantlePlaceSettingsActor::SetFrom(World, Place.Audience);
 	// #614 stage 4: and its storage, which the stored vehicles' spawns (built above with their Storage Item) name.
 	AMantlePlaceSettingsActor::SetStorageFrom(World, Place.Storage);
+	AMantlePlaceSettingsActor::SetAvatarStorageFrom(World, Place.AvatarStorage);
     // The runtime builder chooses mobility for gameplay (including movable overlap
     // meshes, lights and spawn points) and its retained model owns script tags. An
     // editor level instead stores authoring data in native actor tags/mobility, which

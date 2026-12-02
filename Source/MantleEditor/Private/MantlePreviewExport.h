@@ -99,6 +99,11 @@ struct FMantlePreviewExportResult
 	int32 NumWeapons = 0;
 	bool bHasAvatar = false;
 
+	/** The place id the bundle's place file carries: the level's real one when it has been published (and the creator is signed in), else the preview's own. */
+	FString PlaceId;
+	/** The level stores avatar items, and the bundle carries a real place id: the client can resolve them with the creator's token (mantle#296). */
+	bool bResolvesAvatarItems = false;
+
 	/**
 	 * #628: what the export kept, approximated and dropped (also when it was refused: a level that fails Check still says
 	 * what it would lose), and the coverage.json written beside the manifest (present only on success).
@@ -127,6 +132,18 @@ public:
 	 * folder is deleted; a cancel sets OutResult.bCanceled.
 	 */
 	static bool Run(UWorld* World, const FMantlePreviewExportOptions& Options, FMantlePreviewExportResult& OutResult);
+
+	/** The id a preview's place file gets: KnownPlaceId when it is a real place id (a uuid), else the preview's own "plc_preview01". Pure (tested). */
+	static FString ExportPlaceId(const FString& KnownPlaceId);
+
+	/** The place the open level was published to for the signed-in account on this API; empty when it was never published or nobody is signed in. */
+	static FString LevelPlaceId(UWorld* World);
+
+	/**
+	 * What Test Locally says about the level's stored avatar items: nothing when it stores none or they will resolve; else one
+	 * plain line. A preview resolves them through the owner route, which needs a real place and the creator's token. Pure (tested).
+	 */
+	static FString DescribeStoredAvatarItems(int32 NumStored, bool bSignedIn, bool bPublishedBefore);
 
 	/** Override when it names a file; else MANTLE_COOK_TOOL. False, with OutError saying what to set, when neither exists. */
 	static bool FindCookTool(const FString& Override, FString& OutTool, FString& OutError);

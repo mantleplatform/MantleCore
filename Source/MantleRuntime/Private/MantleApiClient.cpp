@@ -2,6 +2,7 @@
 #include "MantleApiClient.h"
 #include "MantleConnection.h"
 #include "MantleCosmeticItem.h"
+#include "MantlePlaceTypes.h"
 #include "MantlePreviewLaunch.h"
 #include "MantleRuntime.h"
 
@@ -163,7 +164,7 @@ namespace
 		const FHttpResponsePtr& Response);
 
 	/** Sends a POST under /server/ authenticated with the dedicated-server bearer token instead of the creator/player one BuildRequest defaults to. */
-	void SendServerTokenRequest(const FString& Path, const FString& Body, FMantleApiCallback OnDone)
+	void SendServerTokenRequest(const FString& Path, const FString& Body, FMantleApiCallback OnDone, const TCHAR* VerbName = TEXT("POST"))
 	{
 #if WITH_DEV_AUTOMATION_TESTS
 		if (FMantleApiClient::ServerTokenRequestForTesting)
@@ -174,11 +175,11 @@ namespace
 #endif
 		if (MantlePreviewLaunch::IsRequested())
 		{
-			RefusePreviewRequestAsync(TEXT("POST"), Path, OnDone);
+			RefusePreviewRequestAsync(VerbName, Path, OnDone);
 			return;
 		}
 		FMantleApiResult Refused;
-		if (RefuseLocalDraft(TEXT("POST"), Path, Body, Refused))
+		if (RefuseLocalDraft(VerbName, Path, Body, Refused))
 		{
 			AsyncTask(ENamedThreads::GameThread, [OnDone, Refused]() { OnDone.ExecuteIfBound(Refused); });
 			return;
@@ -193,7 +194,7 @@ namespace
 			return;
 		}
 
-		const FString Verb = TEXT("POST");
+		const FString Verb = VerbName;
 		const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = BuildRequest(Verb, Path, Body, Token);
 		Request->SetTimeout(FMantleApiClient::TimeoutSeconds);
 		Request->OnProcessRequestComplete().BindLambda(
@@ -337,9 +338,9 @@ FMantleApiResult FMantleApiClient::Send(
 namespace
 {
 void DispatchMantleAsyncRequest(const TSharedRef<IHttpRequest, ESPMode::ThreadSafe>& Request,
-	const FString& Verb, const FString& Path, FMantleApiCallback OnDone)
+	const FString& Verb, const FString& Path, FMantleApiCallback OnDone, const bool bAllowInPreview = false)
 {
-	if (MantlePreviewLaunch::IsRequested())
+	if (MantlePreviewLaunch::IsRequested() && !bAllowInPreview)
 	{
 		RefusePreviewRequestAsync(Verb, Path, OnDone);
 		return;
@@ -778,6 +779,121 @@ void FMantleApiClient::GetServerAvatarBodyMetricsAsync(const TArray<FString>& It
 {
 	// The same {"ids": [...]} body as a resolve.
 	SendServerTokenRequest(TEXT("/server/avatar/metrics"), MakeResolveAssetsBody(ItemIds), OnDone);
+}
+
+void FMantleApiClient::ResolveAvatarStorageAsync(const FString& PlaceId, const TArray<FMantleAvatarStorageEntry>& Entries, FMantleApiCallback OnDone,
+	const FString& PreviewCreatorToken)
+{
+	FString Body;
+	const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer =
+		TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Body);
+	Writer->WriteObjectStart();
+	Writer->WriteArrayStart(TEXT("entries"));
+	for (const FMantleAvatarStorageEntry& Entry : Entries)
+	{
+		Writer->WriteObjectStart();
+		Writer->WriteValue(TEXT("kind"), Entry.Kind);
+		Writer->WriteValue(TEXT("item"), Entry.Item);
+		Writer->WriteValue(TEXT("version"), Entry.Version);
+		Writer->WriteObjectEnd();
+	}
+	Writer->WriteArrayEnd();
+	Writer->WriteObjectEnd();
+	Writer->Close();
+	const FString Path = TEXT("/places/") + FGenericPlatformHttp::UrlEncode(PlaceId) + TEXT("/avatar-storage/resolve");
+	if (!PreviewCreatorToken.IsEmpty() && MantlePreviewLaunch::IsRequested())
+	{
+		// A preview is offline for everything else; its creator's own token may read this one route, and only this one.
+		const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = BuildRequest(TEXT("POST"), Path, Body, PreviewCreatorToken);
+		Request->SetTimeout(TimeoutSeconds);
+		DispatchMantleAsyncRequest(Request, TEXT("POST"), Path, OnDone, true);
+		return;
+	}
+	SendAsync(TEXT("POST"), Path, Body, OnDone);
+}
+
+FString FMantleApiClient::MakeAvatarCheckBody(const TArray<FString>& NamesOrItems, const FString& PlayerId)
+{
+	FString Body;
+	const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer =
+		TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Body);
+	Writer->WriteObjectStart();
+	if (!PlayerId.IsEmpty())
+	{
+		Writer->WriteValue(TEXT("playerId"), PlayerId);
+	}
+	Writer->WriteArrayStart(TEXT("items"));
+	for (const FString& Entry : NamesOrItems)
+	{
+		Writer->WriteObjectStart();
+		Writer->WriteValue(MantleCosmetic::IsItemId(Entry) ? TEXT("item") : TEXT("name"), Entry);
+		Writer->WriteObjectEnd();
+	}
+	Writer->WriteArrayEnd();
+	Writer->WriteObjectEnd();
+	Writer->Close();
+	return Body;
+}
+
+void FMantleApiClient::CheckServerAvatarAsync(const TArray<FString>& NamesOrItems, FMantleApiCallback OnDone, const FString& PlayerId)
+{
+	SendServerTokenRequest(TEXT("/server/avatar/check"), MakeAvatarCheckBody(NamesOrItems, PlayerId), OnDone);
+}
+
+FString FMantleApiClient::MakeSessionLookReportBody(const FString& PlayerId, const TArray<FString>& ItemIds)
+{
+	FString Body;
+	const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer =
+		TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Body);
+	Writer->WriteObjectStart();
+	Writer->WriteValue(TEXT("playerId"), PlayerId);
+	Writer->WriteArrayStart(TEXT("items"));
+	for (const FString& ItemId : ItemIds)
+	{
+		Writer->WriteValue(ItemId);
+	}
+	Writer->WriteArrayEnd();
+	Writer->WriteObjectEnd();
+	Writer->Close();
+	return Body;
+}
+
+void FMantleApiClient::ReportSessionLookAsync(const FString& PlayerId, const TArray<FString>& ItemIds, FMantleApiCallback OnDone)
+{
+	SendServerTokenRequest(TEXT("/server/avatar/session-look"), MakeSessionLookReportBody(PlayerId, ItemIds), OnDone, TEXT("PUT"));
+}
+
+FString FMantleApiClient::MakeServerAvatarLookPath(const FString& PlayerId)
+{
+	return TEXT("/server/avatar/look?user=") + FGenericPlatformHttp::UrlEncode(PlayerId);
+}
+
+void FMantleApiClient::GetServerAvatarLookAsync(const FString& PlayerId, FMantleApiCallback OnDone)
+{
+	SendServerTokenRequest(MakeServerAvatarLookPath(PlayerId), FString(), OnDone, TEXT("GET"));
+}
+
+FString FMantleApiClient::MakePlaceAvatarItemsPath(const FString& Slot, const TArray<FString>& Tags, const FString& Cursor, const int32 Limit)
+{
+	FString Path = FString::Printf(TEXT("/server/avatar/items?limit=%d"), FMath::Clamp(Limit, 1, 50));
+	if (!Slot.IsEmpty())
+	{
+		Path += TEXT("&slot=") + FGenericPlatformHttp::UrlEncode(Slot);
+	}
+	if (!Tags.IsEmpty())
+	{
+		Path += TEXT("&tags=") + FGenericPlatformHttp::UrlEncode(FString::Join(Tags, TEXT(",")));
+	}
+	if (!Cursor.IsEmpty())
+	{
+		Path += TEXT("&cursor=") + FGenericPlatformHttp::UrlEncode(Cursor);
+	}
+	return Path;
+}
+
+void FMantleApiClient::ListPlaceAvatarItemsAsync(const FString& Slot, const TArray<FString>& Tags, const FString& Cursor, const int32 Limit, FMantleApiCallback OnDone)
+{
+	SendServerTokenRequest(MakePlaceAvatarItemsPath(Slot, Tags, Cursor, Limit), FString(), OnDone, TEXT("GET"));
 }
 
 void FMantleApiClient::CreateAvatarItemAsync(const FString& ItemJson, const FString& IdempotencyKey, FMantleApiCallback OnDone)

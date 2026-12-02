@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleLibraryPanel.h"
+#include "MantleCosmeticPackage.h"
 #include "MantleCreatorSignIn.h"
 #include "MantlePlaceLimits.h"
 #include "MantlePlaceSettingsActor.h"
@@ -40,7 +41,10 @@
 #include "UObject/UnrealType.h"
 #include "Widgets/Docking/SDockTab.h"
 #include "Widgets/Images/SImage.h"
+#include "Framework/MultiBox/MultiBoxBuilder.h"
+#include "GenericPlatform/GenericPlatformHttp.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SComboButton.h"
 #include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Layout/SBorder.h"
@@ -190,9 +194,10 @@ namespace MantleLibraryPanelPrivate
 	class FStorageEdit
 	{
 	public:
-		explicit FStorageEdit(AMantlePlaceSettingsActor* InSettings)
+		explicit FStorageEdit(AMantlePlaceSettingsActor* InSettings, const bool bAvatarStorage = false)
 			: Settings(InSettings)
-			, Property(FindFProperty<FProperty>(AMantlePlaceSettingsActor::StaticClass(), GET_MEMBER_NAME_CHECKED(AMantlePlaceSettingsActor, Storage)))
+			, Property(FindFProperty<FProperty>(AMantlePlaceSettingsActor::StaticClass(), bAvatarStorage
+				? GET_MEMBER_NAME_CHECKED(AMantlePlaceSettingsActor, AvatarStorage) : GET_MEMBER_NAME_CHECKED(AMantlePlaceSettingsActor, Storage)))
 		{
 			Settings->Modify();
 			Settings->PreEditChange(Property);
@@ -729,23 +734,44 @@ void SMantleLibraryPanel::Construct(const FArguments& InArgs)
 						MakeToggle(LOCTEXT("KindWheels", "Wheels"), [this] { return Query.Kind.Equals(FMantleStorage::KindWheel, ESearchCase::CaseSensitive); },
 							[this] { SetKind(FMantleStorage::KindWheel); }, LOCTEXT("KindWheelsTip", "Only wheels: rims any car that can swap its wheels may wear once stored in your place."))
 					]
-					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 16, 0)
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 2, 0)
 					[
 						// Script packages, stored like any item; a Script Point anchors one in the level.
 						MakeToggle(LOCTEXT("KindScripts", "Scripts"), [this] { return Query.Kind.Equals(FMantleStorage::KindScript, ESearchCase::CaseSensitive); },
 							[this] { SetKind(FMantleStorage::KindScript); }, LOCTEXT("KindScriptsTip", "Only script packages: scripts another creator published, which run in your place once stored."))
+					]
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 16, 0)
+					[
+						// Bodies, hair, clothing and emotes, offered for place use (mantle#296).
+						MakeToggle(LOCTEXT("KindAvatarItems", "Avatar items"), [this] { return IsAvatarKind(); },
+							[this] { SetKind(FMantleAvatarLibrary::KindFilter()); },
+							LOCTEXT("KindAvatarItemsTip", "Bodies, hair, clothing and emotes offered for place use. Getting one here never lets you wear it."))
 					]
 					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 2, 0)
 					[
 						MakeToggle(LOCTEXT("ScopeMine", "Mine"), [this] { return bMine; }, [this] { SetMine(true); },
 							LOCTEXT("ScopeMineTip", "What you published and what you got."))
 					]
-					+ SHorizontalBox::Slot().AutoWidth()
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 2, 0)
 					[
-						MakeToggle(LOCTEXT("ScopeAll", "All"), [this] { return !bMine; }, [this] { SetMine(false); },
+						MakeToggle(LOCTEXT("ScopeAll", "All"), [this] { return !bMine && !bHeld; }, [this] { SetMine(false); },
 							LOCTEXT("ScopeAllTip", "Yours, and other creators' public items while Mantle lists them."))
 					]
+					+ SHorizontalBox::Slot().AutoWidth()
+					[
+						// Avatar items only: what you hold from other creators for place use, retired ones marked as held, not offered.
+						SNew(SBox)
+						.Visibility_Lambda([this] { return IsAvatarKind() ? EVisibility::Visible : EVisibility::Collapsed; })
+						[
+							MakeToggle(LOCTEXT("ScopeHeld", "Held"), [this] { return bHeld; }, [this] { bHeld = true; bMine = false; Refresh(); },
+								LOCTEXT("ScopeHeldTip", "Avatar items you got for place use. If their creator retired one, it stays here, marked as held."))
+						]
+					]
 				]
+					+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
+					[
+						MakeAvatarFilterRow()
+					]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
 				[
 					SNew(STextBlock)
@@ -836,15 +862,18 @@ void SMantleLibraryPanel::SetKind(const FString& Kind)
 	if (!Query.Kind.Equals(Kind, ESearchCase::CaseSensitive))
 	{
 		Query.Kind = Kind;
+		// Held belongs to Avatar items; leaving it puts Mine or All back in charge of the scope.
+		bHeld = false;
 		Refresh();
 	}
 }
 
 void SMantleLibraryPanel::SetMine(const bool bInMine)
 {
-	if (bMine != bInMine)
+	if (bMine != bInMine || bHeld)
 	{
 		bMine = bInMine;
+		bHeld = false;
 		Refresh();
 	}
 }
@@ -861,6 +890,12 @@ void SMantleLibraryPanel::RequestPage(const FString& Cursor, const bool bAppend)
 		NextCursor.Reset();
 	}
 	RebuildTiles();
+
+	if (IsAvatarKind())
+	{
+		RequestAvatarPage(Cursor, bAppend, Serial);
+		return;
+	}
 
 	FMantleLibraryQuery Asked = Query;
 	Asked.Search = SearchText;
@@ -971,6 +1006,7 @@ TSharedRef<SWidget> SMantleLibraryPanel::BuildTile(const FMantleLibraryCard& Car
 	const bool bIsVehicle = Card.Kind.Equals(TEXT("vehicle"), ESearchCase::CaseSensitive);
 	const bool bIsScript = Card.Kind.Equals(FMantleStorage::KindScript, ESearchCase::CaseSensitive);
 	const bool bIsWheel = Card.Kind.Equals(FMantleStorage::KindWheel, ESearchCase::CaseSensitive);
+	const FMantleAvatarLibraryItem* const AvatarItem = Card.Kind.Equals(FMantleAvatarLibrary::KindFilter(), ESearchCase::CaseSensitive) ? AvatarItems.Find(Card.Id) : nullptr;
 	FString KindWord(TEXT("Item"));
 	if (bIsWeapon)
 	{
@@ -992,6 +1028,10 @@ TSharedRef<SWidget> SMantleLibraryPanel::BuildTile(const FMantleLibraryCard& Car
 		{
 			KindWord = FString::Printf(TEXT("Script package, %d file%s"), Latest->Scripts.Num(), Latest->Scripts.Num() == 1 ? TEXT("") : TEXT("s"));
 		}
+	}
+	else if (AvatarItem)
+	{
+		KindWord = AvatarItem->Slot.IsEmpty() ? FString(TEXT("Avatar item")) : AvatarItem->Slot.Left(1).ToUpper() + AvatarItem->Slot.Mid(1);
 	}
 	else if (!Card.Kind.IsEmpty())
 	{
@@ -1132,6 +1172,34 @@ TSharedRef<SWidget> SMantleLibraryPanel::BuildTile(const FMantleLibraryCard& Car
 			.Text(FText::FromString(Byline))
 		];
 
+	if (AvatarItem)
+	{
+		// Tags, and for the caller's own item what each use is offered as (or that it is retired: held, not offered).
+		if (!AvatarItem->Tags.IsEmpty())
+		{
+			Column->AddSlot().AutoHeight()
+			[
+				SNew(STextBlock)
+				.Font(FAppStyle::GetFontStyle("SmallFont"))
+				.ColorAndOpacity(FSlateColor::UseSubduedForeground())
+				.OverflowPolicy(ETextOverflowPolicy::Ellipsis)
+				.ToolTipText(FText::FromString(FString::Join(AvatarItem->Tags, TEXT(", "))))
+				.Text(FText::FromString(TEXT("Tags: ") + FString::Join(AvatarItem->Tags, TEXT(", "))))
+			];
+		}
+		const FString OffersLine = FMantleAvatarLibrary::OffersLine(*AvatarItem);
+		if (!OffersLine.IsEmpty())
+		{
+			Column->AddSlot().AutoHeight()
+			[
+				SNew(STextBlock)
+				.AutoWrapText(true)
+				.Font(FAppStyle::GetFontStyle("SmallFont"))
+				.Text(FText::FromString(OffersLine))
+			];
+		}
+	}
+
 	if (const FNote* Note = TileNotes.Find(Card.Id))
 	{
 		Column->AddSlot().AutoHeight().Padding(0, 4, 0, 0)
@@ -1146,11 +1214,13 @@ TSharedRef<SWidget> SMantleLibraryPanel::BuildTile(const FMantleLibraryCard& Car
 
 	const bool bBusy = TileBusy.Contains(Card.Id);
 	const bool bCanUse = Card.CanUse();
-	const int32 StoredIndex = FMantleLibraryStorage::FindItem(StorageSnapshot, Card.Id);
-	const bool bUpdatable = FMantleLibraryStorage::FindUpdatable(StorageSnapshot, Card.Id, Card.LatestVersion) != INDEX_NONE;
+	const int32 StoredIndex = AvatarItem ? FMantleAvatarStorage::FindItem(AvatarStorageSnapshot, Card.Id) : FMantleLibraryStorage::FindItem(StorageSnapshot, Card.Id);
+	const bool bUpdatable = AvatarItem ? FMantleAvatarStorage::FindUpdatable(AvatarStorageSnapshot, Card.Id, Card.LatestVersion) != INDEX_NONE
+		: FMantleLibraryStorage::FindUpdatable(StorageSnapshot, Card.Id, Card.LatestVersion) != INDEX_NONE;
 
-	FText AddLabel = LOCTEXT("AddToStorage", "Add to storage");
-	FText AddTip = LOCTEXT("AddToStorageTip", "Add this item to this place's storage, pinned at its latest version.");
+	FText AddLabel = AvatarItem ? LOCTEXT("AddToAvatarStorage", "Add to place") : LOCTEXT("AddToStorage", "Add to storage");
+	FText AddTip = AvatarItem ? LOCTEXT("AddToAvatarStorageTip", "Add this item to this place's avatar storage, pinned at its current approved version.")
+		: LOCTEXT("AddToStorageTip", "Add this item to this place's storage, pinned at its latest version.");
 	bool bAddEnabled = bCanUse && !bBusy;
 	if (!bCanUse)
 	{
@@ -1172,6 +1242,11 @@ TSharedRef<SWidget> SMantleLibraryPanel::BuildTile(const FMantleLibraryCard& Car
 		bAddEnabled = false;
 		AddTip = FText::Format(LOCTEXT("AddNotActive", "This item is {0}, so a place cannot store it."), FText::FromString(Card.Status));
 	}
+	else if (AvatarItem && AvatarItem->bMine && !AvatarItem->IsRetired() && AvatarItem->PlaceOffer == TEXT("off"))
+	{
+		bAddEnabled = false;
+		AddTip = LOCTEXT("AddPlaceOff", "Turn place use on for this item first.");
+	}
 	else if (bUpdatable)
 	{
 		AddLabel = FText::Format(LOCTEXT("UpdateTo", "Update to v{0}"), FText::AsNumber(Card.LatestVersion));
@@ -1192,7 +1267,7 @@ TSharedRef<SWidget> SMantleLibraryPanel::BuildTile(const FMantleLibraryCard& Car
 		[
 			SNew(SButton)
 			.Text(LOCTEXT("Get", "Get"))
-			.ToolTipText(LOCTEXT("GetTip", "Add this public item to your library so you can store it in a place."))
+			.ToolTipText(AvatarItem ? FText::FromString(FMantleAvatarLibrary::GetNote()) : LOCTEXT("GetTip", "Add this public item to your library so you can store it in a place."))
 			.IsEnabled(!bBusy)
 			.OnClicked_Lambda([this, Card] { return OnGetClicked(Card); })
 		];
@@ -1205,7 +1280,32 @@ TSharedRef<SWidget> SMantleLibraryPanel::BuildTile(const FMantleLibraryCard& Car
 		.IsEnabled(bAddEnabled)
 		.OnClicked_Lambda([this, Card] { return OnAddClicked(Card); })
 	];
-	if (Card.bOwned)
+	if (AvatarItem && AvatarItem->bMine)
+	{
+		if (!AvatarItem->IsRetired() && !AvatarItem->IsDelisted())
+		{
+			Buttons->AddSlot().Padding(0, 0, 4, 4)
+			[
+				MakeOfferMenuButton(*AvatarItem, true)
+			];
+			Buttons->AddSlot().Padding(0, 0, 4, 4)
+			[
+				MakeOfferMenuButton(*AvatarItem, false)
+			];
+		}
+		if (!AvatarItem->IsDelisted())
+		{
+			Buttons->AddSlot().Padding(0, 0, 4, 4)
+			[
+				SNew(SButton)
+				.Text(LOCTEXT("RetireAvatar", "Retire or delete"))
+				.ToolTipText(LOCTEXT("RetireAvatarTip", "Deleted if nobody else has it; retired if another account does. Everyone who has it keeps it."))
+				.IsEnabled(!bBusy && !AvatarItem->IsRetired())
+				.OnClicked_Lambda([this, Card] { RetireOrDelete(Card); return FReply::Handled(); })
+			];
+		}
+	}
+	else if (Card.bOwned)
 	{
 		Buttons->AddSlot().Padding(0, 0, 4, 4)
 		[
@@ -1257,6 +1357,11 @@ FReply SMantleLibraryPanel::OnGetClicked(FMantleLibraryCard Card)
 	}
 	TileBusy.Add(Card.Id);
 	SetTileNote(Card.Id, TEXT("Getting..."), false);
+	if (Card.Kind.Equals(FMantleAvatarLibrary::KindFilter(), ESearchCase::CaseSensitive))
+	{
+		GetAvatarItem(Card);
+		return FReply::Handled();
+	}
 
 	const FString ItemId = Card.Id;
 	const TWeakPtr<SMantleLibraryPanel> WeakThis = SharedThis(this);
@@ -1362,9 +1467,12 @@ void SMantleLibraryPanel::FinishDelist(const FString& ItemId, const FString& Ite
 FReply SMantleLibraryPanel::OnAddClicked(FMantleLibraryCard Card)
 {
 	FString Message;
-	const bool bUpdate = FMantleLibraryStorage::FindUpdatable(StorageSnapshot, Card.Id, Card.LatestVersion) != INDEX_NONE;
+	const bool bAvatar = Card.Kind.Equals(FMantleAvatarLibrary::KindFilter(), ESearchCase::CaseSensitive);
+	const bool bUpdate = bAvatar ? FMantleAvatarStorage::FindUpdatable(AvatarStorageSnapshot, Card.Id, Card.LatestVersion) != INDEX_NONE
+		: FMantleLibraryStorage::FindUpdatable(StorageSnapshot, Card.Id, Card.LatestVersion) != INDEX_NONE;
 	Remember(Card);
-	const bool bDone = bUpdate ? ApplyUpdate(Card.Id, Card.LatestVersion, Message) : ApplyAdd(Card, Message);
+	const bool bDone = bAvatar ? (bUpdate ? ApplyAvatarUpdate(Card.Id, Card.LatestVersion, Message) : ApplyAvatarAdd(Card, Message))
+		: (bUpdate ? ApplyUpdate(Card.Id, Card.LatestVersion, Message) : ApplyAdd(Card, Message));
 	RefreshStorageSnapshot();
 	StorageNote.Text = Message;
 	StorageNote.bError = !bDone;
@@ -1601,6 +1709,7 @@ void SMantleLibraryPanel::RefreshStorageSnapshot()
 		SettingsActor = Settings;
 	}
 	StorageSnapshot.Reset();
+	AvatarStorageSnapshot.Reset();
 	if (Settings)
 	{
 		for (const FMantleStorageSetting& Setting : Settings->Storage)
@@ -1611,9 +1720,14 @@ void SMantleLibraryPanel::RefreshStorageSnapshot()
 			Stored.Version = Setting.Version;
 			StorageSnapshot.Add(MoveTemp(Stored));
 		}
+		AMantlePlaceSettingsActor::ApplyAvatarStorageTo(World, AvatarStorageSnapshot);
 	}
 	bStorageHasSettings = Settings != nullptr;
 	StorageSignature = Signature(StorageSnapshot) + (bStorageHasSettings ? TEXT("+") : TEXT("-"));
+	for (const FMantleAvatarStorageEntry& Entry : AvatarStorageSnapshot)
+	{
+		StorageSignature += FString::Printf(TEXT("a:%s|%s|%d;"), *Entry.Name, *Entry.Item, Entry.Version);
+	}
 }
 
 EActiveTimerReturnType SMantleLibraryPanel::TickStorage(double InCurrentTime, float InDeltaTime)
@@ -1759,7 +1873,7 @@ void SMantleLibraryPanel::RebuildStorage()
 		return;
 	}
 	StorageBox->ClearChildren();
-	if (StorageSnapshot.IsEmpty())
+	if (StorageSnapshot.IsEmpty() && AvatarStorageSnapshot.IsEmpty())
 	{
 		StorageBox->AddSlot().AutoHeight()
 		[
@@ -1865,9 +1979,15 @@ void SMantleLibraryPanel::RebuildStorage()
 			]
 		];
 	}
+	TArray<FString> AvatarToLookUp;
+	AddAvatarStorageRows(AvatarToLookUp);
 	for (const FString& ItemId : ToLookUp)
 	{
 		LookUpItem(ItemId);
+	}
+	for (const FString& ItemId : AvatarToLookUp)
+	{
+		LookUpAvatarItem(ItemId);
 	}
 }
 
@@ -1903,6 +2023,617 @@ FReply SMantleLibraryPanel::OnSelectPlaceSettings()
 		GEditor->SelectActor(Settings, /*bInSelected*/ true, /*bNotify*/ true);
 	}
 	return FReply::Handled();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// This place's avatar storage (mantle#296): Add to place, Update (re-pin) and Remove, each one undoable step.
+
+bool SMantleLibraryPanel::ApplyAvatarAdd(const FMantleLibraryCard& Card, FString& OutMessage)
+{
+	using namespace MantleLibraryPanelPrivate;
+	UWorld* World = EditorWorld();
+	if (!World)
+	{
+		OutMessage = TEXT("Open a level first: avatar storage belongs to the level.");
+		return false;
+	}
+	if (!Card.CanUse())
+	{
+		OutMessage = TEXT("Get this item first.");
+		return false;
+	}
+	TArray<FMantleAvatarStorageEntry> Entries;
+	AMantlePlaceSettingsActor::ApplyAvatarStorageTo(World, Entries);
+	const FMantleAvatarAddPlan Plan = FMantleAvatarStorage::PlanAdd(Entries, Card.Id, Card.Name, Card.LatestVersion, Card.Status);
+	if (Plan.Result != EMantleAvatarAdd::Added)
+	{
+		OutMessage = Plan.Message;
+		return false;
+	}
+	FScopedTransaction Transaction(LOCTEXT("AddToAvatarStorageUndo", "Add avatar item to place avatar storage"));
+	AMantlePlaceSettingsActor* Settings = AMantlePlaceSettingsActor::FindOrAdd(World);
+	if (!Settings)
+	{
+		Transaction.Cancel();
+		OutMessage = TEXT("Could not add Mantle Place Settings to this level.");
+		return false;
+	}
+	{
+		FStorageEdit Edit(Settings, /*bAvatarStorage*/ true);
+		FMantleAvatarStorageSetting Setting;
+		Setting.Name = Plan.Entry.Name;
+		Setting.Kind = Plan.Entry.Kind;
+		Setting.Item = Plan.Entry.Item;
+		Setting.Version = Plan.Entry.Version;
+		Settings->AvatarStorage.Add(MoveTemp(Setting));
+	}
+	OutMessage = Plan.Message + TEXT(" NPCs and looks in this place can use it by this name or its id.");
+	return true;
+}
+
+bool SMantleLibraryPanel::ApplyAvatarUpdate(const FString& ItemId, const int32 Version, FString& OutMessage)
+{
+	using namespace MantleLibraryPanelPrivate;
+	AMantlePlaceSettingsActor* Settings = AMantlePlaceSettingsActor::Find(EditorWorld());
+	if (!Settings)
+	{
+		OutMessage = TEXT("This level stores no avatar items.");
+		return false;
+	}
+	TArray<FMantleAvatarStorageEntry> Entries;
+	AMantlePlaceSettingsActor::ApplyAvatarStorageTo(EditorWorld(), Entries);
+	if (const FMantleLibraryCard* Item = Known.Find(ItemId))
+	{
+		if (!FMantleLibraryStorage::IsUsableStatus(Item->Status))
+		{
+			OutMessage = FString::Printf(TEXT("This item is %s, so its pin cannot be moved."), *Item->Status);
+			return false;
+		}
+	}
+	if (!FMantleAvatarStorage::Repin(Entries, ItemId, Version, OutMessage))
+	{
+		return false;
+	}
+	const FScopedTransaction Transaction(LOCTEXT("UpdateAvatarStorageUndo", "Move stored avatar item to a newer version"));
+	FStorageEdit Edit(Settings, /*bAvatarStorage*/ true);
+	const int32 Index = Settings->AvatarStorage.IndexOfByPredicate([&ItemId](const FMantleAvatarStorageSetting& Setting) { return Setting.Item.Equals(ItemId, ESearchCase::CaseSensitive); });
+	if (Index != INDEX_NONE)
+	{
+		Settings->AvatarStorage[Index].Version = Version;
+	}
+	return true;
+}
+
+bool SMantleLibraryPanel::ApplyAvatarRemove(const FString& EntryName, FString& OutMessage)
+{
+	using namespace MantleLibraryPanelPrivate;
+	AMantlePlaceSettingsActor* Settings = AMantlePlaceSettingsActor::Find(EditorWorld());
+	const int32 Index = Settings ? Settings->AvatarStorage.IndexOfByPredicate([&EntryName](const FMantleAvatarStorageSetting& Setting) { return Setting.Name.Equals(EntryName, ESearchCase::CaseSensitive); }) : INDEX_NONE;
+	if (Index == INDEX_NONE)
+	{
+		OutMessage = TEXT("That entry is already gone.");
+		return false;
+	}
+	const FScopedTransaction Transaction(LOCTEXT("RemoveAvatarStorageUndo", "Remove avatar item from place avatar storage"));
+	FStorageEdit Edit(Settings, /*bAvatarStorage*/ true);
+	Settings->AvatarStorage.RemoveAt(Index);
+	OutMessage = FString::Printf(TEXT("Removed \"%s\"."), *EntryName);
+	return true;
+}
+
+void SMantleLibraryPanel::AddAvatarStorageRows(TArray<FString>& ToLookUp)
+{
+	using namespace MantleLibraryPanelPrivate;
+	if (AvatarStorageSnapshot.IsEmpty())
+	{
+		return;
+	}
+	StorageBox->AddSlot().AutoHeight().Padding(0, 8, 0, 4)
+	[
+		SNew(STextBlock)
+		.Font(FAppStyle::GetFontStyle("NormalFontBold"))
+		.Text(FText::Format(LOCTEXT("AvatarStorageHeading", "Avatar storage ({0} of {1})"),
+			FText::AsNumber(AvatarStorageSnapshot.Num()), FText::AsNumber(FMantlePlaceLimits::MaxAvatarStorageEntries)))
+	];
+	const FString OverCap = FMantleAvatarStorage::OverCapWarning(AvatarStorageSnapshot.Num());
+	if (!OverCap.IsEmpty())
+	{
+		StorageBox->AddSlot().AutoHeight().Padding(0, 0, 0, 4)
+		[
+			SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(ErrorColor()).Text(FText::FromString(OverCap))
+		];
+	}
+	// The rows of a very large list are not all drawn: the first ones, and a line saying how many more there are.
+	constexpr int32 MaxRowsShown = 100;
+	for (int32 Index = 0; Index < AvatarStorageSnapshot.Num() && Index < MaxRowsShown; ++Index)
+	{
+		const FMantleAvatarStorageEntry& Entry = AvatarStorageSnapshot[Index];
+		const FMantleLibraryCard* Item = Known.Find(Entry.Item);
+		if (!Item)
+		{
+			ToLookUp.AddUnique(Entry.Item);
+		}
+		FString Detail;
+		bool bError = false;
+		if (Item)
+		{
+			Detail = FString::Printf(TEXT("%s by %s  -  pinned v%d"), *Item->Name, Item->CreatorName.IsEmpty() ? TEXT("unknown") : *Item->CreatorName, Entry.Version);
+			if (Item->LatestVersion > Entry.Version)
+			{
+				Detail += FString::Printf(TEXT(" (v%d is out; Update moves it)"), Item->LatestVersion);
+			}
+			// The card's status says "active" for a held item (the runtime card has no field for retired-by-creator), so the
+			// avatar list's own record is asked too.
+			const FMantleAvatarLibraryItem* AvatarRecord = AvatarItems.Find(Entry.Item);
+			if (Item->Status == TEXT("retired") || (AvatarRecord && AvatarRecord->bHeldRetired))
+			{
+				Detail += TEXT("  -  retired by its creator; it keeps working here");
+			}
+		}
+		else if (const FString* Failure = LookupFailed.Find(Entry.Item))
+		{
+			Detail = FString::Printf(TEXT("Could not look the item up: %s  -  pinned v%d"), **Failure, Entry.Version);
+			bError = true;
+		}
+		else
+		{
+			Detail = FString::Printf(TEXT("%s  -  pinned v%d"), FMantleCreatorSignIn::IsSignedIn() ? TEXT("Looking up the item...") : TEXT("Sign in and press Refresh to see its name"), Entry.Version);
+		}
+		const FString EntryName = Entry.Name;
+		const FString ItemId = Entry.Item;
+		const int32 LatestVersion = Item ? Item->LatestVersion : 0;
+		const bool bCanUpdate = Item && Item->LatestVersion > Entry.Version && FMantleLibraryStorage::IsUsableStatus(Item->Status);
+		StorageBox->AddSlot().AutoHeight().Padding(0, 0, 0, 4)
+		[
+			SNew(SBorder)
+			.BorderImage(FAppStyle::GetBrush("ToolPanel.DarkGroupBorder"))
+			.Padding(6.0f)
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+				[
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						SNew(STextBlock).Font(FAppStyle::GetFontStyle("NormalFontBold")).ToolTipText(FText::FromString(ItemId)).Text(FText::FromString(EntryName))
+					]
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						SNew(STextBlock).AutoWrapText(true).Font(FAppStyle::GetFontStyle("SmallFont"))
+						.ColorAndOpacity(bError ? ErrorColor() : FSlateColor::UseSubduedForeground()).Text(FText::FromString(Detail))
+					]
+				]
+				+ SHorizontalBox::Slot().AutoWidth().Padding(6, 0, 0, 0).VAlign(VAlign_Center)
+				[
+					SNew(SButton)
+					.Visibility(bCanUpdate ? EVisibility::Visible : EVisibility::Collapsed)
+					.Text(LOCTEXT("UpdateAvatarLatest", "Update to latest"))
+					.ToolTipText(LOCTEXT("UpdateAvatarLatestTip", "Pin the item's newest version. Nothing moves on its own: publish again to bring it into the place."))
+					.OnClicked_Lambda([this, ItemId, LatestVersion] { return OnUpdateAvatarEntry(ItemId, LatestVersion); })
+				]
+				+ SHorizontalBox::Slot().AutoWidth().Padding(6, 0, 0, 0).VAlign(VAlign_Center)
+				[
+					SNew(SButton)
+					.Text(LOCTEXT("RemoveAvatar", "Remove"))
+					.ToolTipText(LOCTEXT("RemoveAvatarTip", "Take the item out of this place's avatar storage (Undo brings it back)."))
+					.OnClicked_Lambda([this, EntryName] { return OnRemoveAvatarEntry(EntryName); })
+				]
+			]
+		];
+	}
+	if (AvatarStorageSnapshot.Num() > MaxRowsShown)
+	{
+		StorageBox->AddSlot().AutoHeight()
+		[
+			SNew(STextBlock).ColorAndOpacity(FSlateColor::UseSubduedForeground())
+			.Text(FText::Format(LOCTEXT("AvatarStorageMore", "...and {0} more. The full list is under Avatar Storage in Mantle Place Settings."), FText::AsNumber(AvatarStorageSnapshot.Num() - MaxRowsShown)))
+		];
+	}
+}
+
+void SMantleLibraryPanel::LookUpAvatarItem(const FString& ItemId)
+{
+	if (!FMantleCreatorSignIn::IsSignedIn() || LookupPending.Contains(ItemId) || LookupFailed.Contains(ItemId))
+	{
+		return;
+	}
+	LookupPending.Add(ItemId);
+	const TWeakPtr<SMantleLibraryPanel> WeakThis = SharedThis(this);
+	FMantleApiClient::SendAsync(TEXT("GET"), TEXT("/avatar/items/") + FGenericPlatformHttp::UrlEncode(ItemId), FString(), FMantleApiCallback::CreateLambda([WeakThis, ItemId](const FMantleApiResult& Result)
+	{
+		if (const TSharedPtr<SMantleLibraryPanel> Panel = WeakThis.Pin())
+		{
+			Panel->FinishAvatarLookup(ItemId, Result);
+		}
+	}));
+}
+
+void SMantleLibraryPanel::FinishAvatarLookup(const FString& ItemId, const FMantleApiResult& Result)
+{
+	LookupPending.Remove(ItemId);
+	TSharedPtr<FJsonObject> Object;
+	FMantleAvatarLibraryItem Item;
+	if (Result.bSuccess && FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Result.Body), Object) && FMantleAvatarLibrary::ParseItem(Object, false, Item))
+	{
+		Item.bOwned = true;
+		Remember(FMantleAvatarLibrary::ToCard(Item));
+		AvatarItems.FindOrAdd(ItemId) = Item;
+	}
+	else
+	{
+		LookupFailed.Add(ItemId, Result.bSuccess ? FString(TEXT("Mantle's answer was not an avatar item.")) : Result.Message);
+	}
+	RebuildStorage();
+}
+
+FReply SMantleLibraryPanel::OnRemoveAvatarEntry(FString EntryName)
+{
+	FString Message;
+	const bool bDone = ApplyAvatarRemove(EntryName, Message);
+	StorageNote.Text = Message;
+	StorageNote.bError = !bDone;
+	RefreshStorageSnapshot();
+	RebuildStorage();
+	RebuildTiles();
+	return FReply::Handled();
+}
+
+FReply SMantleLibraryPanel::OnUpdateAvatarEntry(FString ItemId, const int32 LatestVersion)
+{
+	FString Message;
+	const bool bDone = ApplyAvatarUpdate(ItemId, LatestVersion, Message);
+	StorageNote.Text = Message;
+	StorageNote.bError = !bDone;
+	RefreshStorageSnapshot();
+	RebuildStorage();
+	RebuildTiles();
+	return FReply::Handled();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Avatar items (mantle#296): bodies, hair, clothing and emotes. Their lists, Get and offers have routes of their own; the tiles,
+// thumbnails, notes and place storage are this panel's.
+
+TSharedRef<SWidget> SMantleLibraryPanel::MakeAvatarFilterRow()
+{
+	return SNew(SHorizontalBox)
+		.Visibility_Lambda([this] { return IsAvatarKind() ? EVisibility::Visible : EVisibility::Collapsed; })
+		+ SHorizontalBox::Slot().FillWidth(0.4f).Padding(0, 0, 6, 0)
+		[
+			SNew(SEditableTextBox)
+			.HintText(LOCTEXT("AvatarSlotHint", "Slot, such as top, hair or emote (empty: all)"))
+			.OnTextChanged_Lambda([this](const FText& Text) { AvatarSlotText = Text.ToString(); })
+			.OnTextCommitted_Lambda([this](const FText&, ETextCommit::Type CommitType) { if (CommitType == ETextCommit::OnEnter) { Refresh(); } })
+		]
+		+ SHorizontalBox::Slot().FillWidth(0.6f)
+		[
+			SNew(SEditableTextBox)
+			.HintText(LOCTEXT("AvatarTagsHint", "Tags, separated by commas (an item must have every one)"))
+			.OnTextChanged_Lambda([this](const FText& Text) { AvatarTagsText = Text.ToString(); })
+			.OnTextCommitted_Lambda([this](const FText&, ETextCommit::Type CommitType) { if (CommitType == ETextCommit::OnEnter) { Refresh(); } })
+		];
+}
+
+void SMantleLibraryPanel::RequestAvatarPage(const FString& Cursor, const bool bAppend, const int32 Serial)
+{
+	const TArray<FString> Tags = FMantleCosmeticPackage::ParseTags(AvatarTagsText);
+	const FString TagsProblem = FMantleCosmeticPackage::TagsError(Tags);
+	if (!TagsProblem.IsEmpty())
+	{
+		bLoading = false;
+		bLoaded = true;
+		ListError = TagsProblem;
+		RebuildTiles();
+		return;
+	}
+	const FString Path = FMantleAvatarLibrary::MakeListPath(bMine, AvatarSlotText, Tags, SearchText, Cursor, Query.Limit, bHeld);
+	const TWeakPtr<SMantleLibraryPanel> WeakThis = SharedThis(this);
+	FMantleApiClient::SendAsync(TEXT("GET"), Path, FString(), FMantleApiCallback::CreateLambda([WeakThis, Serial, bAppend](const FMantleApiResult& Result)
+	{
+		if (const TSharedPtr<SMantleLibraryPanel> Panel = WeakThis.Pin())
+		{
+			Panel->OnAvatarPageAnswer(Result, Serial, bAppend);
+		}
+	}));
+}
+
+void SMantleLibraryPanel::OnAvatarPageAnswer(const FMantleApiResult& Result, const int32 Serial, const bool bAppend)
+{
+	if (Serial != RequestSerial)
+	{
+		return;
+	}
+	bLoading = false;
+	bLoaded = true;
+	if (!Result.bSuccess)
+	{
+		ListError = Result.Message.IsEmpty() ? FString(TEXT("Mantle could not list the avatar items.")) : Result.Message;
+		RebuildTiles();
+		return;
+	}
+	TArray<FMantleAvatarLibraryItem> Page;
+	FString Next;
+	FString Error;
+	if (!FMantleAvatarLibrary::ParsePage(Result.Body, bMine, Page, Next, Error))
+	{
+		ListError = Error;
+		RebuildTiles();
+		return;
+	}
+	if (!bAppend)
+	{
+		Cards.Reset();
+	}
+	// The own list has no tag filter or search on the server; the same two are applied here.
+	const TArray<FString> WantedTags = FMantleCosmeticPackage::ParseTags(AvatarTagsText);
+	const FString Needle = SearchText.TrimStartAndEnd();
+	for (FMantleAvatarLibraryItem& Item : Page)
+	{
+		if (bMine)
+		{
+			bool bAllTags = true;
+			for (const FString& WantedTag : WantedTags)
+			{
+				bAllTags = bAllTags && Item.Tags.Contains(WantedTag);
+			}
+			if (!bAllTags || (!Needle.IsEmpty() && !Item.Name.Contains(Needle, ESearchCase::IgnoreCase)))
+			{
+				continue;
+			}
+		}
+		const bool bSeen = Cards.ContainsByPredicate([&Item](const FMantleLibraryCard& Other) { return Other.Id.Equals(Item.Id, ESearchCase::CaseSensitive); });
+		if (bSeen)
+		{
+			continue;
+		}
+		// Everything on the held list is held by the caller.
+		Item.bOwned = Item.bOwned || bHeld;
+		// A catalog card of the caller's own item keeps the picture; the own list has none to give.
+		if (Item.bMine)
+		{
+			if (const FMantleAvatarLibraryItem* Seen = AvatarItems.Find(Item.Id); Seen && Item.ThumbnailUrl.IsEmpty())
+			{
+				Item.ThumbnailUrl = Seen->ThumbnailUrl;
+			}
+		}
+		const FMantleLibraryCard Card = FMantleAvatarLibrary::ToCard(Item);
+		AvatarItems.Add(Item.Id, Item);
+		Remember(Card);
+		Cards.Add(Card);
+	}
+	NextCursor = Next;
+	RebuildTiles();
+}
+
+void SMantleLibraryPanel::GetAvatarItem(const FMantleLibraryCard& Card)
+{
+	const FString ItemId = Card.Id;
+	const TWeakPtr<SMantleLibraryPanel> WeakThis = SharedThis(this);
+	FMantleApiClient::SendAsync(TEXT("POST"), FMantleAvatarLibrary::GetPath(ItemId), FString(), FMantleApiCallback::CreateLambda([WeakThis, ItemId](const FMantleApiResult& Result)
+	{
+		const TSharedPtr<SMantleLibraryPanel> Panel = WeakThis.Pin();
+		if (!Panel.IsValid())
+		{
+			return;
+		}
+		Panel->TileBusy.Remove(ItemId);
+		if (!Result.bSuccess)
+		{
+			Panel->SetTileNote(ItemId, Result.Message.IsEmpty() ? FString(TEXT("Mantle could not add the item to your library.")) : Result.Message, true);
+			return;
+		}
+		for (FMantleLibraryCard& Card : Panel->Cards)
+		{
+			if (Card.Id.Equals(ItemId, ESearchCase::CaseSensitive))
+			{
+				Card.bAcquired = true;
+				Panel->Remember(Card);
+			}
+		}
+		if (FMantleAvatarLibraryItem* Item = Panel->AvatarItems.Find(ItemId))
+		{
+			Item->bOwned = true;
+		}
+		Panel->SetTileNote(ItemId, TEXT("Got it for place use. You can add it to this place now. ") + FMantleAvatarLibrary::GetNote(), false);
+	}));
+}
+
+TSharedRef<SWidget> SMantleLibraryPanel::MakeOfferMenuButton(const FMantleAvatarLibraryItem& Item, const bool bWearUse)
+{
+	const FString ItemId = Item.Id;
+	const FString Current = bWearUse ? Item.WearOffer : Item.PlaceOffer;
+	const FText Label = FText::FromString(FString::Printf(TEXT("%s: %s"), bWearUse ? TEXT("Wear") : TEXT("Place use"), *FMantleAvatarLibrary::OfferWord(Current)));
+	return SNew(SComboButton)
+		.ButtonContent()
+		[
+			SNew(STextBlock).Text(Label)
+		]
+		.OnGetMenuContent_Lambda([this, ItemId, bWearUse, Current]() -> TSharedRef<SWidget>
+		{
+			FMenuBuilder Menu(true, nullptr);
+			for (const TCHAR* Offer : { TEXT("off"), TEXT("owner"), TEXT("public") })
+			{
+				const FString OfferName = Offer;
+				Menu.AddMenuEntry(FText::FromString(FMantleAvatarLibrary::OfferWord(OfferName)), FText::GetEmpty(), FSlateIcon(),
+					FUIAction(FExecuteAction::CreateLambda([this, ItemId, bWearUse, OfferName] { ChangeOffer(ItemId, bWearUse, OfferName); }),
+						FCanExecuteAction::CreateLambda([Current, OfferName] { return OfferName != Current; })));
+			}
+			return Menu.MakeWidget();
+		});
+}
+
+void SMantleLibraryPanel::ChangeOffer(const FString& ItemId, const bool bWearUse, const FString& NewOffer)
+{
+	const FMantleAvatarLibraryItem* Item = AvatarItems.Find(ItemId);
+	if (!Item || !Item->bMine || TileBusy.Contains(ItemId))
+	{
+		return;
+	}
+	const FString Current = bWearUse ? Item->WearOffer : Item->PlaceOffer;
+	if (Current == NewOffer)
+	{
+		return;
+	}
+	const FString NewWear = bWearUse ? NewOffer : Item->WearOffer;
+	const FString NewPlace = bWearUse ? Item->PlaceOffer : NewOffer;
+	const FString Problem = FMantleAvatarLibrary::OffersProblem(NewWear, NewPlace);
+	if (!Problem.IsEmpty())
+	{
+		SetTileNote(ItemId, Problem, true);
+		return;
+	}
+	const FString UseWord = bWearUse ? TEXT("wearing") : TEXT("place use");
+	FString RightsVersion;
+	if (FMantleAvatarLibrary::IsLowering(Current, NewOffer))
+	{
+		// The one plain line before the creator confirms: nobody new, and everyone who has it keeps it.
+		if (FMessageDialog::Open(EAppMsgType::YesNo, FText::FromString(FMantleAvatarLibrary::LoweringLine(UseWord) + TEXT("\n\nContinue?"))) != EAppReturnType::Yes)
+		{
+			return;
+		}
+	}
+	else if (FMantleAvatarLibrary::IsRaisingToPublic(Current, NewOffer))
+	{
+		const FString Question = FMantleAvatarLibrary::RaisingLine(UseWord) + TEXT("\n\nDo you own this content, or does its license permit public redistribution on Mantle?");
+		if (FMessageDialog::Open(EAppMsgType::YesNo, FText::FromString(Question)) != EAppReturnType::Yes)
+		{
+			return;
+		}
+		RightsVersion = MantleRights::DeclarationVersion;
+	}
+	if (!FMantleCreatorSignIn::EnsureSignedIn(LOCTEXT("OfferSignInReason", "Sign in to change who can use your item.")))
+	{
+		SetTileNote(ItemId, TEXT("Sign in to change this item."), true);
+		return;
+	}
+	TileBusy.Add(ItemId);
+	SetTileNote(ItemId, TEXT("Saving..."), false);
+	const TWeakPtr<SMantleLibraryPanel> WeakThis = SharedThis(this);
+	FMantleApiClient::SendAsync(TEXT("PATCH"), TEXT("/avatar/items/") + FGenericPlatformHttp::UrlEncode(ItemId),
+		FMantleAvatarLibrary::MakeOfferPatch(bWearUse ? NewOffer : FString(), bWearUse ? FString() : NewOffer, RightsVersion),
+		FMantleApiCallback::CreateLambda([WeakThis, ItemId](const FMantleApiResult& Result)
+		{
+			if (const TSharedPtr<SMantleLibraryPanel> Panel = WeakThis.Pin())
+			{
+				Panel->FinishOfferChange(ItemId, Result);
+			}
+		}));
+}
+
+void SMantleLibraryPanel::FinishOfferChange(const FString& ItemId, const FMantleApiResult& Result)
+{
+	TileBusy.Remove(ItemId);
+	if (!Result.bSuccess)
+	{
+		SetTileNote(ItemId, Result.Message.IsEmpty() ? FString(TEXT("Mantle did not take the change.")) : Result.Message, true);
+		return;
+	}
+	TSharedPtr<FJsonObject> Object;
+	FMantleAvatarLibraryItem Fresh;
+	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Result.Body), Object) || !FMantleAvatarLibrary::ParseItem(Object, true, Fresh))
+	{
+		SetTileNote(ItemId, TEXT("Saved, but Mantle's answer could not be read. Press Refresh."), false);
+		return;
+	}
+	if (const FMantleAvatarLibraryItem* Old = AvatarItems.Find(ItemId))
+	{
+		Fresh.ThumbnailUrl = Old->ThumbnailUrl;
+	}
+	AvatarItems.Add(ItemId, Fresh);
+	for (FMantleLibraryCard& Card : Cards)
+	{
+		if (Card.Id.Equals(ItemId, ESearchCase::CaseSensitive))
+		{
+			Card = FMantleAvatarLibrary::ToCard(Fresh);
+		}
+	}
+	const bool bWaiting = !Fresh.WearOfferNext.IsEmpty() || !Fresh.PlaceOfferNext.IsEmpty();
+	SetTileNote(ItemId, bWaiting ? TEXT("Saved. The change to Public waits for screening; until then the item stays as it was.") : TEXT("Saved."), false);
+}
+
+void SMantleLibraryPanel::RetireOrDelete(const FMantleLibraryCard& Card)
+{
+	if (TileBusy.Contains(Card.Id))
+	{
+		return;
+	}
+	if (!FMantleCreatorSignIn::EnsureSignedIn(LOCTEXT("RetireSignInReason", "Sign in to remove items from your Mantle library.")))
+	{
+		SetTileNote(Card.Id, TEXT("Sign in to remove this item."), true);
+		return;
+	}
+	if (FMessageDialog::Open(EAppMsgType::YesNo, FText::FromString(FMantleAvatarLibrary::RetireOrDeleteQuestion(Card.Name))) != EAppReturnType::Yes)
+	{
+		return;
+	}
+	TileBusy.Add(Card.Id);
+	SetTileNote(Card.Id, TEXT("Removing..."), false);
+	const FString ItemId = Card.Id;
+	const FString ItemName = Card.Name;
+	const TWeakPtr<SMantleLibraryPanel> WeakThis = SharedThis(this);
+	FMantleApiClient::SendAsync(TEXT("DELETE"), TEXT("/avatar/items/") + FGenericPlatformHttp::UrlEncode(ItemId), FString(),
+		FMantleApiCallback::CreateLambda([WeakThis, ItemId, ItemName](const FMantleApiResult& Deleted)
+		{
+			// The backend deletes an item nobody else holds and retires one another account holds; either answer is 204,
+			// so the item is read back to say which.
+			FMantleApiClient::SendAsync(TEXT("GET"), TEXT("/me/avatar/creations/") + FGenericPlatformHttp::UrlEncode(ItemId), FString(),
+				FMantleApiCallback::CreateLambda([WeakThis, ItemId, ItemName, Deleted](const FMantleApiResult& Reread)
+				{
+					if (const TSharedPtr<SMantleLibraryPanel> Panel = WeakThis.Pin())
+					{
+						Panel->FinishRetire(ItemId, ItemName, Deleted, Reread);
+					}
+				}));
+		}));
+}
+
+void SMantleLibraryPanel::FinishRetire(const FString& ItemId, const FString& ItemName, const FMantleApiResult& Deleted, const FMantleApiResult& Reread)
+{
+	TileBusy.Remove(ItemId);
+	if (!Deleted.bSuccess)
+	{
+		SetTileNote(ItemId, Deleted.Message.IsEmpty() ? FString(TEXT("Mantle did not remove the item.")) : Deleted.Message, true);
+		return;
+	}
+	// Deleted is said only when Mantle answers the read-back with "not found"; any other failure leaves it unknown.
+	const bool bGone = !Reread.bSuccess && Reread.StatusCode == 404;
+	FString StatusAfter;
+	FMantleAvatarLibraryItem Fresh;
+	TSharedPtr<FJsonObject> Object;
+	if (Reread.bSuccess && FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Reread.Body), Object) && FMantleAvatarLibrary::ParseItem(Object, true, Fresh))
+	{
+		StatusAfter = Fresh.Status;
+	}
+	const bool bUnknown = StatusAfter.IsEmpty() && !bGone;
+	const FString Said = bUnknown
+		? FString::Printf(TEXT("\"%s\" was removed or retired. Press Refresh to see which."), *ItemName)
+		: FMantleAvatarLibrary::DescribeRetireResult(ItemName, StatusAfter);
+	if (StatusAfter == TEXT("retired"))
+	{
+		// Held by others: it stays in the list, marked retired.
+		if (const FMantleAvatarLibraryItem* Old = AvatarItems.Find(ItemId))
+		{
+			Fresh.ThumbnailUrl = Old->ThumbnailUrl;
+		}
+		AvatarItems.Add(ItemId, Fresh);
+		for (FMantleLibraryCard& Card : Cards)
+		{
+			if (Card.Id.Equals(ItemId, ESearchCase::CaseSensitive))
+			{
+				Card = FMantleAvatarLibrary::ToCard(Fresh);
+			}
+		}
+		SetTileNote(ItemId, Said, false);
+		return;
+	}
+	Cards.RemoveAll([&ItemId](const FMantleLibraryCard& Card) { return Card.Id.Equals(ItemId, ESearchCase::CaseSensitive); });
+	AvatarItems.Remove(ItemId);
+	Known.Remove(ItemId);
+	TileNotes.Remove(ItemId);
+	StorageNote.Text = Said;
+	StorageNote.bError = false;
+	RebuildTiles();
+	RebuildStorage();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

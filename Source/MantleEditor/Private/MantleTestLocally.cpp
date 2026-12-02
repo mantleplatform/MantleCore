@@ -2,7 +2,10 @@
 #include "MantleTestLocally.h"
 #include "MantleAvatarContract.h"
 #include "MantleCosmeticExport.h"
+#include "MantleApiClient.h"
+#include "MantleConnection.h"
 #include "MantleCosmeticPackage.h"
+#include "MantleCreatorSignIn.h"
 #include "MantleEditorActions.h"
 
 #include "MantlePlaceSecrets.h"
@@ -677,7 +680,30 @@ bool FMantleTestLocally::RunInternal(UWorld* World, const TArray<FMantleWeaponTo
 	State = EMantleTestLocallyState::Starting;
 	++Revision;
 	FString LaunchError;
-	if (!MantlePreviewClient::Launch(ClientInfo, ManifestFile, LevelName, LaunchError))
+	// mantle#296: a level that stores avatar items and was published before lets the preview client resolve them for its owner, with
+	// the creator's token handed to that one child through its environment (never the command line, never the log).
+	TMap<FString, FString> ChildEnvironment;
+	FString ChildApiBase;
+	if (Export.bResolvesAvatarItems && FMantleCreatorSignIn::IsSignedIn())
+	{
+		const FString ApiOrigin = MantlePreviewClient::PreviewApiOrigin(FMantleApiClient::BaseUrlResolver());
+		if (!ApiOrigin.IsEmpty())
+		{
+			ChildEnvironment.Add(MantlePreviewClient::AvatarResolveTokenVariable, FMantleConnection::ResolveAuthToken());
+			// The client reads -MantleApi= before anything else: it asks the server this token belongs to, not its own default.
+			ChildApiBase = ApiOrigin;
+		}
+		else
+		{
+			// Nothing is handed over: the client takes only a plain address, and a token must not go to one it would refuse.
+			FMessage& Message = EditorMessages.AddDefaulted_GetRef();
+			Message.Level = TEXT("warn");
+			Message.Source = TEXT("export");
+			Message.Text = TEXT("This level stores avatar items, but the Mantle address in use is not one the local test can use for them (it needs https, or http on localhost, with no path). The test runs without them.");
+			LogStep(TEXT("export-warning"), Message.Text);
+		}
+	}
+	if (!MantlePreviewClient::Launch(ClientInfo, ManifestFile, LevelName, LaunchError, ChildEnvironment, ChildApiBase))
 	{
 		return Failed(LaunchError, OutError);
 	}

@@ -3,6 +3,7 @@
 
 #include "CoreMinimal.h"
 #include "MantleApiClient.h"
+#include "MantleAvatarLibrary.h"
 #include "MantlePlaceSettingsActor.h"
 #include "MantlePlaceTypes.h"
 #include "Widgets/SCompoundWidget.h"
@@ -179,6 +180,19 @@ private:
 	TSharedRef<SWidget> BuildTile(const FMantleLibraryCard& Card);
 	TSharedRef<SWidget> MakeToggle(const FText& Label, TFunction<bool()> IsOn, TFunction<void()> OnPicked, const FText& Tooltip);
 
+	// Avatar items (mantle#296): bodies, hair, clothing and emotes, listed from their own routes.
+	bool IsAvatarKind() const { return Query.Kind.Equals(FMantleAvatarLibrary::KindFilter(), ESearchCase::CaseSensitive); }
+	void RequestAvatarPage(const FString& Cursor, bool bAppend, int32 Serial);
+	void OnAvatarPageAnswer(const FMantleApiResult& Result, int32 Serial, bool bAppend);
+	void GetAvatarItem(const FMantleLibraryCard& Card);
+	/** Changes one use's offer on the caller's own item: confirms lowering, asks for the rights declaration when raising to public, then PATCHes. */
+	void ChangeOffer(const FString& ItemId, bool bWearUse, const FString& NewOffer);
+	void FinishOfferChange(const FString& ItemId, const FMantleApiResult& Result);
+	void RetireOrDelete(const FMantleLibraryCard& Card);
+	void FinishRetire(const FString& ItemId, const FString& ItemName, const FMantleApiResult& Deleted, const FMantleApiResult& Reread);
+	TSharedRef<SWidget> MakeOfferMenuButton(const FMantleAvatarLibraryItem& Item, bool bWearUse);
+	TSharedRef<SWidget> MakeAvatarFilterRow();
+
 	// Actions on a card.
 	FReply OnGetClicked(FMantleLibraryCard Card);
 	FReply OnDelistClicked(FMantleLibraryCard Card);
@@ -194,6 +208,16 @@ private:
 	bool ApplyAdd(const FMantleLibraryCard& Card, FString& OutMessage);
 	bool ApplyUpdate(const FString& ItemId, int32 Version, FString& OutMessage);
 	bool ApplyRemove(const FString& EntryName, FString& OutMessage);
+
+	// This place's avatar storage (mantle#296): the list beside Storage, 1,000 entries at most, each pinned to a version.
+	bool ApplyAvatarAdd(const FMantleLibraryCard& Card, FString& OutMessage);
+	bool ApplyAvatarUpdate(const FString& ItemId, int32 Version, FString& OutMessage);
+	bool ApplyAvatarRemove(const FString& EntryName, FString& OutMessage);
+	void AddAvatarStorageRows(TArray<FString>& ToLookUp);
+	void LookUpAvatarItem(const FString& ItemId);
+	void FinishAvatarLookup(const FString& ItemId, const FMantleApiResult& Result);
+	FReply OnRemoveAvatarEntry(FString EntryName);
+	FReply OnUpdateAvatarEntry(FString ItemId, int32 LatestVersion);
 
 	// This place's storage.
 	TSharedRef<SWidget> MakeStorageSection();
@@ -218,6 +242,13 @@ private:
 	FMantleLibraryQuery Query;
 	FString SearchText;
 	bool bMine = true;
+	/** Avatar items only: the list of what the caller holds for place use from other creators. */
+	bool bHeld = false;
+	/** The avatar items filter: one slot (or a comma-separated few) and tags, as typed. */
+	FString AvatarSlotText;
+	FString AvatarTagsText;
+	/** Avatar items seen on the current lists, by id: their offers, tags and status. */
+	TMap<FString, FMantleAvatarLibraryItem> AvatarItems;
 
 	// What the API answered.
 	TArray<FMantleLibraryCard> Cards;
@@ -241,6 +272,7 @@ private:
 
 	/** The level's storage as last read, and its signature: the timer rebuilds what shows it when it changes. */
 	TArray<FMantleStorageEntry> StorageSnapshot;
+	TArray<FMantleAvatarStorageEntry> AvatarStorageSnapshot;
 	FString StorageSignature;
 	bool bStorageHasSettings = false;
 	TWeakObjectPtr<AMantlePlaceSettingsActor> SettingsActor;

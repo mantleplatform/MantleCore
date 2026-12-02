@@ -1,6 +1,7 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantlePlaceStorage.h"
 
+#include "MantleCosmeticItem.h"
 #include "MantlePlaceAssets.h"
 #include "MantlePlaceLimits.h"
 #include "MantlePlaceParser.h"
@@ -610,6 +611,88 @@ TArray<FMantleStorageProblem> FMantleStorage::CheckEntries(const TArray<FMantleS
 	return Problems;
 }
 
+TArray<FMantleStorageProblem> FMantleStorage::CheckAvatarEntries(const TArray<FMantleAvatarStorageEntry>& Entries)
+{
+	TArray<FMantleStorageProblem> Problems;
+	if (Entries.Num() > FMantlePlaceLimits::MaxAvatarStorageEntries)
+	{
+		Problems.Add(FMantleStorageProblem{
+			TEXT("/avatarStorage"),
+			FString::Printf(TEXT("has %d entries; at most %d are allowed"), Entries.Num(), FMantlePlaceLimits::MaxAvatarStorageEntries) });
+	}
+	// Names are case-sensitive but TSet<FString> ignores case, so the key folds and each holds the indices to compare exactly.
+	TMap<FString, TArray<int32>> IndicesByFoldedName;
+	TMap<FString, int32> FirstIndexOfItem;
+	for (int32 i = 0; i < Entries.Num(); ++i)
+	{
+		const FMantleAvatarStorageEntry& Entry = Entries[i];
+		const FString Path = FString::Printf(TEXT("/avatarStorage/%d"), i);
+		if (!FMantlePlaceLimits::IsStorageName(Entry.Name))
+		{
+			Problems.Add(FMantleStorageProblem{
+				Path + TEXT("/name"),
+				FString::Printf(TEXT("'%s' must be a letter followed by up to 63 letters, digits or '_'"), *Entry.Name) });
+		}
+		else
+		{
+			TArray<int32>& SameFoldedName = IndicesByFoldedName.FindOrAdd(Entry.Name);
+			bool bRepeats = false;
+			for (const int32 Other : SameFoldedName)
+			{
+				if (Entries[Other].Name.Equals(Entry.Name, ESearchCase::CaseSensitive))
+				{
+					Problems.Add(FMantleStorageProblem{
+						Path + TEXT("/name"),
+						FString::Printf(TEXT("'%s' repeats avatarStorage/%d's name; avatar storage names must be unique"), *Entry.Name, Other) });
+					bRepeats = true;
+					break;
+				}
+			}
+			if (!bRepeats)
+			{
+				SameFoldedName.Add(i);
+			}
+		}
+		if (!Entry.Kind.Equals(TEXT("avatarItem"), ESearchCase::CaseSensitive) && !Entry.Kind.Equals(TEXT("customAvatar"), ESearchCase::CaseSensitive))
+		{
+			Problems.Add(FMantleStorageProblem{
+				Path + TEXT("/kind"),
+				FString::Printf(TEXT("'%s' must be avatarItem or customAvatar"), *Entry.Kind) });
+		}
+		if (!FMantlePlaceLimits::IsLibraryItemId(Entry.Item))
+		{
+			Problems.Add(FMantleStorageProblem{
+				Path + TEXT("/item"),
+				FString::Printf(TEXT("'%s' must be an item's id (itm_u and 32 lowercase hex digits)"), *Entry.Item) });
+		}
+		else if (const int32* First = FirstIndexOfItem.Find(Entry.Item))
+		{
+			Problems.Add(FMantleStorageProblem{
+				Path + TEXT("/item"),
+				FString::Printf(TEXT("item %s is already stored as \"%s\"; a place stores one version of an item"),
+					*Entry.Item, *Entries[*First].Name) });
+		}
+		else
+		{
+			FirstIndexOfItem.Add(Entry.Item, i);
+		}
+		if (Entry.Version < 1)
+		{
+			Problems.Add(FMantleStorageProblem{
+				Path + TEXT("/version"), FString::Printf(TEXT("%d must be at least 1"), Entry.Version) });
+		}
+	}
+	return Problems;
+}
+
+const FMantleAvatarStorageEntry* FMantleStorage::FindAvatarEntry(const FMantlePlace& Place, const FString& Key)
+{
+	return Place.AvatarStorage.FindByPredicate([&Key](const FMantleAvatarStorageEntry& Entry)
+	{
+		return Entry.Name.Equals(Key, ESearchCase::CaseSensitive) || Entry.Item.Equals(Key, ESearchCase::CaseSensitive);
+	});
+}
+
 TArray<FMantleStorageRef> FMantleStorage::RefsOf(const TArray<FMantleStorageEntry>& Entries)
 {
 	TArray<FMantleStorageRef> Refs;
@@ -1130,4 +1213,69 @@ void FMantleStorage::ExpandAsync(const FString& PlaceId, const bool bServer, FMa
 	UE_LOG(LogMantle, Log, TEXT("MANTLE_STORAGE resolving %d stored item version(s) of place %s (%s)"),
 		State->Refs.Num(), *PlaceId, bServer ? TEXT("server") : TEXT("player"));
 	MantlePlaceStoragePrivate::SendResolve(State);
+}
+
+bool FMantleStorage::PlanLocalAvatarResolve(const FMantlePlace& Place, const bool bPreview, const FString& AuthToken,
+	const FString& PreviewCreatorToken, FString& OutPlaceUuid, FString& OutPreviewToken)
+{
+	OutPlaceUuid.Empty();
+	OutPreviewToken.Empty();
+	if (Place.AvatarStorage.IsEmpty())
+	{
+		return false;
+	}
+	const FString Uuid = MantlePlaceIdToUuid(Place.PlaceId);
+	if (Uuid.IsEmpty())
+	{
+		return false;
+	}
+	if (bPreview)
+	{
+		// A preview has no sign-in; only the creator token the plugin handed it for this one read counts.
+		if (PreviewCreatorToken.IsEmpty())
+		{
+			return false;
+		}
+		OutPreviewToken = PreviewCreatorToken;
+	}
+	else if (AuthToken.IsEmpty())
+	{
+		return false;
+	}
+	OutPlaceUuid = Uuid;
+	return true;
+}
+
+void FMantleStorage::ResolveLocalAvatarStorageAsync(const FString& PlaceId, const FMantlePlace& Place, TFunction<void(bool)> OnDone,
+	const FString& PreviewCreatorToken)
+{
+	if (Place.AvatarStorage.IsEmpty())
+	{
+		OnDone(true);
+		return;
+	}
+	UE_LOG(LogMantle, Log, TEXT("MANTLE_AVATAR_STORAGE resolving %d stored avatar item version(s) of place %s (local run)"),
+		Place.AvatarStorage.Num(), *PlaceId);
+	FMantleApiClient::ResolveAvatarStorageAsync(PlaceId, Place.AvatarStorage, FMantleApiCallback::CreateLambda(
+		[PlaceId, OnDone = MoveTemp(OnDone)](const FMantleApiResult& Response)
+		{
+			TArray<FMantleCosmeticItem> Items;
+			TArray<FString> Missing;
+			FString WhyNot;
+			if (!Response.bSuccess || !MantleCosmetic::ParseAvatarStorageResolve(Response.Body, Items, Missing, WhyNot))
+			{
+				UE_LOG(LogMantle, Warning, TEXT("MANTLE_AVATAR_STORAGE place %s: could not resolve (%s); its stored avatar items will not draw"),
+					*PlaceId, Response.bSuccess ? *WhyNot : *Response.Message);
+				OnDone(false);
+				return;
+			}
+			MantleCosmetic::RegisterPinnedItems(Items);
+			for (const FString& Item : Missing)
+			{
+				UE_LOG(LogMantle, Warning, TEXT("MANTLE_AVATAR_STORAGE place %s: item %s did not resolve (unknown, not usable by the owner, or a custom avatar)"),
+					*PlaceId, *Item);
+			}
+			UE_LOG(LogMantle, Log, TEXT("MANTLE_AVATAR_STORAGE place %s: %d item(s) resolved, %d missing"), *PlaceId, Items.Num(), Missing.Num());
+			OnDone(true);
+		}), PreviewCreatorToken);
 }

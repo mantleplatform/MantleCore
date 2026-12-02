@@ -174,6 +174,50 @@ static bool ValidateNativeHairRef(const FMantleCosmeticMaterialRef& Ref, EMantle
 	return true;
 }
 
+FString FMantleCosmeticPackage::TagsError(const TArray<FString>& InTags)
+{
+	// Mirrors the backend's avatar.NormalizeTags: at most 8 tags of 1 to 24 characters, letters, digits, '-', '_' and single inner spaces.
+	if (InTags.Num() > 8)
+	{
+		return TEXT("an item takes at most 8 tags");
+	}
+	for (const FString& Tag : InTags)
+	{
+		bool bPreviousSpace = false;
+		if (Tag.IsEmpty() || Tag.Len() > 24)
+		{
+			return FString::Printf(TEXT("the tag \"%s\" must be 1 to 24 characters"), *Tag);
+		}
+		for (const TCHAR Character : Tag)
+		{
+			const bool bSpace = Character == TEXT(' ');
+			const bool bLower = FChar::IsAlpha(Character) ? FChar::IsLower(Character) : true;
+			if (!(FChar::IsAlnum(Character) || Character == TEXT('-') || Character == TEXT('_') || bSpace) || !bLower || (bSpace && bPreviousSpace))
+			{
+				return FString::Printf(TEXT("the tag \"%s\" may use only lowercase letters, digits, spaces, - and _"), *Tag);
+			}
+			bPreviousSpace = bSpace;
+		}
+	}
+	return FString();
+}
+
+TArray<FString> FMantleCosmeticPackage::ParseTags(const FString& Text)
+{
+	TArray<FString> Parts;
+	Text.ParseIntoArray(Parts, TEXT(","), true);
+	TArray<FString> Result;
+	for (FString Part : Parts)
+	{
+		Part = Part.TrimStartAndEnd().ToLower();
+		if (!Part.IsEmpty())
+		{
+			Result.AddUnique(Part);
+		}
+	}
+	return Result;
+}
+
 bool FMantleCosmeticPackage::MakeItemJson(const TMap<FString, FString>& IdsByKey, FString& OutJson, FString& OutError) const
 {
 	OutJson.Reset();
@@ -316,24 +360,48 @@ bool FMantleCosmeticPackage::MakeItemJson(const TMap<FString, FString>& IdsByKey
         || (!AvatarPublicationMode.IsEmpty() && Class!=EMantleCosmeticClass::Avatar))
     { OutError=TEXT("avatar publication mode must be converted/as_is and belongs only to avatar items"); return false; }
     if (Class==EMantleCosmeticClass::Avatar && !AvatarPublicationMode.IsEmpty()) Item->SetStringField(TEXT("avatarPublicationMode"),AvatarPublicationMode);
-	// Public items carry the creator's rights declaration; the server refuses one without it.
-	if (Visibility != TEXT("public") && Visibility != TEXT("private"))
+	// Each use is offered on its own, and at least one is on. A public offer carries the creator's rights
+	// declaration; the server refuses one without it.
+	for (const FString* Offer : { &WearOffer, &PlaceOffer })
 	{
-		OutError = TEXT("the visibility must be public or private");
+		if (*Offer != TEXT("off") && *Offer != TEXT("owner") && *Offer != TEXT("public"))
+		{
+			OutError = TEXT("choose Off, Only me or Public for wearing and for place use");
+			return false;
+		}
+	}
+	if (WearOffer == TEXT("off") && PlaceOffer == TEXT("off"))
+	{
+		OutError = TEXT("turn at least one use on: wearing or place use");
 		return false;
 	}
-	if (Visibility == TEXT("public") && RightsDeclarationVersion.IsEmpty())
+	if (AnyPublic() && RightsDeclarationVersion.IsEmpty())
 	{
-		OutError = TEXT("declare rights or choose Private: a public item needs the rights declaration");
+		OutError = TEXT("declare rights or choose Only me: a public offer needs the rights declaration");
 		return false;
 	}
-	Item->SetStringField(TEXT("visibility"), Visibility);
-	if (Visibility == TEXT("public"))
+	const FString TagsProblem = TagsError(Tags);
+	if (!TagsProblem.IsEmpty())
+	{
+		OutError = TagsProblem;
+		return false;
+	}
+	Item->SetStringField(TEXT("wearOffer"), WearOffer);
+	Item->SetStringField(TEXT("placeOffer"), PlaceOffer);
+	if (AnyPublic())
 	{
 		Item->SetStringField(TEXT("rightsDeclarationVersion"), RightsDeclarationVersion);
 	}
-	// Moderators see where a public item came from. Private items send nothing.
-	Provenance.AddTo(*Item, Visibility == TEXT("public"));
+	{
+		TArray<TSharedPtr<FJsonValue>> TagValues;
+		for (const FString& Tag : Tags)
+		{
+			TagValues.Add(MakeShared<FJsonValueString>(Tag));
+		}
+		Item->SetArrayField(TEXT("tags"), TagValues);
+	}
+	// Moderators see where a public item came from. Items with no public offer send nothing.
+	Provenance.AddTo(*Item, AnyPublic());
 	Item->SetStringField(TEXT("slot"), Slot);
 	Item->SetStringField(TEXT("name"), Name.TrimStartAndEnd());
 	Item->SetStringField(TEXT("description"), Description.TrimStartAndEnd());
@@ -607,8 +675,16 @@ bool FMantleCosmeticPackage::MakeItemJson(const TMap<FString, FString>& IdsByKey
 
 bool FMantleCosmeticPackage::MakeItemPatchJson(const TMap<FString, FString>& IdsByKey, FString& OutJson, FString& OutError) const
 {
+	// A new version leaves who can use the item alone: the offers, tags and rights declaration are changed from the Library's
+	// own menu (mantle#296), never by a version, so a draft with fresh picks cannot lower a public item. Stood in by valid
+	// values here, and taken out of the body below.
+	FMantleCosmeticPackage Version = *this;
+	Version.WearOffer = TEXT("owner");
+	Version.PlaceOffer = TEXT("off");
+	Version.Tags.Reset();
+	Version.RightsDeclarationVersion.Reset();
 	FString CreateJson;
-	if (!MakeItemJson(IdsByKey, CreateJson, OutError))
+	if (!Version.MakeItemJson(IdsByKey, CreateJson, OutError))
 	{
 		OutJson.Reset();
 		return false;
@@ -622,10 +698,9 @@ bool FMantleCosmeticPackage::MakeItemPatchJson(const TMap<FString, FString>& Ids
 		return false;
 	}
 	Item->RemoveField(TEXT("slot"));
-	// A private version carries no declaration; this clears the one a public version made.
-	if (Visibility == TEXT("private"))
+	for (const TCHAR* Field : { TEXT("wearOffer"), TEXT("placeOffer"), TEXT("tags"), TEXT("rightsDeclarationVersion"), TEXT("provenance") })
 	{
-		Item->SetStringField(TEXT("rightsDeclarationVersion"), FString());
+		Item->RemoveField(Field);
 	}
 
 	// Every optional field of this kind the package leaves out is cleared, so the new version

@@ -222,7 +222,7 @@ bool FMantlePreviewAvatarDraftMaterialsTest::RunTest(const FString& Parameters)
 	FMantleCosmeticPackage Package;
 	Package.Class = EMantleCosmeticClass::Avatar;
 	Package.AvatarPublicationMode = TEXT("as_is");
-	Package.Visibility = TEXT("private");
+	Package.WearOffer = TEXT("owner"); Package.PlaceOffer = TEXT("off");
 	Package.Slot = TEXT("avatar");
 	Package.Name = TEXT("Ronin");
 	Package.MeshKey = TEXT("mesh");

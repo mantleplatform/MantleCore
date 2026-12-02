@@ -6684,6 +6684,12 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 		{
 			Result.Errors.Add(FMantleParseError{ Problem.Path, Problem.Message });
 		}
+		// mantle#296: the avatar items the place stores, by the schema's rules (at most 1,000, unique names, an item once).
+		AMantlePlaceSettingsActor::ApplyAvatarStorageTo(World, Place.AvatarStorage);
+		for (const FMantleStorageProblem& Problem : FMantleStorage::CheckAvatarEntries(Place.AvatarStorage))
+		{
+			Result.Errors.Add(FMantleParseError{ Problem.Path, Problem.Message });
+		}
 		for (int32 i = 0; i < Place.Entities.Num(); ++i)
 		{
 			const FMantleVehicleSpawnProps* VehicleSpawn = Place.Entities[i].Props.TryGet<FMantleVehicleSpawnProps>();
@@ -8733,6 +8739,22 @@ FString FMantlePlaceExporter::ToJson(const FMantlePlace& Place, const FMantleCel
 				}
 				Writer->WriteObjectEnd();
 			}
+			Writer->WriteObjectEnd();
+		}
+		Writer->WriteArrayEnd();
+	}
+
+	// mantle#296: only when the place stores avatar items, so a place without them stays byte-identical.
+	if (Place.AvatarStorage.Num() > 0)
+	{
+		Writer->WriteArrayStart(TEXT("avatarStorage"));
+		for (const FMantleAvatarStorageEntry& Entry : Place.AvatarStorage)
+		{
+			Writer->WriteObjectStart();
+			Writer->WriteValue(TEXT("name"), Entry.Name);
+			Writer->WriteValue(TEXT("kind"), Entry.Kind);
+			Writer->WriteValue(TEXT("item"), Entry.Item);
+			Writer->WriteValue(TEXT("version"), Entry.Version);
 			Writer->WriteObjectEnd();
 		}
 		Writer->WriteArrayEnd();

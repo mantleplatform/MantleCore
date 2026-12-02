@@ -59,7 +59,40 @@ namespace MantlePreviewClient
 	 * local data, kept between runs) and -windowed. Stops this editor's previous preview first. The process dies with the
 	 * editor (a Windows job object with kill-on-close).
 	 */
-	bool Launch(const FMantlePreviewClientInfo& Client, const FString& ManifestFile, const FString& LevelName, FString& OutError);
+	bool Launch(const FMantlePreviewClientInfo& Client, const FString& ManifestFile, const FString& LevelName, FString& OutError,
+		const TMap<FString, FString>& ChildEnvironment = TMap<FString, FString>(), const FString& ApiBase = FString());
+
+	/**
+	 * Sets variables in this editor's environment for as long as it lives and removes them again, whatever way the scope is left
+	 * (an early return, a failed launch). A child process created inside the scope inherits them.
+	 */
+	class FScopedChildEnvironment
+	{
+	public:
+		explicit FScopedChildEnvironment(const TMap<FString, FString>& Variables);
+		~FScopedChildEnvironment();
+		FScopedChildEnvironment(const FScopedChildEnvironment&) = delete;
+		FScopedChildEnvironment& operator=(const FScopedChildEnvironment&) = delete;
+	private:
+		TArray<FString> Names;
+	};
+
+	/**
+	 * The API base as the preview client accepts it: scheme and host (and port), no path, no trailing slash; https for any host,
+	 * http only for localhost or 127.0.0.1. Empty for anything else (a path, another http host, no scheme): then no token is handed
+	 * to the client. Pure (tested).
+	 */
+	FString PreviewApiOrigin(const FString& ApiBase);
+
+	/**
+	 * The command line the client is started with (the preview manifest, user dir, window flags). Never carries a secret. A
+	 * non-empty ApiBase adds -MantleApi=<ApiBase>, the address the client's connection reads first (FMantleConnection::ResolveApiBaseUrl),
+	 * so the client talks to the same server the creator's token belongs to, whatever the editor's settings say.
+	 */
+	FString MakeLaunchArguments(const FMantlePreviewClientInfo& Client, const FString& Manifest, const FString& UserDir, const FString& ApiBase = FString());
+
+	/** The environment variable names the avatar-item resolve of a preview reads (mantle#296): the creator's token. The client uses its own API base. */
+	extern const TCHAR* const AvatarResolveTokenVariable;
 
 	/**
 	 * Reads a client's -MantlePreviewCapabilities answer into Info: protocol, manifest schemas, script API, version and

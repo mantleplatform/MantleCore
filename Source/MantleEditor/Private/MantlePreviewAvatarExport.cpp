@@ -570,15 +570,14 @@ TSharedPtr<FJsonObject> MantlePreviewAvatarExport::MakeLocalDraftItem(const FMan
 	{
 		IdsByKey.Add(Package.ThumbnailKey, Package.ThumbnailKey);
 	}
-	// A draft is never listed, so a public item's rights declaration does not apply to it.
+	// A draft is never listed, so its offers do not apply to it (and the creator may not have chosen them yet).
 	TOptional<FMantleCosmeticPackage> AsPrivate;
-	if (Package.Visibility != TEXT("private"))
-	{
-		AsPrivate.Emplace(Package);
-		AsPrivate->Visibility = TEXT("private");
-	}
+	AsPrivate.Emplace(Package);
+	AsPrivate->WearOffer = TEXT("owner");
+	AsPrivate->PlaceOffer = TEXT("off");
+	AsPrivate->Tags.Reset();
 	FString CreateJson;
-	if (!(AsPrivate.IsSet() ? AsPrivate.GetValue() : Package).MakeItemJson(IdsByKey, CreateJson, OutError))
+	if (!AsPrivate->MakeItemJson(IdsByKey, CreateJson, OutError))
 	{
 		return nullptr;
 	}
@@ -590,7 +589,7 @@ TSharedPtr<FJsonObject> MantlePreviewAvatarExport::MakeLocalDraftItem(const FMan
 		return nullptr;
 	}
 	// What only the create request carries.
-	for (const TCHAR* Field : { TEXT("visibility"), TEXT("rightsDeclarationVersion"), TEXT("provenance"), TEXT("thumbnailAssetId") })
+	for (const TCHAR* Field : { TEXT("wearOffer"), TEXT("placeOffer"), TEXT("tags"), TEXT("rightsDeclarationVersion"), TEXT("provenance"), TEXT("thumbnailAssetId") })
 	{
 		Item->RemoveField(Field);
 	}

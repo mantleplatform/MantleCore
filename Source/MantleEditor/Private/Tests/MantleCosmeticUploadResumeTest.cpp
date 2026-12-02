@@ -138,7 +138,7 @@ namespace MantleCosmeticUploadResumeTestPrivate
 		Package.Slot = TEXT("hat");
 		Package.Name = TEXT("Test hat");
 		Package.Description = TEXT("A hat.");
-		Package.Visibility = TEXT("private");
+		Package.WearOffer = TEXT("owner"); Package.PlaceOffer = TEXT("off");
 		Package.ThumbnailKey = TEXT("thumbnail");
 		Package.MeshKey = TEXT("mesh");
 		Package.Materials.AddDefaulted_GetRef().AlbedoKey = TEXT("albedo");

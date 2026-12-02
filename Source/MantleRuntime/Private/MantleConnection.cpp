@@ -90,6 +90,17 @@ FString FMantleConnection::ResolveAuthToken()
 	return RuntimeAuthToken;
 }
 
+FString FMantleConnection::PreviewCreatorTokenFor(const bool bPreview, const FString& EnvironmentValue)
+{
+	return bPreview ? EnvironmentValue.TrimStartAndEnd() : FString();
+}
+
+FString FMantleConnection::ResolvePreviewCreatorToken()
+{
+	const bool bPreview = MantlePreviewLaunch::IsRequested();
+	return PreviewCreatorTokenFor(bPreview, bPreview ? FPlatformMisc::GetEnvironmentVariable(TEXT("MANTLE_PREVIEW_CREATOR_TOKEN")) : FString());
+}
+
 bool FMantleConnection::IsAuthTokenFromEnvironment()
 {
 #if !UE_BUILD_SHIPPING

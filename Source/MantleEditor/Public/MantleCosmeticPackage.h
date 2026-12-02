@@ -155,12 +155,31 @@ struct MANTLEEDITOR_API FMantleCosmeticPackage
 	FString AvatarPublicationMode;
 
 	/**
-	 * "public" or "private" (#614), sent as the item's visibility. A public item also sends
-	 * RightsDeclarationVersion, the rights declaration the creator ticked; MakeItemJson refuses a
-	 * public package without it.
+	 * What each use of the item is offered as (mantle#296): "off", "owner" (only the creator) or "public",
+	 * sent as wearOffer (the avatar Catalog) and placeOffer (the Library, for places). Both start empty:
+	 * the creator picks each, and MakeItemJson refuses an empty one, or both off. A public offer also
+	 * sends RightsDeclarationVersion, the rights declaration the creator ticked; MakeItemJson refuses a
+	 * public offer without it.
 	 */
-	FString Visibility = TEXT("public");
+	FString WearOffer;
+	FString PlaceOffer;
+
+	/** The item's tags (mantle#296 L5): up to 8, lowercase, up to 24 characters of letters, digits, space, - and _. */
+	TArray<FString> Tags;
+
 	FString RightsDeclarationVersion;
+
+	/** True when either use is offered publicly. */
+	bool AnyPublic() const { return WearOffer == TEXT("public") || PlaceOffer == TEXT("public"); }
+
+	/** True when the item has place use on (owner or public): its files go to the place upload bucket (POST /assets?use=place). */
+	bool PlaceUseOn() const { return PlaceOffer == TEXT("owner") || PlaceOffer == TEXT("public"); }
+
+	/** Why Tags cannot be sent (more than 8, or a tag the backend would refuse: avatar.NormalizeTags), or empty. Tags are lowercased by NormalizeTags before. */
+	static FString TagsError(const TArray<FString>& InTags);
+
+	/** Splits a comma-separated field into tags, trimmed and lowercased, empty ones dropped. */
+	static TArray<FString> ParseTags(const FString& Text);
 
 	/**
 	 * Where the item came from (#614 stage 7): the source asset's path and its import file's name. MakeItemJson sends it as

@@ -69,7 +69,16 @@ void FMantleApiUploadTransport::Send(const FMantleUploadCallRequest& Request, FM
 	case EMantleUploadCall::UploadAsset:
 		{
 			static const TArray<uint8> Empty;
-			FMantleApiClient::UploadAssetAsync(Request.Options, Request.Bytes ? *Request.Bytes : Empty, OnDone);
+			if (Request.bPlaceUse)
+			{
+				// The place-use flag is part of the path; the runtime's upload path builder does not know it.
+				FMantleApiClient::SendBytesAsync(TEXT("POST"), FMantleApiClient::MakeAssetUploadPath(Request.Options) + TEXT("&use=place"),
+					Request.Bytes ? *Request.Bytes : Empty, TEXT("application/octet-stream"), OnDone, FMantleApiClient::UploadTimeoutSeconds);
+			}
+			else
+			{
+				FMantleApiClient::UploadAssetAsync(Request.Options, Request.Bytes ? *Request.Bytes : Empty, OnDone);
+			}
 		}
 		return;
 	case EMantleUploadCall::GetAsset:
@@ -124,6 +133,9 @@ void FMantleApiUploadTransport::Send(const FMantleUploadCallRequest& Request, FM
 		return;
 	case EMantleUploadCall::UpdateLibraryItem:
 		FMantleApiClient::SendAsync(TEXT("PATCH"), TEXT("/library/items/") + FGenericPlatformHttp::UrlEncode(Request.Id), Request.Json, OnDone);
+		return;
+	case EMantleUploadCall::ResolveAvatarStorage:
+		FMantleApiClient::SendAsync(TEXT("POST"), FString::Printf(TEXT("/places/%s/avatar-storage/resolve"), *FGenericPlatformHttp::UrlEncode(Request.Id)), Request.Json, OnDone);
 		return;
 	default:
 		{
@@ -351,6 +363,7 @@ void FMantleCosmeticUploadSession::OnResponse(uint32 ForGeneration, const FMantl
 		return;
 	}
 	bInFlight = false;
+	LastStatusCode = Result.StatusCode;
 	const int32 AssetIndex = InFlightAsset;
 	InFlightAsset = INDEX_NONE;
 	switch (InFlightCall)
@@ -533,6 +546,8 @@ void FMantleCosmeticUploadSession::TickAssets(double Now)
 		FMantleUploadCallRequest Request;
 		Request.Call = EMantleUploadCall::UploadAsset;
 		Request.Options = Options;
+		// An item with place use on sends its files on the place upload bucket (mantle#296 L5).
+		Request.bPlaceUse = Package.PlaceUseOn();
 		Request.Bytes = &Asset.Bytes;
 		InFlightAsset = Index;
 		Send(Request);

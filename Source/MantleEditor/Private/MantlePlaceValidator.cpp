@@ -2505,6 +2505,19 @@ FMantleValidationResult FMantlePlaceValidator::Validate(UWorld* World)
 				FString::Printf(TEXT("has a storage problem at %s: %s."), *Problem.Path, *Problem.Message),
 				TEXT("Fix it under Storage in Mantle Place Settings.") });
 		}
+		// mantle#296: the avatar items, at most 1,000; a place over that cannot publish, so it is named here first.
+		TArray<FMantleAvatarStorageEntry> AvatarEntries;
+		AMantlePlaceSettingsActor::ApplyAvatarStorageTo(World, AvatarEntries);
+		for (const FMantleStorageProblem& Problem : FMantleStorage::CheckAvatarEntries(AvatarEntries))
+		{
+			Result.Issues.Add(FMantleValidationIssue{
+				EMantleIssueSeverity::Error,
+				LabelOf(PlaceSettings),
+				FString::Printf(TEXT("has an avatar storage problem at %s: %s."), *Problem.Path, *Problem.Message),
+				AvatarEntries.Num() > FMantlePlaceLimits::MaxAvatarStorageEntries
+					? FString::Printf(TEXT("A place stores at most %d avatar items. Remove some under Avatar Storage in Mantle Place Settings."), FMantlePlaceLimits::MaxAvatarStorageEntries)
+					: FString(TEXT("Fix it under Avatar Storage in Mantle Place Settings.")) });
+		}
 	}
 
 	// #320: restricting a place to some platforms but selecting none. The exporter refuses it

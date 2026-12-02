@@ -746,7 +746,71 @@ bool MantlePreviewClient::Find(FMantlePreviewClientInfo& OutClient, FString& Out
 	return false;
 }
 
-bool MantlePreviewClient::Launch(const FMantlePreviewClientInfo& Client, const FString& ManifestFile, const FString& LevelName, FString& OutError)
+MantlePreviewClient::FScopedChildEnvironment::FScopedChildEnvironment(const TMap<FString, FString>& Variables)
+{
+	for (const TPair<FString, FString>& Variable : Variables)
+	{
+		Names.Add(Variable.Key);
+		FPlatformMisc::SetEnvironmentVar(*Variable.Key, *Variable.Value);
+	}
+}
+
+MantlePreviewClient::FScopedChildEnvironment::~FScopedChildEnvironment()
+{
+	for (const FString& Name : Names)
+	{
+		FPlatformMisc::SetEnvironmentVar(*Name, TEXT(""));
+	}
+}
+
+FString MantlePreviewClient::PreviewApiOrigin(const FString& ApiBase)
+{
+	FString Base = ApiBase.TrimStartAndEnd();
+	while (Base.EndsWith(TEXT("/")))
+	{
+		Base.LeftChopInline(1);
+	}
+	FString Scheme;
+	FString Rest;
+	if (!Base.Split(TEXT("://"), &Scheme, &Rest) || Rest.IsEmpty() || Rest.Contains(TEXT("/")) || Rest.Contains(TEXT("?")) || Rest.Contains(TEXT("#")) || Rest.Contains(TEXT("@")))
+	{
+		return FString();
+	}
+	Scheme = Scheme.ToLower();
+	FString Host = Rest;
+	FString Port;
+	Rest.Split(TEXT(":"), &Host, &Port);
+	Host = Host.ToLower();
+	if (Scheme == TEXT("https"))
+	{
+		return Scheme + TEXT("://") + Rest.ToLower();
+	}
+	if (Scheme == TEXT("http") && (Host == TEXT("localhost") || Host == TEXT("127.0.0.1")))
+	{
+		return Scheme + TEXT("://") + Rest.ToLower();
+	}
+	return FString();
+}
+
+FString MantlePreviewClient::MakeLaunchArguments(const FMantlePreviewClientInfo& Client, const FString& Manifest, const FString& UserDir, const FString& ApiBase)
+{
+	using namespace MantlePreviewClientPrivate;
+	TArray<FString> Args = Client.PrefixArgs;
+	Args.Add(TEXT("-MantlePreview=") + MantlePreviewShared::PlatformPath(Manifest));
+	Args.Add(TEXT("-UserDir=") + MantlePreviewShared::PlatformPath(UserDir));
+	Args.Add(TEXT("-windowed"));
+	Args.Add(TEXT("-nosplash"));
+	if (!ApiBase.IsEmpty())
+	{
+		Args.Add(TEXT("-MantleApi=") + ApiBase);
+	}
+	return ClientJoinArgs(Args);
+}
+
+const TCHAR* const MantlePreviewClient::AvatarResolveTokenVariable = TEXT("MANTLE_PREVIEW_CREATOR_TOKEN");
+
+bool MantlePreviewClient::Launch(const FMantlePreviewClientInfo& Client, const FString& ManifestFile, const FString& LevelName, FString& OutError,
+	const TMap<FString, FString>& ChildEnvironment, const FString& ApiBase)
 {
 	using namespace MantlePreviewClientPrivate;
 	OutError.Reset();
@@ -772,16 +836,17 @@ bool MantlePreviewClient::Launch(const FMantlePreviewClientInfo& Client, const F
 		return false;
 	}
 
-	TArray<FString> Args = Client.PrefixArgs;
-	Args.Add(TEXT("-MantlePreview=") + MantlePreviewShared::PlatformPath(Manifest));
-	Args.Add(TEXT("-UserDir=") + MantlePreviewShared::PlatformPath(UserDir));
-	Args.Add(TEXT("-windowed"));
-	Args.Add(TEXT("-nosplash"));
-	const FString Arguments = ClientJoinArgs(Args);
+	const FString Arguments = MakeLaunchArguments(Client, Manifest, UserDir, ApiBase);
 
 	uint32 ProcessId = 0;
-	FProcHandle Process = FPlatformProcess::CreateProc(*Client.Executable, *Arguments, /*bLaunchDetached*/ false, /*bLaunchHidden*/ false,
-		/*bLaunchReallyHidden*/ false, &ProcessId, /*PriorityModifier*/ 0, /*OptionalWorkingDirectory*/ nullptr, /*PipeWriteChild*/ nullptr);
+	// A secret never goes on the command line: it is set in this editor's environment only while the child is created, which
+	// inherits it, and removed again at once (the child keeps its own copy).
+	FProcHandle Process;
+	{
+		const FScopedChildEnvironment Environment(ChildEnvironment);
+		Process = FPlatformProcess::CreateProc(*Client.Executable, *Arguments, /*bLaunchDetached*/ false, /*bLaunchHidden*/ false,
+			/*bLaunchReallyHidden*/ false, &ProcessId, /*PriorityModifier*/ 0, /*OptionalWorkingDirectory*/ nullptr, /*PipeWriteChild*/ nullptr);
+	}
 	if (!Process.IsValid())
 	{
 		OutError = FString::Printf(TEXT("Could not start the Mantle client %s."), *Client.Executable);
