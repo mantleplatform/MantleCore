@@ -650,7 +650,7 @@ bool FMantleBulkPrepareDraftTest::RunTest(const FString& Parameters)
 	// two cannot drift: without it a body went up with no mode.
 	USkeletalMesh* Converted = NewObject<USkeletalMesh>(GetTransientPackage(), NAME_None, RF_Transient);
 	USkeletalMesh* AsIs = NewObject<USkeletalMesh>(GetTransientPackage(), NAME_None, RF_Transient);
-	AsIs->GetPackage()->GetMetaData().SetValue(AsIs, FMantleAvatarConverter::RouteKey, *LexToString(EMantleAvatarRoute::AsIs));
+	AsIs->GetPackage()->GetMetaData().SetValue(AsIs, FMantleAvatarConverter::RouteKey, LexToString(EMantleAvatarRoute::AsIs));
 
 	const auto Prepared = [](UObject* Source, const EMantleCosmeticClass Class, const bool bThroughBulk)
 	{
