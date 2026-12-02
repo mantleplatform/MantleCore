@@ -16,6 +16,7 @@
 #include "MantleThumbnailStore.h"
 #include "MantleUnriggedAsIs.h"
 #include "SMantleThumbnailSection.h"
+#include "SMantleCustomAvatarSection.h"
 #include "IImageWrapper.h"
 #include "IImageWrapperModule.h"
 #include "MantleCosmeticUpload.h"
@@ -4072,12 +4073,36 @@ TArray<EMantleAvatarRoute> FMantleConvertSection::Routes()
 	{
 		Offered.Add(EMantleAvatarRoute::AsIs);
 	}
+	// #326: Custom is offered to every creator, with no setting.
+	Offered.Add(EMantleAvatarRoute::Custom);
 	return Offered;
 }
 
 bool FMantleConvertSection::ShowsRoutePicker()
 {
 	return Routes().Num() > 1;
+}
+
+bool FMantleConvertSection::ShowsAsIs()
+{
+	return Routes().Contains(EMantleAvatarRoute::AsIs);
+}
+
+FString FMantleConvertSection::CustomGrayedWhy(const FMantleAvatarSight& Sight)
+{
+	switch (Sight.Kind)
+	{
+	case FMantleAvatarSight::EKind::StaticMesh:
+		return TEXT("a static mesh has no skeleton to move");
+	case FMantleAvatarSight::EKind::CreatorCharacter:
+		return TEXT("it is a MetaHuman");
+	case FMantleAvatarSight::EKind::Blueprint:
+		return TEXT("it is a MetaHuman Creator character");
+	case FMantleAvatarSight::EKind::SkeletalMesh:
+		return Sight.bUnrigged ? FString(TEXT("its skeleton does not carry it: one bone, or no usable skin weights")) : FString();
+	default:
+		return FString();
+	}
 }
 
 EMantleAvatarRoute FMantleConvertSection::EffectiveRoute(const EMantleAvatarRoute Picked)
@@ -4289,6 +4314,10 @@ FString FMantleConvertSection::AsIsGrayedWhy(const FMantleAvatarSight& Sight)
 EMantleAvatarRoute FMantleConvertSection::DoorRoute(const EMantleAvatarRoute Picked, const FMantleAvatarSight& Sight)
 {
 	const EMantleAvatarRoute Route = EffectiveRoute(Picked);
+	if (Route == EMantleAvatarRoute::Custom && !CustomGrayedWhy(Sight).IsEmpty())
+	{
+		return EMantleAvatarRoute::Convert;
+	}
 	return Route == EMantleAvatarRoute::AsIs && !AsIsGrayedWhy(Sight).IsEmpty() ? EMantleAvatarRoute::Convert : Route;
 }
 
@@ -4409,6 +4438,10 @@ void SMantleCosmeticPanel::PickAvatar(UObject* Character)
 	ConvertRoute = EMantleAvatarRoute::Convert;
 	SetSource(Cast<USkeletalMesh>(Character));
 	ResetConvert();
+	if (CustomSection.IsValid())
+	{
+		CustomSection->SourceChanged();
+	}
 }
 
 void SMantleCosmeticPanel::ResetConvert()
@@ -4423,6 +4456,10 @@ void SMantleCosmeticPanel::ResetConvert()
 	PublishThumbs.Reset();
 	bPublishWalk = false;
 	RefreshConvertRows();
+	if (CustomSection.IsValid())
+	{
+		CustomSection->Refresh();
+	}
 }
 
 TSharedRef<SWidget> SMantleCosmeticPanel::MakeConvertSection()
@@ -4435,7 +4472,11 @@ TSharedRef<SWidget> SMantleCosmeticPanel::MakeConvertSection()
 		return SNew(SCheckBox)
 			.Style(&FAppStyle::Get(), "RadioButton")
 			.ToolTipText(Tooltip)
-			.IsEnabled_Lambda([this, Route] { return Route != EMantleAvatarRoute::AsIs || FMantleConvertSection::AsIsGrayedWhy(AvatarSight).IsEmpty(); })
+			.IsEnabled_Lambda([this, Route]
+			{
+				return (Route != EMantleAvatarRoute::AsIs || FMantleConvertSection::AsIsGrayedWhy(AvatarSight).IsEmpty())
+					&& (Route != EMantleAvatarRoute::Custom || FMantleConvertSection::CustomGrayedWhy(AvatarSight).IsEmpty());
+			})
 			.IsChecked_Lambda([this, Route] { return DoorRoute() == Route ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
 			.OnCheckStateChanged_Lambda([this, Route](const ECheckBoxState State)
 			{
@@ -4485,11 +4526,16 @@ TSharedRef<SWidget> SMantleCosmeticPanel::MakeConvertSection()
 			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)
 			[
 				SNew(SBox)
-				.Visibility_Lambda([] { return FMantleConvertSection::ShowsRoutePicker() ? EVisibility::Visible : EVisibility::Collapsed; })
+				.Visibility_Lambda([] { return FMantleConvertSection::ShowsAsIs() ? EVisibility::Visible : EVisibility::Collapsed; })
 				[
 					RouteButton(EMantleAvatarRoute::AsIs, LOCTEXT("ConvertRouteAsIs", "As is"),
 						LOCTEXT("ConvertRouteAsIsTooltip", "What you see is what you get: a supported skeleton and Mantle's limits, no customization, no clothing."))
 				]
+			]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)
+			[
+				RouteButton(EMantleAvatarRoute::Custom, LOCTEXT("ConvertRouteCustom", "Custom"),
+					LOCTEXT("ConvertRouteCustomTooltip", "A creature, animal, robot or anything that moves its own way: it keeps its own skeleton and plays the clips you give it. For your library; a place's script puts a player or an NPC into it."))
 			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 			[
@@ -4497,9 +4543,17 @@ TSharedRef<SWidget> SMantleCosmeticPanel::MakeConvertSection()
 				.ColorAndOpacity(FSlateColor::UseSubduedForeground())
 				.Visibility_Lambda([this]
 				{
-					return FMantleConvertSection::ShowsRoutePicker() && !FMantleConvertSection::AsIsGrayedWhy(AvatarSight).IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed;
+					return (FMantleConvertSection::ShowsAsIs() && !FMantleConvertSection::AsIsGrayedWhy(AvatarSight).IsEmpty())
+						|| !FMantleConvertSection::CustomGrayedWhy(AvatarSight).IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed;
 				})
-				.Text_Lambda([this] { return FText::Format(LOCTEXT("ConvertAsIsGrayed", "({0})"), FText::FromString(FMantleConvertSection::AsIsGrayedWhy(AvatarSight))); })
+				.Text_Lambda([this]
+				{
+					const FString AsIsWhy = FMantleConvertSection::ShowsAsIs() ? FMantleConvertSection::AsIsGrayedWhy(AvatarSight) : FString();
+					const FString CustomWhy = FMantleConvertSection::CustomGrayedWhy(AvatarSight);
+					const FString Both = AsIsWhy.IsEmpty() ? FString::Printf(TEXT("Custom: %s"), *CustomWhy)
+						: CustomWhy.IsEmpty() ? FString::Printf(TEXT("As is: %s"), *AsIsWhy) : FString::Printf(TEXT("As is: %s; Custom: %s"), *AsIsWhy, *CustomWhy);
+					return FText::Format(LOCTEXT("ConvertAsIsGrayed", "({0})"), FText::FromString(Both));
+				})
 			]
 		]
 		+ SVerticalBox::Slot().AutoHeight()
@@ -4516,7 +4570,11 @@ TSharedRef<SWidget> SMantleCosmeticPanel::MakeConvertSection()
 			[
 				SNew(SButton)
 				.IsEnabled_Lambda([this] { return GetConvertSelection() != nullptr && ContractError.IsEmpty() && !IsRunning(); })
-				.Text_Lambda([this] { return DoorRoute() == EMantleAvatarRoute::AsIs ? LOCTEXT("ConvertAnalyzeAsIs", "As is...") : LOCTEXT("ConvertAnalyze", "Convert..."); })
+				.Text_Lambda([this]
+				{
+					return DoorRoute() == EMantleAvatarRoute::AsIs ? LOCTEXT("ConvertAnalyzeAsIs", "As is...")
+						: DoorRoute() == EMantleAvatarRoute::Custom ? LOCTEXT("ConvertAnalyzeCustom", "Custom...") : LOCTEXT("ConvertAnalyze", "Convert...");
+				})
 				.ToolTipText(LOCTEXT("ConvertAnalyzeTooltip", "List what the plugin would fix to make this character upload-ready. Nothing is written until you choose Convert."))
 				.OnClicked(this, &SMantleCosmeticPanel::OnAnalyzeConvert)
 			]
@@ -4532,6 +4590,35 @@ TSharedRef<SWidget> SMantleCosmeticPanel::MakeConvertSection()
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
 		[
 			SAssignNew(ConvertBox, SVerticalBox)
+		]
+		// #326: the Custom route's own section: its size, clips, bones and publish.
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(SBox)
+			.Visibility_Lambda([this] { return DoorRoute() == EMantleAvatarRoute::Custom ? EVisibility::Visible : EVisibility::Collapsed; })
+			[
+				SAssignNew(CustomSection, SMantleCustomAvatarSection)
+				.GetSource([this]() -> USkeletalMesh* { return Cast<USkeletalMesh>(GetConvertSelection()); })
+				.GetConverted([this]() -> USkeletalMesh*
+				{
+					return ConvertResult.IsSet() && ConvertContext.IsValid() && ConvertContext->Route == EMantleAvatarRoute::Custom && ConvertContext->Parts.IsValidIndex(0)
+						? ConvertContext->Parts[0].Mesh.Get() : nullptr;
+				})
+				.GetScale([this]() { return ConvertContext.IsValid() ? ConvertContext->CustomScale : 1.0; })
+				.GetName([this]() -> FString
+				{
+					const UObject* Source = GetConvertSelection();
+					return Source ? FMantleAvatarAssemblyFixer::DisplayName(Source->GetName()) : FString();
+				})
+				.OnSizeChanged_Lambda([this]
+				{
+					// The fix list quotes the scale, so it is made again for the new size (nothing is written yet).
+					if (DoorRoute() == EMantleAvatarRoute::Custom && ConvertContext.IsValid() && !ConvertResult.IsSet())
+					{
+						AnalyzeConvertBody();
+					}
+				})
+			]
 		];
 }
 
@@ -4588,6 +4675,7 @@ void SMantleCosmeticPanel::AnalyzeConvertBody()
 	// #625: Convert unless As-is is allowed, picked and not grayed. The fix list never asks Epic (MHBuild's line says the
 	// sign-in is checked when Convert runs).
 	Options.Route = DoorRoute();
+	Options.CustomSizeCm = CustomSection.IsValid() ? CustomSection->GetSizeCm() : 0.0;
 	// #55: the body the review's row chose, with the clothing its rows take.
 	const int32 BodyMesh = ConvertReview.IsValid() ? ConvertReview->BodyMesh() : INDEX_NONE;
 	if (ConvertReview.IsValid() && ConvertReview->Meshes.IsValidIndex(BodyMesh) && ConvertReview->Meshes[BodyMesh].IsValid())
@@ -4673,6 +4761,7 @@ FReply SMantleCosmeticPanel::OnRunConvert()
 		{
 			FMantleGarmentOutfit::GarmentsFromReview(*ConvertContext->Parts[0].Original.Get(), *ConvertReview, ConvertContext->Garments);
 		}
+		ConvertContext->CustomSizeCm = CustomSection.IsValid() ? CustomSection->GetSizeCm() : 0.0;
 		ConvertResult = FMantleAvatarConverter::Convert(*ConvertContext, ConvertFixes, Options, *Contract);
 	}
 	int32 Ready = 0;
@@ -4681,6 +4770,26 @@ FReply SMantleCosmeticPanel::OnRunConvert()
 		Ready += Check.bCanUpload ? 1 : 0;
 	}
 	bConvertFailed = ConvertResult->Failed.Num() > 0;
+	if (ConvertContext->Route == EMantleAvatarRoute::Custom)
+	{
+		// #326: a Custom avatar publishes from its own section, to the library; there is no row list or catalog upload.
+		ConvertStatus = FString::Printf(TEXT("Converted into %s: %d fix(es) applied, %d failed. %s Set up its clips below, then publish."),
+			*ConvertContext->OutputFolder, ConvertResult->Applied.Num(), ConvertResult->Failed.Num(),
+			Ready > 0 ? TEXT("The body is ready.") : TEXT("The body still has a problem the checks name."));
+		for (const FMantleConvertPartCheck& Check : ConvertResult->Checks)
+		{
+			for (const FMantleCosmeticIssue& Issue : Check.Issues)
+			{
+				ConvertStatus += TEXT(" ") + Issue.Message;
+			}
+		}
+		RefreshConvertRows();
+		if (CustomSection.IsValid())
+		{
+			CustomSection->Refresh();
+		}
+		return FReply::Handled();
+	}
 	ConvertStatus = FString::Printf(TEXT("Converted into %s: %d fix(es) applied, %d failed. %d of %d part(s) are ready to upload. Below is what to publish: untick what you don't want, rename anything, then publish the ticked items."),
 		*ConvertContext->OutputFolder, ConvertResult->Applied.Num(), ConvertResult->Failed.Num(), Ready, ConvertResult->Checks.Num());
 	MakePublishRows();

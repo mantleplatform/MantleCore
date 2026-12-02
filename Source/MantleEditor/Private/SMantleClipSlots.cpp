@@ -1,0 +1,312 @@
+// Copyright Joshua Eger. All Rights Reserved.
+#include "SMantleClipSlots.h"
+
+#include "MantleCosmeticPreviewViewport.h"
+
+#include "Animation/AnimSequence.h"
+#include "AssetRegistry/AssetData.h"
+#include "Engine/SkeletalMesh.h"
+#include "PropertyCustomizationHelpers.h"
+#include "Styling/AppStyle.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SEditableTextBox.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/Text/STextBlock.h"
+
+#define LOCTEXT_NAMESPACE "MantleClipSlots"
+
+// ---- the model ----
+
+const FMantleClipSlotDef* FMantleClipSlotsModel::Find(const FName Slot) const
+{
+	return Slots.FindByPredicate([Slot](const FMantleClipSlotDef& Def) { return Def.Name == Slot; });
+}
+
+int32 FMantleClipSlotsModel::NumClips(const FName Slot) const
+{
+	const TArray<FSoftObjectPath>* Held = Clips.Find(Slot);
+	return Held ? Held->Num() : 0;
+}
+
+int32 FMantleClipSlotsModel::TotalClips() const
+{
+	int32 Total = 0;
+	for (const TPair<FName, TArray<FSoftObjectPath>>& Slot : Clips)
+	{
+		Total += Slot.Value.Num();
+	}
+	return Total;
+}
+
+void FMantleClipSlotsModel::SetClip(const FName Slot, const int32 Index, const FSoftObjectPath& Path)
+{
+	const FMantleClipSlotDef* Def = Find(Slot);
+	if (!Def)
+	{
+		return;
+	}
+	if (Path.IsNull())
+	{
+		RemoveClip(Slot, Index);
+		return;
+	}
+	TArray<FSoftObjectPath>& Held = Clips.FindOrAdd(Slot);
+	if (Held.IsValidIndex(Index))
+	{
+		Held[Index] = Path;
+	}
+	else if (Held.Num() < Def->MaxClips)
+	{
+		Held.Add(Path);
+	}
+	OnChanged.ExecuteIfBound();
+}
+
+void FMantleClipSlotsModel::RemoveClip(const FName Slot, const int32 Index)
+{
+	if (TArray<FSoftObjectPath>* Held = Clips.Find(Slot))
+	{
+		if (Held->IsValidIndex(Index))
+		{
+			Held->RemoveAt(Index);
+			if (Held->Num() == 0)
+			{
+				Clips.Remove(Slot);
+			}
+			OnChanged.ExecuteIfBound();
+		}
+	}
+}
+
+void FMantleClipSlotsModel::SetSpeed(const FName Slot, const TOptional<double> Speed)
+{
+	if (Speed.IsSet() && Speed.GetValue() > 0.0 && FMath::IsFinite(Speed.GetValue()))
+	{
+		Speeds.Add(Slot, Speed.GetValue());
+	}
+	else
+	{
+		Speeds.Remove(Slot);
+	}
+	OnChanged.ExecuteIfBound();
+}
+
+UAnimSequence* FMantleClipSlotsModel::Load(const FName Slot, const int32 Index) const
+{
+	const TArray<FSoftObjectPath>* Held = Clips.Find(Slot);
+	return Held && Held->IsValidIndex(Index) ? Cast<UAnimSequence>((*Held)[Index].TryLoad()) : nullptr;
+}
+
+TArray<FString> FMantleClipSlotsModel::MissingRequired() const
+{
+	TArray<FString> Missing;
+	for (const FMantleClipSlotDef& Def : Slots)
+	{
+		if (Def.bRequired && NumClips(Def.Name) == 0)
+		{
+			Missing.Add(Def.Label.ToString());
+		}
+	}
+	return Missing;
+}
+
+// ---- the widget ----
+
+void SMantleClipSlots::Construct(const FArguments& InArgs)
+{
+	Model = InArgs._Model;
+	TSharedRef<SVerticalBox> Box = SNew(SVerticalBox);
+	if (InArgs._ShowPreview)
+	{
+		Box->AddSlot().AutoHeight().Padding(0, 0, 0, 6)
+		[
+			SNew(SBox).HeightOverride(260.0f)
+			[
+				SAssignNew(Viewport, SMantleCosmeticPreviewViewport)
+			]
+		];
+	}
+	Box->AddSlot().AutoHeight().Padding(0, 0, 0, 6)
+	[
+		SNew(STextBlock)
+		.AutoWrapText(true)
+		.ColorAndOpacity(FSlateColor::UseSubduedForeground())
+		.Text_Lambda([this]
+		{
+			return Model.IsValid() && Model->Conversion == EMantleClipConversion::SampleOnOwnMesh
+				? LOCTEXT("ConvertOwn", "Each clip is kept on this model's own skeleton. Only animations made for it are listed. Slots marked * need a clip.")
+				: LOCTEXT("ConvertRetarget", "Each clip is retargeted to Mantle's character. Slots marked * need a clip.");
+		})
+	];
+	Box->AddSlot().AutoHeight()
+	[
+		SAssignNew(Rows, SVerticalBox)
+	];
+	ChildSlot[Box];
+	RebuildNow();
+}
+
+void SMantleClipSlots::Refresh()
+{
+	// Not from inside a picker's own callback: the rows are rebuilt on the next tick.
+	if (bRebuildQueued)
+	{
+		return;
+	}
+	bRebuildQueued = true;
+	RegisterActiveTimer(0.0f, FWidgetActiveTimerDelegate::CreateLambda([this](double, float)
+	{
+		bRebuildQueued = false;
+		RebuildNow();
+		return EActiveTimerReturnType::Stop;
+	}));
+}
+
+void SMantleClipSlots::Preview(UAnimationAsset* Animation)
+{
+	if (!Viewport.IsValid() || !Model.IsValid())
+	{
+		return;
+	}
+	if (USkeletalMesh* Body = Model->PreviewMesh.Get())
+	{
+		Viewport->ShowOverlay(Body, nullptr, TMap<int32, UMaterialInterface*>(), TMap<int32, UMaterialInterface*>(), false, Body->GetPathName());
+		Viewport->SetAnimation(Animation);
+	}
+}
+
+void SMantleClipSlots::RebuildNow()
+{
+	if (!Rows.IsValid() || !Model.IsValid())
+	{
+		return;
+	}
+	Rows->ClearChildren();
+	for (const FMantleClipSlotDef& Def : Model->Slots)
+	{
+		Rows->AddSlot().AutoHeight().Padding(0, 4, 0, 0)
+		[
+			MakeSlotRow(Def)
+		];
+	}
+}
+
+TSharedRef<SWidget> SMantleClipSlots::MakePicker(const FName Slot, const int32 Index)
+{
+	const TSharedPtr<FMantleClipSlotsModel> Held = Model;
+	return SNew(SObjectPropertyEntryBox)
+		.AllowedClass(UAnimSequence::StaticClass())
+		.DisplayThumbnail(false)
+		.AllowClear(true)
+		.ObjectPath_Lambda([Held, Slot, Index]
+		{
+			const TArray<FSoftObjectPath>* Clips = Held->Clips.Find(Slot);
+			return Clips && Clips->IsValidIndex(Index) ? (*Clips)[Index].ToString() : FString();
+		})
+		.OnShouldFilterAsset_Lambda([Held](const FAssetData& Asset)
+		{
+			// Only animation sequences, and only those the owner has not hidden.
+			return Asset.AssetClassPath != UAnimSequence::StaticClass()->GetClassPathName() || (Held->HideAsset && Held->HideAsset(Asset));
+		})
+		.OnObjectChanged_Lambda([this, Held, Slot, Index](const FAssetData& Asset)
+		{
+			Held->SetClip(Slot, Index, Asset.IsValid() ? Asset.ToSoftObjectPath() : FSoftObjectPath());
+			Refresh();
+		});
+}
+
+TSharedRef<SWidget> SMantleClipSlots::MakeSlotRow(const FMantleClipSlotDef& Def)
+{
+	const FName Slot = Def.Name;
+	const TSharedPtr<FMantleClipSlotsModel> Held = Model;
+	const int32 Filled = Held->NumClips(Slot);
+	TSharedRef<SVerticalBox> Pickers = SNew(SVerticalBox);
+	// One row per clip, and one empty picker more while there is room.
+	const int32 Shown = FMath::Min(Filled + 1, Def.MaxClips);
+	for (int32 Index = 0; Index < Shown; ++Index)
+	{
+		const bool bFilled = Index < Filled;
+		Pickers->AddSlot().AutoHeight().Padding(0, 1)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().FillWidth(1.0f)
+			[
+				MakePicker(Slot, Index)
+			]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
+			[
+				SNew(SButton)
+				.Visibility(bFilled ? EVisibility::Visible : EVisibility::Collapsed)
+				.ToolTipText(LOCTEXT("PlayTip", "Play this clip on the preview."))
+				.Text(LOCTEXT("Play", "Play"))
+				.OnClicked_Lambda([this, Held, Slot, Index]
+				{
+					Preview(Held->Load(Slot, Index));
+					return FReply::Handled();
+				})
+			]
+		];
+	}
+	TSharedRef<SHorizontalBox> Header = SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth()
+		[
+			SNew(STextBlock)
+			.Font(FAppStyle::GetFontStyle("BoldFont"))
+			.Text(Def.bRequired ? FText::Format(LOCTEXT("RequiredLabel", "{0} *"), Def.Label) : Def.Label)
+		]
+		+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(8, 0, 0, 0).VAlign(VAlign_Center)
+		[
+			SNew(STextBlock)
+			.ColorAndOpacity(FSlateColor::UseSubduedForeground())
+			.AutoWrapText(true)
+			.Text(Def.Hint)
+		];
+	TSharedRef<SVerticalBox> Row = SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			Header
+		]
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			Pickers
+		];
+	if (Def.bSpeed && Filled > 0)
+	{
+		Row->AddSlot().AutoHeight().Padding(0, 2, 0, 0)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 6, 0)
+			[
+				SNew(STextBlock)
+				.ColorAndOpacity(FSlateColor::UseSubduedForeground())
+				.Text(LOCTEXT("SpeedLabel", "Speed in cm/s (optional)"))
+				.ToolTipText(LOCTEXT("SpeedTip", "How fast the clip moves across the floor, so the game can match its pace to the ground speed. Left empty, it is measured from the clip when it moves, else it plays at its own pace."))
+			]
+			+ SHorizontalBox::Slot().AutoWidth()
+			[
+				SNew(SBox).WidthOverride(90.0f)
+				[
+					SNew(SEditableTextBox)
+					.Text_Lambda([Held, Slot]
+					{
+						const double* Speed = Held->Speeds.Find(Slot);
+						return Speed ? FText::AsNumber(*Speed) : FText::GetEmpty();
+					})
+					.OnTextCommitted_Lambda([Held, Slot](const FText& Text, ETextCommit::Type)
+					{
+						const FString Trimmed = Text.ToString().TrimStartAndEnd();
+						TOptional<double> Speed;
+						if (!Trimmed.IsEmpty() && Trimmed.IsNumeric())
+						{
+							Speed = FCString::Atod(*Trimmed);
+						}
+						Held->SetSpeed(Slot, Speed);
+					})
+				]
+			]
+		];
+	}
+	return Row;
+}
+
+#undef LOCTEXT_NAMESPACE

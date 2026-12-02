@@ -1,0 +1,110 @@
+// Copyright Joshua Eger. All Rights Reserved.
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Widgets/DeclarativeSyntaxSupport.h"
+#include "Widgets/SCompoundWidget.h"
+
+class SMantleCosmeticPreviewViewport;
+class SVerticalBox;
+class UAnimSequence;
+class UAnimationAsset;
+class USkeletalMesh;
+
+/**
+ * How the clips the creator picked become the clips Mantle plays (what the owner does with them; the control only says so in a line):
+ * RetargetToUefn: made on a MetaHuman, UE5 or UE4 Mannequin, retargeted to the hidden human the way emotes are.
+ * SampleOnOwnMesh: kept on the avatar's own skeleton (FMantleAnimClipWriter::SampleOnMesh), never retargeted (Custom avatars).
+ */
+enum class EMantleClipConversion : uint8
+{
+	RetargetToUefn,
+	SampleOnOwnMesh,
+};
+
+/** One slot of a clip list: what it is called, what it is for, how many clips it holds, and whether a speed goes with it. Nothing here is specific to avatars. */
+struct FMantleClipSlotDef
+{
+	FName Name;
+	FText Label;
+	FText Hint;
+	int32 MaxClips = 1;
+	bool bRequired = false;
+
+	/** A "cm/s" box beside the slot (a clip that moves across the floor), empty until it is measured or typed. */
+	bool bSpeed = false;
+};
+
+/**
+ * The shared Clips control's data (#326, built first; mantle #333's item and consumable clips use it too): the slots, the clips picked in each
+ * (a clip is an animation asset), the speeds typed, and what to filter and preview on. The owner reads it when it publishes.
+ */
+struct FMantleClipSlotsModel
+{
+	TArray<FMantleClipSlotDef> Slots;
+
+	/** The animation assets picked, by slot, in order. */
+	TMap<FName, TArray<FSoftObjectPath>> Clips;
+
+	/** Speeds (cm/s) by slot, set only for a slot whose box has a number in it. */
+	TMap<FName, double> Speeds;
+
+	EMantleClipConversion Conversion = EMantleClipConversion::SampleOnOwnMesh;
+
+	/** The body the preview plays the clips on (the picked avatar, or a mannequin), and the key the camera frames once per change of. */
+	TWeakObjectPtr<USkeletalMesh> PreviewMesh;
+
+	/** True hides an animation from the pickers (not on the body's skeleton, ...). Unset shows every animation. */
+	TFunction<bool(const FAssetData&)> HideAsset;
+
+	/** Called after any change. */
+	FSimpleDelegate OnChanged;
+
+	const FMantleClipSlotDef* Find(FName Slot) const;
+	int32 NumClips(FName Slot) const;
+	int32 TotalClips() const;
+
+	/** Sets clip Index of Slot (Index == NumClips appends); a null path removes it. No more than the slot's MaxClips. */
+	void SetClip(FName Slot, int32 Index, const FSoftObjectPath& Path);
+	void RemoveClip(FName Slot, int32 Index);
+	void SetSpeed(FName Slot, TOptional<double> Speed);
+
+	/** The loaded animation, or null. */
+	UAnimSequence* Load(FName Slot, int32 Index) const;
+
+	/** The labels of the required slots that hold no clip. */
+	TArray<FString> MissingRequired() const;
+};
+
+/**
+ * The shared Clips control: a preview of the body, then each slot as a labeled row of pickers (the same browse box and "use selected" arrow
+ * Build a weapon's picker has, SMantleWeaponBuilder.cpp MakeMeshOrSoundPicker), a play button that shows the clip on the preview, and a speed box
+ * for a moving slot. A slot with room shows one empty picker more. It edits the model and tells it OnChanged; it publishes nothing.
+ */
+class SMantleClipSlots : public SCompoundWidget
+{
+public:
+	SLATE_BEGIN_ARGS(SMantleClipSlots) : _ShowPreview(true) {}
+		SLATE_ARGUMENT(TSharedPtr<FMantleClipSlotsModel>, Model)
+		/** The preview above the rows (on by default). */
+		SLATE_ARGUMENT(bool, ShowPreview)
+	SLATE_END_ARGS()
+
+	void Construct(const FArguments& InArgs);
+
+	/** Draws the rows again from the model (after the owner changed it, or its preview body). */
+	void Refresh();
+
+	/** Shows Animation looping on the preview body; null holds the reference pose. */
+	void Preview(UAnimationAsset* Animation);
+
+private:
+	void RebuildNow();
+	TSharedRef<SWidget> MakePicker(FName Slot, int32 Index);
+	TSharedRef<SWidget> MakeSlotRow(const FMantleClipSlotDef& Def);
+
+	TSharedPtr<FMantleClipSlotsModel> Model;
+	TSharedPtr<SVerticalBox> Rows;
+	TSharedPtr<SMantleCosmeticPreviewViewport> Viewport;
+	bool bRebuildQueued = false;
+};

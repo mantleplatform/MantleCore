@@ -581,6 +581,23 @@ bool FMantleAvatarContract::LoadFromDirectory(const FString& Directory, FMantleA
 		Out.PlaceClipMaxCookedBytes = static_cast<int64>(ClipNumber);
 	}
 
+	// #326 Custom avatars: the movement set's totals and the body's box. Absent keys keep the defaults.
+	const TSharedPtr<FJsonObject> CustomAvatar = ObjectField(ObjectField(Limits, TEXT("contentLimits")), TEXT("customAvatar"));
+	if (CustomAvatar.IsValid())
+	{
+		double CustomNumber = 0.0;
+		if (CustomAvatar->TryGetNumberField(TEXT("maxClipTotalBytes"), CustomNumber))
+		{
+			Out.CustomAvatarMaxClipTotalBytes = static_cast<int64>(CustomNumber);
+		}
+		Out.CustomAvatarMaxClips = IntField(CustomAvatar, TEXT("maxClips"), Out.CustomAvatarMaxClips);
+		Out.CustomAvatarMaxBones = IntField(CustomAvatar, TEXT("maxBones"), Out.CustomAvatarMaxBones);
+		if (CustomAvatar->TryGetNumberField(TEXT("maxBoxCm"), CustomNumber))
+		{
+			Out.CustomAvatarMaxBoxCm = CustomNumber;
+		}
+	}
+
 	TSharedPtr<FJsonObject> Topology;
 	if (!ReadJsonFile(FPaths::Combine(Directory, TEXT("body-topology-v1.json")), Topology, OutError))
 	{

@@ -11,12 +11,18 @@ class USkeletalMesh;
  * driver's 165.6 cm), as Convert does, with Convert's +-FMantleAvatarHeight::ConvertedToleranceCm. The mesh is scaled
  * uniformly about its feet (the lowest vertex, on the vertical axis through the origin): vertices, morph deltas, the
  * reference pose's translations, and mesh-only sockets. The Convert route does this in its MetaHuman steps instead.
+ *
+ * #326: a Custom avatar is resized by the same code, but to the creator's chosen height (its own when none) and then no further than
+ * the 250 cm box (FMantleCustomAvatar::ScaleFor); the scale is left in FMantleConvertContext::CustomScale for its clips.
  */
 class MANTLEEDITOR_API FMantleAvatarHeightFixer : public IMantleAvatarFixer
 {
 public:
 	/** LOD 0's bind-pose height (highest Z minus lowest Z) and lowest Z, in cm; false when the mesh has no readable LOD 0. */
 	static bool MeasureHeight(const USkeletalMesh& Mesh, double& OutHeightCm, double& OutFeetZ);
+
+	/** #326: LOD 0's bind-pose size along x, y and z (cm) and its lowest Z; false when the mesh has no readable LOD 0. */
+	static bool MeasureBox(const USkeletalMesh& Mesh, FVector& OutExtentsCm, double& OutFeetZ);
 
 	/** The uniform scale that takes a body HeightCm tall to TargetCm; 1 when either is not a positive number. Pure (tested). */
 	static double ScaleFor(double HeightCm, double TargetCm);

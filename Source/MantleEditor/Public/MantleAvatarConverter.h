@@ -40,6 +40,12 @@ struct MANTLEEDITOR_API FMantleConvertOptions
 	EMantleAvatarRoute Route = EMantleAvatarRoute::Convert;
 
 	/**
+	 * #326, Custom route only: the standing height (cm) the creator chose. 0 keeps the model's own size; either way the body
+	 * is shrunk until it fits the 250 cm box (FMantleCustomAvatar::MaxBoxCm). The body and its clips are scaled together.
+	 */
+	double CustomSizeCm = 0.0;
+
+	/**
 	 * Empty: every fixer runs. Otherwise only these fixers analyze and apply (FMantleGarmentOutfit runs Strip, MHPose and
 	 * MHConform to make a MetaHuman of a garment's own body, without the build).
 	 */
@@ -147,6 +153,12 @@ public:
 
 	/** #625: package metadata key on every converted asset: the route it was converted on ("convert", "asis"). */
 	static const FName RouteKey;
+
+	/** #326: package metadata key on every asset a Custom conversion wrote: the scale its size step applied to the body (the clips take the same). */
+	static const FName CustomScaleKey;
+
+	/** The scale CustomScaleKey holds on Asset; 1 when it has none. */
+	static double CustomScaleOf(const UObject* Asset);
 
 	/**
 	 * #625: package metadata key on a MetaHuman Convert built and handed on (FMantleMetaHumanBuild::HandOff writes it on the

@@ -814,8 +814,8 @@ bool FMantleAvatarPropsFixer::CutProps(FMeshDescription& Description, TConstArra
 void FMantleAvatarPropsFixer::Analyze(const FMantleConvertContext& Context, TArray<FMantleConvertFix>& OutFixes) const
 {
 	using namespace MantleAvatarPropsFixerPrivate;
-	// Convert strips the body to skin itself; this is As-is's.
-	if (Context.Route != EMantleAvatarRoute::AsIs)
+	// Convert strips the body to skin itself; this is As-is's, and Custom's (#326).
+	if (Context.Route != EMantleAvatarRoute::AsIs && Context.Route != EMantleAvatarRoute::Custom)
 	{
 		return;
 	}

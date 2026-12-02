@@ -144,9 +144,15 @@ enum class EMantleAvatarRoute : uint8
 {
 	Convert,
 	AsIs,
+	/**
+	 * #326: the avatar keeps its own skeleton (up to 256 bones) and brings its own movement clips; it never copies the
+	 * hidden driver. It runs the As-is steps that make the body fit Mantle's limits (props, the size, triangles, textures)
+	 * and skips the ones that exist only so a body can copy the driver (rig map, re-pose, limb line-up).
+	 */
+	Custom,
 };
 
-/** "convert", "asis": the toolset's and the converter JSON's spelling. */
+/** "convert", "asis", "custom": the toolset's and the converter JSON's spelling. */
 MANTLEEDITOR_API const TCHAR* LexToString(EMantleAvatarRoute Route);
 
 /**
@@ -248,6 +254,12 @@ struct MANTLEEDITOR_API FMantleConvertContext
 {
 	/** The route the creator chose (FMantleConvertOptions::Route). Fixers of the other route propose nothing. */
 	EMantleAvatarRoute Route = EMantleAvatarRoute::Convert;
+
+	/** #326, Custom: the creator's chosen standing height (cm), 0 for the model's own (FMantleConvertOptions::CustomSizeCm). */
+	double CustomSizeCm = 0.0;
+
+	/** #326, Custom: the uniform scale the size step applied to the body (1 until it ran). The clips are scaled by the same amount. */
+	double CustomScale = 1.0;
 
 	/** Long package path of the folder the converted assets go in, e.g. /Game/Vampire/Converted. Never the source's. */
 	FString OutputFolder;

@@ -3,7 +3,12 @@
 
 const TCHAR* LexToString(const EMantleAvatarRoute Route)
 {
-	return Route == EMantleAvatarRoute::AsIs ? TEXT("asis") : TEXT("convert");
+	switch (Route)
+	{
+	case EMantleAvatarRoute::AsIs: return TEXT("asis");
+	case EMantleAvatarRoute::Custom: return TEXT("custom");
+	default: return TEXT("convert");
+	}
 }
 
 namespace MantleAvatarFixersPrivate

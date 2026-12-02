@@ -334,6 +334,10 @@ EMantleAvatarRoute FMantleEditorActions::CosmeticRouteOf(const UObject* Body)
 {
 	UPackage* Package = Body ? Body->GetPackage() : nullptr;
 	const FString* Route = Package ? Package->GetMetaData().FindValue(Body, FMantleAvatarConverter::RouteKey) : nullptr;
+	if (Route && Route->Equals(LexToString(EMantleAvatarRoute::Custom), ESearchCase::CaseSensitive))
+	{
+		return EMantleAvatarRoute::Custom;
+	}
 	return Route && Route->Equals(LexToString(EMantleAvatarRoute::AsIs), ESearchCase::CaseSensitive) ? EMantleAvatarRoute::AsIs : EMantleAvatarRoute::Convert;
 }
 

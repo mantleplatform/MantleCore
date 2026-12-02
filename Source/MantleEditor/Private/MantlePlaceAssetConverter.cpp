@@ -1,6 +1,7 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantlePlaceAssetConverter.h"
 #include "MantleAnimClipWriter.h"
+#include "MantleCustomAvatar.h"
 #include "MantleCosmeticExport.h"
 #include "MantleHeightfieldReader.h"
 #include "MantleMeshLumenBake.h"
@@ -1326,6 +1327,11 @@ const FMantleConvertedWheel* FMantlePlaceAssetSet::FindWheel(const FString& Key)
 	return Wheels.FindByPredicate([&Key](const FMantleConvertedWheel& Wheel) { return Wheel.Key == Key; });
 }
 
+const FMantleConvertedCustomAvatar* FMantlePlaceAssetSet::FindCustomAvatar(const FString& Key) const
+{
+	return CustomAvatars.FindByPredicate([&Key](const FMantleConvertedCustomAvatar& Avatar) { return Avatar.Key == Key; });
+}
+
 void FMantlePlaceAssetSet::RecordUpload(const FString& Key, const FString& Id, const FString& Hash, int64 Bytes)
 {
 	FMantlePlaceUploadedRef& Ref = Uploaded.FindOrAdd(Key);
@@ -1463,6 +1469,72 @@ bool FMantlePlaceAssetSet::VehicleBytes(const FMantleConvertedVehicle& Vehicle, 
 		OutError = FString::Printf(TEXT("Vehicle '%s' could not be written: %s"), *Vehicle.Name, *WriteError);
 		return false;
 	}
+	return true;
+}
+
+bool FMantlePlaceAssetSet::CustomAvatarBytes(const FMantleConvertedCustomAvatar& Avatar, TArray<uint8>& OutBytes, FString& OutError) const
+{
+	auto IdOf = [this](const FString& Key) -> FString
+	{
+		const FMantlePlaceUploadedRef* Ref = Uploaded.Find(Key);
+		return Ref ? Ref->Id : FString();
+	};
+	FMantleCustomAvatar::FDocument Document;
+	Document.MeshId = IdOf(Avatar.MeshKey);
+	if (Document.MeshId.IsEmpty())
+	{
+		OutError = FString::Printf(TEXT("Custom avatar '%s' was not uploaded because its body could not be."), *Avatar.Name);
+		return false;
+	}
+	for (const FString& MaterialKey : Avatar.MaterialKeys)
+	{
+		const FString Id = IdOf(MaterialKey);
+		if (Id.IsEmpty())
+		{
+			const FMantleConvertedMaterial* Material = FindMaterial(MaterialKey);
+			OutError = FString::Printf(TEXT("Custom avatar '%s' was not uploaded because its material '%s' could not be."), *Avatar.Name,
+				Material ? *Material->Name : *MaterialKey);
+			return false;
+		}
+		Document.MaterialIds.Add(Id);
+	}
+	for (const TPair<FName, TArray<FString>>& Slot : Avatar.SlotClipKeys)
+	{
+		FMantleCustomAvatar::FDocumentSlot& Out = Document.Clips.AddDefaulted_GetRef();
+		Out.Slot = Slot.Key;
+		for (const FString& ClipKey : Slot.Value)
+		{
+			const FString Id = IdOf(ClipKey);
+			if (Id.IsEmpty())
+			{
+				const FMantleConvertedClip* Clip = FindClip(ClipKey);
+				OutError = FString::Printf(TEXT("Custom avatar '%s' was not uploaded because its %s clip '%s' could not be."), *Avatar.Name, *Slot.Key.ToString(),
+					Clip ? *Clip->Name : *ClipKey);
+				return false;
+			}
+			Out.ClipIds.Add(Id);
+		}
+	}
+	for (const TPair<FString, FString>& Extra : Avatar.ExtraClipKeys)
+	{
+		const FString Id = IdOf(Extra.Value);
+		if (Id.IsEmpty())
+		{
+			OutError = FString::Printf(TEXT("Custom avatar '%s' was not uploaded because its extra clip '%s' could not be."), *Avatar.Name, *Extra.Key);
+			return false;
+		}
+		FMantleCustomAvatar::FDocumentExtra& Out = Document.Extras.AddDefaulted_GetRef();
+		Out.Name = Extra.Key;
+		Out.ClipId = Id;
+	}
+	Document.Speeds = Avatar.Speeds;
+	Document.EyeBone = Avatar.EyeBone;
+	Document.HeadBone = Avatar.HeadBone;
+	Document.JawBone = Avatar.JawBone;
+	Document.UpperBodyBone = Avatar.UpperBodyBone;
+	const FTCHARToUTF8 Utf8(*FMantleCustomAvatar::WriteDocument(Document));
+	OutBytes.SetNumUninitialized(Utf8.Length());
+	FMemory::Memcpy(OutBytes.GetData(), Utf8.Get(), Utf8.Length());
 	return true;
 }
 
@@ -1775,6 +1847,23 @@ bool FMantlePlaceAssetSet::TakeUploads(EMantlePlaceUploadStage Stage, TArray<FMa
 			}
 			Upload.Hash = FMantleSha256::AssetHash(Upload.Bytes);
 			Upload.SourceName = Wheel.Name;
+			OutUploads.Add(MoveTemp(Upload));
+		}
+		return true;
+	case EMantlePlaceUploadStage::CustomAvatar:
+		for (const FMantleConvertedCustomAvatar& Avatar : CustomAvatars)
+		{
+			FMantlePlaceUpload Upload;
+			Upload.Key = Avatar.Key;
+			Upload.Stage = Stage;
+			Upload.Options.Kind = FMantleCustomAvatar::CookKind();
+			if (!CustomAvatarBytes(Avatar, Upload.Bytes, OutError))
+			{
+				OutUploads.Reset();
+				return false;
+			}
+			Upload.Hash = FMantleSha256::AssetHash(Upload.Bytes);
+			Upload.SourceName = Avatar.Name;
 			OutUploads.Add(MoveTemp(Upload));
 		}
 		return true;

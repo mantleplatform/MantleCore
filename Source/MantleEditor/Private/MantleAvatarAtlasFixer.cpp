@@ -1970,7 +1970,7 @@ void FMantleAvatarAtlasFixer::AnalyzePart(const FMantleConvertContext& Context, 
 		return;
 	}
 	// #46: As-is drops the simulation in its Props step, before this one (FMantleAvatarPropsFixer).
-	if (Mesh->GetMeshClothingAssets().Num() > 0 && Context.Route != EMantleAvatarRoute::AsIs)
+	if (Mesh->GetMeshClothingAssets().Num() > 0 && Context.Route != EMantleAvatarRoute::AsIs && Context.Route != EMantleAvatarRoute::Custom)
 	{
 		Fix.bCanFix = false;
 		Fix.bEnabled = false;
