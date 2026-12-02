@@ -46,6 +46,48 @@ namespace MantleAvatarStorageTestPrivate
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleAvatarStoragePreloadTest,
+	"Mantle.AvatarStorage.Preload.ParsesAndLimits",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+// #326: an avatarStorage entry may ask to be loaded when a player joins ("preload": true), for at most 8 entries of a place.
+bool FMantleAvatarStoragePreloadTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleAvatarStorageTestPrivate;
+	const auto WithPreload = [](const int32 Index, const TCHAR* Value)
+	{
+		return FString::Printf(TEXT("{\"name\":\"Item%d\",\"kind\":\"avatarItem\",\"item\":\"itm_u%032x\",\"version\":1,\"preload\":%s}"), Index, Index + 1, Value);
+	};
+	const auto List = [&WithPreload](const int32 Count)
+	{
+		TArray<FString> Entries;
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			Entries.Add(WithPreload(Index, TEXT("true")));
+		}
+		return TEXT("[") + FString::Join(Entries, TEXT(",")) + TEXT("]");
+	};
+
+	const FMantleParseResult Eight = FMantlePlaceParser::ParseFromString(PlaceJson(List(8)));
+	if (!TestTrue(TEXT("eight preload entries parse"), Eight.bSuccess))
+	{
+		AddError(Eight.ErrorSummary());
+		return false;
+	}
+	TestTrue(TEXT("the flag is read"), Eight.Place.AvatarStorage.Num() == 8 && Eight.Place.AvatarStorage[7].bPreload);
+	const FMantleParseResult Off = FMantlePlaceParser::ParseFromString(PlaceJson(TEXT("[") + WithPreload(0, TEXT("false")) + TEXT(",") + Entry(TEXT("Plain"), TEXT("avatarItem"), ItemBody, 1) + TEXT("]")));
+	TestTrue(TEXT("preload false and none parse"), Off.bSuccess && !Off.Place.AvatarStorage[0].bPreload && !Off.Place.AvatarStorage[1].bPreload);
+
+	const FMantleParseResult Nine = FMantlePlaceParser::ParseFromString(PlaceJson(List(9)));
+	TestFalse(TEXT("nine preload entries are refused"), Nine.bSuccess);
+	TestTrue(TEXT("at the ninth entry's preload"), HasErrorAt(Nine, TEXT("/avatarStorage/8/preload")));
+	const FMantleParseResult NotBoolean = FMantlePlaceParser::ParseFromString(PlaceJson(TEXT("[") + WithPreload(0, TEXT("\"yes\"")) + TEXT("]")));
+	TestFalse(TEXT("a preload that is not a boolean is refused"), NotBoolean.bSuccess);
+	TestTrue(TEXT("and named"), HasErrorAt(NotBoolean, TEXT("/avatarStorage/0/preload")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FMantleAvatarStorageParserTest,
 	"Mantle.AvatarStorage.Parser.ReadsAndRefuses",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)

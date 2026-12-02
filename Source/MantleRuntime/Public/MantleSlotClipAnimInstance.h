@@ -33,6 +33,9 @@ struct MANTLERUNTIME_API FMantleSlotClipPlay
 	bool HasEnded(double ServerSeconds) const;
 };
 
+/** A play of Clip for Slot (its looping rule and loop_start marker) starting at Start on the server clock. Shared by Custom players and NPCs. */
+MANTLERUNTIME_API FMantleSlotClipPlay MakeSlotClipPlay(const TSharedPtr<const FMantleAnimClip>& Clip, FName Slot, double Start, double Rate);
+
 /** A footstep marker (footstep_l or footstep_r) the base clip crossed. */
 DECLARE_MULTICAST_DELEGATE_OneParam(FMantleFootstepSignature, FName /*Marker*/);
 

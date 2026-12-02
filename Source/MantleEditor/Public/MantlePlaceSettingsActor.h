@@ -405,6 +405,13 @@ struct MANTLEEDITOR_API FMantleAvatarStorageSetting
 	/** The item version the place is pinned to. A newer version never reaches the place until you move the entry and publish again. */
 	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = "1"))
 	int32 Version = 1;
+
+	/**
+	 * Load when a player joins (#326): the avatar's files are fetched in the background as a player arrives, so it shows without a
+	 * wait. At most 8 entries per place, since every joining player downloads what they name.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (DisplayName = "Load when a player joins"))
+	bool bPreload = false;
 };
 
 /**
@@ -422,6 +429,11 @@ class MANTLEEDITOR_API AMantlePlaceSettingsActor : public AInfo
 	GENERATED_BODY()
 
 public:
+#if WITH_EDITOR
+	/** A ninth "Load when a player joins" is refused: the box is unticked again and the creator is told why. */
+	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
+#endif
+
 	/** How many players one server holds. */
 	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = "1", ClampMax = "100", UIMin = "1", UIMax = "100"))
 	int32 MaxPlayers = 16;

@@ -5906,10 +5906,21 @@ FMantleParseResult FMantlePlaceParser::ParseFromString(const FString& Json, cons
 					Place.AvatarStorage.Add(MoveTemp(Entry));
 					continue;
 				}
-				RequireNoUnknownKeys(Ctx, *Obj, { TEXT("name"), TEXT("kind"), TEXT("item"), TEXT("version") }, Path);
+				RequireNoUnknownKeys(Ctx, *Obj, { TEXT("name"), TEXT("kind"), TEXT("item"), TEXT("version"), TEXT("preload") }, Path);
 				RequireString(Ctx, *Obj, TEXT("name"), Path, Entry.Name);
 				RequireString(Ctx, *Obj, TEXT("kind"), Path, Entry.Kind);
 				RequireString(Ctx, *Obj, TEXT("item"), Path, Entry.Item);
+				if ((*Obj)->HasField(TEXT("preload")))
+				{
+					if ((*Obj)->Values.FindChecked(TEXT("preload"))->Type != EJson::Boolean)
+					{
+						Ctx.Fail(Join(Path, TEXT("preload")), TEXT("expected a boolean"));
+					}
+					else
+					{
+						Entry.bPreload = (*Obj)->GetBoolField(TEXT("preload"));
+					}
+				}
 				double EntryVersion = 0.0;
 				if (RequireNumber(Ctx, *Obj, TEXT("version"), Path, EntryVersion))
 				{

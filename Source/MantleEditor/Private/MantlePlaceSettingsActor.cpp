@@ -16,6 +16,8 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "ScopedTransaction.h"
+#include "Framework/Notifications/NotificationManager.h"
+#include "Widgets/Notifications/SNotificationList.h"
 
 #define LOCTEXT_NAMESPACE "Mantle"
 
@@ -592,6 +594,37 @@ const FMantleStorageSetting* AMantlePlaceSettingsActor::FindStorageEntry(const F
 	return Storage.FindByPredicate([&Name](const FMantleStorageSetting& Entry) { return Entry.Name.Equals(Name, ESearchCase::CaseSensitive); });
 }
 
+#if WITH_EDITOR
+void AMantlePlaceSettingsActor::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
+{
+	Super::PostEditChangeProperty(PropertyChangedEvent);
+	int32 Preloads = 0;
+	for (const FMantleAvatarStorageSetting& Entry : AvatarStorage)
+	{
+		Preloads += Entry.bPreload ? 1 : 0;
+	}
+	if (Preloads <= FMantlePlaceLimits::MaxAvatarPreloadEntries)
+	{
+		return;
+	}
+	// The box the creator just ticked (else the last ticked one) goes back off.
+	int32 Index = PropertyChangedEvent.GetArrayIndex(TEXT("AvatarStorage"));
+	if (!AvatarStorage.IsValidIndex(Index) || !AvatarStorage[Index].bPreload)
+	{
+		Index = AvatarStorage.FindLastByPredicate([](const FMantleAvatarStorageSetting& Entry) { return Entry.bPreload; });
+	}
+	if (AvatarStorage.IsValidIndex(Index))
+	{
+		AvatarStorage[Index].bPreload = false;
+	}
+	FNotificationInfo Info(FText::Format(NSLOCTEXT("MantlePlaceSettings", "PreloadLimit",
+		"At most {0} avatars can load when a player joins, because every joining player downloads them. Untick another one first."),
+		FText::AsNumber(FMantlePlaceLimits::MaxAvatarPreloadEntries)));
+	Info.ExpireDuration = 6.0f;
+	FSlateNotificationManager::Get().AddNotification(Info);
+}
+#endif
+
 void AMantlePlaceSettingsActor::ApplyAvatarStorageTo(UWorld* World, TArray<FMantleAvatarStorageEntry>& Out)
 {
 	if (const AMantlePlaceSettingsActor* Settings = Find(World))
@@ -603,6 +636,7 @@ void AMantlePlaceSettingsActor::ApplyAvatarStorageTo(UWorld* World, TArray<FMant
 			Stored.Kind = Entry.Kind;
 			Stored.Item = Entry.Item;
 			Stored.Version = Entry.Version;
+			Stored.bPreload = Entry.bPreload;
 			Out.Add(MoveTemp(Stored));
 		}
 	}
@@ -624,6 +658,7 @@ void AMantlePlaceSettingsActor::SetAvatarStorageFrom(UWorld* World, const TArray
 		Setting.Kind = Entry.Kind;
 		Setting.Item = Entry.Item;
 		Setting.Version = Entry.Version;
+		Setting.bPreload = Entry.bPreload;
 		Actor->AvatarStorage.Add(MoveTemp(Setting));
 	}
 }

@@ -9,7 +9,20 @@
 #include "GameFramework/GameStateBase.h"
 #include "MantleAnimClip.h"
 #include "MantleCustomAvatar.h"
+#include "MantleCustomAvatarLibrary.h"
 #include "ReferenceSkeleton.h"
+
+FMantleSlotClipPlay MakeSlotClipPlay(const TSharedPtr<const FMantleAnimClip>& Clip, const FName Slot, const double Start, const double Rate)
+{
+	FMantleSlotClipPlay Play;
+	Play.Clip = Clip;
+	Play.bLoop = FMantleCustomAvatarSlots::Loops(Slot);
+	Play.Rate = Rate;
+	Play.StartServerSeconds = Start;
+	Play.StartOffset = 0.0;
+	Play.LoopStart = Clip.IsValid() ? FMantleLoadedCustomAvatar::MarkerTime(*Clip, FName(TEXT("loop_start"))) : -1.0f;
+	return Play;
+}
 
 namespace MantleSlotClipPrivate
 {

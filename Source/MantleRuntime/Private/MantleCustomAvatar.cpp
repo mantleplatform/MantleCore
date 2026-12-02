@@ -122,6 +122,19 @@ FName FMantleCustomAvatarSlots::FallbackOf(const FName Slot)
 	return Found ? *Found : NAME_None;
 }
 
+bool FMantleCustomAvatarSlots::MatchesSpeed(const FName Slot)
+{
+	static const TSet<FName> Slots = { FName(TEXT("walk")), FName(TEXT("run")), FName(TEXT("sprint")), FName(TEXT("crouch_walk")),
+		FName(TEXT("walk_left")), FName(TEXT("walk_right")), FName(TEXT("walk_back")), FName(TEXT("swim")) };
+	return Slots.Contains(Slot);
+}
+
+int32 FMantleCustomAvatarFacts::Count(const FName Slot) const
+{
+	const TArray<FMantleCustomClipFact>* Clips = Slots.Find(Slot);
+	return Clips ? Clips->Num() : 0;
+}
+
 FName FMantleCustomAvatarSlots::SplitIndex(const FString& Name, int32& OutIndex)
 {
 	OutIndex = INDEX_NONE;

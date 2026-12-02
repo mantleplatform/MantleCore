@@ -24,6 +24,9 @@ struct MANTLERUNTIME_API FMantleCustomAvatarSlots
 	/** The slot to play when Slot has no clip (crouch_idle -> idle, sprint -> run, ...); NAME_None when there is none. */
 	static FName FallbackOf(FName Slot);
 
+	/** Whether a locomotion slot's clip is played faster or slower with the ground speed (walk, run, sprint, crouch_walk, the side steps, swim). */
+	static bool MatchesSpeed(FName Slot);
+
 	/** A slot name with an optional ":index" ("attack:2"): the slot, and the index (INDEX_NONE for none). */
 	static FName SplitIndex(const FString& Name, int32& OutIndex);
 
@@ -117,6 +120,9 @@ struct MANTLERUNTIME_API FMantleCustomAvatarFacts
 
 	/** Bounds checks the version already passed; the capsule and 250 cm box must be positive and finite. */
 	bool IsUsable() const;
+
+	/** How many clips a slot has (no fallbacks): the attack and hit clips an NPC cycles through. */
+	int32 Count(FName Slot) const;
 
 	/** The clip fact of "slot" or "slot:index" or an extra's name, with the slot fallbacks; null when there is none. */
 	const FMantleCustomClipFact* Find(const FString& Name, FName* OutSlot = nullptr) const;

@@ -8755,6 +8755,11 @@ FString FMantlePlaceExporter::ToJson(const FMantlePlace& Place, const FMantleCel
 			Writer->WriteValue(TEXT("kind"), Entry.Kind);
 			Writer->WriteValue(TEXT("item"), Entry.Item);
 			Writer->WriteValue(TEXT("version"), Entry.Version);
+			if (Entry.bPreload)
+			{
+				// #326: only when ticked, so an entry without it stays byte-identical.
+				Writer->WriteValue(TEXT("preload"), true);
+			}
 			Writer->WriteObjectEnd();
 		}
 		Writer->WriteArrayEnd();

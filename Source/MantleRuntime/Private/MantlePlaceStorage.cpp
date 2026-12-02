@@ -624,10 +624,18 @@ TArray<FMantleStorageProblem> FMantleStorage::CheckAvatarEntries(const TArray<FM
 	// Names are case-sensitive but TSet<FString> ignores case, so the key folds and each holds the indices to compare exactly.
 	TMap<FString, TArray<int32>> IndicesByFoldedName;
 	TMap<FString, int32> FirstIndexOfItem;
+	int32 Preloads = 0;
 	for (int32 i = 0; i < Entries.Num(); ++i)
 	{
 		const FMantleAvatarStorageEntry& Entry = Entries[i];
 		const FString Path = FString::Printf(TEXT("/avatarStorage/%d"), i);
+		if (Entry.bPreload && ++Preloads > FMantlePlaceLimits::MaxAvatarPreloadEntries)
+		{
+			Problems.Add(FMantleStorageProblem{
+				Path + TEXT("/preload"),
+				FString::Printf(TEXT("at most %d avatar storage entries may preload; every joining player downloads what they name"),
+					FMantlePlaceLimits::MaxAvatarPreloadEntries) });
+		}
 		if (!FMantlePlaceLimits::IsStorageName(Entry.Name))
 		{
 			Problems.Add(FMantleStorageProblem{
