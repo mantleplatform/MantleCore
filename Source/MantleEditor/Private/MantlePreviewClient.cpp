@@ -746,6 +746,34 @@ bool MantlePreviewClient::Find(FMantlePreviewClientInfo& OutClient, FString& Out
 	return false;
 }
 
+MantlePreviewClient::FScopedChildEnvironment::FScopedChildEnvironment(const TMap<FString, FString>& Variables)
+{
+	for (const TPair<FString, FString>& Variable : Variables)
+	{
+		Names.Add(Variable.Key);
+		FPlatformMisc::SetEnvironmentVar(*Variable.Key, *Variable.Value);
+	}
+}
+
+MantlePreviewClient::FScopedChildEnvironment::~FScopedChildEnvironment()
+{
+	for (const FString& Name : Names)
+	{
+		FPlatformMisc::SetEnvironmentVar(*Name, TEXT(""));
+	}
+}
+
+FString MantlePreviewClient::MakeLaunchArguments(const FMantlePreviewClientInfo& Client, const FString& Manifest, const FString& UserDir)
+{
+	using namespace MantlePreviewClientPrivate;
+	TArray<FString> Args = Client.PrefixArgs;
+	Args.Add(TEXT("-MantlePreview=") + MantlePreviewShared::PlatformPath(Manifest));
+	Args.Add(TEXT("-UserDir=") + MantlePreviewShared::PlatformPath(UserDir));
+	Args.Add(TEXT("-windowed"));
+	Args.Add(TEXT("-nosplash"));
+	return ClientJoinArgs(Args);
+}
+
 const TCHAR* const MantlePreviewClient::AvatarResolveTokenVariable = TEXT("MANTLE_PREVIEW_AUTH_TOKEN");
 const TCHAR* const MantlePreviewClient::AvatarResolveApiVariable = TEXT("MANTLE_PREVIEW_API_URL");
 
@@ -776,25 +804,16 @@ bool MantlePreviewClient::Launch(const FMantlePreviewClientInfo& Client, const F
 		return false;
 	}
 
-	TArray<FString> Args = Client.PrefixArgs;
-	Args.Add(TEXT("-MantlePreview=") + MantlePreviewShared::PlatformPath(Manifest));
-	Args.Add(TEXT("-UserDir=") + MantlePreviewShared::PlatformPath(UserDir));
-	Args.Add(TEXT("-windowed"));
-	Args.Add(TEXT("-nosplash"));
-	const FString Arguments = ClientJoinArgs(Args);
+	const FString Arguments = MakeLaunchArguments(Client, Manifest, UserDir);
 
 	uint32 ProcessId = 0;
 	// A secret never goes on the command line: it is set in this editor's environment only while the child is created, which
 	// inherits it, and removed again at once (the child keeps its own copy).
-	for (const TPair<FString, FString>& Variable : ChildEnvironment)
+	FProcHandle Process;
 	{
-		FPlatformMisc::SetEnvironmentVar(*Variable.Key, *Variable.Value);
-	}
-	FProcHandle Process = FPlatformProcess::CreateProc(*Client.Executable, *Arguments, /*bLaunchDetached*/ false, /*bLaunchHidden*/ false,
-		/*bLaunchReallyHidden*/ false, &ProcessId, /*PriorityModifier*/ 0, /*OptionalWorkingDirectory*/ nullptr, /*PipeWriteChild*/ nullptr);
-	for (const TPair<FString, FString>& Variable : ChildEnvironment)
-	{
-		FPlatformMisc::SetEnvironmentVar(*Variable.Key, TEXT(""));
+		const FScopedChildEnvironment Environment(ChildEnvironment);
+		Process = FPlatformProcess::CreateProc(*Client.Executable, *Arguments, /*bLaunchDetached*/ false, /*bLaunchHidden*/ false,
+			/*bLaunchReallyHidden*/ false, &ProcessId, /*PriorityModifier*/ 0, /*OptionalWorkingDirectory*/ nullptr, /*PipeWriteChild*/ nullptr);
 	}
 	if (!Process.IsValid())
 	{

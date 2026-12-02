@@ -9,6 +9,7 @@
 #include "MantleCosmeticUpload.h"
 #include "MantleAvatarContract.h"
 #include "MantlePlaceLimits.h"
+#include "MantlePreviewClient.h"
 #include "MantlePreviewExport.h"
 #include "MantlePlaceStorage.h"
 #include "MantleSha256.h"
@@ -852,6 +853,40 @@ bool FMantlePreviewPlaceIdTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("published and signed in: they load, nothing to say"), FMantlePreviewExport::DescribeStoredAvatarItems(3, true, true).IsEmpty());
 	TestTrue(TEXT("never published: says they load after the first publish"), FMantlePreviewExport::DescribeStoredAvatarItems(3, true, false).Contains(TEXT("after its first publish")));
 	TestTrue(TEXT("signed out: says to sign in"), FMantlePreviewExport::DescribeStoredAvatarItems(3, false, true).Contains(TEXT("Sign in")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantlePreviewTokenHandoffTest, "Mantle.Library.AvatarItems.PreviewTokenIsOnlyInTheChildEnvironment",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantlePreviewTokenHandoffTest::RunTest(const FString& Parameters)
+{
+	const FString Token = TEXT("secret-test-token-1234567890");
+	TMap<FString, FString> Environment;
+	Environment.Add(MantlePreviewClient::AvatarResolveTokenVariable, Token);
+
+	// The variable is there inside the scope (a child created now inherits it) and gone after it, however the scope is left.
+	TestTrue(TEXT("unset before"), FPlatformMisc::GetEnvironmentVariable(MantlePreviewClient::AvatarResolveTokenVariable).IsEmpty());
+	{
+		const MantlePreviewClient::FScopedChildEnvironment Scope(Environment);
+		TestEqual(TEXT("set inside the scope"), FPlatformMisc::GetEnvironmentVariable(MantlePreviewClient::AvatarResolveTokenVariable), Token);
+	}
+	TestTrue(TEXT("unset after the scope"), FPlatformMisc::GetEnvironmentVariable(MantlePreviewClient::AvatarResolveTokenVariable).IsEmpty());
+
+	// A launch that fails (the client does not exist) leaves nothing behind either.
+	FMantlePreviewClientInfo Missing;
+	Missing.Executable = TEXT("C:/NoSuchFolder/NoSuchClient.exe");
+	FString Error;
+	TestFalse(TEXT("the launch of a missing client fails"), MantlePreviewClient::Launch(Missing, TEXT("C:/NoSuchFolder/manifest.json"), TEXT("Level"), Error, Environment));
+	TestTrue(TEXT("and the token is not left in the editor's environment"), FPlatformMisc::GetEnvironmentVariable(MantlePreviewClient::AvatarResolveTokenVariable).IsEmpty());
+
+	// The command line has the manifest and user folder, never the token.
+	FMantlePreviewClientInfo Client;
+	Client.Executable = TEXT("C:/Mantle/Client.exe");
+	const FString Arguments = MantlePreviewClient::MakeLaunchArguments(Client, TEXT("C:/Bundle/manifest.json"), TEXT("C:/User"));
+	TestTrue(TEXT("the command line names the preview"), Arguments.Contains(TEXT("-MantlePreview=")));
+	TestFalse(TEXT("and does not carry the token"), Arguments.Contains(Token));
+	TestFalse(TEXT("nor the variable's name"), Arguments.Contains(MantlePreviewClient::AvatarResolveTokenVariable));
 	return true;
 }
 

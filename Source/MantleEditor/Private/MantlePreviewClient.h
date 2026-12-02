@@ -62,6 +62,24 @@ namespace MantlePreviewClient
 	bool Launch(const FMantlePreviewClientInfo& Client, const FString& ManifestFile, const FString& LevelName, FString& OutError,
 		const TMap<FString, FString>& ChildEnvironment = TMap<FString, FString>());
 
+	/**
+	 * Sets variables in this editor's environment for as long as it lives and removes them again, whatever way the scope is left
+	 * (an early return, a failed launch). A child process created inside the scope inherits them.
+	 */
+	class FScopedChildEnvironment
+	{
+	public:
+		explicit FScopedChildEnvironment(const TMap<FString, FString>& Variables);
+		~FScopedChildEnvironment();
+		FScopedChildEnvironment(const FScopedChildEnvironment&) = delete;
+		FScopedChildEnvironment& operator=(const FScopedChildEnvironment&) = delete;
+	private:
+		TArray<FString> Names;
+	};
+
+	/** The command line the client is started with (the preview manifest, user dir, window flags). Never carries a secret. */
+	FString MakeLaunchArguments(const FMantlePreviewClientInfo& Client, const FString& Manifest, const FString& UserDir);
+
 	/** The environment variable names the avatar-item resolve of a preview reads (mantle#296): the creator's token and the API it belongs to. */
 	extern const TCHAR* const AvatarResolveTokenVariable;
 	extern const TCHAR* const AvatarResolveApiVariable;
