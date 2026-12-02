@@ -159,19 +159,19 @@ namespace
 			for (const FMantleCustomSlot& Slot : FMantleCustomAvatar::Slots())
 			{
 				const FString SlotName = Slot.Name.ToString();
-				const TSharedPtr<FJsonValue>* Value = (*ClipsObject)->Values.Find(SlotName);
-				if (!Value)
+				const TSharedPtr<FJsonValue> Value = (*ClipsObject)->TryGetField(SlotName);
+				if (!Value.IsValid())
 				{
 					continue;
 				}
 				TArray<TSharedPtr<FJsonValue>> List;
-				if ((*Value)->Type == EJson::Array)
+				if (Value->Type == EJson::Array)
 				{
-					List = (*Value)->AsArray();
+					List = Value->AsArray();
 				}
 				else
 				{
-					List.Add(*Value);
+					List.Add(Value);
 				}
 				if (List.Num() > Slot.MaxClips)
 				{
@@ -190,19 +190,20 @@ namespace
 					}
 				}
 			}
-			for (const TPair<FString, TSharedPtr<FJsonValue>>& Entry : (*ClipsObject)->Values)
+			for (const auto& Entry : (*ClipsObject)->Values)
 			{
-				if (!Entry.Key.StartsWith(TEXT("extra:")))
+				const FString EntryKey = *Entry.Key;
+				if (!EntryKey.StartsWith(TEXT("extra:")))
 				{
-					if (!FMantleCustomAvatar::FindSlot(FName(*Entry.Key)))
+					if (!FMantleCustomAvatar::FindSlot(FName(*EntryKey)))
 					{
-						Fail(FString::Printf(TEXT("%s is not a slot name (use extra:<name> for an extra)"), *Entry.Key));
+						Fail(FString::Printf(TEXT("%s is not a slot name (use extra:<name> for an extra)"), *EntryKey));
 						return;
 					}
 					continue;
 				}
 				FExportClip& Clip = Clips.AddDefaulted_GetRef();
-				Clip.ExtraName = Entry.Key.Mid(6);
+				Clip.ExtraName = EntryKey.Mid(6);
 				if (!FMantleCustomAvatar::IsExtraNameValid(Clip.ExtraName))
 				{
 					Fail(FString::Printf(TEXT("the extra name %s is not allowed (lowercase letters, digits and _, 1 to 32 long)"), *Clip.ExtraName));
