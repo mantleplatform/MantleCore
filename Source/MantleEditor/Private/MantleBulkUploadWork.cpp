@@ -26,7 +26,8 @@ namespace MantleBulkUploadWork
 		for (const EMantleCosmeticClass Class : { EMantleCosmeticClass::Hair, EMantleCosmeticClass::Garment, EMantleCosmeticClass::Accessory,
 			EMantleCosmeticClass::Avatar, EMantleCosmeticClass::Emote, EMantleCosmeticClass::Overlay })
 		{
-			if (Job.ClassName == LexToString(Class))
+			// LexToString names clothing "Clothing"; a list written by hand may say "garment", in any case.
+			if (Job.ClassName.Equals(LexToString(Class), ESearchCase::IgnoreCase) || (Class == EMantleCosmeticClass::Garment && Job.ClassName.Equals(TEXT("garment"), ESearchCase::IgnoreCase)))
 			{
 				OutDraft.Class = Class;
 				bKnown = true;

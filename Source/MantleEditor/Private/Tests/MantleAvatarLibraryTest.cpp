@@ -711,6 +711,8 @@ bool FMantleBulkAuthoredOnTest::RunTest(const FString& Parameters)
 		Runner->RetryOne(0);
 		TestTrue(TEXT("and it is waiting again"), Runner->GetList().Jobs[0].State == EMantleBulkJobState::Waiting);
 		TestEqual(TEXT("with the new body"), Runner->GetList().Jobs[0].AuthoredOn, Other);
+		// The run stopped when nothing was left to do; a retry starts it again.
+		Runner->Start();
 		Drive(*Runner, Now, 8);
 		TestTrue(TEXT("the retry went through"), Runner->GetList().Jobs[0].State == EMantleBulkJobState::Done);
 		TestFalse(TEXT("a done job's Authored on is not changed"), Runner->SetAuthoredOn(0, Body));
@@ -726,7 +728,7 @@ bool FMantleBulkAuthoredOnTest::RunTest(const FString& Parameters)
 	// The draft takes it: an unknown body is refused in plain words; a real one is the draft's body.
 	FMantleBulkJob Cube;
 	Cube.AssetPath = TEXT("/Engine/BasicShapes/Cube.Cube");
-	Cube.ClassName = TEXT("accessory");
+	Cube.ClassName = LexToString(EMantleCosmeticClass::Accessory);
 	Cube.Slot = TEXT("hat");
 	Cube.WearOffer = TEXT("owner");
 	Cube.PlaceOffer = TEXT("off");
@@ -770,7 +772,7 @@ bool FMantleBulkOutfitFitBodiesTest::RunTest(const FString& Parameters)
 	const FMantleCosmeticDraft Panel = FMantleEditorActions::MakeCosmeticDraft(EMantleCosmeticClass::Garment, Shirt, TEXT("top"), FString(), *Contract, EMantleFitSex::Auto);
 	FMantleBulkJob Job;
 	Job.AssetPath = Path;
-	Job.ClassName = TEXT("garment");
+	Job.ClassName = LexToString(EMantleCosmeticClass::Garment);
 	Job.Slot = TEXT("top");
 	Job.WearOffer = TEXT("owner");
 	Job.PlaceOffer = TEXT("off");

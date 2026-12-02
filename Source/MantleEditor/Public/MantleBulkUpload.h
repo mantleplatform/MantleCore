@@ -28,7 +28,7 @@ struct MANTLEEDITOR_API FMantleBulkJob
 	FString Id;
 	/** The Unreal asset path of the source (a skeletal mesh, groom, animation sequence or texture). */
 	FString AssetPath;
-	/** LexToString(EMantleCosmeticClass): "garment", "hair", ... */
+	/** LexToString(EMantleCosmeticClass): "Clothing", "Hair", "Accessory", "Avatar", "Emote", "Overlay" (any case; "garment" also means Clothing). */
 	FString ClassName;
 	FString Slot;
 	FString Name;
