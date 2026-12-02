@@ -896,6 +896,9 @@ bool FMantlePreviewTokenHandoffTest::RunTest(const FString& Parameters)
 	const FString Arguments = MantlePreviewClient::MakeLaunchArguments(Client, TEXT("C:/Bundle/manifest.json"), TEXT("C:/User"));
 	TestTrue(TEXT("the command line names the preview"), Arguments.Contains(TEXT("-MantlePreview=")));
 	TestFalse(TEXT("and does not carry the token"), Arguments.Contains(Token));
+	const FString WithApi = MantlePreviewClient::MakeLaunchArguments(Client, TEXT("C:/Bundle/manifest.json"), TEXT("C:/User"), TEXT("https://api.example"));
+	TestTrue(TEXT("the address the token belongs to is on the command line when given"), WithApi.Contains(TEXT("-MantleApi=https://api.example")));
+	TestFalse(TEXT("and is not there when not given"), Arguments.Contains(TEXT("-MantleApi")));
 	TestFalse(TEXT("nor the variable's name"), Arguments.Contains(MantlePreviewClient::AvatarResolveTokenVariable));
 	return true;
 }

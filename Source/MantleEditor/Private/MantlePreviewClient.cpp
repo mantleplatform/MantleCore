@@ -792,7 +792,7 @@ FString MantlePreviewClient::PreviewApiOrigin(const FString& ApiBase)
 	return FString();
 }
 
-FString MantlePreviewClient::MakeLaunchArguments(const FMantlePreviewClientInfo& Client, const FString& Manifest, const FString& UserDir)
+FString MantlePreviewClient::MakeLaunchArguments(const FMantlePreviewClientInfo& Client, const FString& Manifest, const FString& UserDir, const FString& ApiBase)
 {
 	using namespace MantlePreviewClientPrivate;
 	TArray<FString> Args = Client.PrefixArgs;
@@ -800,13 +800,17 @@ FString MantlePreviewClient::MakeLaunchArguments(const FMantlePreviewClientInfo&
 	Args.Add(TEXT("-UserDir=") + MantlePreviewShared::PlatformPath(UserDir));
 	Args.Add(TEXT("-windowed"));
 	Args.Add(TEXT("-nosplash"));
+	if (!ApiBase.IsEmpty())
+	{
+		Args.Add(TEXT("-MantleApi=") + ApiBase);
+	}
 	return ClientJoinArgs(Args);
 }
 
 const TCHAR* const MantlePreviewClient::AvatarResolveTokenVariable = TEXT("MANTLE_PREVIEW_CREATOR_TOKEN");
 
 bool MantlePreviewClient::Launch(const FMantlePreviewClientInfo& Client, const FString& ManifestFile, const FString& LevelName, FString& OutError,
-	const TMap<FString, FString>& ChildEnvironment)
+	const TMap<FString, FString>& ChildEnvironment, const FString& ApiBase)
 {
 	using namespace MantlePreviewClientPrivate;
 	OutError.Reset();
@@ -832,7 +836,7 @@ bool MantlePreviewClient::Launch(const FMantlePreviewClientInfo& Client, const F
 		return false;
 	}
 
-	const FString Arguments = MakeLaunchArguments(Client, Manifest, UserDir);
+	const FString Arguments = MakeLaunchArguments(Client, Manifest, UserDir, ApiBase);
 
 	uint32 ProcessId = 0;
 	// A secret never goes on the command line: it is set in this editor's environment only while the child is created, which

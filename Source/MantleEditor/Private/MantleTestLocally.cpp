@@ -683,12 +683,15 @@ bool FMantleTestLocally::RunInternal(UWorld* World, const TArray<FMantleWeaponTo
 	// mantle#296: a level that stores avatar items and was published before lets the preview client resolve them for its owner, with
 	// the creator's token handed to that one child through its environment (never the command line, never the log).
 	TMap<FString, FString> ChildEnvironment;
+	FString ChildApiBase;
 	if (Export.bResolvesAvatarItems && FMantleCreatorSignIn::IsSignedIn())
 	{
 		const FString ApiOrigin = MantlePreviewClient::PreviewApiOrigin(FMantleApiClient::BaseUrlResolver());
 		if (!ApiOrigin.IsEmpty())
 		{
 			ChildEnvironment.Add(MantlePreviewClient::AvatarResolveTokenVariable, FMantleConnection::ResolveAuthToken());
+			// The client reads -MantleApi= before anything else: it asks the server this token belongs to, not its own default.
+			ChildApiBase = ApiOrigin;
 		}
 		else
 		{
@@ -700,7 +703,7 @@ bool FMantleTestLocally::RunInternal(UWorld* World, const TArray<FMantleWeaponTo
 			LogStep(TEXT("export-warning"), Message.Text);
 		}
 	}
-	if (!MantlePreviewClient::Launch(ClientInfo, ManifestFile, LevelName, LaunchError, ChildEnvironment))
+	if (!MantlePreviewClient::Launch(ClientInfo, ManifestFile, LevelName, LaunchError, ChildEnvironment, ChildApiBase))
 	{
 		return Failed(LaunchError, OutError);
 	}

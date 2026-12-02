@@ -60,7 +60,7 @@ namespace MantlePreviewClient
 	 * editor (a Windows job object with kill-on-close).
 	 */
 	bool Launch(const FMantlePreviewClientInfo& Client, const FString& ManifestFile, const FString& LevelName, FString& OutError,
-		const TMap<FString, FString>& ChildEnvironment = TMap<FString, FString>());
+		const TMap<FString, FString>& ChildEnvironment = TMap<FString, FString>(), const FString& ApiBase = FString());
 
 	/**
 	 * Sets variables in this editor's environment for as long as it lives and removes them again, whatever way the scope is left
@@ -84,8 +84,12 @@ namespace MantlePreviewClient
 	 */
 	FString PreviewApiOrigin(const FString& ApiBase);
 
-	/** The command line the client is started with (the preview manifest, user dir, window flags). Never carries a secret. */
-	FString MakeLaunchArguments(const FMantlePreviewClientInfo& Client, const FString& Manifest, const FString& UserDir);
+	/**
+	 * The command line the client is started with (the preview manifest, user dir, window flags). Never carries a secret. A
+	 * non-empty ApiBase adds -MantleApi=<ApiBase>, the address the client's connection reads first (FMantleConnection::ResolveApiBaseUrl),
+	 * so the client talks to the same server the creator's token belongs to, whatever the editor's settings say.
+	 */
+	FString MakeLaunchArguments(const FMantlePreviewClientInfo& Client, const FString& Manifest, const FString& UserDir, const FString& ApiBase = FString());
 
 	/** The environment variable names the avatar-item resolve of a preview reads (mantle#296): the creator's token. The client uses its own API base. */
 	extern const TCHAR* const AvatarResolveTokenVariable;
