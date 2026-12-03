@@ -1315,9 +1315,14 @@ FText SMantleWeaponBuilder::SummaryText() const
 			{
 				Lines.Add(FString::Printf(TEXT("Heals: %.0f%s; uses: %d"), C.Heal, C.HealSeconds > 0.f ? *FString::Printf(TEXT(" over %.1f seconds"), C.HealSeconds) : TEXT(""), C.Uses));
 			}
-			else
+			else if (C.Effect == EMantleWeaponSourceConsumableEffect::None)
 			{
 				Lines.Add(FString::Printf(TEXT("Effect: none of its own (a script does it); uses: %d"), C.Uses));
+			}
+			else
+			{
+				const TCHAR* const What = C.Effect == EMantleWeaponSourceConsumableEffect::Stamina ? TEXT("stamina") : C.Effect == EMantleWeaponSourceConsumableEffect::Hunger ? TEXT("hunger") : TEXT("thirst");
+				Lines.Add(FString::Printf(TEXT("Gives %s: %.0f; uses: %d"), What, C.Amount, C.Uses));
 			}
 			Lines.Add(FString::Printf(TEXT("Use time: %s; wait between uses: %.1f seconds; %s"),
 				C.bOverrideUseSeconds ? *FString::Printf(TEXT("%.1f seconds"), C.UseSeconds) : TEXT("the animation's own length"), C.CooldownSeconds,
@@ -1994,11 +1999,19 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeTuningStep()
 		};
 		const TArray<TPair<EMantleWeaponSourceConsumableEffect, FText>> Effects = {
 			{ EMantleWeaponSourceConsumableEffect::Heal, LOCTEXT("EffectHeal", "Heal") },
+			{ EMantleWeaponSourceConsumableEffect::Stamina, LOCTEXT("EffectStamina", "Stamina") },
+			{ EMantleWeaponSourceConsumableEffect::Hunger, LOCTEXT("EffectHunger", "Hunger") },
+			{ EMantleWeaponSourceConsumableEffect::Thirst, LOCTEXT("EffectThirst", "Thirst") },
 			{ EMantleWeaponSourceConsumableEffect::None, LOCTEXT("EffectNone", "Nothing of its own (a script does it)") },
 		};
 		const TFunction<EVisibility()> ShowHeal = [this]
 		{
 			return Working->Consumable.Effect == EMantleWeaponSourceConsumableEffect::Heal ? EVisibility::Visible : EVisibility::Collapsed;
+		};
+		const TFunction<EVisibility()> ShowAmount = [this]
+		{
+			const EMantleWeaponSourceConsumableEffect Effect = Working->Consumable.Effect;
+			return Effect != EMantleWeaponSourceConsumableEffect::Heal && Effect != EMantleWeaponSourceConsumableEffect::None ? EVisibility::Visible : EVisibility::Collapsed;
 		};
 		return SNew(SScrollBox)
 			+ SScrollBox::Slot().Padding(0.f, 6.f)
@@ -2023,7 +2036,7 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeTuningStep()
 					.Text(LOCTEXT("UseStyleOwnClip", "Your own Use animation plays instead."))
 				]
 				+ SVerticalBox::Slot().AutoHeight()[MakeRow(LOCTEXT("UseEffect", "What it does"),
-					LOCTEXT("UseEffectTip", "Heal gives health. Nothing gives none of its own: a script in your place does the rest."),
+					LOCTEXT("UseEffectTip", "Heal gives health. Stamina, Hunger and Thirst give that instead. Nothing gives none of its own: a script in your place does the rest."),
 					MakeChoiceControl<EMantleWeaponSourceConsumableEffect>(Effects, [this] { return Working->Consumable.Effect; }, [this](EMantleWeaponSourceConsumableEffect V) { Working->Consumable.Effect = V; }))]
 				+ SVerticalBox::Slot().AutoHeight()[SNew(SBox).Visibility_Lambda([ShowHeal] { return ShowHeal(); })[MakeRow(LOCTEXT("Heal", "Health given"),
 					LOCTEXT("HealTip", "How much health one use gives, from 1 to 1000, up to the character's maximum."),
@@ -2031,6 +2044,25 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeTuningStep()
 				+ SVerticalBox::Slot().AutoHeight()[SNew(SBox).Visibility_Lambda([ShowHeal] { return ShowHeal(); })[MakeRow(LOCTEXT("HealSeconds", "Spread over (seconds)"),
 					LOCTEXT("HealSecondsTip", "0 gives all of it at once. Above 0 spreads it evenly over this many seconds."),
 					MakeFloatSpin(0.f, 60.f, 0.5f, [this] { return Working->Consumable.HealSeconds; }, [this](float V) { Working->Consumable.HealSeconds = V; }))]]
+				+ SVerticalBox::Slot().AutoHeight()[SNew(SBox).Visibility_Lambda([ShowAmount] { return ShowAmount(); })[MakeRow(LOCTEXT("Amount", "Amount"),
+					LOCTEXT("AmountTip", "How much one use gives, from 1 to 10000, up to the character's maximum."),
+					MakeFloatSpin(1.f, 10000.f, 5.f, [this] { return Working->Consumable.Amount; }, [this](float V) { Working->Consumable.Amount = V; }))]]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(STextBlock)
+					.AutoWrapText(true)
+					.ColorAndOpacity(FSlateColor::UseSubduedForeground())
+					.Visibility_Lambda([ShowAmount] { return ShowAmount(); })
+					.Text_Lambda([this]
+					{
+						switch (Working->Consumable.Effect)
+						{
+						case EMantleWeaponSourceConsumableEffect::Hunger: return LOCTEXT("HungerNote", "Hunger counts only in places whose script turns it on.");
+						case EMantleWeaponSourceConsumableEffect::Thirst: return LOCTEXT("ThirstNote", "Thirst counts only in places whose script turns it on.");
+						default: return LOCTEXT("StaminaNote", "Stamina counts only in places whose script turns it on.");
+						}
+					})
+				]
 				+ SVerticalBox::Slot().AutoHeight()[MakeRow(LOCTEXT("Uses", "Uses"),
 					LOCTEXT("UsesTip", "How many times it can be used before it is gone."),
 					MakeIntSpin(1, 100, [this] { return Working->Consumable.Uses; }, [this](int32 V) { Working->Consumable.Uses = V; }))]
@@ -2048,7 +2080,7 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeTuningStep()
 				[
 					SNew(SBox).Visibility_Lambda([this] { return Working->Consumable.bOverrideUseSeconds ? EVisibility::Visible : EVisibility::Collapsed; })
 					[
-						MakeRow(LOCTEXT("UseSeconds", "Use time (seconds)"), LOCTEXT("UseSecondsTip", "From 0.5 to 10 seconds. The health arrives at the same point of the animation, scaled to this time."),
+						MakeRow(LOCTEXT("UseSeconds", "Use time (seconds)"), LOCTEXT("UseSecondsTip", "From 0.5 to 10 seconds. The effect happens at the same point of the animation, scaled to this time."),
 							MakeFloatSpin(0.5f, 10.f, 0.1f, [this] { return Working->Consumable.UseSeconds; }, [this](float V) { Working->Consumable.UseSeconds = V; }))
 					]
 				]
