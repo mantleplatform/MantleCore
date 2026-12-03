@@ -63,6 +63,21 @@ namespace MantleWeaponBuilderExportPrivate
 		return AuxiliaryName(Source, *FString::Printf(TEXT("Clip%d"), First));
 	}
 
+	/** Creator clips (mantle #333): the slots name the copies made in the item's folder; the upload swaps the names for uploaded ids. */
+	void SetClips(const UMantleWeaponSource& Source, FMantleWeaponDesc& Desc)
+	{
+		const TArray<const TSoftObjectPtr<UAnimSequence>*> Slots = ClipSlots(Source);
+		FString* const Fields[] = { &Desc.ClipHold, &Desc.ClipUse, &Desc.ClipEquip, &Desc.ClipPutAway };
+		for (int32 Slot = 0; Slot < Slots.Num(); ++Slot)
+		{
+			if (!Slots[Slot]->IsNull())
+			{
+				*Fields[Slot] = ClipLocalName(Source, Slot);
+				Desc.bClips = true;
+			}
+		}
+	}
+
 	/** The extra's cooldown, written only when the creator chose one that is not the kind's own (below 0 = never chosen). */
 	void SetExtraCooldownIfChosen(FMantleWeaponDocExtra& Extra, const float Seconds)
 	{
@@ -432,6 +447,7 @@ bool FMantleWeaponBuilderExport::BuildDocument(const UMantleWeaponSource& Source
 		Consumable.CooldownSeconds.Set(C.CooldownSeconds);
 		Consumable.bMoveWhileUsing.Set(C.bMoveWhileUsing);
 		Desc.Consumable.Set(Consumable);
+		SetClips(Source, Desc);
 		TArray<FMantleWeaponDocError> ConsumableErrors;
 		if (!FMantleWeaponDocument::Validate(Desc, ConsumableErrors))
 		{
@@ -771,19 +787,7 @@ bool FMantleWeaponBuilderExport::BuildDocument(const UMantleWeaponSource& Source
 		if (!Source.FireSoundTrigger.IsEmpty()) Sounds.Trigger.Set(Source.FireSoundTrigger);
 		Desc.Sounds.Set(Sounds);
 	}
-	// Creator clips (mantle #333): the slots name the copies made in the item's folder; the upload swaps the names for uploaded ids.
-	{
-		const TArray<const TSoftObjectPtr<UAnimSequence>*> Slots = ClipSlots(Source);
-		FString* const Fields[] = { &Desc.ClipHold, &Desc.ClipUse, &Desc.ClipEquip, &Desc.ClipPutAway };
-		for (int32 Slot = 0; Slot < Slots.Num(); ++Slot)
-		{
-			if (!Slots[Slot]->IsNull())
-			{
-				*Fields[Slot] = ClipLocalName(Source, Slot);
-				Desc.bClips = true;
-			}
-		}
-	}
+	SetClips(Source, Desc);
 	TArray<FMantleWeaponDocError> Errors;
 	if (!FMantleWeaponDocument::Validate(Desc, Errors))
 	{
