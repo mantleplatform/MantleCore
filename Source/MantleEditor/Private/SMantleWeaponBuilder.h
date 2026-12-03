@@ -123,6 +123,8 @@ private:
 	FString ClipPreviewError;
 	/** FMantleItemClips::Problems of the picked clips; the Animations screen does not go on while it says something. */
 	FString ClipProblems;
+	/** FMantleConsumableEffect::Line of the working item: when the effect lands with the creator's Use clip; empty otherwise. */
+	FText ClipEffectLine;
 	bool bNameEdited = false;
 	/** The safe name of the weapon this window already created, so pressing Create again updates it instead of picking a new name. */
 	FString CreatedSafeName;

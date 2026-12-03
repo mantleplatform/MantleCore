@@ -48,6 +48,7 @@
 #include "MantleThumbnailStore.h"
 #include "SMantleThumbnailSection.h"
 #include "MantleItemClips.h"
+#include "MantleConsumableEffect.h"
 #include "SMantleClipSlots.h"
 #include "Animation/AnimSequence.h"
 
@@ -1308,7 +1309,8 @@ FText SMantleWeaponBuilder::SummaryText() const
 		if (Working->Hold == EMantleWeaponHold::Consumable)
 		{
 			const FMantleWeaponSourceConsumable& C = Working->Consumable;
-			Lines.Add(FString::Printf(TEXT("Used by: %s"), C.Style == EMantleWeaponSourceUseStyle::EatDrink ? TEXT("eating or drinking") : TEXT("using it (lift and crush)")));
+			Lines.Add(FString::Printf(TEXT("Used by: %s"), !Working->ClipUse.IsNull() ? TEXT("your own Use animation")
+				: C.Style == EMantleWeaponSourceUseStyle::EatDrink ? TEXT("eating or drinking") : TEXT("using it (lift and crush)")));
 			if (C.Effect == EMantleWeaponSourceConsumableEffect::Heal)
 			{
 				Lines.Add(FString::Printf(TEXT("Heals: %.0f%s; uses: %d"), C.Heal, C.HealSeconds > 0.f ? *FString::Printf(TEXT(" over %.1f seconds"), C.HealSeconds) : TEXT(""), C.Uses));
@@ -1588,10 +1590,12 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeAnimationsStep()
 	ClipPreviewError.Reset();
 	// Checked when the screen opens and after each pick, not every frame the Next button asks.
 	ClipProblems = FMantleItemClips::Problems(*ClipsModel);
+	ClipEffectLine = FMantleConsumableEffect::Line(*Working);
 	ClipsModel->OnChanged.BindSPLambda(this, [this]
 	{
 		FMantleItemClips::WriteSource(*ClipsModel, *Working);
 		ClipProblems = FMantleItemClips::Problems(*ClipsModel);
+		ClipEffectLine = FMantleConsumableEffect::Line(*Working);
 		ClipPreviewError.Reset();
 		// The screen draws again on its own body.
 		ClipsModel->HeldItem = FMantleItemClips::HeldItem(*Working, PreviewedItem.Get(), ClipsModel->PreviewMesh.Get());
@@ -1608,6 +1612,13 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeAnimationsStep()
 		+ SScrollBox::Slot()
 		[
 			Slots
+		]
+		+ SScrollBox::Slot().Padding(0.f, 6.f, 0.f, 0.f)
+		[
+			SNew(STextBlock)
+			.AutoWrapText(true)
+			.Visibility_Lambda([this] { return ClipEffectLine.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
+			.Text_Lambda([this] { return ClipEffectLine; })
 		]
 		+ SScrollBox::Slot().Padding(0.f, 6.f)
 		[
@@ -1993,9 +2004,24 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeTuningStep()
 			+ SScrollBox::Slot().Padding(0.f, 6.f)
 			[
 				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()[MakeRow(LOCTEXT("UseStyle", "How it is used"),
-					LOCTEXT("UseStyleTip", "Eat or drink plays the drinking animation of whatever the character holds. Use plays the lift-and-crush animation, a good fit for a medkit."),
-					MakeChoiceControl<EMantleWeaponSourceUseStyle>(Styles, [this] { return Working->Consumable.Style; }, [this](EMantleWeaponSourceUseStyle V) { Working->Consumable.Style = V; }))]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					// The style only picks Mantle's own animation: with the creator's Use clip it has nothing to choose.
+					SNew(SBox).IsEnabled_Lambda([this] { return Working->ClipUse.IsNull(); })
+					[
+						MakeRow(LOCTEXT("UseStyle", "How it is used"),
+							LOCTEXT("UseStyleTip", "Eat or drink plays the drinking animation of whatever the character holds. Use plays the lift-and-crush animation, a good fit for a medkit."),
+							MakeChoiceControl<EMantleWeaponSourceUseStyle>(Styles, [this] { return Working->Consumable.Style; }, [this](EMantleWeaponSourceUseStyle V) { Working->Consumable.Style = V; }))
+					]
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(STextBlock)
+					.AutoWrapText(true)
+					.ColorAndOpacity(FSlateColor::UseSubduedForeground())
+					.Visibility_Lambda([this] { return Working->ClipUse.IsNull() ? EVisibility::Collapsed : EVisibility::Visible; })
+					.Text(LOCTEXT("UseStyleOwnClip", "Your own Use animation plays instead."))
+				]
 				+ SVerticalBox::Slot().AutoHeight()[MakeRow(LOCTEXT("UseEffect", "What it does"),
 					LOCTEXT("UseEffectTip", "Heal gives health. Nothing gives none of its own: a script in your place does the rest."),
 					MakeChoiceControl<EMantleWeaponSourceConsumableEffect>(Effects, [this] { return Working->Consumable.Effect; }, [this](EMantleWeaponSourceConsumableEffect V) { Working->Consumable.Effect = V; }))]
