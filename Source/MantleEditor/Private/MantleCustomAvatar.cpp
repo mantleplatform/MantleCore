@@ -155,7 +155,7 @@ const TArray<FMantleCustomSlot>& FMantleCustomAvatar::Slots()
 		// Optional, several clips: the game plays the next one each time.
 		AddSlot(Out, TEXT("hit"), TEXT("Hit reaction"), TEXT("Taking damage while alive. Up to 4 clips."), 4, false, false);
 		AddSlot(Out, TEXT("death"), TEXT("Death"), TEXT("Dying; the last pose is held. Up to 4 clips."), 4, false, false);
-		AddSlot(Out, TEXT("fidget"), TEXT("Idle fidget"), TEXT("Now and then while standing still. Up to 4 clips."), 4, false, false);
+		AddSlot(Out, TEXT("fidget"), TEXT("Idle fidget"), TEXT("Played by scripts while standing still. Up to 4 clips."), 4, false, false);
 		AddSlot(Out, TEXT("attack"), TEXT("Attack"), TEXT("Played by scripts and by an NPC's attack. Up to 8 clips."), 8, false, false);
 		AddSlot(Out, TEXT("emote"), TEXT("Emote"), TEXT("Played by scripts. Up to 8 clips."), 8, false, false);
 		return Out;
