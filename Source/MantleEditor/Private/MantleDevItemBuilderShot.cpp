@@ -1,7 +1,7 @@
 // Copyright Joshua Eger. All Rights Reserved.
 //
 // Maintainer command: Mantle.Dev.ItemBuilderShots <Item model> <Gun model> <UEFN clip> <Directory> [Exit]
-// Opens Build an item in a window and goes through it three times: a consumable with the clip as Use, a usable item with the clip as Hold,
+// Opens Build an item in a window and goes through it three times: a consumable (hunger) with the clip as Use, a usable item with the clip as Hold,
 // and a pistol (mantle #333 P2). The type picker and each Animations screen are photographed into <Directory> after 30 frames, and the usable item's Animations
 // screen once more with its Hold clip playing and the item in the hand; each item is created (so its document is written under
 // /Game/MantleWeapons/P2Shot*/), and its clip is played on the Animations screen. Nothing uploads. The editor needs to draw
@@ -9,6 +9,7 @@
 #include "MantlePng.h"
 #include "MantleRuntime.h"
 #include "MantleWeaponBuilderLogic.h"
+#include "MantleWeaponSource.h"
 #include "SMantleClipSlots.h"
 #include "SMantleWeaponBuilder.h"
 
@@ -77,6 +78,12 @@ struct FMantleItemBuilderShotAccess
 			}
 			Held->Panel->Working->DisplayName = Name;
 			Held->Panel->bNameEdited = true;
+			if (Hold == EMantleWeaponHold::Consumable)
+			{
+				// A hunger consumable, so the written document is one with an effect and its amount (mantle #333 G4).
+				Held->Panel->Working->Consumable.Effect = EMantleWeaponSourceConsumableEffect::Hunger;
+				Held->Panel->Working->Consumable.Amount = 40.f;
+			}
 		} });
 		// The screens' count depends on the type, which the first step picks, so each later step is queued by its place and skipped past the end.
 		for (int32 Step = 1; Step < 9; ++Step)
