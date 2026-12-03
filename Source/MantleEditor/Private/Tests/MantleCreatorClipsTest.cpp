@@ -381,7 +381,8 @@ bool FMantleAnimPackPublishTest::RunTest(const FString& Parameters)
 	Clip.OwnMesh = Foreign;
 	TestTrue(TEXT("a named pack with a clip can be published"), Input.Problem().IsEmpty());
 	FMantleAnimPackInput Twice = Input;
-	Twice.Clips.Add(Twice.Clips[0]);
+	const FMantleAnimPackInput::FClip First = Twice.Clips[0];
+	Twice.Clips.Add(First);
 	Twice.Clips.Last().Name = TEXT("SPIN");
 	TestFalse(TEXT("a repeated name (any case) cannot"), Twice.Problem().IsEmpty());
 	FMantleAnimPackInput Unnamed = Input;
