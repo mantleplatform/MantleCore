@@ -143,6 +143,7 @@ bool FMantleCreatorClipsOtherSkeletonTest::RunTest(const FString& Parameters)
 	ON_SCOPE_EXIT
 	{
 		Discard(Sequence);
+		Discard(Foreign);
 	};
 
 	FMantleCreatorClip Refused;
