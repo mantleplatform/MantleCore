@@ -1,6 +1,7 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleCosmeticPackage.h"
 #include "MantleLibraryPublish.h"
+#include "MantlePlaceLimits.h"
 
 #include "Dom/JsonObject.h"
 #include "Misc/AutomationTest.h"
@@ -215,7 +216,7 @@ bool FMantleLibraryPublishCapTest::RunTest(const FString& Parameters)
 {
 	using namespace MantleLibraryPublishTestPrivate;
 	TArray<FString> Declared;
-	for (int32 Index = 0; Index < 32; ++Index)
+	for (int32 Index = 0; Index < FMantlePlaceLimits::MaxStorageEntries; ++Index)
 	{
 		Declared.Add(FString::Printf(TEXT("{\"name\":\"Item%d\",\"item\":\"%s\",\"version\":1}"), Index, *ItemId(100 + Index)));
 	}
@@ -223,10 +224,10 @@ bool FMantleLibraryPublishCapTest::RunTest(const FString& Parameters)
 	FString Out;
 	FString Error;
 	const TArray<FMantleLibraryVehicleRef> Refs = { MakeRef(AssetTruck, TEXT("Truck"), ItemId(1), 1) };
-	TestFalse(TEXT("a 33rd item is refused"), FMantleLibraryPublish::RewritePlace(Json, Refs, Out, Error));
+	TestFalse(TEXT("one item past the most a place stores is refused"), FMantleLibraryPublish::RewritePlace(Json, Refs, Out, Error));
 	TestFalse(TEXT("with a sentence saying why"), Error.IsEmpty());
 
-	// The same 32 with a vehicle whose item is already one of them is not a 33rd.
+	// The same storage with a vehicle whose item is already in it is not one more.
 	const TArray<FMantleLibraryVehicleRef> Known = { MakeRef(AssetTruck, TEXT("Truck"), ItemId(100), 5) };
 	TestTrue(TEXT("a new version of a stored item fits a full storage"), FMantleLibraryPublish::RewritePlace(Json, Known, Out, Error));
 	return true;
