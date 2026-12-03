@@ -133,7 +133,7 @@ bool FMantleCustomAvatarDraft::FromJson(const FString& Text)
 	const TSharedPtr<FJsonObject>* Slots = nullptr;
 	if (Root->TryGetObjectField(TEXT("clips"), Slots) && Slots)
 	{
-		for (const TPair<FString, TSharedPtr<FJsonValue>>& Slot : (*Slots)->Values)
+		for (const auto& Slot : (*Slots)->Values)
 		{
 			const FName SlotName(*Slot.Key);
 			const TArray<TSharedPtr<FJsonValue>>* Paths = nullptr;
@@ -153,7 +153,7 @@ bool FMantleCustomAvatarDraft::FromJson(const FString& Text)
 	const TSharedPtr<FJsonObject>* Speeds = nullptr;
 	if (Root->TryGetObjectField(TEXT("speeds"), Speeds) && Speeds)
 	{
-		for (const TPair<FString, TSharedPtr<FJsonValue>>& Speed : (*Speeds)->Values)
+		for (const auto& Speed : (*Speeds)->Values)
 		{
 			double Value = 0.0;
 			if (Speed.Value->TryGetNumber(Value) && Value > 0.0)
@@ -165,12 +165,12 @@ bool FMantleCustomAvatarDraft::FromJson(const FString& Text)
 	const TSharedPtr<FJsonObject>* ImpactValues = nullptr;
 	if (Root->TryGetObjectField(TEXT("impacts"), ImpactValues) && ImpactValues)
 	{
-		for (const TPair<FString, TSharedPtr<FJsonValue>>& Impact : (*ImpactValues)->Values)
+		for (const auto& Impact : (*ImpactValues)->Values)
 		{
 			double Value = 0.0;
 			if (Impact.Value->TryGetNumber(Value) && Value >= 0.0)
 			{
-				Clips->Impacts.Add(Impact.Key, Value);
+				Clips->Impacts.Add(FString(*Impact.Key), Value); // 5.8 keys FJsonObject::Values by UE::TSharedString
 			}
 		}
 	}
