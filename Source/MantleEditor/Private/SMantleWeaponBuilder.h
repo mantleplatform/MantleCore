@@ -42,6 +42,7 @@ private:
 	friend class FMantleWeaponBuilderPanelSaveReopenTest;
 	friend class FMantleWeaponBuilderPanelAssetInvalidationTest;
 	friend class FMantleBuildAnItemScreensTest;
+	friend struct FMantleItemBuilderShotAccess;
 
 	TArray<FMantleBuilderStep> MakeSteps();
 
@@ -114,6 +115,8 @@ private:
 	EMantleWeaponHold LastWeaponHold = EMantleWeaponHold::Rifle;
 	/** The Animations screen's data, and the clip its preview is playing (kept alive while it plays). */
 	TSharedPtr<FMantleClipSlotsModel> ClipsModel;
+	/** Weak: the control lives only while the screen is open. */
+	TWeakPtr<SMantleClipSlots> ClipsView;
 	TStrongObjectPtr<UAnimSequence> PreviewedClip;
 	FString ClipPreviewError;
 	/** FMantleItemClips::Problems of the picked clips; the Animations screen does not go on while it says something. */

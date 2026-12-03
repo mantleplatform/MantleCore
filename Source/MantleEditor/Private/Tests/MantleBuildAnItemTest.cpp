@@ -201,4 +201,40 @@ bool FMantleBuildAnItemPreviewTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleBuildAnItemRetargetPreviewTest, "Mantle.Editor.BuildAnItem.AnotherMannequinsClipIsShownRetargeted",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+bool FMantleBuildAnItemRetargetPreviewTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleBuildAnItemTestPrivate;
+	USkeletalMesh* Manny = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/UE5_Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (!Manny)
+	{
+		AddInfo(TEXT("this project has no UE5 Mannequin: nothing to retarget"));
+		return true;
+	}
+	UAnimSequence* Clip = MakeItemClip(Manny, TEXT("AS_ItemUe5"));
+	USkeletalMesh* Body = nullptr;
+	TStrongObjectPtr<UAnimSequence> Kept;
+	FString Error;
+	UAnimSequence* Shown = FMantleItemClips::MakePreview(Clip, Body, Kept, Error);
+	if (TestNotNull(FString::Printf(TEXT("the retargeted preview (%s)"), *Error), Shown))
+	{
+		CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+		TestTrue(TEXT("it is a copy that is still there"), Shown != Clip && Kept.Get() == Shown && IsValid(Shown));
+		TestTrue(TEXT("on the UEFN mannequin it plays on"), Body && Body != Manny && Shown->GetSkeleton() == Body->GetSkeleton());
+		TestTrue(TEXT("and as long as the clip"), FMath::IsNearlyEqual(Shown->GetPlayLength(), Clip->GetPlayLength(), 0.05f));
+		TArray<FTransform> Moved;
+		const int32 Pelvis = Body->GetRefSkeleton().FindRawBoneIndex(TEXT("pelvis"));
+		if (TestTrue(TEXT("with a pelvis"), Pelvis != INDEX_NONE))
+		{
+			FTransform Start, End;
+			Shown->GetBoneTransform(Start, FSkeletonPoseBoneIndex(Body->GetSkeleton()->GetReferenceSkeleton().FindRawBoneIndex(TEXT("pelvis"))), FAnimExtractContext(0.0), true);
+			Shown->GetBoneTransform(End, FSkeletonPoseBoneIndex(Body->GetSkeleton()->GetReferenceSkeleton().FindRawBoneIndex(TEXT("pelvis"))), FAnimExtractContext(1.0), true);
+			TestTrue(TEXT("that keeps the pelvis turn"), Start.GetRotation().AngularDistance(End.GetRotation()) > FMath::DegreesToRadians(20.0));
+		}
+	}
+	DiscardClip(Clip);
+	return true;
+}
+
 #endif

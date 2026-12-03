@@ -1595,10 +1595,12 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeAnimationsStep()
 	{
 		return FMantleItemClips::MakePreview(Clip, InOutBody, PreviewedClip, ClipPreviewError);
 	};
+	const TSharedRef<SMantleClipSlots> Slots = SNew(SMantleClipSlots).Model(ClipsModel);
+	ClipsView = Slots;
 	return SNew(SScrollBox)
 		+ SScrollBox::Slot()
 		[
-			SNew(SMantleClipSlots).Model(ClipsModel)
+			Slots
 		]
 		+ SScrollBox::Slot().Padding(0.f, 6.f)
 		[
