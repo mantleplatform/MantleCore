@@ -659,7 +659,8 @@ SMantleLibraryPanel::~SMantleLibraryPanel()
 TSharedRef<SWidget> SMantleLibraryPanel::MakeToggle(const FText& Label, TFunction<bool()> IsOn, TFunction<void()> OnPicked, const FText& Tooltip)
 {
 	return SNew(SCheckBox)
-		.Style(&FAppStyle::Get().GetWidgetStyle<FCheckBoxStyle>("ToggleButton"))
+		// One of a row is picked: the radio buttons the other Mantle panels use.
+		.Style(&FAppStyle::Get().GetWidgetStyle<FCheckBoxStyle>("RadioButton"))
 		.ToolTipText(Tooltip)
 		.IsChecked_Lambda([IsOn] { return IsOn() ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
 		.OnCheckStateChanged_Lambda([OnPicked](ECheckBoxState State)
