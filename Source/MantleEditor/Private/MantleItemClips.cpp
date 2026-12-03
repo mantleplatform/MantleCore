@@ -5,14 +5,19 @@
 #include "MantleBuiltInMannequin.h"
 #include "MantleCreatorClips.h"
 #include "MantleEmoteRetarget.h"
+#include "MantleHandAttach.h"
 #include "MantlePlaceAssets.h"
 #include "MantlePlaceValidator.h"
+#include "MantleWeaponBuilderKind.h"
+#include "MantleWeaponBuilderLogic.h"
 #include "MantleWeaponSource.h"
+#include "SMantleBuilderViewport.h"
 
 #include "Animation/AnimSequence.h"
 #include "Animation/IAnimationSequenceCompiler.h"
 #include "Animation/Skeleton.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/StreamableRenderAsset.h"
 
 #define LOCTEXT_NAMESPACE "MantleItemClips"
 
@@ -178,6 +183,43 @@ UAnimSequence* FMantleItemClips::MakePreview(UAnimSequence* Clip, USkeletalMesh*
 	Kept = MoveTemp(Made);
 	InOutBody = Target;
 	return Kept.Get();
+}
+
+FMantlePreviewHeldItem FMantleItemClips::HeldItem(const UMantleWeaponSource& Source, UObject* Model, const USkeletalMesh* Body)
+{
+	FMantlePreviewHeldItem Held;
+	UStreamableRenderAsset* Mesh = Cast<UStreamableRenderAsset>(Model);
+	if (!Mesh || !Body)
+	{
+		return Held;
+	}
+	// The same fit and grip point as the export (FMantleWeaponBuilderExport): the guess, unless the creator placed their own.
+	FMantleWeaponBuilderKind Kind(MantleWeaponBuilderLogic::ToFitHold(Source.Hold));
+	Kind.SetFlipRotation(Source.FlipRotation);
+	Kind.SetScaleOverride(Source.bScaleOverridden ? Source.FitScale : 0.f);
+	const TArray<FMantleBuilderPoint> Guesses = Kind.GuessPoints(Model);
+	const FName GripRole(TEXT("Grip"));
+	const auto IsGrip = [GripRole](const FMantleBuilderPoint& Point) { return Point.Role == GripRole; };
+	const FMantleBuilderPoint* Grip = Source.Points.FindByPredicate(IsGrip);
+	if (!Grip)
+	{
+		Grip = Guesses.FindByPredicate(IsGrip);
+	}
+	FTransform Parent = FTransform::Identity;
+	if (!Grip || (!Grip->Parent.IsNone() && !MantleBuilderViewportMath::ResolveParent(Model, Grip->Parent, Parent)))
+	{
+		return Held;
+	}
+	const FTransform InMesh = Grip->Transform * Parent;
+	const FTransform MeshToWeapon = Kind.GetLastFit().MeshToWeapon;
+	// The grip as the exported document has it: in the fitted item's space, unscaled.
+	const FTransform GripInItem(MeshToWeapon.GetRotation() * InMesh.GetRotation(), MeshToWeapon.TransformPosition(InMesh.GetLocation()));
+	const MantleHandAttach::FPalm Palm = MantleHandAttach::FindPalm(*Body, /*bRightHand*/ false);
+	Held.Mesh = Mesh;
+	Held.Socket = Palm.Where;
+	// The creator's model fitted, then the grip in the palm, then the palm on the attach point.
+	Held.Local = MeshToWeapon * GripInItem.Inverse() * Palm.Offset;
+	return Held;
 }
 
 #undef LOCTEXT_NAMESPACE

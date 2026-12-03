@@ -118,6 +118,8 @@ private:
 	/** Weak: the control lives only while the screen is open. */
 	TWeakPtr<SMantleClipSlots> ClipsView;
 	TStrongObjectPtr<UAnimSequence> PreviewedClip;
+	/** The model the Animations screen's preview holds. */
+	TStrongObjectPtr<UObject> PreviewedItem;
 	FString ClipPreviewError;
 	/** FMantleItemClips::Problems of the picked clips; the Animations screen does not go on while it says something. */
 	FString ClipProblems;

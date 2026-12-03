@@ -1,6 +1,7 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleAvatarContract.h"
 #include "MantleBuiltInMannequin.h"
+#include "MantleHandAttach.h"
 #include "MantleItemClips.h"
 #include "MantleWeaponBuilderExport.h"
 #include "MantleWeaponBuilderLogic.h"
@@ -12,6 +13,7 @@
 #include "Animation/AnimData/IAnimationDataController.h"
 #include "Animation/AnimSequence.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
 #include "Misc/AutomationTest.h"
 #include "UObject/Package.h"
 
@@ -239,6 +241,38 @@ bool FMantleBuildAnItemRetargetPreviewTest::RunTest(const FString& Parameters)
 		}
 	}
 	Clip->GetOutermost()->SetDirtyFlag(false);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleBuildAnItemHeldTest, "Mantle.Editor.BuildAnItem.ThePreviewHoldsTheGripInThePalm",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+bool FMantleBuildAnItemHeldTest::RunTest(const FString& Parameters)
+{
+	FString Error;
+	const FMantleAvatarContract* Contract = FMantleAvatarContract::Get(&Error);
+	USkeletalMesh* Mannequin = Contract ? FMantleBuiltInMannequin::UEFNMannequin(*Contract, &Error) : nullptr;
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	if (!TestNotNull(FString::Printf(TEXT("the UEFN mannequin (%s)"), *Error), Mannequin) || !TestNotNull(TEXT("a model"), Cube))
+	{
+		return false;
+	}
+	UMantleWeaponSource* Source = NewObject<UMantleWeaponSource>(GetTransientPackage());
+	Source->Hold = EMantleWeaponHold::Item;
+	Source->Model = Cube;
+	Source->bScaleOverridden = true;
+	Source->FitScale = 0.2f;
+	FMantleBuilderPoint& Grip = Source->Points.AddDefaulted_GetRef();
+	Grip.Role = TEXT("Grip");
+	Grip.Transform = FTransform(FVector(10.0, 5.0, -30.0));
+
+	const FMantlePreviewHeldItem Held = FMantleItemClips::HeldItem(*Source, Cube, Mannequin);
+	const MantleHandAttach::FPalm Palm = MantleHandAttach::FindPalm(*Mannequin, false);
+	TestTrue(TEXT("the model is held"), Held.Mesh.Get() == Cube);
+	TestEqual(TEXT("where the game holds it"), Held.Socket, Palm.Where);
+	const FVector GripAt = Held.Local.TransformPosition(Grip.Transform.GetLocation());
+	TestTrue(FString::Printf(TEXT("its grip point in the palm (%s)"), *GripAt.ToString()), GripAt.Equals(Palm.Offset.GetLocation(), 0.01));
+	TestTrue(TEXT("at the fitted size"), Held.Local.GetScale3D().GetAbs().Equals(FVector(0.2), 0.001));
+	TestTrue(TEXT("nothing held without a model"), !FMantleItemClips::HeldItem(*Source, nullptr, Mannequin).Mesh.IsValid());
 	return true;
 }
 

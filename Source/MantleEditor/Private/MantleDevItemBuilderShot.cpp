@@ -2,8 +2,9 @@
 //
 // Maintainer command: Mantle.Dev.ItemBuilderShots <Item model> <Gun model> <UEFN clip> <Directory> [Exit]
 // Opens Build an item in a window and goes through it three times: a consumable with the clip as Use, a usable item with the clip as Hold,
-// and a pistol (mantle #333 P2). The type picker and each Animations screen are photographed into <Directory> after 30 frames; each item is created (so its document is
-// written under /Game/MantleWeapons/P2Shot*/), and its clip is played on the Animations screen. Nothing uploads. The editor needs to draw
+// and a pistol (mantle #333 P2). The type picker and each Animations screen are photographed into <Directory> after 30 frames, and the usable item's Animations
+// screen once more with its Hold clip playing and the item in the hand; each item is created (so its document is written under
+// /Game/MantleWeapons/P2Shot*/), and its clip is played on the Animations screen. Nothing uploads. The editor needs to draw
 // (no -nullrhi). Logs MANTLE_ITEM_SHOT lines.
 #include "MantlePng.h"
 #include "MantleRuntime.h"
@@ -113,7 +114,7 @@ struct FMantleItemBuilderShotAccess
 		}
 		if (Clip && TakesClips(Hold))
 		{
-			Run->Shots.Add({ Prefix + TEXT("_play"), [Weak, Clip]
+			Run->Shots.Add({ Prefix + TEXT("_play"), [Weak, Clip, Hold]
 			{
 				const TSharedPtr<FRun> Held = Weak.Pin();
 				SMantleWeaponBuilder& Panel = *Held->Panel;
@@ -125,8 +126,8 @@ struct FMantleItemBuilderShotAccess
 						Panel.Flow->GoTo(Step);
 					}
 				}
-				// Played to prove the preview works; not photographed.
-				Held->bSkip = true;
+				// Only the usable item's carry is photographed: its Hold clip with the item in the hand.
+				Held->bSkip = Hold != EMantleWeaponHold::Item;
 				if (const TSharedPtr<SMantleClipSlots> Slots = Panel.ClipsView.Pin())
 				{
 					Slots->PlayClip(Clip);

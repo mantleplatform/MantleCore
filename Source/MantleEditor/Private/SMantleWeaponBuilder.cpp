@@ -1582,6 +1582,9 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeAnimationsStep()
 	using namespace MantleWeaponBuilderPanelPrivate;
 	ClipsModel = FMantleItemClips::MakeModel();
 	FMantleItemClips::ReadSource(*ClipsModel, *Working);
+	// The item in the preview's hand, where the game holds it. Held on the built-in mannequin's hand bone, it stays in the palm on a clip's own body too.
+	PreviewedItem.Reset(LoadModel());
+	ClipsModel->HeldItem = FMantleItemClips::HeldItem(*Working, PreviewedItem.Get(), ClipsModel->PreviewMesh.Get());
 	ClipPreviewError.Reset();
 	// Checked when the screen opens and after each pick, not every frame the Next button asks.
 	ClipProblems = FMantleItemClips::Problems(*ClipsModel);
