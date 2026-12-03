@@ -788,7 +788,7 @@ struct FMantleAssetRef
 
 	/**
 	 * Lumen (#149) and Nanite: the engine the file was baked by (FMantleMeshLumenFile::EngineTag, FMantleNaniteSideFile::EngineTag).
-	 * A client of another engine never downloads it.
+	 * A client whose engine cannot read it (MantleEngineTag::Matches) never downloads it.
 	 */
 	FString Engine;
 

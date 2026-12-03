@@ -29,8 +29,8 @@
 // The one place the game reaches into the engine's bulk data. A mesh the game builds at runtime has no package, and the streaming manager reads a streamed Nanite page with
 // FBulkDataBatchRequest::FBatchBuilder::Read(StreamablePages, ...), which names the page by StreamablePages' chunk id (BulkChunkId) and its range in the data (BulkMeta's
 // offset and size). Those two members are private and nothing public sets them, so FMantleNanitePageSource's chunk is named through Epic's own macro for reaching a private
-// member (Misc/DefinePrivateMemberPtr.h, "at the user's own risk"). If the engine renames them this fails to compile, not in play; the files are tied to one engine build anyway
-// (FMantleNaniteSideFile::EngineTag).
+// member (Misc/DefinePrivateMemberPtr.h, "at the user's own risk"). If the engine renames them this fails to compile, not in play; the files are read only by engine releases whose layouts
+// have been compared (MantleEngineTag::Matches).
 UE_DEFINE_PRIVATE_MEMBER_PTR(FIoChunkId, GMantleBulkDataChunkIdPtr, FBulkData, BulkChunkId);
 UE_DEFINE_PRIVATE_MEMBER_PTR(UE::BulkData::Private::FBulkMetaData, GMantleBulkDataMetaPtr, FBulkData, BulkMeta);
 

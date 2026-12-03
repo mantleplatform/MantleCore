@@ -72,6 +72,12 @@ bool FMantleMeshLumenFileTest::RunTest(const FString& Parameters)
 	TArray<uint8> Engine = File;
 	Engine[12] ^= 0x01; // inside the engine tag's characters (after magic, version and the string's length)
 	TestFalse(TEXT("another engine's file is not present"), FMantleMeshLumenFile::Read(Engine, Mesh, Read, &Reason));
+	// This engine is a 5.8 patch of the checked family (MantleEngineTag.cpp), so byte 16 is its patch digit.
+	Engine = File;
+	Engine[16] = FMantleMeshLumenFile::EngineTag().EndsWith(TEXT(".4")) ? '0' : '4';
+	TestTrue(TEXT("a file another patch of the family baked reads"), FMantleMeshLumenFile::Read(Engine, Mesh, Read, &Reason));
+	Engine[16] = '9';
+	TestFalse(TEXT("an unchecked patch's file is not present"), FMantleMeshLumenFile::Read(Engine, Mesh, Read, &Reason));
 	TestFalse(TEXT("an empty file is not present"), FMantleMeshLumenFile::Read(TArray<uint8>(), Mesh, Read, &Reason));
 
 	FDistanceFieldVolumeData Empty;

@@ -979,8 +979,8 @@ private:
 	void StartTextures(const TArray<FString>& Ids);
 
 	/**
-	 * #149: a record for the Lumen side file of every mesh record so far whose manifest entry names one baked by this
-	 * engine (FMantleMeshLumenFile::EngineTag), and MeshLumen for ApplyResolved. One baked by another engine is "not present".
+	 * #149: a record for the Lumen side file of every mesh record so far whose manifest entry names one this engine reads
+	 * (MantleEngineTag::Matches), and MeshLumen for ApplyResolved. Any other is "not present".
 	 */
 	void AddLumenRecords(const FMantlePlace& Place);
 
@@ -1084,8 +1084,8 @@ private:
 	TMap<FString, TPair<FString, FString>> MeshLumen;
 
 	/**
-	 * A record for the Nanite file of every mesh record so far whose manifest entry names one baked for exactly this engine build, and
-	 * MeshNanite for ApplyResolved; only where Settings.bLoadNanite. A file for another build is never downloaded (the mesh draws plain).
+	 * A record for the Nanite file of every mesh record so far whose manifest entry names one this engine reads (MantleEngineTag::Matches), and
+	 * MeshNanite for ApplyResolved; only where Settings.bLoadNanite. Any other is never downloaded (the mesh draws plain).
 	 */
 	void AddNaniteRecords(const FMantlePlace& Place, const TSet<FString>* OnlyMeshes = nullptr);
 
