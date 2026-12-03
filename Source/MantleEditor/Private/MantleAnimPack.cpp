@@ -97,6 +97,12 @@ TArray<FString> FMantleAnimPack::CheckPack(const TConstArrayView<FString> Names)
 	return Problems;
 }
 
+FString FMantleAnimPack::PublishedMessage(const FString& Name, const bool bPublic, const int32 Version, const FString& ItemId)
+{
+	return FString::Printf(TEXT("'%s' is in your library (%s, version %d). To use it in a place, choose Tools > Mantle > Place settings and add an Avatar Storage entry: a Name, Kind %s, Item %s, Version %d."),
+		*Name, bPublic ? TEXT("public") : TEXT("private"), Version, LibraryKind(), *ItemId, Version);
+}
+
 FString FMantleAnimPack::WriteDocument(const TConstArrayView<FEntry> Entries)
 {
 	FString Text;

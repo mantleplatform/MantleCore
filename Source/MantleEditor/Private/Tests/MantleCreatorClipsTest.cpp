@@ -353,6 +353,10 @@ bool FMantleAnimPackTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("the largest pack's document fits"), FTCHARToUTF8(*FMantleAnimPack::WriteDocument(Largest)).Length() <= 64 * 1024);
 
+	// The finished publish points at Avatar Storage (the backend refuses a pack in plain Storage) and gives what the entry needs.
+	const FString Done = FMantleAnimPack::PublishedMessage(TEXT("Tricks"), false, 2, TEXT("itm_utricks"));
+	TestEqual(TEXT("the finished message"), Done, FString(TEXT("'Tricks' is in your library (private, version 2). To use it in a place, choose Tools > Mantle > Place settings and add an Avatar Storage entry: a Name, Kind animPack, Item itm_utricks, Version 2.")));
+
 	// The document: format, then {name, asset, skeleton} in the order given.
 	const TArray<FMantleAnimPack::FEntry> Entries = { { TEXT("wave"), TEXT("ast_u1"), TEXT("uefn") }, { TEXT("spin"), TEXT("ast_u2"), Skeleton } };
 	const FString Text = FMantleAnimPack::WriteDocument(Entries);
