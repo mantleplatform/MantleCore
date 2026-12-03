@@ -3742,6 +3742,94 @@ bool FMantlePlaceAssetConverter::ConvertVehicle(UMantleVehicleSource* Vehicle, F
 	return true;
 }
 
+// mantle #333: an item's own clips, converted to the UEFN mannequin's skeleton (retargeted when they are made on another body) and
+// uploaded as animclips. Checked one by one (the place clip limits), then together (8 MiB). One animation in two
+// slots uploads once.
+bool FMantlePlaceAssetConverter::ConvertItemClips(const FString& WeaponName, const TMap<FName, UAnimSequence*>& Clips, FMantlePlaceAssetSet& Out,
+	TArray<TPair<FString, FString>>& OutSlotKeys)
+{
+	using namespace MantlePlaceAssetConverterPrivate;
+	const FMantlePlaceAssetLimits ClipLimits = FMantlePlaceAssetLimits::FromContract();
+	TArray<const FMantleCreatorClip*> Distinct;
+	TArray<FMantleConvertedClip> Made;
+	TArray<FMantleCreatorClip> Creator;
+	Creator.Reserve(Clips.Num());
+	TSet<FString> Counted;
+	bool bRefused = false;
+	for (const TCHAR* SlotName : FMantleCreatorClips::ItemSlotNames())
+	{
+		UAnimSequence* const* Found = Clips.Find(FName(SlotName));
+		if (!Found || !*Found)
+		{
+			continue;
+		}
+		UAnimSequence* Sequence = *Found;
+		const FString ClipKey = FString::Printf(TEXT("itemclip:%s"), *Sequence->GetPathName());
+		OutSlotKeys.Emplace(SlotName, ClipKey);
+		if (Made.ContainsByPredicate([&ClipKey](const FMantleConvertedClip& Each) { return Each.Key == ClipKey; }) || Counted.Contains(ClipKey))
+		{
+			continue;
+		}
+		if (const FMantleConvertedClip* Earlier = Out.FindClip(ClipKey))
+		{
+			// Already converted for another weapon: it still counts toward this item's total.
+			Counted.Add(ClipKey);
+			Creator.AddDefaulted_GetRef().Bytes = Earlier->Bytes;
+			Distinct.Add(&Creator.Last());
+			continue;
+		}
+		FMantleCreatorClip& Clip = Creator.AddDefaulted_GetRef();
+		FString ClipError;
+		TArray<FMantleValidationIssue> Checked;
+		if (!FMantleCreatorClips::ConvertToUefn(Sequence, Clip, ClipError))
+		{
+			Out.Issues.Add(ErrorIssue(FString::Printf(TEXT("The %s clip '%s' of weapon '%s' can't be used: %s"), SlotName, *Sequence->GetName(), *WeaponName, *ClipError),
+				TEXT("Pick an animation made on the UEFN Mannequin, a MetaHuman, the UE5 Mannequin or the UE4 Mannequin.")));
+			bRefused = true;
+			continue;
+		}
+		if (!FMantleCreatorClips::CheckClip(Sequence->GetName(), Sequence, &Clip, ClipLimits, Checked))
+		{
+			bRefused = true;
+		}
+		for (FMantleValidationIssue& Issue : Checked)
+		{
+			Out.Issues.Add(MoveTemp(Issue));
+		}
+		Distinct.Add(&Clip);
+		FMantleConvertedClip& Upload = Made.AddDefaulted_GetRef();
+		Upload.Key = ClipKey;
+		Upload.Name = FString::Printf(TEXT("%s %s"), *WeaponName, SlotName);
+		Upload.Path = Sequence->GetPathName();
+		Upload.Frames = Clip.Frames;
+		Upload.Tracks = Clip.Tracks;
+		Upload.SkeletonHash = Clip.SkeletonHash;
+		Upload.Bytes = Clip.Bytes;
+		Upload.Hash = Clip.Hash;
+		UE_LOG(LogMantle, Log, TEXT("MANTLE_ITEM_CLIP %s slot=%s frames=%d tracks=%d bytes=%d skeleton=%s. %s"), *WeaponName, SlotName, Clip.Frames, Clip.Tracks,
+			Clip.Bytes.Num(), *Clip.SkeletonHash, *Clip.Note);
+	}
+	TArray<FMantleValidationIssue> TotalIssues;
+	if (!FMantleCreatorClips::CheckItemTotal(Distinct, TotalIssues))
+	{
+		bRefused = true;
+	}
+	for (FMantleValidationIssue& Issue : TotalIssues)
+	{
+		Issue.Problem = FString::Printf(TEXT("Weapon '%s': %s"), *WeaponName, *Issue.Problem);
+		Out.Issues.Add(MoveTemp(Issue));
+	}
+	if (bRefused)
+	{
+		return false;
+	}
+	for (FMantleConvertedClip& Upload : Made)
+	{
+		Out.Clips.Add(MoveTemp(Upload));
+	}
+	return true;
+}
+
 bool FMantlePlaceAssetConverter::ConvertWeapon(const FMantleGatheredWeapon& Weapon, FMantlePlaceAssetSet& Out)
 {
 	using namespace MantlePlaceAssetConverterPrivate;
@@ -3813,88 +3901,10 @@ bool FMantlePlaceAssetConverter::ConvertWeapon(const FMantleGatheredWeapon& Weap
 	ReadPart(Parts.Projectile, Converted.Projectile);
 	Converted.FireSoundKey = Parts.Fire ? FMantlePlaceAssets::SoundKey(Parts.Fire) : FString();
 	Converted.FireSuppressedSoundKey = Parts.FireSuppressed ? FMantlePlaceAssets::SoundKey(Parts.FireSuppressed) : FString();
-	// mantle #333: an item's own clips, converted to the UEFN mannequin's skeleton (retargeted when they are made on another body) and
-	// uploaded as animclips before the weapon. Checked one by one (the place clip limits), then together (8 MiB). One animation in two
-	// slots uploads once.
+	// mantle #333: an item's own clips, uploaded as animclips before the weapon.
+	if (!ConvertItemClips(Weapon.Name, Parts.Clips, Out, Converted.ClipKeys))
 	{
-		const FMantlePlaceAssetLimits ClipLimits = FMantlePlaceAssetLimits::FromContract();
-		TArray<const FMantleCreatorClip*> Distinct;
-		TArray<FMantleConvertedClip> Made;
-		TArray<FMantleCreatorClip> Creator;
-		Creator.Reserve(Parts.Clips.Num());
-		TSet<FString> Counted;
-		bool bRefused = false;
-		for (const TCHAR* SlotName : FMantleCreatorClips::ItemSlotNames())
-		{
-			UAnimSequence* const* Found = Parts.Clips.Find(FName(SlotName));
-			if (!Found || !*Found)
-			{
-				continue;
-			}
-			UAnimSequence* Sequence = *Found;
-			const FString ClipKey = FString::Printf(TEXT("itemclip:%s"), *Sequence->GetPathName());
-			Converted.ClipKeys.Emplace(SlotName, ClipKey);
-			if (Made.ContainsByPredicate([&ClipKey](const FMantleConvertedClip& Each) { return Each.Key == ClipKey; }) || Counted.Contains(ClipKey))
-			{
-				continue;
-			}
-			if (const FMantleConvertedClip* Earlier = Out.FindClip(ClipKey))
-			{
-				// Already converted for another weapon: it still counts toward this item's total.
-				Counted.Add(ClipKey);
-				Creator.AddDefaulted_GetRef().Bytes = Earlier->Bytes;
-				Distinct.Add(&Creator.Last());
-				continue;
-			}
-			FMantleCreatorClip& Clip = Creator.AddDefaulted_GetRef();
-			FString ClipError;
-			TArray<FMantleValidationIssue> Checked;
-			if (!FMantleCreatorClips::ConvertToUefn(Sequence, Clip, ClipError))
-			{
-				Out.Issues.Add(ErrorIssue(FString::Printf(TEXT("The %s clip '%s' of weapon '%s' can't be used: %s"), SlotName, *Sequence->GetName(), *Weapon.Name, *ClipError),
-					TEXT("Pick an animation made on the UEFN Mannequin, a MetaHuman, the UE5 Mannequin or the UE4 Mannequin.")));
-				bRefused = true;
-				continue;
-			}
-			if (!FMantleCreatorClips::CheckClip(Sequence->GetName(), Sequence, &Clip, ClipLimits, Checked))
-			{
-				bRefused = true;
-			}
-			for (FMantleValidationIssue& Issue : Checked)
-			{
-				Out.Issues.Add(MoveTemp(Issue));
-			}
-			Distinct.Add(&Clip);
-			FMantleConvertedClip& Upload = Made.AddDefaulted_GetRef();
-			Upload.Key = ClipKey;
-			Upload.Name = FString::Printf(TEXT("%s %s"), *Weapon.Name, SlotName);
-			Upload.Path = Sequence->GetPathName();
-			Upload.Frames = Clip.Frames;
-			Upload.Tracks = Clip.Tracks;
-			Upload.SkeletonHash = Clip.SkeletonHash;
-			Upload.Bytes = Clip.Bytes;
-			Upload.Hash = Clip.Hash;
-			UE_LOG(LogMantle, Log, TEXT("MANTLE_ITEM_CLIP %s slot=%s frames=%d tracks=%d bytes=%d skeleton=%s. %s"), *Weapon.Name, SlotName, Clip.Frames, Clip.Tracks,
-				Clip.Bytes.Num(), *Clip.SkeletonHash, *Clip.Note);
-		}
-		TArray<FMantleValidationIssue> TotalIssues;
-		if (!FMantleCreatorClips::CheckItemTotal(Distinct, TotalIssues))
-		{
-			bRefused = true;
-		}
-		for (FMantleValidationIssue& Issue : TotalIssues)
-		{
-			Issue.Problem = FString::Printf(TEXT("Weapon '%s': %s"), *Weapon.Name, *Issue.Problem);
-			Out.Issues.Add(MoveTemp(Issue));
-		}
-		if (bRefused)
-		{
-			return false;
-		}
-		for (FMantleConvertedClip& Upload : Made)
-		{
-			Out.Clips.Add(MoveTemp(Upload));
-		}
+		return false;
 	}
 	// #124: its library picture, from the creator's choice (the item builder's Thumbnail step) or Automatic: the model in the catalog's thumbnail scene. A texture
 	// upload beside the weapon's, like a vehicle's, named on its library item. A weapon that cannot get one (no renderer) publishes without, as before.

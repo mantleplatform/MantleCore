@@ -1200,6 +1200,14 @@ public:
 	bool ConvertWeapon(const FMantleGatheredWeapon& Weapon, FMantlePlaceAssetSet& Out);
 
 	/**
+	 * mantle #333: an item's own clips by slot (FMantleBuiltWeaponParts::Clips), converted to the UEFN mannequin's skeleton and added
+	 * to Out as animclips, checked one by one and together. OutSlotKeys gets {slot, upload key} per filled slot. False, with the
+	 * reasons in Out.Issues and no clip added, when one cannot be used.
+	 */
+	bool ConvertItemClips(const FString& WeaponName, const TMap<FName, UAnimSequence*>& Clips, FMantlePlaceAssetSet& Out,
+		TArray<TPair<FString, FString>>& OutSlotKeys);
+
+	/**
 	 * A wheel's library picture (#124), the same shared thumbnail system a weapon's uses: the creator's saved choice for this wheel
 	 * (FMantleThumbnailStore, class "wheel", under WheelThumbnailStoreKey; Automatic when none) resolved against a render of Model in the
 	 * catalog's thumbnail scene. A texture upload beside the wheel, its key in Wheel.ThumbnailKey. A picture that cannot be made is a warning

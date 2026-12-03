@@ -5,6 +5,8 @@
 #include "MantleBuiltInMannequin.h"
 #include "MantleHandAttach.h"
 #include "MantleItemClips.h"
+#include "MantlePlaceAssetConverter.h"
+#include "MantlePreviewExport.h"
 #include "MantleWeaponBuilderExport.h"
 #include "MantleWeaponBuilderKind.h"
 #include "MantleWeaponBuilderLogic.h"
@@ -390,6 +392,88 @@ bool FMantleBuildAnItemDefaultGripTest::RunTest(const FString& Parameters)
 		Grip->ResetToGuess();
 		TestFalse(TEXT("and not once reset"), ExportsAGrip().Get(true));
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleBuildAnItemBundleClipsTest, "Mantle.Editor.BuildAnItem.TestLocallyCarriesTheItemsClips",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+bool FMantleBuildAnItemBundleClipsTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleBuildAnItemTestPrivate;
+	FString Error;
+	const FMantleAvatarContract* Contract = FMantleAvatarContract::Get(&Error);
+	USkeletalMesh* Mannequin = Contract ? FMantleBuiltInMannequin::UEFNMannequin(*Contract, &Error) : nullptr;
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	if (!TestNotNull(FString::Printf(TEXT("the UEFN mannequin (%s)"), *Error), Mannequin) || !TestNotNull(TEXT("a model"), Cube))
+	{
+		return false;
+	}
+	const FString Name = TEXT("MantleBundleClipsTest");
+	const FString Folder = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / TEXT("MantleWeapons") / Name);
+	UAnimSequence* Sip = MakeItemClip(Mannequin, TEXT("AS_BundleSip"));
+	TArray<FString> Made = { TEXT("SKM_") + Name, TEXT("SK_") + Name };
+	ON_SCOPE_EXIT
+	{
+		for (const FString& Asset : Made)
+		{
+			if (UPackage* Package = FindPackage(nullptr, *(FString(TEXT("/Game/MantleWeapons/")) / Name / Asset)))
+			{
+				if (UObject* Found = FindObject<UObject>(Package, *Asset))
+				{
+					FMantleAssetCleanup::MoveAside({ Found });
+				}
+			}
+		}
+		IFileManager::Get().DeleteDirectory(*Folder, false, true);
+		DiscardClip(Sip);
+	};
+
+	UMantleWeaponSource* Source = NewObject<UMantleWeaponSource>(GetTransientPackage());
+	Source->DisplayName = Name;
+	Source->Hold = EMantleWeaponHold::Consumable;
+	Source->Model = Cube;
+	Source->bScaleOverridden = true;
+	Source->FitScale = 0.2f;
+	Source->ClipUse = Sip;
+	TArray<FText> Messages;
+	FString Json;
+	TSharedPtr<FJsonObject> Root;
+	if (!FMantleWeaponBuilderExport::Export(*Source, Messages) || !FFileHelper::LoadFileToString(Json, *(Folder / (Name + TEXT(".weapon.json"))))
+		|| !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Root) || !Root)
+	{
+		for (const FText& Message : Messages) AddError(Message.ToString());
+		AddError(TEXT("the item did not export"));
+		return false;
+	}
+	const TSharedPtr<FJsonObject>* Clips = nullptr;
+	FString LocalName;
+	if (!TestTrue(TEXT("the settings file names the Use clip"), Root->TryGetObjectField(TEXT("clips"), Clips) && (*Clips)->TryGetStringField(TEXT("use"), LocalName)))
+	{
+		return false;
+	}
+	Made.Add(LocalName);
+
+	FMantlePlaceAssetConverter Converter;
+	FMantlePlaceAssetSet Set;
+	TMap<FString, FString> ClipKeys;
+	TestTrue(TEXT("the clips convert"), FMantlePreviewExport::ConvertWeaponClips(FMantleWeaponToTry::FromBuilderName(Name), Json, Converter, Set, ClipKeys));
+	for (const FMantleValidationIssue& Issue : Set.Issues)
+	{
+		AddInfo(Issue.Problem);
+	}
+	if (!TestEqual(TEXT("one clip, under the file's local name"), ClipKeys.Num(), 1) || !TestTrue(TEXT("that name"), ClipKeys.Contains(LocalName)))
+	{
+		return false;
+	}
+	TArray<FMantlePlaceUpload> Uploads;
+	FString TakeError;
+	TestTrue(TEXT("the clips are handed out to cook"), Set.TakeUploads(EMantlePlaceUploadStage::AnimClip, Uploads, TakeError));
+	TestTrue(TEXT("with the item's clip among them"), Uploads.Num() == 1 && Uploads[0].Key == ClipKeys[LocalName] && Uploads[0].Bytes.Num() > 0);
+
+	TMap<FString, FString> None;
+	FMantlePlaceAssetSet Empty;
+	TestTrue(TEXT("a file without clips adds none"),
+		FMantlePreviewExport::ConvertWeaponClips(FMantleWeaponToTry::FromBuilderName(Name), TEXT("{\"name\":\"x\"}"), Converter, Empty, None) && None.IsEmpty());
 	return true;
 }
 

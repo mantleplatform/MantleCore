@@ -983,6 +983,8 @@ namespace MantlePreviewExportPrivate
 			USkeletalMesh* Mesh = nullptr;
 			FString DocumentText;
 			FString MeshName;
+			/** mantle #333: an item's own clips, the settings file's local name to the clip's upload key. */
+			TMap<FString, FString> ClipKeys;
 		};
 		TArray<FLoadedWeapon> LoadedWeapons;
 		if (Options.Weapons.Num() > 0)
@@ -1113,6 +1115,11 @@ namespace MantlePreviewExportPrivate
 		}
 		// The map picture (#167), made as Publish makes it: its tiles cook with the textures and the place names their ids.
 		FMantleMinimap::Convert(World, Converter, Set);
+		// mantle #333: a consumable's or a usable item's own clips are cooked and bundled with it, as an upload sends them with the item.
+		for (FLoadedWeapon& Loaded : LoadedWeapons)
+		{
+			FMantlePreviewExport::ConvertWeaponClips(*Loaded.Weapon, Loaded.DocumentText, Converter, Set, Loaded.ClipKeys);
+		}
 		PreviewAddIssueLines(Set.Issues, Result.Errors, Result.Warnings);
 		if (Set.HasErrors())
 		{
@@ -1626,6 +1633,16 @@ namespace MantlePreviewExportPrivate
 			FMantlePreviewBundleWeapon& Entry = BundleWeapons.AddDefaulted_GetRef();
 			Entry.File = Loaded.Weapon->BundleFile();
 			Entry.Assets.Add(Loaded.MeshName, MeshId);
+			for (const TPair<FString, FString>& Clip : Loaded.ClipKeys)
+			{
+				const FString ClipId = FMantlePlaceAssets::ProvisionalId(Clip.Value);
+				if (!State.AssetIndexById.Contains(ClipId))
+				{
+					Result.Errors.Add(FString::Printf(TEXT("An animation of your item %s could not be prepared for the test."), *Loaded.Weapon->Name));
+					return false;
+				}
+				Entry.Assets.Add(Clip.Key, ClipId);
+			}
 			// The cooked mesh carries no material ids: the slot's own material (else the default surface), as the exporter fills a
 			// SkeletalMesh entity's materials. A library material is not an uploaded asset, so its slot is left alone.
 			const TArray<FSkeletalMaterial>& MeshMaterials = Loaded.Mesh->GetMaterials();
@@ -1828,6 +1845,35 @@ FMantleWeaponToTry FMantleWeaponToTry::FromBuilderName(const FString& SafeName)
 	Weapon.MeshObjectPath = FString::Printf(TEXT("/Game/MantleWeapons/%s/SKM_%s.SKM_%s"), *SafeName, *SafeName, *SafeName);
 	Weapon.DocumentFile = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / TEXT("MantleWeapons") / SafeName / (SafeName + TEXT(".weapon.json")));
 	return Weapon;
+}
+
+bool FMantlePreviewExport::ConvertWeaponClips(const FMantleWeaponToTry& Weapon, const FString& DocumentText, FMantlePlaceAssetConverter& Converter,
+	FMantlePlaceAssetSet& Set, TMap<FString, FString>& OutClipKeys)
+{
+	TSharedPtr<FJsonObject> Root;
+	const TSharedPtr<FJsonObject>* ClipsBlock = nullptr;
+	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(DocumentText), Root) || !Root || !Root->TryGetObjectField(TEXT("clips"), ClipsBlock))
+	{
+		return true;
+	}
+	FMantleBuiltWeaponParts Parts;
+	const FString Problem = FMantlePlaceAssets::WeaponDocumentProblem(Weapon.Name, DocumentText, &Parts);
+	if (!Problem.IsEmpty())
+	{
+		Set.Issues.Add(FMantleValidationIssue{ EMantleIssueSeverity::Error, Weapon.Name, FString::Printf(TEXT("The item '%s' %s."), *Weapon.Name, *Problem),
+			TEXT("Open Tools > Mantle > Build an item and press Create item again, then try Test locally.") });
+		return false;
+	}
+	TArray<TPair<FString, FString>> SlotKeys;
+	if (!Converter.ConvertItemClips(Weapon.Name, Parts.Clips, Set, SlotKeys))
+	{
+		return false;
+	}
+	for (const TPair<FString, FString>& Slot : SlotKeys)
+	{
+		OutClipKeys.Add((*ClipsBlock)->GetStringField(Slot.Key), Slot.Value);
+	}
+	return true;
 }
 
 bool FMantlePreviewExport::ClientReadsWeapons(const FMantleTargetFeatures& Features)
