@@ -36,7 +36,7 @@ TOptional<double> FMantleConsumableEffect::DocumentSeconds(const UMantleWeaponSo
 	{
 		return {};
 	}
-	// A clip that is gone has no moment (the export refuses it by name); asking the loader for it would only warn.
+	// A clip that is gone has no moment (the export refuses it); asking the loader for it would only warn.
 	const UAnimSequence* Clip = Source.ClipUse.Get();
 	if (!Clip && FPackageName::DoesPackageExist(Source.ClipUse.ToSoftObjectPath().GetLongPackageName()))
 	{
