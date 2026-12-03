@@ -13,6 +13,7 @@
 #include "MantleSha256.h"
 #include "MantleSkeletonHash.h"
 
+#include "Animation/AnimData/IAnimationDataModel.h"
 #include "Animation/AnimSequence.h"
 #include "Engine/SkeletalMesh.h"
 #include "HAL/IConsoleManager.h"
@@ -61,6 +62,26 @@ namespace MantleCreatorClipsPrivate
 			if (!Dropped.IsEmpty())
 			{
 				UE_LOG(LogMantleCreatorClips, Log, TEXT("MANTLE_CREATOR_CLIP dropped %d tracks: %s (%s)"), Dropped.Num(), *FString::Join(Dropped, TEXT(", ")), *Sequence->GetName());
+			}
+			// Tracks the sampler never saw: the animation moves a bone the target mesh does not have. A bone the UEFN skeleton does have
+			// (a prop or virtual bone the in-memory mannequin lacks) is a real loss for a held item, so it is named apart.
+			TArray<FString> Missing;
+			if (const IAnimationDataModel* Model = Sequence->GetDataModel())
+			{
+				TArray<FName> TrackNames;
+				Model->GetBoneTrackNames(TrackNames);
+				for (const FName TrackName : TrackNames)
+				{
+					if (Mesh->GetRefSkeleton().FindRawBoneIndex(TrackName) == INDEX_NONE && Fixture->Find(TrackName) != INDEX_NONE)
+					{
+						Missing.Add(TrackName.ToString());
+					}
+				}
+			}
+			if (!Missing.IsEmpty())
+			{
+				UE_LOG(LogMantleCreatorClips, Warning, TEXT("MANTLE_CREATOR_CLIP dropped %d tracks because %s has no such bone: %s (%s)"), Missing.Num(), *Mesh->GetName(),
+					*FString::Join(Missing, TEXT(", ")), *Sequence->GetName());
 			}
 			if (Clip.Tracks.IsEmpty())
 			{
