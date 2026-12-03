@@ -29,12 +29,14 @@ enum class EMantleWeaponHold : uint8
 	Throwable,
 	/** A potion, a medkit, food: used on its holder (delivery Use, the Consumable numbers). */
 	Consumable,
+	/** A usable item (#333): held and used, with no effect of its own (delivery Signal; the place's script hears Backpack.ToolUsed). */
+	Item,
 	Count UMETA(Hidden)
 };
 
 /** Default uses the hold's first allowed delivery/resource, so old firearm sources remain hitscan/magazine. */
 UENUM()
-enum class EMantleWeaponSourceDelivery : uint8 { Default, Hitscan, Projectile, Sweep, Beam, Use };
+enum class EMantleWeaponSourceDelivery : uint8 { Default, Hitscan, Projectile, Sweep, Beam, Use, Signal };
 UENUM()
 enum class EMantleWeaponSourceResource : uint8 { Default, Magazine, Quiver, Charges, None };
 UENUM()
