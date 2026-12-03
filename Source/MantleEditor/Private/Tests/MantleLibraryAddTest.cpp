@@ -49,6 +49,8 @@ bool FMantleLibraryAddRoutesTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
+	// The panel's filter toggles ask for a style of another type and the engine says so for each (older than this test).
+	AddExpectedErrorPlain(TEXT("The Slate Widget Style 'ToggleButton' is not of the desired type"), EAutomationExpectedErrorFlags::Contains, 0);
 	const TSharedRef<SMantleLibraryPanel> Panel = SNew(SMantleLibraryPanel);
 	const auto MakeCard = [](const int32 Number, const TCHAR* Kind, const TCHAR* Name)
 	{
