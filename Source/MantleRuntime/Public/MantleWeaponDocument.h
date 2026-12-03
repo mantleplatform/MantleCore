@@ -718,6 +718,12 @@ enum class EMantleWeaponDocConsumableEffect : uint8
 	Heal,
 	/** Nothing built in: the place's server script does it all (Backpack.ItemUsed fires either way). */
 	None,
+	/** #333 G4: gives the holder stamina (Stamina), while the place's script has it on. */
+	Stamina,
+	/** #333 G4: fills the holder's hunger (Hunger), while the place's script has it on. */
+	Hunger,
+	/** #333 G4: fills the holder's thirst (Thirst), while the place's script has it on. */
+	Thirst,
 	Count
 };
 
@@ -731,6 +737,10 @@ struct FMantleWeaponDocConsumable
 	TMantleWeaponDocValue<double> Heal{ 50.0 };
 	/** With effect heal. 0: the whole heal at the effect moment; above 0: spread evenly over this many seconds from it. */
 	TMantleWeaponDocValue<double> HealSeconds{ 0.0 };
+	/** #333 G4, each with its own effect only: stamina given (up to the maximum), hunger and thirst filled (up to theirs). 1 to 10000. */
+	TMantleWeaponDocValue<double> Stamina{ 50.0 };
+	TMantleWeaponDocValue<double> Hunger{ 50.0 };
+	TMantleWeaponDocValue<double> Thirst{ 50.0 };
 	TMantleWeaponDocValue<int32> Uses{ 1 };
 	/** Seconds one use takes; unset: the clip's own length (the value here is only the clips' length, 2.5). */
 	TMantleWeaponDocValue<double> UseSeconds{ 2.5 };
