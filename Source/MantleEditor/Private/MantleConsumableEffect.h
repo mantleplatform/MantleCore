@@ -27,9 +27,15 @@ struct FMantleConsumableEffect
 	/** The document's useEffectSeconds for a source: set only for a consumable with a Use clip. Loads the clip. Game thread. */
 	static TOptional<double> DocumentSeconds(const UMantleWeaponSource& Source);
 
+	/** Whether the creator may choose how long one use takes: not with their own Use clip, whose length is the use's in the game. */
+	static bool OffersUseTime(const UMantleWeaponSource& Source);
+
+	/** The "Use time" words of the builder's summary. */
+	static FString UseTimeSummary(const UMantleWeaponSource& Source);
+
 	/**
-	 * The line the builder shows beside the Use slot, with the time as it plays: a chosen use time speeds the clip up or slows it
-	 * down, and the moment moves with it. Empty when DocumentSeconds is unset. Loads the clip. Game thread.
+	 * The line the builder shows beside the Use slot: the game plays the creator's clip at its own speed (a chosen use time does
+	 * not apply), so the time is the document's. Empty when DocumentSeconds is unset. Loads the clip. Game thread.
 	 */
 	static FText Line(const UMantleWeaponSource& Source);
 };

@@ -394,7 +394,7 @@ struct MANTLEEDITOR_API FMantleAvatarStorageSetting
 	UPROPERTY(EditAnywhere, Category = "Mantle")
 	FString Name;
 
-	/** "avatarItem" (a body, hair, clothing or emote) or "customAvatar". */
+	/** "avatarItem" (a body, hair, clothing or emote), "customAvatar" or "animPack" (an animation pack). */
 	UPROPERTY(EditAnywhere, Category = "Mantle")
 	FString Kind = TEXT("avatarItem");
 

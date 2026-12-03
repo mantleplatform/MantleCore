@@ -280,14 +280,20 @@ bool FMantleWeaponBuilderConsumableEffectMomentTest::RunTest(const FString& Para
 		AddError(Error);
 	}
 
-	// A chosen use time speeds the clip up: the document keeps the clip's own seconds, the line says when it happens as played.
+	// The game plays the creator's clip at its own speed, so a use time chosen earlier changes nothing and is no longer offered.
 	Input->Consumable.bOverrideUseSeconds = true;
 	Input->Consumable.UseSeconds = 4.0f;
 	TestEqual(TEXT("the document keeps clip seconds"), Build(*Input).UseEffectSeconds.Value, 1.2);
-	TestEqual(TEXT("the line scales"), FMantleConsumableEffect::Line(*Input).ToString(), FString(TEXT("The effect happens at 2.4 s.")));
+	TestEqual(TEXT("the line is the clip's own"), FMantleConsumableEffect::Line(*Input).ToString(), FString(TEXT("The effect happens at 1.2 s.")));
+	TestFalse(TEXT("no use time to choose with a Use clip"), FMantleConsumableEffect::OffersUseTime(*Input));
+	TestEqual(TEXT("the summary says so"), FMantleConsumableEffect::UseTimeSummary(*Input), FString(TEXT("your Use animation's length")));
 
 	Input->ClipHold.Reset();
 	Input->ClipUse.Reset();
+	TestTrue(TEXT("without a Use clip the use time is offered"), FMantleConsumableEffect::OffersUseTime(*Input));
+	TestEqual(TEXT("and the chosen time shows"), FMantleConsumableEffect::UseTimeSummary(*Input), FString(TEXT("4.0 seconds")));
+	Input->Consumable.bOverrideUseSeconds = false;
+	TestEqual(TEXT("unchosen: the animation's"), FMantleConsumableEffect::UseTimeSummary(*Input), FString(TEXT("the animation's own length")));
 	// A made clip compresses in the background; thrown away before that lands, the engine warns.
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	Clip->ClearFlags(RF_Public | RF_Standalone);

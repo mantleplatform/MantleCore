@@ -2933,6 +2933,12 @@ void FMantlePlacePublishSession::FinishLibrary()
 			Fail(FString::Printf(TEXT("'%s' was uploaded, but nothing was added to your library. Publish again; nothing is uploaded twice."), *GetLevelName()));
 			return;
 		}
+		// #333: an animation pack (published on its own) goes in a place's Avatar Storage, not in Storage.
+		if (LibraryRefs.Num() == 1 && LibraryJobs.ContainsByPredicate([](const FLibraryJob& Candidate) { return Candidate.bAnimPack; }))
+		{
+			Finish(FMantleAnimPack::PublishedMessage(LibraryRefs[0].Name, bLibraryPublic, LibraryRefs[0].Version, LibraryRefs[0].ItemId));
+			return;
+		}
 		Finish(LibraryRefs.Num() == 1
 			? FString::Printf(TEXT("'%s' is in your library (%s, version %d). Add it to a place from Place Settings > Storage."), *LibraryRefs[0].Name,
 				bLibraryPublic ? TEXT("public") : TEXT("private"), LibraryRefs[0].Version)

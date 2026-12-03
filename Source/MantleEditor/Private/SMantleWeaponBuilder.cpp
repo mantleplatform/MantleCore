@@ -1333,7 +1333,7 @@ FText SMantleWeaponBuilder::SummaryText() const
 				Lines.Add(FString::Printf(TEXT("Gives %s: %.0f; uses: %d"), What, C.Amount, C.Uses));
 			}
 			Lines.Add(FString::Printf(TEXT("Use time: %s; wait between uses: %.1f seconds; %s"),
-				C.bOverrideUseSeconds ? *FString::Printf(TEXT("%.1f seconds"), C.UseSeconds) : TEXT("the animation's own length"), C.CooldownSeconds,
+				*FMantleConsumableEffect::UseTimeSummary(*Working), C.CooldownSeconds,
 				C.bMoveWhileUsing ? TEXT("can walk while using") : TEXT("stands still while using")));
 		}
 		else
@@ -2114,9 +2114,19 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeTuningStep()
 				+ SVerticalBox::Slot().AutoHeight()[MakeRow(LOCTEXT("Uses", "Uses"),
 					LOCTEXT("UsesTip", "How many times it can be used before it is gone."),
 					MakeIntSpin(1, 100, [this] { return Working->Consumable.Uses; }, [this](int32 V) { Working->Consumable.Uses = V; }))]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					// With the creator's Use clip the game ignores a chosen use time: the use lasts as long as the clip.
+					SNew(STextBlock)
+					.AutoWrapText(true)
+					.ColorAndOpacity(FSlateColor::UseSubduedForeground())
+					.Visibility_Lambda([this] { return FMantleConsumableEffect::OffersUseTime(*Working) ? EVisibility::Collapsed : EVisibility::Visible; })
+					.Text(LOCTEXT("UseTimeOwnClip", "Use time: set by your Use animation."))
+				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 3.f)
 				[
 					SNew(SCheckBox)
+					.Visibility_Lambda([this] { return FMantleConsumableEffect::OffersUseTime(*Working) ? EVisibility::Visible : EVisibility::Collapsed; })
 					.IsChecked_Lambda([this] { return Working->Consumable.bOverrideUseSeconds ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
 					.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { Working->Consumable.bOverrideUseSeconds = State == ECheckBoxState::Checked; })
 					.ToolTipText(LOCTEXT("OverrideUseTimeTip", "Off: one use takes as long as the animation (2.5 seconds). On: the animation plays faster or slower to fit the time below."))
@@ -2126,7 +2136,10 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeTuningStep()
 				]
 				+ SVerticalBox::Slot().AutoHeight()
 				[
-					SNew(SBox).Visibility_Lambda([this] { return Working->Consumable.bOverrideUseSeconds ? EVisibility::Visible : EVisibility::Collapsed; })
+					SNew(SBox).Visibility_Lambda([this]
+					{
+						return Working->Consumable.bOverrideUseSeconds && FMantleConsumableEffect::OffersUseTime(*Working) ? EVisibility::Visible : EVisibility::Collapsed;
+					})
 					[
 						MakeRow(LOCTEXT("UseSeconds", "Use time (seconds)"), LOCTEXT("UseSecondsTip", "From 0.5 to 10 seconds. The effect happens at the same point of the animation, scaled to this time."),
 							MakeFloatSpin(0.5f, 10.f, 0.1f, [this] { return Working->Consumable.UseSeconds; }, [this](float V) { Working->Consumable.UseSeconds = V; }))

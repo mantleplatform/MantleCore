@@ -2,7 +2,7 @@
 //
 // Maintainer command: Mantle.Dev.ItemBuilderShots <Item model> <Gun model> <UEFN clip> <Directory> [Exit]
 // Opens Build an item in a window and goes through it three times: a consumable (hunger) with the clip as Use, a usable item with the clip as Hold,
-// and a pistol (mantle #333 P2). The type picker, each Animations screen and the usable item's size screen (tipped forward) are photographed into <Directory> after 30 frames, and the usable item's Animations
+// and a pistol (mantle #333 P2). The type picker, each Animations screen, the consumable's "Use and effect" screen (with the Use clip set and a use time chosen before it) and the usable item's size screen (tipped forward) are photographed into <Directory> after 30 frames, and the usable item's Animations
 // screen once more with its Hold clip playing and the item in the hand; each item is created (so its document is written under
 // /Game/MantleWeapons/P2Shot*/), and its clip is played on the Animations screen. Nothing uploads. The editor needs to draw
 // (no -nullrhi). Logs MANTLE_ITEM_SHOT lines.
@@ -115,6 +115,8 @@ struct FMantleItemBuilderShotAccess
 				// A hunger consumable, so the written document is one with an effect and its amount (mantle #333 G4).
 				Held->Panel->Working->Consumable.Effect = EMantleWeaponSourceConsumableEffect::Hunger;
 				Held->Panel->Working->Consumable.Amount = 40.f;
+				// A use time chosen before the Use clip: the "Use and effect" picture shows it is no longer offered.
+				Held->Panel->Working->Consumable.bOverrideUseSeconds = true;
 			}
 		} });
 		// The screens' count depends on the type, which the first step picks, so each later step is queued by its place and skipped past the end.
@@ -130,9 +132,9 @@ struct FMantleItemBuilderShotAccess
 					return;
 				}
 				const FString Title = Panel.Flow->GetSteps()[Step].Title.ToString();
-				// Pictures are of the builder's new screens only: the type picker and the Animations screen (the size screen has its own shots
-				// after the item is created). The other screens are gone through unphotographed.
-				Held->bSkip = Title != TEXT("Animations");
+				// Pictures are of the builder's new screens only: the type picker, the Animations screen and the consumable's "Use and effect"
+				// (the size screen has its own shots after the item is created). The other screens are gone through unphotographed.
+				Held->bSkip = Title != TEXT("Animations") && !(Hold == EMantleWeaponHold::Consumable && Title == TEXT("Use and effect"));
 				if (Panel.Working->Model.IsNull())
 				{
 					Panel.SetModel(Model);

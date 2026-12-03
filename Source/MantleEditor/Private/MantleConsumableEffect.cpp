@@ -45,6 +45,20 @@ TOptional<double> FMantleConsumableEffect::DocumentSeconds(const UMantleWeaponSo
 	return Clip ? MomentIn(ConvertedSeconds(*Clip)) : TOptional<double>();
 }
 
+bool FMantleConsumableEffect::OffersUseTime(const UMantleWeaponSource& Source)
+{
+	return Source.ClipUse.IsNull();
+}
+
+FString FMantleConsumableEffect::UseTimeSummary(const UMantleWeaponSource& Source)
+{
+	if (!OffersUseTime(Source))
+	{
+		return TEXT("your Use animation's length");
+	}
+	return Source.Consumable.bOverrideUseSeconds ? FString::Printf(TEXT("%.1f seconds"), Source.Consumable.UseSeconds) : FString(TEXT("the animation's own length"));
+}
+
 FText FMantleConsumableEffect::Line(const UMantleWeaponSource& Source)
 {
 	const TOptional<double> Moment = DocumentSeconds(Source);
@@ -52,15 +66,10 @@ FText FMantleConsumableEffect::Line(const UMantleWeaponSource& Source)
 	{
 		return FText::GetEmpty();
 	}
-	double Played = Moment.GetValue();
-	if (Source.Consumable.bOverrideUseSeconds)
-	{
-		Played *= Source.Consumable.UseSeconds / ConvertedSeconds(*Source.ClipUse.Get());
-	}
 	FNumberFormattingOptions Format;
 	Format.SetMinimumFractionalDigits(1);
 	Format.SetMaximumFractionalDigits(1);
-	return FText::Format(LOCTEXT("EffectAt", "The effect happens at {0} s."), FText::AsNumber(Played, &Format));
+	return FText::Format(LOCTEXT("EffectAt", "The effect happens at {0} s."), FText::AsNumber(Moment.GetValue(), &Format));
 }
 
 #undef LOCTEXT_NAMESPACE
