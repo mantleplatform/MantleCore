@@ -39,7 +39,13 @@ struct FMantleAnimPack
 	 */
 	static bool ConvertClip(UAnimSequence* Sequence, USkeletalMesh* OwnMesh, FMantleCreatorClip& Out, FString& OutSkeleton, FString& OutError);
 
-	/** Why a pack cannot be published, in plain words, one line each; empty when it can: no clips, over MaxClips, an empty or repeated name. */
+	/** A clip's name as the backend takes it (and scripts play it): a letter, then letters, digits or _, at most 64. */
+	static bool IsNameValid(const FString& Name);
+
+	/** A valid clip name made from an animation's asset name (lower case, other characters as _); "clip" when nothing is left. */
+	static FString NameFrom(const FString& AssetName);
+
+	/** Why a pack cannot be published, in plain words, one line each; empty when it can: no clips, over MaxClips, a missing, unusable or repeated name. */
 	static TArray<FString> CheckPack(TConstArrayView<FString> Names);
 
 	/** The document's JSON text (compact), the entries in the order given. */

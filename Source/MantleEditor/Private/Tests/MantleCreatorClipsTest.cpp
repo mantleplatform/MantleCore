@@ -323,6 +323,10 @@ bool FMantleAnimPackTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("no clips is refused"), FMantleAnimPack::CheckPack(TArray<FString>()).Num(), 1);
 	TestEqual(TEXT("a repeated name (any case) is refused"), FMantleAnimPack::CheckPack(TArray<FString>{ TEXT("wave"), TEXT("Wave") }).Num(), 1);
 	TestEqual(TEXT("an empty name is refused"), FMantleAnimPack::CheckPack(TArray<FString>{ TEXT("") , TEXT("x") }).Num(), 1);
+	TestEqual(TEXT("a name with a space, a dash, a slash or a leading digit is refused"),
+		FMantleAnimPack::CheckPack(TArray<FString>{ TEXT("a b"), TEXT("a-b"), TEXT("a/b"), TEXT("1a") }).Num(), 4);
+	TestEqual(TEXT("a name made from an asset name is usable"), FMantleAnimPack::NameFrom(TEXT("AS_Wave-01")), FString(TEXT("as_wave_01")));
+	TestTrue(TEXT("even one that starts with a digit"), FMantleAnimPack::IsNameValid(FMantleAnimPack::NameFrom(TEXT("01_Sit"))));
 	TArray<FString> Many;
 	for (int32 Index = 0; Index <= FMantleAnimPack::MaxClips; ++Index)
 	{

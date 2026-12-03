@@ -1,6 +1,8 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleAnimPack.h"
 
+#include "MantleCustomAvatar.h"
+
 #include "Animation/AnimSequence.h"
 #include "Engine/SkeletalMesh.h"
 #include "Dom/JsonObject.h"
@@ -32,6 +34,34 @@ bool FMantleAnimPack::ConvertClip(UAnimSequence* Sequence, USkeletalMesh* OwnMes
 	return true;
 }
 
+bool FMantleAnimPack::IsNameValid(const FString& Name)
+{
+	if (Name.IsEmpty() || Name.Len() > 64)
+	{
+		return false;
+	}
+	for (int32 Index = 0; Index < Name.Len(); ++Index)
+	{
+		const TCHAR Char = Name[Index];
+		const bool bLetter = (Char >= TEXT('a') && Char <= TEXT('z')) || (Char >= TEXT('A') && Char <= TEXT('Z'));
+		if (!bLetter && (Index == 0 || (!(Char >= TEXT('0') && Char <= TEXT('9')) && Char != TEXT('_'))))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+FString FMantleAnimPack::NameFrom(const FString& AssetName)
+{
+	const FString Name = FMantleCustomAvatar::ExtraNameFor(AssetName);
+	if (Name.IsEmpty())
+	{
+		return TEXT("clip");
+	}
+	return IsNameValid(Name) ? Name : (TEXT("clip_") + Name).Left(64);
+}
+
 TArray<FString> FMantleAnimPack::CheckPack(const TConstArrayView<FString> Names)
 {
 	TArray<FString> Problems;
@@ -50,6 +80,11 @@ TArray<FString> FMantleAnimPack::CheckPack(const TConstArrayView<FString> Names)
 		if (Name.IsEmpty())
 		{
 			Problems.Add(TEXT("A clip in the pack has no name."));
+			continue;
+		}
+		if (!IsNameValid(Name))
+		{
+			Problems.Add(FString::Printf(TEXT("The clip name '%s' can't be used: start with a letter, then letters, digits or _, at most 64."), *Name));
 			continue;
 		}
 		bool bAlready = false;

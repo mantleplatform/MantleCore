@@ -1,6 +1,8 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "SMantleClipSlots.h"
 
+#include "MantleAnimPack.h"
+
 #include "MantleCosmeticPreviewViewport.h"
 
 #include "Animation/AnimSequence.h"
@@ -368,7 +370,7 @@ TSharedRef<SWidget> SMantleClipSlots::MakePicker(const FName Slot, const int32 I
 			if (Held->bFreeNamed && Asset.IsValid() && Held->NameOf(Slot).IsEmpty())
 			{
 				// A new row takes its name from the animation (lowercase), until the creator types another.
-				Held->RenameFreeSlot(Slot, Asset.AssetName.ToString().ToLower());
+				Held->RenameFreeSlot(Slot, FMantleAnimPack::NameFrom(Asset.AssetName.ToString()));
 			}
 			Held->SetClip(Slot, Index, Asset.IsValid() ? Asset.ToSoftObjectPath() : FSoftObjectPath());
 			Refresh();

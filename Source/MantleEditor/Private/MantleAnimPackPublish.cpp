@@ -415,7 +415,7 @@ namespace MantleAnimPackPublishPrivate
 			for (UAnimSequence* Sequence : Found)
 			{
 				FMantleAnimPackInput::FClip& Clip = Input.Clips.AddDefaulted_GetRef();
-				Clip.Name = Sequence->GetName().ToLower();
+				Clip.Name = FMantleAnimPack::NameFrom(Sequence->GetName());
 				Clip.Sequence = Sequence;
 				// The clip's own rig is read as UEFN when the converter accepts it; any other rig needs a mesh to sample over.
 				const bool bUefn = Contract && !FMantleEmoteRetarget::IdentifySkeleton(Sequence->GetSkeleton(), *Contract).IsEmpty();
