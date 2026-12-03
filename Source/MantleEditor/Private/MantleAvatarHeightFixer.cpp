@@ -1,6 +1,8 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleAvatarHeightFixer.h"
 #include "MantleAvatarHeight.h"
+#include "MantleAvatarContract.h"
+#include "MantleCustomAvatar.h"
 #include "MantleAvatarReposeFixer.h"
 #include "MantleBodyTopologyData.h"
 #include "MantleRuntime.h"
@@ -18,6 +20,13 @@
 // Named, not anonymous: MantleEditor builds as a unity build.
 namespace MantleAvatarHeightFixerPrivate
 {
+	/** limits.json's box for a Custom avatar (contentLimits.customAvatar.maxBoxCm), the built-in one when the contract can't be read. */
+	double CustomBoxCm()
+	{
+		const FMantleAvatarContract* Contract = FMantleAvatarContract::Get();
+		return Contract ? Contract->CustomAvatarMaxBoxCm : FMantleCustomAvatar::MaxBoxCm;
+	}
+
 	bool HeightIsAvatar(const FMantleConvertPart& Part)
 	{
 		return Part.Mesh.IsValid() && Part.Slot.Equals(TEXT("avatar"), ESearchCase::CaseSensitive);
@@ -38,6 +47,24 @@ bool FMantleAvatarHeightFixer::MeasureHeight(const USkeletalMesh& Mesh, double& 
 	{
 		OutFeetZ = FMath::Min(OutFeetZ, static_cast<double>(Point.Z));
 	}
+	return true;
+}
+
+bool FMantleAvatarHeightFixer::MeasureBox(const USkeletalMesh& Mesh, FVector& OutExtentsCm, double& OutFeetZ)
+{
+	TArray<FVector3f> Positions;
+	FMantleBodyLODTopology Topology;
+	if (!UMantleBodyTopologyData::ReadLOD(&Mesh, 0, Topology, &Positions) || Positions.Num() == 0)
+	{
+		return false;
+	}
+	FBox3f Box(ForceInit);
+	for (const FVector3f& Point : Positions)
+	{
+		Box += Point;
+	}
+	OutExtentsCm = FVector(Box.GetSize());
+	OutFeetZ = Box.Min.Z;
 	return true;
 }
 
@@ -132,7 +159,7 @@ USkeletalMesh* FMantleAvatarHeightFixer::WriteScaled(USkeletalMesh* Source, cons
 void FMantleAvatarHeightFixer::Analyze(const FMantleConvertContext& Context, TArray<FMantleConvertFix>& OutFixes) const
 {
 	// The Convert route sets the height in its MetaHuman steps.
-	if (Context.Route != EMantleAvatarRoute::AsIs)
+	if (Context.Route != EMantleAvatarRoute::AsIs && Context.Route != EMantleAvatarRoute::Custom)
 	{
 		return;
 	}
@@ -141,6 +168,28 @@ void FMantleAvatarHeightFixer::Analyze(const FMantleConvertContext& Context, TAr
 		const FMantleConvertPart& Part = Context.Parts[PartIndex];
 		double Height = 0.0;
 		double FeetZ = 0.0;
+		if (Context.Route == EMantleAvatarRoute::Custom)
+		{
+			// #326: the creator's size (its own when none), then no bigger than the box.
+			FVector Extents = FVector::ZeroVector;
+			if (!MantleAvatarHeightFixerPrivate::HeightIsAvatar(Part) || !MeasureBox(*Part.Mesh.Get(), Extents, FeetZ))
+			{
+				continue;
+			}
+			const double K = FMantleCustomAvatar::ScaleFor(Extents, Context.CustomSizeCm, MantleAvatarHeightFixerPrivate::CustomBoxCm());
+			if (FMath::IsNearlyEqual(K, 1.0, 1.0e-4))
+			{
+				continue;
+			}
+			FMantleConvertFix Fix;
+			Fix.FixerId = GetId();
+			Fix.PartIndex = PartIndex;
+			Fix.Problem = FString::Printf(TEXT("%s is %.0f by %.0f by %.0f cm"), *Part.Mesh->GetName(), Extents.X, Extents.Y, Extents.Z);
+			Fix.Action = FString::Printf(TEXT("scales it and its clips by %.3f about its feet to %.0f cm tall, %.0f cm at its longest (the box is %.0f cm)"), K,
+				Extents.Z * K, FMath::Max3(Extents.X, Extents.Y, Extents.Z) * K, FMantleCustomAvatar::MaxBoxCm);
+			OutFixes.Add(Fix);
+			continue;
+		}
 		if (!MantleAvatarHeightFixerPrivate::HeightIsAvatar(Part) || !MeasureHeight(*Part.Mesh.Get(), Height, FeetZ) || Height <= 0.0)
 		{
 			continue;
@@ -187,12 +236,32 @@ bool FMantleAvatarHeightFixer::Apply(const FMantleConvertFix& Fix, FMantleConver
 		OutError = FString::Printf(TEXT("%s has no readable geometry to measure"), *Mesh->GetName());
 		return false;
 	}
-	const double Target = FMantleAvatarHeight::TargetCm();
-	if (FMantleAvatarHeight::IsWithin(Height, Target, FMantleAvatarHeight::ConvertedToleranceCm))
+	const bool bCustom = Context.Route == EMantleAvatarRoute::Custom;
+	double Target = FMantleAvatarHeight::TargetCm();
+	double K = 1.0;
+	if (bCustom)
 	{
-		return true;
+		FVector Extents = FVector::ZeroVector;
+		if (!MeasureBox(*Mesh, Extents, FeetZ))
+		{
+			OutError = FString::Printf(TEXT("%s has no readable geometry to measure"), *Mesh->GetName());
+			return false;
+		}
+		K = FMantleCustomAvatar::ScaleFor(Extents, Context.CustomSizeCm, MantleAvatarHeightFixerPrivate::CustomBoxCm());
+		Target = Height * K;
+		if (FMath::IsNearlyEqual(K, 1.0, 1.0e-4))
+		{
+			return true;
+		}
 	}
-	const double K = ScaleFor(Height, Target);
+	else
+	{
+		if (FMantleAvatarHeight::IsWithin(Height, Target, FMantleAvatarHeight::ConvertedToleranceCm))
+		{
+			return true;
+		}
+		K = ScaleFor(Height, Target);
+	}
 
 	IAssetTools& AssetTools = FModuleManager::LoadModuleChecked<FAssetToolsModule>(TEXT("AssetTools")).Get();
 	FString PackageName;
@@ -205,7 +274,7 @@ bool FMantleAvatarHeightFixer::Apply(const FMantleConvertFix& Fix, FMantleConver
 	}
 	double After = 0.0;
 	double AfterFeet = 0.0;
-	if (!MeasureHeight(*Scaled, After, AfterFeet) || !FMantleAvatarHeight::IsWithin(After, Target, FMantleAvatarHeight::ConvertedToleranceCm))
+	if (!MeasureHeight(*Scaled, After, AfterFeet) || !FMantleAvatarHeight::IsWithin(After, Target, bCustom ? 0.5 : FMantleAvatarHeight::ConvertedToleranceCm))
 	{
 		OutError = FString::Printf(TEXT("%s measures %.2f cm after the resize, not %.1f cm"), *Scaled->GetName(), After, Target);
 		return false;
@@ -214,6 +283,12 @@ bool FMantleAvatarHeightFixer::Apply(const FMantleConvertFix& Fix, FMantleConver
 	Context.Notes.Add(FString::Printf(TEXT("%s: scaled from %.1f cm to %.1f cm (the default height %.1f) as %s."), *Mesh->GetName(), Height, After, Target, *Scaled->GetName()));
 	Context.CreatedAssets.Add(Scaled);
 	Part.Mesh = Scaled;
+	if (bCustom)
+	{
+		// The clips of a Custom avatar are scaled by the same amount, about the same feet.
+		Context.CustomScale *= K;
+		Context.CustomFeetZ = FeetZ;
+	}
 	return true;
 }
 

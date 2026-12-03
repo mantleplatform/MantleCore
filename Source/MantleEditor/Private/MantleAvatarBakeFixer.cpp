@@ -417,7 +417,8 @@ bool FMantleAvatarBakeFixer::ApplyToPart(FMantleConvertContext& Context, int32 P
 		const FMantleBakeTarget& Target = Targets[Index];
 		UMaterialInterface* From = Target.Material.Get();
 		UMaterialInstanceConstant* Material = FMantleAvatarAtlasFixer::CreateBakedMaterial(Context.OutputFolder,
-			FString::Printf(TEXT("%s_%s"), *Work->GetName(), *Target.Name), Baked[Index], FMantleAvatarAtlasFixer::BlendOf(From), From->IsTwoSided(), Made, OutError);
+			FString::Printf(TEXT("%s_%s"), *Work->GetName(), *Target.Name), Baked[Index], FMantleAvatarAtlasFixer::BlendOf(From), From->IsTwoSided(), Made, OutError,
+			From->GetMaterial() ? static_cast<int32>(From->GetMaterial()->TranslucencyLightingMode.GetValue()) : INDEX_NONE);
 		if (!Material)
 		{
 			Discard();

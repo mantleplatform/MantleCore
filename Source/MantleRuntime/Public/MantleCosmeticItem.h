@@ -93,6 +93,9 @@ struct MANTLERUNTIME_API FMantleCosmeticMaterial
 	FMantleCosmeticAssetRef Albedo;
 	FMantleCosmeticAssetRef Normal;
 	FMantleCosmeticAssetRef ORM;
+	/** Optional glow texture (sRGB, the albedo's shape) and its multiplier, 0 to 100 (#326 step 3c). Absent means no glow, as before. */
+	FMantleCosmeticAssetRef Emissive;
+	float EmissiveStrength = 1.0f;
 	/** hair_cards only ("hairColor": [r, g, b], linear); unset elsewhere. */
 	TOptional<FLinearColor> HairColor;
 	/** Avatar face eyes only: fixed native shader settings and approved verified textures. */

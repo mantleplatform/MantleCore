@@ -252,10 +252,24 @@ namespace MantleCosmeticItemPrivate
 				|| !ReadCookedAssetRef(Entry, TEXT("albedo"), EntryWhere, Material.Albedo, OutUnverified, OutWhyNot)
 				|| !ReadCookedAssetRef(Entry, TEXT("normal"), EntryWhere, Material.Normal, OutUnverified, OutWhyNot)
 				|| !ReadCookedAssetRef(Entry, TEXT("orm"), EntryWhere, Material.ORM, OutUnverified, OutWhyNot)
+				|| !ReadCookedAssetRef(Entry, TEXT("emissive"), EntryWhere, Material.Emissive, OutUnverified, OutWhyNot)
 				|| !ReadHairColor(Entry, EntryWhere, Material.HairColor, OutWhyNot)
 				|| !OptionalString(Entry, TEXT("nativeHairProfile"), EntryWhere, Material.NativeHairProfile, OutWhyNot))
 			{
 				return false;
+			}
+			{
+				// emissiveStrength (#326 step 3c): a finite multiplier from 0 to 100; absent is 1.
+				double Strength = 1.0;
+				if (Entry->TryGetNumberField(TEXT("emissiveStrength"), Strength))
+				{
+					if (!FMath::IsFinite(Strength) || Strength < 0.0 || Strength > 100.0)
+					{
+						OutWhyNot = EntryWhere + TEXT("emissiveStrength must be a number from 0 to 100");
+						return false;
+					}
+					Material.EmissiveStrength = static_cast<float>(Strength);
+				}
 			}
 			if (!Material.NativeHairProfile.IsEmpty() && (!Material.IsHairCards()
 				|| MantleCosmetic::NativeHairProfileFromString(Material.NativeHairProfile) == MantleCosmetic::ENativeHairProfile::Unsupported))
@@ -938,6 +952,7 @@ bool MantleCosmetic::ParseItemBatch(const FString& Json, TArray<FMantleCosmeticI
 				const FMantleCosmeticMaterial& A = Item.Materials[MaterialIndex];
 				const FMantleCosmeticMaterial& B = Default->Materials[MaterialIndex];
 				bSameDefault = A.Role == B.Role && SameAsset(A.Albedo, B.Albedo) && SameAsset(A.Normal, B.Normal) && SameAsset(A.ORM, B.ORM)
+					&& SameAsset(A.Emissive, B.Emissive) && A.EmissiveStrength == B.EmissiveStrength
 					&& SameAsset(A.ColorMask, B.ColorMask) && A.ColorRegions == B.ColorRegions
 					&& A.NativeHairProfile == B.NativeHairProfile && !A.NativeHair.IsSet() && !B.NativeHair.IsSet()
 					&& A.HairColor.IsSet() == B.HairColor.IsSet() && (!A.HairColor.IsSet() || A.HairColor.GetValue() == B.HairColor.GetValue());

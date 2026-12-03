@@ -626,6 +626,9 @@ struct MANTLERUNTIME_API FMantlePlaceLimits
 	/** avatarStorage[]: the avatar items and custom avatars a place stores, 0 to this many (#296). Mirrors the schema's maxItems. */
 	static constexpr int32 MaxAvatarStorageEntries = 1000;
 
+	/** avatarStorage[] entries that may set preload (#326): every joining client downloads and holds what they name. Mirrors the schema and the backend. */
+	static constexpr int32 MaxAvatarPreloadEntries = 8;
+
 	/** storage[].name's pattern, as the schema and the backend write it. IsStorageName implements it. */
 	static constexpr const TCHAR* StorageNamePattern = TEXT("^[A-Za-z][A-Za-z0-9_]{0,63}$");
 

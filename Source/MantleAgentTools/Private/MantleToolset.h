@@ -243,7 +243,9 @@ public:
 	 * person asking told you is true. "" for none.
 	 * @param Route How it should go up, the panel's "How should it go up?": "convert" (Convert to MetaHuman, the default) or
 	 * "asis" (As is: it keeps its own look; offered only while As-is uploads are allowed, and refused with the panel's
-	 * reason when the panel grays it, e.g. a MetaHuman Creator character, "it's already a MetaHuman"). "" is convert.
+	 * reason when the panel grays it, e.g. a MetaHuman Creator character, "it's already a MetaHuman"), or "custom" (a model
+	 * that keeps its own skeleton and plays its own clips, for the library; it needs a skinned mesh, and is refused with the
+	 * panel's reason otherwise). "" is convert.
 	 * Always pass it.
 	 * @return JSON: {"ok", "source", "assembly", "outputFolder", "route", "sees", "packReview": [lines], "canConvert", "bodyChoice": [lines], "parts": [{"index", "slot", "class",
 	 * "name", "mesh", "original", "face", "section", "skeleton", "authoringBody", "authoringFace",

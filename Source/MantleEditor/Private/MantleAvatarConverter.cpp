@@ -1,5 +1,7 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleAvatarConverter.h"
+#include "MantleAvatarHeightFixer.h"
+#include "MantleCustomAvatar.h"
 
 #include "MantleCharacterSplit.h"
 #include "MantleAvatarStripFixer.h"
@@ -39,6 +41,25 @@
 const FName FMantleAvatarConverter::ConvertedFromKey(TEXT("MantleConvertedFrom"));
 const FName FMantleAvatarConverter::RouteKey(TEXT("MantleAvatarRoute"));
 const FName FMantleAvatarConverter::BuiltKey(TEXT("MantleConvertBuilt"));
+const FName FMantleAvatarConverter::CustomScaleKey(TEXT("MantleCustomScale"));
+
+const FName FMantleAvatarConverter::CustomFeetKey(TEXT("MantleCustomFeetZ"));
+
+double FMantleAvatarConverter::CustomFeetOf(const UObject* Asset)
+{
+	UPackage* Package = Asset ? Asset->GetPackage() : nullptr;
+	const FString* Text = Package ? Package->GetMetaData().FindValue(Asset, CustomFeetKey) : nullptr;
+	const double Feet = Text ? FCString::Atod(**Text) : 0.0;
+	return FMath::IsFinite(Feet) ? Feet : 0.0;
+}
+
+double FMantleAvatarConverter::CustomScaleOf(const UObject* Asset)
+{
+	UPackage* Package = Asset ? Asset->GetPackage() : nullptr;
+	const FString* Text = Package ? Package->GetMetaData().FindValue(Asset, CustomScaleKey) : nullptr;
+	const double Scale = Text ? FCString::Atod(**Text) : 1.0;
+	return Scale > 0.0 && FMath::IsFinite(Scale) ? Scale : 1.0;
+}
 
 bool FMantleAvatarConverter::IsConvertOutput(const UObject* Asset)
 {
@@ -349,6 +370,7 @@ bool FMantleAvatarConverter::MakeContext(UObject* Selection, const FMantleConver
 		return false;
 	}
 	OutContext.Route = Options.Route;
+	OutContext.CustomSizeCm = Options.CustomSizeCm;
 	if (!Selection)
 	{
 		OutError = TEXT("Choose a skeletal mesh, a static mesh, or a MetaHuman Creator character (its Blueprint or its body), to convert.");
@@ -381,6 +403,11 @@ bool FMantleAvatarConverter::MakeContext(UObject* Selection, const FMantleConver
 	// AsIsRig step, FMantleUnriggedAsIs). One avatar part with no skeletal mesh until the build (or AsIsRig) hands it on.
 	if (UStaticMesh* StaticMesh = Cast<UStaticMesh>(Selection))
 	{
+		if (OutContext.Route == EMantleAvatarRoute::Custom)
+		{
+			OutError = FString::Printf(TEXT("%s has no skeleton, and a Custom avatar moves on its own skeleton. Pick a skinned mesh, or use Convert or As is."), *StaticMesh->GetName());
+			return false;
+		}
 		if (!Options.Slot.TrimStartAndEnd().IsEmpty() && !Options.Slot.TrimStartAndEnd().Equals(AvatarSlot, ESearchCase::CaseSensitive))
 		{
 			OutError = FString::Printf(TEXT("%s has no skeleton, so it can only become an avatar (a MetaHuman body), not \"%s\"."), *StaticMesh->GetName(),
@@ -406,6 +433,12 @@ bool FMantleAvatarConverter::MakeContext(UObject* Selection, const FMantleConver
 	FString ScanError;
 	const bool bAssembly = !Folder.IsEmpty() && FMantleAvatarAssemblyFixer::Scan(Folder, Scan, ScanError);
 	USkeletalMesh* Mesh = Cast<USkeletalMesh>(Selection);
+	if (bAssembly && OutContext.Route == EMantleAvatarRoute::Custom)
+	{
+		OutError = FString::Printf(TEXT("%s is a MetaHuman Creator character. It moves with Mantle's own clips, so it goes on the Convert route; a Custom avatar is a model with its own skeleton and clips."),
+			*Selection->GetName());
+		return false;
+	}
 	if (bAssembly && (!Mesh || Mesh == Scan.Body.Get()))
 	{
 		return MakeAssemblyContext(Scan, Selection, Options, OutContext, OutError);
@@ -450,7 +483,7 @@ bool FMantleAvatarConverter::MakeContext(UObject* Selection, const FMantleConver
 	// supported skeleton) has no skeleton to speak of: it is fitted to a MetaHuman body as a static mesh is (Convert), or keeps
 	// its look on Epic's MetaHuman body skeleton (As-is, chunk 7). As-is leaves Mesh null until AsIsRig makes it, so no other
 	// As-is fixer reads its rig (Original keeps the source).
-	if (!InAssembly && Class == EMantleCosmeticClass::Avatar)
+	if (!InAssembly && Class == EMantleCosmeticClass::Avatar && OutContext.Route != EMantleAvatarRoute::Custom)
 	{
 		const bool bOneBone = Mesh->GetRefSkeleton().GetRawBoneNum() == 1;
 		const FMantleSkinWeightRead Weights = FMantleUnriggedBody::ReadSkinWeights(*Mesh);
@@ -595,6 +628,7 @@ bool FMantleAvatarConverter::MakeAssemblyContext(const FMantleAssemblyScan& Scan
 		return false;
 	}
 	OutContext.Route = Options.Route;
+	OutContext.CustomSizeCm = Options.CustomSizeCm;
 	USkeletalMesh* Body = Scan.Body.Get();
 	if (!Body)
 	{
@@ -896,6 +930,12 @@ FMantleConvertResult FMantleAvatarConverter::Convert(FMantleConvertContext& Cont
 		Package->GetMetaData().SetValue(Asset, ConvertedFromKey, *Key);
 		// Also the route, so the upload knows a Convert output (accepted while As-is is off) from a creator's own mesh.
 		Package->GetMetaData().SetValue(Asset, RouteKey, LexToString(Context.Route));
+		if (Context.Route == EMantleAvatarRoute::Custom)
+		{
+			// The clips are scaled by what the body was, at full precision.
+			Package->GetMetaData().SetValue(Asset, CustomScaleKey, *FString::Printf(TEXT("%.17g"), Context.CustomScale));
+			Package->GetMetaData().SetValue(Asset, CustomFeetKey, *FString::Printf(TEXT("%.17g"), Context.CustomFeetZ));
+		}
 		Package->MarkPackageDirty();
 		if (!Options.bSave || Saved.Contains(Package))
 		{
@@ -921,6 +961,36 @@ FMantleConvertResult FMantleAvatarConverter::Convert(FMantleConvertContext& Cont
 			FMantleConvertPart& Part = Context.Parts[Index];
 			if (!Part.bIncluded)
 			{
+				continue;
+			}
+			if (Context.Route == EMantleAvatarRoute::Custom)
+			{
+				// #326: a Custom body keeps its own skeleton, so the supported-skeleton upload checks do not apply; it has its own.
+				FMantleConvertPartCheck& CustomCheck = Result.Checks.AddDefaulted_GetRef();
+				CustomCheck.PartIndex = Index;
+				if (Part.Mesh.IsValid())
+				{
+					for (const FString& Problem : FMantleCustomAvatar::CheckBody(*Part.Mesh.Get(), Contract))
+					{
+						CustomCheck.Issues.Add(FMantleCosmeticChecks::Error(Problem));
+					}
+					FVector Extents = FVector::ZeroVector;
+					double FeetZ = 0.0;
+					if (FMantleAvatarHeightFixer::MeasureBox(*Part.Mesh.Get(), Extents, FeetZ))
+					{
+						CustomCheck.StandingHeightCm = Extents.Z;
+					}
+				}
+				else
+				{
+					CustomCheck.Issues.Add(FMantleCosmeticChecks::Error(TEXT("There is no skinned mesh to check.")));
+				}
+				CustomCheck.bCanUpload = CustomCheck.Issues.IsEmpty();
+				UE_LOG(LogMantle, Log, TEXT("MANTLE_CONVERT check part=%d custom ready=%d"), Index, CustomCheck.bCanUpload ? 1 : 0);
+				for (const FMantleCosmeticIssue& Issue : CustomCheck.Issues)
+				{
+					UE_LOG(LogMantle, Log, TEXT("MANTLE_CONVERT check part=%d %s"), Index, *Issue.ToString());
+				}
 				continue;
 			}
 			FMantleCosmeticDraft Draft = MakeDraft(Part, Contract);
@@ -1262,10 +1332,14 @@ FString FMantleAvatarConverter::RunForAgent(const FString& Path, const FString& 
 	{
 		Picked = EMantleAvatarRoute::AsIs;
 	}
+	else if (RouteName.Equals(TEXT("custom"), ESearchCase::IgnoreCase))
+	{
+		Picked = EMantleAvatarRoute::Custom;
+	}
 	else if (!RouteName.IsEmpty() && !RouteName.Equals(TEXT("convert"), ESearchCase::IgnoreCase))
 	{
 		return ConverterRefusal(TEXT("unknown_route"), FString::Printf(
-			TEXT("\"%s\" is not a route. Use \"convert\" (Convert to MetaHuman, the default), \"asis\" (As is), or \"\"."), *Route));
+			TEXT("\"%s\" is not a route. Use \"convert\" (Convert to MetaHuman, the default), \"asis\" (As is), \"custom\" (its own skeleton and clips), or \"\"."), *Route));
 	}
 	UObject* Asset = ConverterAssetAt(Path);
 	FMantleAvatarSight Sight = FMantleConvertSection::SeeKind(Asset);
@@ -1276,6 +1350,15 @@ FString FMantleAvatarConverter::RunForAgent(const FString& Path, const FString& 
 		{
 			return ConverterRefusal(TEXT("as_is_grayed"), FString::Printf(
 				TEXT("As is is grayed for %s: %s. Convert it instead (Route \"convert\")."), *Sight.Name, *Grayed));
+		}
+	}
+	if (Picked == EMantleAvatarRoute::Custom)
+	{
+		const FString Grayed = FMantleConvertSection::CustomGrayedWhy(Sight);
+		if (!Grayed.IsEmpty())
+		{
+			return ConverterRefusal(TEXT("custom_grayed"), FString::Printf(
+				TEXT("Custom is grayed for %s: %s. Convert it instead (Route \"convert\")."), *Sight.Name, *Grayed));
 		}
 	}
 	Options.Route = FMantleConvertSection::DoorRoute(Picked, Sight);

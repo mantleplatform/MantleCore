@@ -2,6 +2,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "MantleCustomAvatarPublish.h"
 #include "MantleCoverage.h"
 #include "MantleTargetFeatures.h"
 
@@ -64,6 +65,13 @@ struct FMantlePreviewExportOptions
 	 */
 	TSharedPtr<const FMantleCosmeticPackage> DraftAvatar;
 
+	/**
+	 * #326: Custom avatars to bundle (the Custom section's Test locally): each one's document, body, materials and clips are cooked into the
+	 * bundle by asset id, with customAvatarsPreview.json (name to the document's id) beside place.json and the name as a customAvatar entry
+	 * of the place's avatarStorage. The names must be unique and not already in the level's avatarStorage.
+	 */
+	TArray<FMantleCustomAvatarInput> CustomAvatars;
+
 	/** The local cook tool (mantle-cook.exe). Empty: the MANTLE_COOK_TOOL environment variable. */
 	FString CookTool;
 
@@ -97,6 +105,7 @@ struct FMantlePreviewExportResult
 	int32 NumScripts = 0;
 	int32 NumUIDocuments = 0;
 	int32 NumWeapons = 0;
+	int32 NumCustomAvatars = 0;
 	bool bHasAvatar = false;
 
 	/** The place id the bundle's place file carries: the level's real one when it has been published (and the creator is signed in), else the preview's own. */

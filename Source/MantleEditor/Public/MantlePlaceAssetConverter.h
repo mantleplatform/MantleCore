@@ -47,6 +47,8 @@ enum class EMantlePlaceUploadStage : uint8
 	Weapon,
 	/** A creator wheel: its document names its static mesh's and materials' ids, so it goes after them. */
 	Wheel,
+	/** A Custom avatar (#326): its document names its skeletal mesh's, materials' and clips' ids, so it goes after them. */
+	CustomAvatar,
 	/** A cell file of the place's scenery (large places): it names assets by id only, uploaded by a queue of its own after them. */
 	Cell,
 	/** The cell index: it names the cell files' uploaded ids, so it goes after them. */
@@ -610,6 +612,46 @@ struct MANTLEEDITOR_API FMantleConvertedWheel
 	FString ThumbnailKey;
 };
 
+/**
+ * One Custom avatar (#326), ready but for its ids: the key of its body (a place skeletal mesh on its own skeleton), of each slot's
+ * material, and of each clip (a place animclip, FMantleConvertedClip) by slot and by extra name. FMantlePlaceAssetSet::CustomAvatarBytes
+ * writes its document (FMantleCustomAvatar::WriteDocument) once they have ids.
+ */
+struct MANTLEEDITOR_API FMantleConvertedCustomAvatar
+{
+	/** The publish's key. */
+	FString Key;
+	FString Name;
+
+	/** /Game/MantleCustomAvatars/<Name>: what its library item is remembered under. */
+	FString Path;
+
+	/** The file name the model was imported from, cleaned; empty when it has none. */
+	FString ImportFilename;
+
+	/** FMantlePlaceAssets::SkeletalMeshKey of its body, and one material key per upload slot, in slot order. */
+	FString MeshKey;
+	TArray<FString> MaterialKeys;
+
+	/** Each filled slot's clips' keys (FMantleConvertedClip::Key), in the order the creator gave them. */
+	TArray<TPair<FName, TArray<FString>>> SlotClipKeys;
+
+	/** Extra clips by name and key. */
+	TArray<TPair<FString, FString>> ExtraClipKeys;
+
+	/** Measured speeds (cm/s) by slot, from the clip step or typed by the creator. */
+	TMap<FName, double> Speeds;
+
+	/** Bone names, None for unset. */
+	FName EyeBone;
+	FName HeadBone;
+	FName JawBone;
+	FName UpperBodyBone;
+
+	/** The key of its library picture's texture upload; empty when it has none. */
+	FString ThumbnailKey;
+};
+
 /** One file for the upload queue (F4 #338): its kind and options, bytes, content address, and the Unreal asset to name in messages. */
 struct MANTLEEDITOR_API FMantlePlaceUpload
 {
@@ -671,6 +713,9 @@ struct MANTLEEDITOR_API FMantlePlaceAssetSet
 	/** Creator wheels, uploaded after the weapons: their documents name their model's and materials' ids. */
 	TArray<FMantleConvertedWheel> Wheels;
 
+	/** Custom avatars (#326), uploaded after the wheels: their documents name their body's, materials' and clips' ids. */
+	TArray<FMantleConvertedCustomAvatar> CustomAvatars;
+
 	/** What conversion changed or could not do, in plain words, naming the Unreal asset. Errors stop the publish. */
 	TArray<FMantleValidationIssue> Issues;
 
@@ -712,6 +757,7 @@ struct MANTLEEDITOR_API FMantlePlaceAssetSet
 	const FMantleConvertedVehicle* FindVehicle(const FString& Key) const;
 	const FMantleConvertedWeapon* FindWeapon(const FString& Key) const;
 	const FMantleConvertedWheel* FindWheel(const FString& Key) const;
+	const FMantleConvertedCustomAvatar* FindCustomAvatar(const FString& Key) const;
 
 	/** Records an uploaded (or already held) asset under its local key. */
 	void RecordUpload(const FString& Key, const FString& Id, const FString& Hash, int64 Bytes);
@@ -809,6 +855,9 @@ struct MANTLEEDITOR_API FMantlePlaceAssetSet
 	 * JSON. False naming the first model or material without an id.
 	 */
 	bool WeaponBytes(const FMantleConvertedWeapon& Weapon, TArray<uint8>& OutBytes, FString& OutError) const;
+
+	/** A Custom avatar's upload bytes: its document with the uploaded ids of its body, materials and clips. False naming the first without an id. */
+	bool CustomAvatarBytes(const FMantleConvertedCustomAvatar& Avatar, TArray<uint8>& OutBytes, FString& OutError) const;
 
 	/** A wheel's upload bytes: its document (FMantleWheelDocument::Build) with the uploaded ids of its model and materials. False naming the first without an id. */
 	bool WheelBytes(const FMantleConvertedWheel& Wheel, TArray<uint8>& OutBytes, FString& OutError) const;

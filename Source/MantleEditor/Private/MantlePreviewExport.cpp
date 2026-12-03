@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantlePreviewExport.h"
+#include "MantleCustomAvatarPublish.h"
 #include "MantleApiClient.h"
 #include "MantleCreatorSignIn.h"
 #include "MantlePlaceSettingsActor.h"
@@ -1051,6 +1052,47 @@ namespace MantlePreviewExportPrivate
 		Converter.CollectGarbageEverySteps = FMantlePublisher::CollectGarbageEverySteps;
 		FMantlePlaceAssetSet Set;
 		Converter.Convert(Dependencies, Set);
+		// #326: each Custom avatar's body, materials, clips and document join the same set, converted by its own publish source (offline: no
+		// sign-in, nothing remembered), so they are cooked and bundled with everything else below.
+		{
+			TSet<FString> CustomNames;
+			for (const FMantleCustomAvatarInput& CustomInput : Options.CustomAvatars)
+			{
+				if (!FMantlePlaceLimits::IsStorageName(CustomInput.Name) || CustomNames.Contains(CustomInput.Name))
+				{
+					Result.Errors.Add(FString::Printf(TEXT("The Custom avatar's name \"%s\" cannot be used in a test: it must start with a letter and hold only letters, digits and underscores, once."), *CustomInput.Name));
+					return false;
+				}
+				CustomNames.Add(CustomInput.Name);
+				const TSharedRef<FMantleCustomAvatarPublishSource> CustomSource = MakeShared<FMantleCustomAvatarPublishSource>(CustomInput, nullptr, /*bPreview*/ true);
+				FMantleValidationResult CustomValidation;
+				FString CustomMessage;
+				if (!CustomSource->Prepare(CustomValidation, CustomMessage))
+				{
+					Result.Errors.Add(CustomMessage);
+					return false;
+				}
+				for (int32 Step = 0; Step < CustomSource->NumConversionSteps(); ++Step)
+				{
+					CustomSource->Convert(Step, Set);
+				}
+				CustomSource->ConversionFinished();
+				if (!Set.FindCustomAvatar(FMantleCustomAvatarPublishSource::KeyFor(CustomInput.Name)))
+				{
+					FString Why = TEXT("It could not be made.");
+					for (const FMantleValidationIssue& Issue : Set.Issues)
+					{
+						if (Issue.Severity == EMantleIssueSeverity::Error)
+						{
+							Why = Issue.Problem + (Issue.Remedy.IsEmpty() ? FString() : TEXT(" ") + Issue.Remedy);
+							break;
+						}
+					}
+					Result.Errors.Add(FString::Printf(TEXT("The Custom avatar '%s' was not bundled. %s"), *CustomInput.Name, *Why));
+					return false;
+				}
+			}
+		}
 
 		TArray<FMantleUIDocumentFile> UIFiles;
 		TArray<FMantleUIImageFile> UIImageFiles;
@@ -1111,8 +1153,9 @@ namespace MantlePreviewExportPrivate
 		const EMantlePlaceUploadStage Stages[] = {
 			EMantlePlaceUploadStage::Texture, EMantlePlaceUploadStage::Material, EMantlePlaceUploadStage::Mesh,
 			EMantlePlaceUploadStage::SkeletalMesh, EMantlePlaceUploadStage::AnimClip, EMantlePlaceUploadStage::Sound,
-			EMantlePlaceUploadStage::Heightfield, EMantlePlaceUploadStage::Vehicle, EMantlePlaceUploadStage::Weapon, EMantlePlaceUploadStage::Wheel };
-		const TCHAR* const StageNames[] = { TEXT("texture"), TEXT("material"), TEXT("mesh"), TEXT("skeletal mesh"), TEXT("animation"), TEXT("sound"), TEXT("heightfield"), TEXT("vehicle"), TEXT("weapon"), TEXT("wheel") };
+			EMantlePlaceUploadStage::Heightfield, EMantlePlaceUploadStage::Vehicle, EMantlePlaceUploadStage::Weapon, EMantlePlaceUploadStage::Wheel,
+			EMantlePlaceUploadStage::CustomAvatar };
+		const TCHAR* const StageNames[] = { TEXT("texture"), TEXT("material"), TEXT("mesh"), TEXT("skeletal mesh"), TEXT("animation"), TEXT("sound"), TEXT("heightfield"), TEXT("vehicle"), TEXT("weapon"), TEXT("wheel"), TEXT("custom avatar") };
 		static_assert(UE_ARRAY_COUNT(Stages) == UE_ARRAY_COUNT(StageNames), "one name per cook stage");
 		// A level with Weapon Spawns (#789) is tried on an avatar body, as a single weapon is (below).
 		bool bLevelHasWeapons = false;
@@ -1281,6 +1324,35 @@ namespace MantlePreviewExportPrivate
 				}
 			}
 			FMantleScriptPackages::AddPreviewStorage(PreviewPlace.Storage, LocalPackages);
+			// #326: each Custom avatar is a customAvatar entry of avatarStorage under its name. The entry's item must look like a library item
+			// (itm_u and 32 hex digits), so it borrows the digits of the document's provisional asset id; the sidecar below maps the name to the
+			// document's real id.
+			for (const FMantleCustomAvatarInput& CustomInput : Options.CustomAvatars)
+			{
+				const FString DocumentId = FMantlePlaceAssets::ProvisionalId(FMantleCustomAvatarPublishSource::KeyFor(CustomInput.Name));
+				if (!DocumentId.StartsWith(TEXT("ast_u")) || !State.AssetIndexById.Contains(DocumentId))
+				{
+					Result.Errors.Add(FString::Printf(TEXT("The Custom avatar '%s' was not bundled."), *CustomInput.Name));
+					return false;
+				}
+				if (PreviewPlace.AvatarStorage.ContainsByPredicate([&CustomInput](const FMantleAvatarStorageEntry& Entry) { return Entry.Name == CustomInput.Name; }))
+				{
+					Result.Errors.Add(FString::Printf(TEXT("This place already stores an avatar named \"%s\" (Place Settings > Avatar Storage). Name the Custom avatar another way, or take that entry out for the test."), *CustomInput.Name));
+					return false;
+				}
+				FMantleAvatarStorageEntry CustomEntry;
+				CustomEntry.Name = CustomInput.Name;
+				CustomEntry.Kind = TEXT("customAvatar");
+				CustomEntry.Item = TEXT("itm_u") + DocumentId.Mid(5);
+				CustomEntry.Version = 1;
+				PreviewPlace.AvatarStorage.Add(MoveTemp(CustomEntry));
+			}
+			if (PreviewPlace.AvatarStorage.Num() > FMantlePlaceLimits::MaxAvatarStorageEntries)
+			{
+				Result.Errors.Add(FString::Printf(TEXT("This place would store %d avatars with its Custom avatars; a place stores at most %d."),
+					PreviewPlace.AvatarStorage.Num(), FMantlePlaceLimits::MaxAvatarStorageEntries));
+				return false;
+			}
 			if (PreviewPlace.Storage.Num() > FMantlePlaceLimits::MaxStorageEntries)
 			{
 				Result.Errors.Add(FString::Printf(TEXT("This place would store %d library items with its script packages; a place stores at most %d. Remove some from Place Settings > Storage."),
@@ -1324,6 +1396,24 @@ namespace MantlePreviewExportPrivate
 		{
 			Result.Errors.Add(TEXT("Could not write place.json."));
 			return false;
+		}
+		// #326: the preview's sidecar: each Custom avatar's name and the asset id of its document, which the client resolves in place of the backend.
+		if (Options.CustomAvatars.Num() > 0)
+		{
+			const TSharedRef<FJsonObject> Sidecar = MakeShared<FJsonObject>();
+			for (const FMantleCustomAvatarInput& CustomInput : Options.CustomAvatars)
+			{
+				Sidecar->SetStringField(CustomInput.Name, FMantlePlaceAssets::ProvisionalId(FMantleCustomAvatarPublishSource::KeyFor(CustomInput.Name)));
+			}
+			FString SidecarText;
+			const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> SidecarWriter = TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&SidecarText);
+			FJsonSerializer::Serialize(Sidecar, SidecarWriter);
+			if (!PreviewWriteText(State.BundleDir / TEXT("customAvatarsPreview.json"), SidecarText))
+			{
+				Result.Errors.Add(TEXT("Could not write customAvatarsPreview.json."));
+				return false;
+			}
+			Result.NumCustomAvatars = Options.CustomAvatars.Num();
 		}
 		// #1011: the creator's local test secrets go next to place.json, where the preview reads them. TestLocally deletes the copy
 		// when the preview ends; it is never part of anything uploaded.

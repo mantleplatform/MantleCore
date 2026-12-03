@@ -81,6 +81,10 @@ public:
 
 	/** The body shown, for filtering animations by skeleton; null when nothing is shown. */
 	USkeletalMesh* GetShownBody() const;
+
+	/** The key the camera was last framed for (tests: the body was framed when it was shown) and the animation it plays. */
+	const FString& GetFramedTarget() const { return FramedTarget; }
+	UAnimationAsset* GetAnimation() const { return Animation; }
 	USkeletalMesh* GetShownFace() const;
 
 	// FGCObject

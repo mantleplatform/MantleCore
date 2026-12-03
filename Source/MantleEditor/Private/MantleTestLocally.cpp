@@ -584,8 +584,66 @@ bool FMantleTestLocally::RunWithDraftAvatar(const TSharedRef<const FMantleCosmet
 	return bOk;
 }
 
+bool FMantleTestLocally::RunWithCustomAvatar(const FMantleCustomAvatarInput& Avatar, FString& OutError, FString& OutNotice)
+{
+	OutError.Reset();
+	OutNotice.Reset();
+	if (bBusy)
+	{
+		OutError = TEXT("Test Locally is still working on the last request; wait for it to finish.");
+		return false;
+	}
+	FString NoRenderer = FMantleCustomAvatarInput::RendererProblem();
+	if (NoRenderer.IsEmpty())
+	{
+		NoRenderer = Avatar.MaterialProblem();
+	}
+	if (!NoRenderer.IsEmpty())
+	{
+		OutError = NoRenderer;
+		return false;
+	}
+	const FString Problem = Avatar.Problem();
+	if (!Problem.IsEmpty())
+	{
+		OutError = Problem;
+		return false;
+	}
+	TGuardValue<bool> BusyGuard(bBusy, true);
+	ResetRun();
+
+	// The client first, so a creator whose Mantle app is missing or too old is told so before any level is opened or made.
+	State = EMantleTestLocallyState::FindingClient;
+	++Revision;
+	FMantlePreviewClientInfo ClientInfo;
+	FString ClientError;
+	if (!EnsureClient(ClientInfo, ClientError))
+	{
+		return Failed(ClientError, OutError);
+	}
+	const FString TooOld = MantleTestLocallyPrivate::ClientTooOld(ClientInfo);
+	if (!TooOld.IsEmpty())
+	{
+		return Failed(TooOld, OutError);
+	}
+
+	FString LevelError;
+	UWorld* World = PrepareTestLevel(TEXT("Opened a small test range to walk around in as your Custom avatar."), LevelError, OutNotice);
+	if (!World)
+	{
+		return Failed(LevelError, OutError);
+	}
+	LogStep(TEXT("custom-avatar"), Avatar.Name);
+	const bool bOk = RunInternal(World, TArray<FMantleWeaponToTry>(), OutError, nullptr, TArray<FMantleCustomAvatarInput>{ Avatar });
+	if (bOk && !OutNotice.IsEmpty())
+	{
+		SetNotice(OutNotice, /*bError*/ false);
+	}
+	return bOk;
+}
+
 bool FMantleTestLocally::RunInternal(UWorld* World, const TArray<FMantleWeaponToTry>& Weapons, FString& OutError,
-	const TSharedPtr<const FMantleCosmeticPackage>& DraftAvatar)
+	const TSharedPtr<const FMantleCosmeticPackage>& DraftAvatar, const TArray<FMantleCustomAvatarInput>& CustomAvatars)
 {
 	ResetRun();
 
@@ -630,6 +688,7 @@ bool FMantleTestLocally::RunInternal(UWorld* World, const TArray<FMantleWeaponTo
 	Options.Features = FMantleTargetFeatures::FromNames(ClientInfo.Features);
 	Options.Weapons = Weapons;
 	Options.DraftAvatar = DraftAvatar;
+	Options.CustomAvatars = CustomAvatars;
 	FMantlePreviewExportResult Export;
 	FMantlePreviewExport::Run(World, Options, Export);
 	if (Export.bCanceled)
@@ -703,7 +762,8 @@ bool FMantleTestLocally::RunInternal(UWorld* World, const TArray<FMantleWeaponTo
 			LogStep(TEXT("export-warning"), Message.Text);
 		}
 	}
-	if (!MantlePreviewClient::Launch(ClientInfo, ManifestFile, LevelName, LaunchError, ChildEnvironment, ChildApiBase))
+	if (!MantlePreviewClient::Launch(ClientInfo, ManifestFile, LevelName, LaunchError, ChildEnvironment, ChildApiBase,
+		CustomAvatars.Num() > 0 ? CustomAvatars[0].Name : FString()))
 	{
 		return Failed(LaunchError, OutError);
 	}

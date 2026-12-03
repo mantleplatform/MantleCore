@@ -865,6 +865,9 @@ struct FMantleAvatarStorageEntry
 
 	/** The pinned version, at least 1. */
 	int32 Version = 1;
+
+	/** Load this entry's assets in the background when a player joins (#326); at most FMantlePlaceLimits::MaxAvatarPreloadEntries entries. */
+	bool bPreload = false;
 };
 
 /**

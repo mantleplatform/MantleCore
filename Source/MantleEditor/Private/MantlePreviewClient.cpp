@@ -792,7 +792,7 @@ FString MantlePreviewClient::PreviewApiOrigin(const FString& ApiBase)
 	return FString();
 }
 
-FString MantlePreviewClient::MakeLaunchArguments(const FMantlePreviewClientInfo& Client, const FString& Manifest, const FString& UserDir, const FString& ApiBase)
+FString MantlePreviewClient::MakeLaunchArguments(const FMantlePreviewClientInfo& Client, const FString& Manifest, const FString& UserDir, const FString& ApiBase, const FString& CustomAvatarName)
 {
 	using namespace MantlePreviewClientPrivate;
 	TArray<FString> Args = Client.PrefixArgs;
@@ -804,13 +804,18 @@ FString MantlePreviewClient::MakeLaunchArguments(const FMantlePreviewClientInfo&
 	{
 		Args.Add(TEXT("-MantleApi=") + ApiBase);
 	}
+	// #326: the local player becomes this Custom avatar (a customAvatar entry of the place's avatarStorage) once the character exists.
+	if (!CustomAvatarName.IsEmpty())
+	{
+		Args.Add(TEXT("-MantlePreviewCustomAvatar=") + CustomAvatarName);
+	}
 	return ClientJoinArgs(Args);
 }
 
 const TCHAR* const MantlePreviewClient::AvatarResolveTokenVariable = TEXT("MANTLE_PREVIEW_CREATOR_TOKEN");
 
 bool MantlePreviewClient::Launch(const FMantlePreviewClientInfo& Client, const FString& ManifestFile, const FString& LevelName, FString& OutError,
-	const TMap<FString, FString>& ChildEnvironment, const FString& ApiBase)
+	const TMap<FString, FString>& ChildEnvironment, const FString& ApiBase, const FString& CustomAvatarName)
 {
 	using namespace MantlePreviewClientPrivate;
 	OutError.Reset();
@@ -836,7 +841,12 @@ bool MantlePreviewClient::Launch(const FMantlePreviewClientInfo& Client, const F
 		return false;
 	}
 
-	const FString Arguments = MakeLaunchArguments(Client, Manifest, UserDir, ApiBase);
+	FString Arguments = MakeLaunchArguments(Client, Manifest, UserDir, ApiBase, CustomAvatarName);
+	// A harness that runs this editor offscreen runs the client the same way, and keeps its log where it can be read.
+	if (FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen")))
+	{
+		Arguments += TEXT(" -RenderOffscreen -NoSound -abslog=\"") + MantlePreviewShared::PlatformPath(UserDir / TEXT("client.log")) + TEXT("\"");
+	}
 
 	uint32 ProcessId = 0;
 	// A secret never goes on the command line: it is set in this editor's environment only while the child is created, which

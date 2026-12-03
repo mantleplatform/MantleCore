@@ -318,6 +318,12 @@ TOptional<TArray<int32>> FMantleEditorActions::CosmeticKeepSlots(TConstArrayView
 bool FMantleEditorActions::PrepareCosmeticBuild(FMantleCosmeticDraft& Draft, const EMantleAvatarRoute Route, TArray<FMantleCosmeticIssue>& OutBlockers)
 {
 	OutBlockers.Reset();
+	if (Draft.Class == EMantleCosmeticClass::Avatar && Route == EMantleAvatarRoute::Custom)
+	{
+		OutBlockers.Add(FMantleCosmeticChecks::Error(TEXT("A Custom avatar goes to your library, not the avatar catalog."),
+			TEXT("Open its Custom section in the Cosmetics panel and choose Publish there.")));
+		return false;
+	}
 	Draft.AvatarPublicationMode = AvatarPublicationMode(Draft.Class, Route);
 	if (Draft.Class == EMantleCosmeticClass::Avatar && !Draft.Face.IsValid())
 	{
@@ -334,6 +340,10 @@ EMantleAvatarRoute FMantleEditorActions::CosmeticRouteOf(const UObject* Body)
 {
 	UPackage* Package = Body ? Body->GetPackage() : nullptr;
 	const FString* Route = Package ? Package->GetMetaData().FindValue(Body, FMantleAvatarConverter::RouteKey) : nullptr;
+	if (Route && Route->Equals(LexToString(EMantleAvatarRoute::Custom), ESearchCase::CaseSensitive))
+	{
+		return EMantleAvatarRoute::Custom;
+	}
 	return Route && Route->Equals(LexToString(EMantleAvatarRoute::AsIs), ESearchCase::CaseSensitive) ? EMantleAvatarRoute::AsIs : EMantleAvatarRoute::Convert;
 }
 

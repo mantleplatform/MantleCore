@@ -75,13 +75,22 @@ struct FMantleAvatarSight
 struct FMantleConvertSection
 {
 	/**
-	 * The routes the section offers: Convert alone while UMantleSettings::bAllowAsIsAvatars is off (the default: no route
-	 * picker), Convert then As-is while it is on.
+	 * The routes the section offers: Convert, then As-is while UMantleSettings::bAllowAsIsAvatars is on (off by default), then
+	 * Custom (#326), which is always offered.
 	 */
 	static TArray<EMantleAvatarRoute> Routes();
 
 	/** Whether the section shows the route picker: more than one route (Routes). */
 	static bool ShowsRoutePicker();
+
+	/** Whether the As is button shows: while As-is uploads are allowed. */
+	static bool ShowsAsIs();
+
+	/**
+	 * #326: why Custom is grayed for Sight, empty when it isn't: a static mesh, a MetaHuman Creator character or Blueprint, or a skeleton with
+	 * no usable weights has no skeleton of its own to move. Pure (tested).
+	 */
+	static FString CustomGrayedWhy(const FMantleAvatarSight& Sight);
 
 	/** The route Convert... analyzes on: Picked while the section offers it, else Convert. */
 	static EMantleAvatarRoute EffectiveRoute(EMantleAvatarRoute Picked);
@@ -216,6 +225,14 @@ public:
 	 * the whole panel) is rendered offscreen into <Directory>/<Character>_{list,converted,used,panel}.png. Nothing uploads.
 	 */
 	static void DevConvertShot(const TArray<FString>& Args);
+
+	/**
+	 * #326: maintainer command Mantle.Dev.CustomAvatarShots <SkeletalMesh> <Directory>: opens the panel, picks the model under Avatar on the
+	 * Custom route, converts it into /Game/CustomAvatarTest (the clips filled by name as a creator sees them), and renders the Custom section
+	 * offscreen, then the model before and after from the front and the side, and its glass section alone before and after, with the catalog's
+	 * thumbnail capture (needs a renderer). Nothing uploads.
+	 */
+	static void DevCustomShot(const TArray<FString>& Args);
 
 	/**
 	 * #124: maintainer command Mantle.Dev.CosmeticPanelShot <File.png> [Source=<asset>] [Class=<number>] [SaveCustom=<png>] [Angle] [Exit]: opens the panel
@@ -457,6 +474,8 @@ private:
 	/** The whole section (the line, the question, the rows), for Mantle.Dev.ConvertPanelShot's pictures. */
 	TSharedPtr<SVerticalBox> ConvertSectionBox;
 	TSharedPtr<FMantleConvertContext> ConvertContext;
+	/** #326: the Custom route's own section (size, clips, bones, publish), shown while Custom is the route. */
+	TSharedPtr<class SMantleCustomAvatarSection> CustomSection;
 	TArray<FMantleConvertFix> ConvertFixes;
 	TOptional<FMantleConvertResult> ConvertResult;
 	FString ConvertStatus;

@@ -873,6 +873,28 @@ TSharedRef<FMantlePlaceAssets> FMantlePlaceAssets::PrepareTextures(const TArray<
 	return Set;
 }
 
+TSharedRef<FMantlePlaceAssets> FMantlePlaceAssets::PrepareCustomAvatar(const FMantleCustomAvatarDoc& Doc, const FMantlePlaceAssetSettings& Settings,
+	FMantlePlaceAssetsDone OnDone)
+{
+	check(IsInGameThread());
+	TSharedRef<FMantlePlaceAssets> Set = MakeShareable(new FMantlePlaceAssets(Settings, MoveTemp(OnDone)));
+	Set->StartCustomAvatar(Doc);
+	if (Set->Settings.bAutoPump)
+	{
+		const TWeakPtr<FMantlePlaceAssets> Weak = Set;
+		Set->TickerHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Weak](float)
+		{
+			if (const TSharedPtr<FMantlePlaceAssets> Pinned = Weak.Pin())
+			{
+				Pinned->Pump();
+				return !Pinned->IsComplete() || !Pinned->AreSoundsSettled();
+			}
+			return false;
+		}));
+	}
+	return Set;
+}
+
 TSharedPtr<FMantlePlaceAssets> FMantlePlaceAssets::PrepareTexturesForThisProcess(const TArray<FString>& Ids)
 {
 	return PrepareTextures(Ids, FMantlePlaceAssetSettings::ForThisProcess(), FMantlePlaceAssetsDone::CreateLambda([](const FMantlePlaceAssetsResult& Result)
@@ -1974,6 +1996,41 @@ void FMantlePlaceAssets::StartTextures(const TArray<FString>& Ids)
 		++Taken;
 	}
 	UE_LOG(LogMantle, Log, TEXT("MANTLE_PLACE_ASSETS on-demand textures: %d asked for, %d skipped (not an uploaded id, or nothing draws here)"), Taken, Skipped);
+	bStarted = true;
+}
+
+void FMantlePlaceAssets::StartCustomAvatar(const FMantleCustomAvatarDoc& Doc)
+{
+	StartSeconds = FPlatformTime::Seconds();
+	NextProgressLogAt = StartSeconds + Settings.ProgressLogSeconds;
+
+	// Where something draws only: a dedicated server loads no body, material or clip (it works from the version's facts).
+	int32 Taken = 0;
+	if (Settings.bRenderAssets)
+	{
+		if (IsUploadedId(Doc.Mesh))
+		{
+			EnsureRecord(Doc.Mesh, EAssetKind::SkeletalMesh);
+			++Taken;
+		}
+		for (const FString& Material : Doc.Materials)
+		{
+			if (IsUploadedId(Material))
+			{
+				EnsureRecord(Material, EAssetKind::Material);
+				++Taken;
+			}
+		}
+		for (const FString& Id : Doc.NamedIds())
+		{
+			if (Id != Doc.Mesh && !Doc.Materials.Contains(Id) && IsUploadedId(Id))
+			{
+				EnsureRecord(Id, EAssetKind::AnimClip);
+				++Taken;
+			}
+		}
+	}
+	UE_LOG(LogMantle, Log, TEXT("MANTLE_PLACE_ASSETS custom avatar parts: %d asset(s) asked for (body %s)"), Taken, *Doc.Mesh);
 	bStarted = true;
 }
 

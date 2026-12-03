@@ -13,9 +13,11 @@
 #include "MantleCosmeticPreviewViewport.h"
 #include "MantleAvatarRefitFixer.h"
 #include "MantleCosmeticThumbnail.h"
+#include "MantleModelThumbnail.h"
 #include "MantleThumbnailStore.h"
 #include "MantleUnriggedAsIs.h"
 #include "SMantleThumbnailSection.h"
+#include "SMantleCustomAvatarSection.h"
 #include "IImageWrapper.h"
 #include "IImageWrapperModule.h"
 #include "MantleCosmeticUpload.h"
@@ -4072,12 +4074,36 @@ TArray<EMantleAvatarRoute> FMantleConvertSection::Routes()
 	{
 		Offered.Add(EMantleAvatarRoute::AsIs);
 	}
+	// #326: Custom is offered to every creator, with no setting.
+	Offered.Add(EMantleAvatarRoute::Custom);
 	return Offered;
 }
 
 bool FMantleConvertSection::ShowsRoutePicker()
 {
 	return Routes().Num() > 1;
+}
+
+bool FMantleConvertSection::ShowsAsIs()
+{
+	return Routes().Contains(EMantleAvatarRoute::AsIs);
+}
+
+FString FMantleConvertSection::CustomGrayedWhy(const FMantleAvatarSight& Sight)
+{
+	switch (Sight.Kind)
+	{
+	case FMantleAvatarSight::EKind::StaticMesh:
+		return TEXT("a static mesh has no skeleton to move");
+	case FMantleAvatarSight::EKind::CreatorCharacter:
+		return TEXT("it is a MetaHuman");
+	case FMantleAvatarSight::EKind::Blueprint:
+		return TEXT("it is a MetaHuman Creator character");
+	case FMantleAvatarSight::EKind::SkeletalMesh:
+		return Sight.bUnrigged ? FString(TEXT("its skeleton does not carry it: one bone, or no usable skin weights")) : FString();
+	default:
+		return FString();
+	}
 }
 
 EMantleAvatarRoute FMantleConvertSection::EffectiveRoute(const EMantleAvatarRoute Picked)
@@ -4289,6 +4315,10 @@ FString FMantleConvertSection::AsIsGrayedWhy(const FMantleAvatarSight& Sight)
 EMantleAvatarRoute FMantleConvertSection::DoorRoute(const EMantleAvatarRoute Picked, const FMantleAvatarSight& Sight)
 {
 	const EMantleAvatarRoute Route = EffectiveRoute(Picked);
+	if (Route == EMantleAvatarRoute::Custom && !CustomGrayedWhy(Sight).IsEmpty())
+	{
+		return EMantleAvatarRoute::Convert;
+	}
 	return Route == EMantleAvatarRoute::AsIs && !AsIsGrayedWhy(Sight).IsEmpty() ? EMantleAvatarRoute::Convert : Route;
 }
 
@@ -4409,6 +4439,10 @@ void SMantleCosmeticPanel::PickAvatar(UObject* Character)
 	ConvertRoute = EMantleAvatarRoute::Convert;
 	SetSource(Cast<USkeletalMesh>(Character));
 	ResetConvert();
+	if (CustomSection.IsValid())
+	{
+		CustomSection->SourceChanged();
+	}
 }
 
 void SMantleCosmeticPanel::ResetConvert()
@@ -4423,6 +4457,10 @@ void SMantleCosmeticPanel::ResetConvert()
 	PublishThumbs.Reset();
 	bPublishWalk = false;
 	RefreshConvertRows();
+	if (CustomSection.IsValid())
+	{
+		CustomSection->Refresh();
+	}
 }
 
 TSharedRef<SWidget> SMantleCosmeticPanel::MakeConvertSection()
@@ -4435,7 +4473,11 @@ TSharedRef<SWidget> SMantleCosmeticPanel::MakeConvertSection()
 		return SNew(SCheckBox)
 			.Style(&FAppStyle::Get(), "RadioButton")
 			.ToolTipText(Tooltip)
-			.IsEnabled_Lambda([this, Route] { return Route != EMantleAvatarRoute::AsIs || FMantleConvertSection::AsIsGrayedWhy(AvatarSight).IsEmpty(); })
+			.IsEnabled_Lambda([this, Route]
+			{
+				return (Route != EMantleAvatarRoute::AsIs || FMantleConvertSection::AsIsGrayedWhy(AvatarSight).IsEmpty())
+					&& (Route != EMantleAvatarRoute::Custom || FMantleConvertSection::CustomGrayedWhy(AvatarSight).IsEmpty());
+			})
 			.IsChecked_Lambda([this, Route] { return DoorRoute() == Route ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
 			.OnCheckStateChanged_Lambda([this, Route](const ECheckBoxState State)
 			{
@@ -4485,11 +4527,16 @@ TSharedRef<SWidget> SMantleCosmeticPanel::MakeConvertSection()
 			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)
 			[
 				SNew(SBox)
-				.Visibility_Lambda([] { return FMantleConvertSection::ShowsRoutePicker() ? EVisibility::Visible : EVisibility::Collapsed; })
+				.Visibility_Lambda([] { return FMantleConvertSection::ShowsAsIs() ? EVisibility::Visible : EVisibility::Collapsed; })
 				[
 					RouteButton(EMantleAvatarRoute::AsIs, LOCTEXT("ConvertRouteAsIs", "As is"),
 						LOCTEXT("ConvertRouteAsIsTooltip", "What you see is what you get: a supported skeleton and Mantle's limits, no customization, no clothing."))
 				]
+			]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)
+			[
+				RouteButton(EMantleAvatarRoute::Custom, LOCTEXT("ConvertRouteCustom", "Custom"),
+					LOCTEXT("ConvertRouteCustomTooltip", "A creature, animal, robot or anything that moves its own way: it keeps its own skeleton and plays the clips you give it. For your library; a place's script puts a player or an NPC into it."))
 			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 			[
@@ -4497,9 +4544,17 @@ TSharedRef<SWidget> SMantleCosmeticPanel::MakeConvertSection()
 				.ColorAndOpacity(FSlateColor::UseSubduedForeground())
 				.Visibility_Lambda([this]
 				{
-					return FMantleConvertSection::ShowsRoutePicker() && !FMantleConvertSection::AsIsGrayedWhy(AvatarSight).IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed;
+					return (FMantleConvertSection::ShowsAsIs() && !FMantleConvertSection::AsIsGrayedWhy(AvatarSight).IsEmpty())
+						|| !FMantleConvertSection::CustomGrayedWhy(AvatarSight).IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed;
 				})
-				.Text_Lambda([this] { return FText::Format(LOCTEXT("ConvertAsIsGrayed", "({0})"), FText::FromString(FMantleConvertSection::AsIsGrayedWhy(AvatarSight))); })
+				.Text_Lambda([this]
+				{
+					const FString AsIsWhy = FMantleConvertSection::ShowsAsIs() ? FMantleConvertSection::AsIsGrayedWhy(AvatarSight) : FString();
+					const FString CustomWhy = FMantleConvertSection::CustomGrayedWhy(AvatarSight);
+					const FString Both = AsIsWhy.IsEmpty() ? FString::Printf(TEXT("Custom: %s"), *CustomWhy)
+						: CustomWhy.IsEmpty() ? FString::Printf(TEXT("As is: %s"), *AsIsWhy) : FString::Printf(TEXT("As is: %s; Custom: %s"), *AsIsWhy, *CustomWhy);
+					return FText::Format(LOCTEXT("ConvertAsIsGrayed", "({0})"), FText::FromString(Both));
+				})
 			]
 		]
 		+ SVerticalBox::Slot().AutoHeight()
@@ -4516,7 +4571,11 @@ TSharedRef<SWidget> SMantleCosmeticPanel::MakeConvertSection()
 			[
 				SNew(SButton)
 				.IsEnabled_Lambda([this] { return GetConvertSelection() != nullptr && ContractError.IsEmpty() && !IsRunning(); })
-				.Text_Lambda([this] { return DoorRoute() == EMantleAvatarRoute::AsIs ? LOCTEXT("ConvertAnalyzeAsIs", "As is...") : LOCTEXT("ConvertAnalyze", "Convert..."); })
+				.Text_Lambda([this]
+				{
+					return DoorRoute() == EMantleAvatarRoute::AsIs ? LOCTEXT("ConvertAnalyzeAsIs", "As is...")
+						: DoorRoute() == EMantleAvatarRoute::Custom ? LOCTEXT("ConvertAnalyzeCustom", "Custom...") : LOCTEXT("ConvertAnalyze", "Convert...");
+				})
 				.ToolTipText(LOCTEXT("ConvertAnalyzeTooltip", "List what the plugin would fix to make this character upload-ready. Nothing is written until you choose Convert."))
 				.OnClicked(this, &SMantleCosmeticPanel::OnAnalyzeConvert)
 			]
@@ -4532,6 +4591,37 @@ TSharedRef<SWidget> SMantleCosmeticPanel::MakeConvertSection()
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
 		[
 			SAssignNew(ConvertBox, SVerticalBox)
+		]
+		// #326: the Custom route's own section: its size, clips, bones and publish.
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(SBox)
+			.Visibility_Lambda([this] { return DoorRoute() == EMantleAvatarRoute::Custom ? EVisibility::Visible : EVisibility::Collapsed; })
+			[
+				SAssignNew(CustomSection, SMantleCustomAvatarSection)
+				.GetSource([this]() -> USkeletalMesh* { return Cast<USkeletalMesh>(GetConvertSelection()); })
+				.GetConverted([this]() -> USkeletalMesh*
+				{
+					return ConvertResult.IsSet() && ConvertContext.IsValid() && ConvertContext->Route == EMantleAvatarRoute::Custom && ConvertContext->Parts.IsValidIndex(0)
+						? ConvertContext->Parts[0].Mesh.Get() : nullptr;
+				})
+				.GetScale([this]() { return ConvertContext.IsValid() ? ConvertContext->CustomScale : 1.0; })
+				.GetFeetZ([this]() { return ConvertContext.IsValid() ? ConvertContext->CustomFeetZ : 0.0; })
+				.GetName([this]() -> FString
+				{
+					const UObject* Source = GetConvertSelection();
+					return Source ? FMantleAvatarAssemblyFixer::DisplayName(Source->GetName()) : FString();
+				})
+				.OnSizeChanged_Lambda([this]
+				{
+					// The fix list quotes the scale, so it is made again for the new size (nothing is written yet). A body already converted is
+					// the old size: the list comes back, and Publish waits for Convert again.
+					if (DoorRoute() == EMantleAvatarRoute::Custom && ConvertContext.IsValid())
+					{
+						AnalyzeConvertBody();
+					}
+				})
+			]
 		];
 }
 
@@ -4588,6 +4678,7 @@ void SMantleCosmeticPanel::AnalyzeConvertBody()
 	// #625: Convert unless As-is is allowed, picked and not grayed. The fix list never asks Epic (MHBuild's line says the
 	// sign-in is checked when Convert runs).
 	Options.Route = DoorRoute();
+	Options.CustomSizeCm = CustomSection.IsValid() ? CustomSection->GetSizeCm() : 0.0;
 	// #55: the body the review's row chose, with the clothing its rows take.
 	const int32 BodyMesh = ConvertReview.IsValid() ? ConvertReview->BodyMesh() : INDEX_NONE;
 	if (ConvertReview.IsValid() && ConvertReview->Meshes.IsValidIndex(BodyMesh) && ConvertReview->Meshes[BodyMesh].IsValid())
@@ -4673,6 +4764,7 @@ FReply SMantleCosmeticPanel::OnRunConvert()
 		{
 			FMantleGarmentOutfit::GarmentsFromReview(*ConvertContext->Parts[0].Original.Get(), *ConvertReview, ConvertContext->Garments);
 		}
+		ConvertContext->CustomSizeCm = CustomSection.IsValid() ? CustomSection->GetSizeCm() : 0.0;
 		ConvertResult = FMantleAvatarConverter::Convert(*ConvertContext, ConvertFixes, Options, *Contract);
 	}
 	int32 Ready = 0;
@@ -4681,6 +4773,26 @@ FReply SMantleCosmeticPanel::OnRunConvert()
 		Ready += Check.bCanUpload ? 1 : 0;
 	}
 	bConvertFailed = ConvertResult->Failed.Num() > 0;
+	if (ConvertContext->Route == EMantleAvatarRoute::Custom)
+	{
+		// #326: a Custom avatar publishes from its own section, to the library; there is no row list or catalog upload.
+		ConvertStatus = FString::Printf(TEXT("Converted into %s: %d fix(es) applied, %d failed. %s Set up its clips below, then publish."),
+			*ConvertContext->OutputFolder, ConvertResult->Applied.Num(), ConvertResult->Failed.Num(),
+			Ready > 0 ? TEXT("The body is ready.") : TEXT("The body still has a problem the checks name."));
+		for (const FMantleConvertPartCheck& Check : ConvertResult->Checks)
+		{
+			for (const FMantleCosmeticIssue& Issue : Check.Issues)
+			{
+				ConvertStatus += TEXT(" ") + Issue.Message;
+			}
+		}
+		RefreshConvertRows();
+		if (CustomSection.IsValid())
+		{
+			CustomSection->Refresh();
+		}
+		return FReply::Handled();
+	}
 	ConvertStatus = FString::Printf(TEXT("Converted into %s: %d fix(es) applied, %d failed. %d of %d part(s) are ready to upload. Below is what to publish: untick what you don't want, rename anything, then publish the ticked items."),
 		*ConvertContext->OutputFolder, ConvertResult->Applied.Num(), ConvertResult->Failed.Num(), Ready, ConvertResult->Checks.Num());
 	MakePublishRows();
@@ -5823,6 +5935,15 @@ namespace MantleCosmeticPanelDevShot
 }
 
 // Named, not anonymous: MantleEditor builds as a unity build.
+namespace MantleCosmeticPanelDevCustomShot
+{
+	FAutoConsoleCommand Command(
+		TEXT("Mantle.Dev.CustomAvatarShots"),
+		TEXT("Mantle.Dev.CustomAvatarShots <SkeletalMesh> <Directory>: converts a model on the Custom route in the Cosmetics panel (into /Game/CustomAvatarTest) and renders the Custom section and the model before and after. Nothing uploads."),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&SMantleCosmeticPanel::DevCustomShot));
+}
+
+// Named, not anonymous: MantleEditor builds as a unity build.
 namespace MantleCosmeticPanelDevShot
 {
 	FAutoConsoleCommand PanelShotCommand(
@@ -5933,6 +6054,121 @@ void SMantleCosmeticPanel::DevPanelShot(const TArray<FString>& Args)
 	{
 		FPlatformMisc::RequestExit(false);
 	}
+}
+
+void SMantleCosmeticPanel::DevCustomShot(const TArray<FString>& Args)
+{
+	using namespace MantleCosmeticPanelDevShot;
+	if (Args.Num() < 2)
+	{
+		UE_LOG(LogMantle, Error, TEXT("MANTLE_CUSTOM_SHOT usage: Mantle.Dev.CustomAvatarShots <SkeletalMesh> <Directory>"));
+		return;
+	}
+	FString Path = Args[0];
+	if (!FPackageName::GetShortName(Path).Contains(TEXT(".")))
+	{
+		Path += TEXT(".") + FPackageName::GetShortName(Path);
+	}
+	USkeletalMesh* Source = LoadObject<USkeletalMesh>(nullptr, *Path);
+	const TSharedPtr<SDockTab> Tab = FGlobalTabmanager::Get()->TryInvokeTab(TabName);
+	if (!Source || !Tab.IsValid())
+	{
+		UE_LOG(LogMantle, Error, TEXT("MANTLE_CUSTOM_SHOT failed: %s did not load, or the panel did not open"), *Path);
+		return;
+	}
+	const TSharedRef<SMantleCosmeticPanel> Panel = StaticCastSharedRef<SMantleCosmeticPanel>(Tab->GetContent());
+	IFileManager::Get().MakeDirectory(*Args[1], true);
+	Panel->SetClass(EMantleCosmeticClass::Avatar);
+	Panel->PickAvatar(Source);
+	Panel->ConvertRoute = EMantleAvatarRoute::Custom;
+	Panel->ResetConvert();
+	Panel->OnAnalyzeConvert();
+	if (!Panel->ConvertContext.IsValid() || Panel->ConvertContext->Route != EMantleAvatarRoute::Custom)
+	{
+		UE_LOG(LogMantle, Error, TEXT("MANTLE_CUSTOM_SHOT %s: %s"), *Path, *Panel->ConvertStatus);
+		return;
+	}
+	Panel->ConvertContext->OutputFolder = TEXT("/Game/CustomAvatarTest");
+	Save(Panel->ConvertSectionBox.ToSharedRef(), FPaths::Combine(Args[1], TEXT("custom_1_before_convert.png")), 900.0f, 9000.0f);
+	Panel->OnRunConvert();
+	UE_LOG(LogMantle, Display, TEXT("MANTLE_CUSTOM_SHOT converted: %s"), *Panel->ConvertStatus);
+	Save(Panel->ConvertSectionBox.ToSharedRef(), FPaths::Combine(Args[1], TEXT("custom_2_section.png")), 900.0f, 9000.0f);
+
+	USkeletalMesh* Body = Panel->ConvertContext->Parts.IsValidIndex(0) ? Panel->ConvertContext->Parts[0].Mesh.Get() : nullptr;
+	if (!Body)
+	{
+		UE_LOG(LogMantle, Error, TEXT("MANTLE_CUSTOM_SHOT failed: nothing was converted"));
+		return;
+	}
+	// The catalog's thumbnail capture: each model from the front and from the side, 1024 pixels, and its glass section alone.
+	auto SaveRender = [&Args](const FString& Name, USkeletalMesh* Model, const FRotator& Angle, const float Zoom, const bool bGlassOnly, const bool bNoGlass = false)
+	{
+		FMantleThumbnailChoice Choice;
+		Choice.Mode = EMantleThumbnailMode::Angle;
+		Choice.Angle = Angle;
+		Choice.Zoom = Zoom;
+		FMantleThumbnailSubject Shot = FMantleModelThumbnail::Subject(Model);
+		if (bGlassOnly)
+		{
+			TArray<int32> Hidden;
+			for (int32 Slot = 0; Slot < Model->GetMaterials().Num(); ++Slot)
+			{
+				if (!Model->GetMaterials()[Slot].ImportedMaterialSlotName.ToString().Contains(TEXT("Glass")) && !Model->GetMaterials()[Slot].MaterialSlotName.ToString().Contains(TEXT("Glass")))
+				{
+					Hidden.Add(Slot);
+				}
+			}
+			Shot.HiddenSlots.Add(Hidden);
+		}
+		if (bNoGlass)
+		{
+			// Everything but the glass: shows whether the glass is what changes the look (the eyes behind it).
+			TArray<int32> Hidden;
+			for (int32 Slot = 0; Slot < Model->GetMaterials().Num(); ++Slot)
+			{
+				if (Model->GetMaterials()[Slot].ImportedMaterialSlotName.ToString().Contains(TEXT("Glass")) || Model->GetMaterials()[Slot].MaterialSlotName.ToString().Contains(TEXT("Glass")))
+				{
+					Hidden.Add(Slot);
+				}
+			}
+			Shot.HiddenSlots.Add(Hidden);
+		}
+		FMantleModelThumbnail::ApplyChoice(Shot, Choice);
+		TArray<FColor> Pixels;
+		FString Error;
+		if (!FMantleCosmeticThumbnail::CanCapture(&Error) || !FMantleCosmeticThumbnail::Capture(Shot, 1024, Pixels, Error))
+		{
+			UE_LOG(LogMantle, Error, TEXT("MANTLE_CUSTOM_SHOT %s: %s"), *Name, *Error);
+			return;
+		}
+		const FString File = FPaths::Combine(Args[1], Name);
+		const bool bSaved = FFileHelper::SaveArrayToFile(FMantlePng::EncodeRGBA8(1024, 1024, Pixels), *File);
+		UE_LOG(LogMantle, Display, TEXT("MANTLE_CUSTOM_SHOT %s 1024x1024 %s"), *File, bSaved ? TEXT("saved") : TEXT("not saved"));
+	};
+	const FRotator Front = FMantleModelThumbnail::DefaultView();
+	for (const TPair<const TCHAR*, float> View : { TPair<const TCHAR*, float>(TEXT("a"), 0.0f), TPair<const TCHAR*, float>(TEXT("b"), 90.0f), TPair<const TCHAR*, float>(TEXT("c"), 180.0f), TPair<const TCHAR*, float>(TEXT("d"), 270.0f) })
+	{
+		const FRotator Angle(0.0f, View.Value, 0.0f);
+		SaveRender(FString::Printf(TEXT("beast_source_%s.png"), View.Key), Source, Angle, 1.0f, false);
+		SaveRender(FString::Printf(TEXT("beast_custom_%s.png"), View.Key), Body, Angle, 1.0f, false);
+	}
+	SaveRender(TEXT("glass_source_default.png"), Source, Front, 1.0f, true);
+	SaveRender(TEXT("glass_custom_default.png"), Body, Front, 1.0f, true);
+	SaveRender(TEXT("glass_source_zoom.png"), Source, Front, 2.5f, true);
+	SaveRender(TEXT("glass_custom_zoom.png"), Body, Front, 2.5f, true);
+	// The head, with and without the glass, source and converted (the eye the converted copy shows white).
+	for (const float HeadYaw : { 0.0f, 180.0f })
+	{
+		const FRotator Angle(0.0f, HeadYaw, 0.0f);
+		const TCHAR* Side = HeadYaw == 0.0f ? TEXT("a") : TEXT("c");
+		SaveRender(FString::Printf(TEXT("head_source_%s.png"), Side), Source, Angle, 3.0f, false);
+		SaveRender(FString::Printf(TEXT("head_custom_%s.png"), Side), Body, Angle, 3.0f, false);
+		SaveRender(FString::Printf(TEXT("head_source_%s_noglass.png"), Side), Source, Angle, 3.0f, false, true);
+		SaveRender(FString::Printf(TEXT("head_custom_%s_noglass.png"), Side), Body, Angle, 3.0f, false, true);
+	}
+	SaveRender(TEXT("beast_source_default.png"), Source, Front, 1.0f, false);
+	SaveRender(TEXT("beast_custom_default.png"), Body, Front, 1.0f, false);
+	UE_LOG(LogMantle, Display, TEXT("MANTLE_CUSTOM_SHOT_DONE"));
 }
 
 void SMantleCosmeticPanel::DevConvertShot(const TArray<FString>& Args)

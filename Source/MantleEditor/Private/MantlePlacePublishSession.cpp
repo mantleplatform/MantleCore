@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantlePlacePublishSession.h"
+#include "MantleCustomAvatar.h"
 #include "MantlePlaceThumbnail.h"
 #include "MantleMinimap.h"
 #include "MantleApiClient.h"
@@ -1779,6 +1780,23 @@ bool FMantlePlacePublishSession::PrepareWheel(const FString& Key, FMantleQueuedU
 	return true;
 }
 
+bool FMantlePlacePublishSession::PrepareCustomAvatar(const FString& Key, FMantleQueuedUpload& Item, FString& OutWhyNot)
+{
+	const FMantleConvertedCustomAvatar* Avatar = Set.FindCustomAvatar(Key);
+	if (!Avatar)
+	{
+		OutWhyNot = FString::Printf(TEXT("Custom avatar '%s' was not prepared."), *Item.Name);
+		return false;
+	}
+	// Its document names its body's, materials' and clips' ids, which the earlier stages have just recorded.
+	if (!Set.CustomAvatarBytes(*Avatar, Item.Bytes, OutWhyNot))
+	{
+		return false;
+	}
+	Item.Hash = FMantleSha256::AssetHash(Item.Bytes);
+	return true;
+}
+
 void FMantlePlacePublishSession::StartUploads()
 {
 	// A credit Mantle would refuse is said now, before anything is sent, rather than after the uploads.
@@ -1921,6 +1939,21 @@ void FMantlePlacePublishSession::StartUploads()
 		{
 			const TSharedPtr<FMantlePlacePublishSession> This = WeakThis.Pin();
 			return This.IsValid() && This->PrepareWheel(Key, Out, OutWhyNot);
+		};
+	}
+	// Custom avatars (#326), after them: their documents name their body's, materials' and clips' ids.
+	for (const FMantleConvertedCustomAvatar& Avatar : Set.CustomAvatars)
+	{
+		FMantleQueuedUpload& Item = Items.AddDefaulted_GetRef();
+		Item.Key = Avatar.Key;
+		Item.Stage = static_cast<int32>(EMantlePlaceUploadStage::CustomAvatar);
+		Item.Name = Avatar.Name;
+		Item.Options.Kind = FMantleCustomAvatar::CookKind();
+		const FString Key = Avatar.Key;
+		Item.Prepare = [WeakThis, Key](FMantleQueuedUpload& Out, FString& OutWhyNot)
+		{
+			const TSharedPtr<FMantlePlacePublishSession> This = WeakThis.Pin();
+			return This.IsValid() && This->PrepareCustomAvatar(Key, Out, OutWhyNot);
 		};
 	}
 	if (Items.Num() == 0)
@@ -2242,7 +2275,7 @@ void FMantlePlacePublishSession::AfterExport(FString Json)
 		AddLog(Note);
 	}
 	Result.PlaceJson = MoveTemp(Json);
-	if (Set.Vehicles.Num() > 0 || Set.Weapons.Num() > 0 || Set.Wheels.Num() > 0 || Packages.Num() > 0)
+	if (Set.Vehicles.Num() > 0 || Set.Weapons.Num() > 0 || Set.Wheels.Num() > 0 || Set.CustomAvatars.Num() > 0 || Packages.Num() > 0)
 	{
 		if (bGoLive)
 		{
@@ -2253,7 +2286,7 @@ void FMantlePlacePublishSession::AfterExport(FString Json)
 			Tick();
 			return;
 		}
-		if (Set.Vehicles.Num() > 0 || Set.Weapons.Num() > 0 || Set.Wheels.Num() > 0)
+		if (Set.Vehicles.Num() > 0 || Set.Weapons.Num() > 0 || Set.Wheels.Num() > 0 || Set.CustomAvatars.Num() > 0)
 		{
 			AddLog(TEXT("Vehicles and weapons are uploaded and saved in the draft by their upload id; they become library items when you publish"));
 		}
@@ -2520,6 +2553,32 @@ void FMantlePlacePublishSession::TickLibrary()
 			if (const FMantlePlaceUploadedRef* WheelPicture = Wheel.ThumbnailKey.IsEmpty() ? nullptr : Set.Uploaded.Find(Wheel.ThumbnailKey))
 			{
 				Job.ThumbnailId = WheelPicture->Id;
+			}
+		}
+		// Custom avatars (#326): library only, never named by a place file.
+		for (const FMantleConvertedCustomAvatar& Avatar : Set.CustomAvatars)
+		{
+			const FMantlePlaceUploadedRef* Uploaded = Set.Uploaded.Find(Avatar.Key);
+			if (!Uploaded || !bLibraryOnly)
+			{
+				continue;
+			}
+			const FString SourcePath = MantlePlacePublishSessionPrivate::ConvertedObjectPath(Avatar.Path, Avatar.Key);
+			if (FLibraryJob* Same = FindJobByAsset(Uploaded->Id))
+			{
+				Same->Paths.AddUnique(SourcePath);
+				continue;
+			}
+			FLibraryJob& Job = LibraryJobs.AddDefaulted_GetRef();
+			Job.bCustomAvatar = true;
+			Job.Name = Avatar.Name;
+			Job.Path = SourcePath;
+			Job.Paths.Add(SourcePath);
+			Job.AssetId = Uploaded->Id;
+			Job.Provenance = FMantleProvenance::Make(SourcePath, Avatar.ImportFilename);
+			if (const FMantlePlaceUploadedRef* AvatarPicture = Avatar.ThumbnailKey.IsEmpty() ? nullptr : Set.Uploaded.Find(Avatar.ThumbnailKey))
+			{
+				Job.ThumbnailId = AvatarPicture->Id;
 			}
 		}
 		// #838: each script package, once all its files are on Mantle; remembered by its folder like a vehicle by its asset.

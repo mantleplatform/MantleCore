@@ -53,6 +53,8 @@ struct MANTLEEDITOR_API FMantleAtlasGroup
 	bool bTwoSided = false;
 	FString Role;
 	bool bHair = false;
+	/** A translucent bake's lighting mode (ETranslucencyLightingMode as an int), copied from its source material so the converted copy shades like it; INDEX_NONE keeps the engine default. */
+	int32 TranslucencyLighting = INDEX_NONE;
 };
 
 /** One rectangle of an atlas: one slot's UVs, or one UV tile of a UDIM slot, and the atlas pixels they move to. */
@@ -118,6 +120,10 @@ struct MANTLEEDITOR_API FMantleBakedTextures
 	TArray<FColor> Normal;
 	/** Occlusion, roughness, metallic. */
 	TArray<FColor> Orm;
+	/** sRGB emissive color of a lit material that glows (#326 3b); empty when it does not glow (or already shows as its base color). */
+	TArray<FColor> Emissive;
+	/** The glow's peak when it is brighter than 1 (the image is divided by it); the material's emissive strength. 1 otherwise. */
+	float EmissiveStrength = 1.0f;
 };
 
 /**
@@ -209,6 +215,9 @@ public:
 	 */
 	static bool BakesEmissiveAsColor(bool bUnlit, TConstArrayView<FColor> BaseColor, TConstArrayView<FColor> Emissive);
 
+	/** #326 3b: whether a baked emissive image glows anywhere (some texel past a few levels). Pure (tested). */
+	static bool HasGlow(TConstArrayView<FColor> Emissive);
+
 	/**
 	 * #167: whether a rendered bake takes a material's Metallic pin as metal, and its Normal pin as a normal map. The Hair shading
 	 * model reuses both (Metallic is Scatter, Normal the strand Tangent), the Eye model Metallic (Curvature): baked as metal they
@@ -226,7 +235,7 @@ public:
 	 * them: what the upload reads as a plain material. Everything made is added to InOutMade. Null with the reason.
 	 */
 	static UMaterialInstanceConstant* CreateBakedMaterial(const FString& Folder, const FString& Stem, const FMantleBakedTextures& Textures,
-		EMantleAtlasBlend Blend, bool bTwoSided, TArray<UObject*>& InOutMade, FString& OutError);
+		EMantleAtlasBlend Blend, bool bTwoSided, TArray<UObject*>& InOutMade, FString& OutError, int32 TranslucencyLighting = INDEX_NONE);
 
 	/** Deletes assets a failed fix made (CreateBakedMaterial's), as a failed atlas deletes its own. */
 	static void DiscardMade(TArray<UObject*>& Made);

@@ -303,6 +303,17 @@ public:
 	double PlaceClipMaxFrameRate = 60.0;
 	int64 PlaceClipMaxCookedBytes = 8388608;
 
+	/**
+	 * limits.json contentLimits.customAvatar (#326): a Custom avatar's movement set. Each clip keeps the place clip limits above; the
+	 * set as a whole is at most CustomAvatarMaxClipTotalBytes cooked (Joshua, 2026-12-01: 128 MiB) and CustomAvatarMaxClips clips
+	 * (the version's 64 dependencies less its body and up to 8 materials); the body keeps its own skeleton up to
+	 * CustomAvatarMaxBones and fits a CustomAvatarMaxBoxCm cube.
+	 */
+	int64 CustomAvatarMaxClipTotalBytes = 134217728;
+	int32 CustomAvatarMaxClips = 55;
+	int32 CustomAvatarMaxBones = 256;
+	double CustomAvatarMaxBoxCm = 250.0;
+
 	/** Where the plugin keeps its copies: <MantleCore>/Resources/AvatarContract. */
 	static FString DefaultDirectory();
 
