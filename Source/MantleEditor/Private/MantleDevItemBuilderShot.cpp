@@ -2,7 +2,7 @@
 //
 // Maintainer command: Mantle.Dev.ItemBuilderShots <Item model> <Gun model> <UEFN clip> <Directory> [Exit]
 // Opens Build an item in a window and goes through it three times: a consumable with the clip as Use, a usable item with the clip as Hold,
-// and a pistol (mantle #333 P2). Each screen is photographed into <Directory> after 30 frames; each item is created (so its document is
+// and a pistol (mantle #333 P2). The type picker and each Animations screen are photographed into <Directory> after 30 frames; each item is created (so its document is
 // written under /Game/MantleWeapons/P2Shot*/), and its clip is played on the Animations screen. Nothing uploads. The editor needs to draw
 // (no -nullrhi). Logs MANTLE_ITEM_SHOT lines.
 #include "MantlePng.h"
@@ -41,7 +41,7 @@ struct FMantleItemBuilderShotAccess
 		int32 Index = 0;
 		int32 Frames = 0;
 		bool bExit = false;
-		/** The step just done has no screen of its own: no picture. */
+		/** The step just done takes no picture. */
 		bool bSkip = false;
 	};
 
@@ -90,6 +90,8 @@ struct FMantleItemBuilderShotAccess
 					return;
 				}
 				const FString Title = Panel.Flow->GetSteps()[Step].Title.ToString();
+				// Pictures are of the builder's new screens only: the type picker and the Animations screen. The other screens are gone through unphotographed.
+				Held->bSkip = Title != TEXT("Animations");
 				if (Panel.Working->Model.IsNull())
 				{
 					Panel.SetModel(Model);
@@ -123,6 +125,8 @@ struct FMantleItemBuilderShotAccess
 						Panel.Flow->GoTo(Step);
 					}
 				}
+				// Played to prove the preview works; not photographed.
+				Held->bSkip = true;
 				if (const TSharedPtr<SMantleClipSlots> Slots = Panel.ClipsView.Pin())
 				{
 					Slots->PlayClip(Clip);
@@ -217,6 +221,6 @@ namespace MantleDevItemBuilderShotPrivate
 {
 	FAutoConsoleCommand GItemBuilderShotsCommand(
 		TEXT("Mantle.Dev.ItemBuilderShots"),
-		TEXT("Mantle.Dev.ItemBuilderShots <Item model> <Gun model> <UEFN clip> <Directory> [Exit] -- goes through Build an item for a consumable, a usable item and a pistol, photographing each screen and creating each item. Nothing uploads."),
+		TEXT("Mantle.Dev.ItemBuilderShots <Item model> <Gun model> <UEFN clip> <Directory> [Exit] -- goes through Build an item for a consumable, a usable item and a pistol, photographing the type picker and the Animations screens and creating each item. Nothing uploads."),
 		FConsoleCommandWithArgsDelegate::CreateStatic(&FMantleItemBuilderShotAccess::Start));
 }
