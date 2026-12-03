@@ -48,12 +48,6 @@ struct FMantleAnimPack
 	/** Why a pack cannot be published, in plain words, one line each; empty when it can: no clips, over MaxClips, a missing, unusable or repeated name. */
 	static TArray<FString> CheckPack(TConstArrayView<FString> Names);
 
-	/**
-	 * What a finished publish tells the creator. A place stores a pack in Avatar Storage on Mantle Place Settings (plain Storage
-	 * refuses it), by hand: the Library window does not add packs.
-	 */
-	static FString PublishedMessage(const FString& Name, bool bPublic, int32 Version, const FString& ItemId);
-
 	/** The document's JSON text (compact), the entries in the order given. */
 	static FString WriteDocument(TConstArrayView<FEntry> Entries);
 };

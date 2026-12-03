@@ -813,7 +813,7 @@ FString SMantleCustomAvatarSection::StatusLine() const
 		}
 		return Said;
 	}
-	return TEXT("Ready: adds this avatar to your library. A place stores it in Place Settings > Storage.");
+	return TEXT("Ready: adds this avatar to your library. A place stores it with Add to place in Tools > Mantle > Library.");
 }
 
 FReply SMantleCustomAvatarSection::OnTestLocally()

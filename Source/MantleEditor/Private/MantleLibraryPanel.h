@@ -142,12 +142,17 @@ struct FMantleLibraryImages
 
 /**
  * Tools > Mantle > Library: find a vehicle or weapon in the Mantle library, Get another creator's public
- * one, and add it to this place's storage (Mantle Place Settings > Storage), which publishing then pins. Nothing of
+ * one, and add it to this place's storage (Mantle Place Settings > Storage; Avatar Storage for avatar items, Custom avatars and
+ * animation packs), which publishing then pins. Nothing of
  * another creator's item is downloaded into the project: a card shows only its thumbnail, a spawn point only its name.
  * Native Slate; every call is asynchronous.
  */
 class SMantleLibraryPanel : public SCompoundWidget
 {
+	/** Mantle.Dev.LibraryAddShot and the Add to place test: they list made-up cards and press their button. */
+	friend struct FMantleLibraryShotAccess;
+	friend struct FMantleLibraryAddTestAccess;
+
 public:
 	SLATE_BEGIN_ARGS(SMantleLibraryPanel) {}
 	SLATE_END_ARGS()
@@ -220,7 +225,8 @@ private:
 	bool ApplyAvatarAdd(const FMantleLibraryCard& Card, FString& OutMessage);
 	bool ApplyAvatarUpdate(const FString& ItemId, int32 Version, FString& OutMessage);
 	bool ApplyAvatarRemove(const FString& EntryName, FString& OutMessage);
-	void AddAvatarStorageRows(TArray<FString>& ToLookUp);
+	/** The avatar storage rows; items not seen yet go to ToLookUp (avatar items) or LibraryToLookUp (Custom avatars, animation packs). */
+	void AddAvatarStorageRows(TArray<FString>& ToLookUp, TArray<FString>& LibraryToLookUp);
 	void LookUpAvatarItem(const FString& ItemId);
 	void FinishAvatarLookup(const FString& ItemId, const FMantleApiResult& Result);
 	FReply OnRemoveAvatarEntry(FString EntryName);

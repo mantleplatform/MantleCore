@@ -2933,10 +2933,10 @@ void FMantlePlacePublishSession::FinishLibrary()
 			Fail(FString::Printf(TEXT("'%s' was uploaded, but nothing was added to your library. Publish again; nothing is uploaded twice."), *GetLevelName()));
 			return;
 		}
-		// #333: an animation pack (published on its own) goes in a place's Avatar Storage, not in Storage.
-		if (LibraryRefs.Num() == 1 && LibraryJobs.ContainsByPredicate([](const FLibraryJob& Candidate) { return Candidate.bAnimPack; }))
+		// #326, #333: a Custom avatar or an animation pack (published on its own) goes in a place's Avatar Storage, not in Storage.
+		if (LibraryRefs.Num() == 1 && LibraryJobs.ContainsByPredicate([](const FLibraryJob& Candidate) { return Candidate.bAnimPack || Candidate.bCustomAvatar; }))
 		{
-			Finish(FMantleAnimPack::PublishedMessage(LibraryRefs[0].Name, bLibraryPublic, LibraryRefs[0].Version, LibraryRefs[0].ItemId));
+			Finish(FMantleAvatarStorage::PublishedMessage(LibraryRefs[0].Name, bLibraryPublic, LibraryRefs[0].Version));
 			return;
 		}
 		Finish(LibraryRefs.Num() == 1
