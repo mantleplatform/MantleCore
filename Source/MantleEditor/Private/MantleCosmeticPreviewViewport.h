@@ -102,6 +102,9 @@ public:
 	 */
 	static float FitFieldOfView(float ViewFOV, const FIntPoint& Size, int32 AxisConstraint, float CameraAspect);
 
+	/** What the camera holds to show Body whole: the mesh's bounds, or the built-in mannequin's bones (its mesh has no size). */
+	static FBox BodyBox(const USkeletalMesh* Body);
+
 	/** What the camera holds (tests). */
 	FBox GetFrameBox() const;
 

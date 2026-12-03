@@ -3,12 +3,16 @@
 #include "MantleAccessoryPlacement.h"
 #include "MantleAccessorySettings.h"
 #include "MantleAvatarContract.h"
+#include "MantleBuiltInMannequin.h"
+#include "MantleEmoteRetarget.h"
 #include "MantleClipAnimInstance.h"
 #include "MantleCosmeticPreview.h"
 #include "MantleCosmeticPreviewRetarget.h"
 #include "MantleCosmeticThumbnail.h"
 
 #include "Animation/AnimSingleNodeInstance.h"
+#include "AnimationRuntime.h"
+#include "SceneManagement.h"
 #include "Settings/LevelEditorViewportSettings.h"
 #include "Animation/AnimationAsset.h"
 #include "Animation/Skeleton.h"
@@ -65,6 +69,42 @@ namespace MantleCosmeticPreviewViewportPrivate
 		}
 
 		const FBox& GetFrame() const { return FrameBox; }
+
+		/** The body, drawn as a figure of its bones when it is Mantle's built-in mannequin: that mesh has nothing of its own to show. */
+		TWeakObjectPtr<USkeletalMeshComponent> Figure;
+
+		using FEditorViewportClient::Draw;
+		virtual void Draw(const FSceneView* View, FPrimitiveDrawInterface* PDI) override
+		{
+			FEditorViewportClient::Draw(View, PDI);
+			const USkeletalMeshComponent* Body = Figure.Get();
+			const USkeletalMesh* Mesh = Body && Body->IsVisible() ? Body->GetSkeletalMeshAsset() : nullptr;
+			if (!Mesh || !FMantleBuiltInMannequin::Is(Mesh))
+			{
+				return;
+			}
+			const FReferenceSkeleton& Skeleton = Mesh->GetRefSkeleton();
+			const FLinearColor Color(0.85f, 0.55f, 0.25f);
+			for (int32 Bone = 0; Bone < Skeleton.GetNum(); ++Bone)
+			{
+				const int32 Parent = Skeleton.GetParentIndex(Bone);
+				const FName Name = Skeleton.GetBoneName(Bone);
+				if (Parent <= 0 || !FMantleEmoteRetarget::IsBodyBone(Name))
+				{
+					continue;
+				}
+				const FVector From = Body->GetBoneTransform(Parent).GetLocation();
+				const FVector To = Body->GetBoneTransform(Bone).GetLocation();
+				const FString Text = Name.ToString();
+				const bool bFinger = Text.StartsWith(TEXT("thumb")) || Text.StartsWith(TEXT("index")) || Text.StartsWith(TEXT("middle"))
+					|| Text.StartsWith(TEXT("ring")) || Text.StartsWith(TEXT("pinky"));
+				PDI->DrawLine(From, To, Color, SDPG_World, bFinger ? 0.9f : 4.0f);
+				if (Name == TEXT("head"))
+				{
+					DrawWireSphere(PDI, To + (To - From).GetSafeNormal() * 8.0, Color, 10.0, 16, SDPG_World, 1.0f);
+				}
+			}
+		}
 
 		virtual void Tick(float DeltaSeconds) override
 		{
@@ -144,6 +184,7 @@ void SMantleCosmeticPreviewViewport::Construct(const FArguments& InArgs)
 	DriverComponent = MakeComponent(*Scene);
 	DriverComponent->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 	SEditorViewport::Construct(SEditorViewport::FArguments());
+	static_cast<MantleCosmeticPreviewViewportPrivate::FPreviewViewportClient&>(*Client).Figure = BodyComponent;
 }
 
 SMantleCosmeticPreviewViewport::~SMantleCosmeticPreviewViewport()
@@ -489,7 +530,32 @@ void SMantleCosmeticPreviewViewport::Frame(const USkeletalMesh* Body)
 	{
 		return;
 	}
-	static_cast<MantleCosmeticPreviewViewportPrivate::FPreviewViewportClient&>(*Client).SetFrame(Body->GetImportedBounds().GetBox());
+	static_cast<MantleCosmeticPreviewViewportPrivate::FPreviewViewportClient&>(*Client).SetFrame(BodyBox(Body));
+}
+
+FBox SMantleCosmeticPreviewViewport::BodyBox(const USkeletalMesh* Body)
+{
+	if (!Body)
+	{
+		return FBox(ForceInit);
+	}
+	if (!FMantleBuiltInMannequin::Is(Body))
+	{
+		return Body->GetImportedBounds().GetBox();
+	}
+	// The built-in mannequin's one triangle says nothing about its size: its bones at rest do.
+	TArray<FTransform> Rest;
+	FAnimationRuntime::FillUpComponentSpaceTransforms(Body->GetRefSkeleton(), Body->GetRefSkeleton().GetRefBonePose(), Rest);
+	FBox Box(ForceInit);
+	for (int32 Bone = 0; Bone < Rest.Num(); ++Bone)
+	{
+		if (FMantleEmoteRetarget::IsBodyBone(Body->GetRefSkeleton().GetBoneName(Bone)))
+		{
+			Box += Rest[Bone].GetLocation();
+		}
+	}
+	// The crown above the head bone, and the flesh around the others.
+	return Box.ExpandBy(FVector(6.0, 6.0, 0.0), FVector(6.0, 6.0, 18.0));
 }
 
 float SMantleCosmeticPreviewViewport::FitFieldOfView(float ViewFOV, const FIntPoint& Size, int32 AxisConstraint, float CameraAspect)
