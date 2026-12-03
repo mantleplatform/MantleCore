@@ -342,6 +342,30 @@ bool FMantleEmoteIdentifySkeletonTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("the UE4 Mannequin with a tail is the UE4 Mannequin"), FMantleEmoteRetarget::IdentifyJoints(Joints, *C, &Why), FString(TEXT("ue4mannequin")));
 		TestTrue(FString::Printf(TEXT("the note names the extra bone (%s)"), *Why), Why.Contains(TEXT("tail_01")));
 	}
+	// Epic's own UE4 Mannequin has no jaw and no dyn_ secondary-motion bones, which the contract's fixture lists: a clip made on it
+	// (mantle #333's UE4 potion) still reads as the UE4 Mannequin, and so retargets.
+	if (const FMantleContractSkeleton* UE4 = C->FindSkeleton(TEXT("ue4mannequin")))
+	{
+		TArray<FMantleSkinJointName> Joints;
+		TArray<int32> NewIndex;
+		for (int32 Bone = 0; Bone < UE4->Bones.Num(); ++Bone)
+		{
+			const FString Name = UE4->Bones[Bone].ToString();
+			const int32 Parent = UE4->Parents[Bone];
+			if (Name == TEXT("jaw") || Name.StartsWith(TEXT("dyn_")) || (Parent != INDEX_NONE && NewIndex[Parent] == INDEX_NONE))
+			{
+				NewIndex.Add(INDEX_NONE);
+				continue;
+			}
+			NewIndex.Add(Joints.Num());
+			Joints.Add({ UE4->Bones[Bone], Parent == INDEX_NONE ? INDEX_NONE : NewIndex[Parent] });
+		}
+		Joints.Add({ FName(TEXT("weapon_r")), Joints.IndexOfByPredicate([](const FMantleSkinJointName& Joint) { return Joint.Name == FName(TEXT("hand_r")); }) });
+		FString Why;
+		TestEqual(TEXT("Epic's UE4 Mannequin (no jaw, no dyn_ bones) is the UE4 Mannequin"), FMantleEmoteRetarget::IdentifyJoints(Joints, *C, &Why), FString(TEXT("ue4mannequin")));
+		TestFalse(TEXT("a jaw is no body bone"), FMantleEmoteRetarget::IsBodyBone(TEXT("jaw")));
+		TestFalse(TEXT("a dyn_ bone is no body bone"), FMantleEmoteRetarget::IsBodyBone(TEXT("dyn_hair_a_01")));
+	}
 	if (const FMantleContractSkeleton* UE5 = C->FindSkeleton(TEXT("ue5mannequin")))
 	{
 		TArray<FMantleSkinJointName> Joints = JointsOf(*UE5);
