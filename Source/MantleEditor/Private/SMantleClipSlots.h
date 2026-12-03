@@ -10,6 +10,7 @@ class SVerticalBox;
 class SWidget;
 class UAnimSequence;
 class UAnimationAsset;
+class UStreamableRenderAsset;
 class USkeletalMesh;
 
 /**
@@ -39,6 +40,17 @@ struct FMantleClipSlotDef
 	bool bImpact = false;
 };
 
+/** A prop the preview body holds while it plays the clips. */
+struct FMantlePreviewHeldItem
+{
+	/** A static or skeletal mesh (the owner keeps it alive); none holds nothing. */
+	TWeakObjectPtr<UStreamableRenderAsset> Mesh;
+
+	/** The bone or socket of the preview body it hangs from, and where it sits from there. */
+	FName Socket;
+	FTransform Local = FTransform::Identity;
+};
+
 /**
  * The shared Clips control's data (#326, built first; mantle #333's item and consumable clips use it too): the slots, the clips picked in each
  * (a clip is an animation asset), the speeds typed, and what to filter and preview on. The owner reads it when it publishes.
@@ -60,6 +72,9 @@ struct FMantleClipSlotsModel
 
 	/** The body the preview plays the clips on (the picked avatar, or a mannequin), and the key the camera frames once per change of. */
 	TWeakObjectPtr<USkeletalMesh> PreviewMesh;
+
+	/** Optional: held in the preview. Refresh() the control after changing it. */
+	FMantlePreviewHeldItem HeldItem;
 
 	/** True hides an animation from the pickers (not on the body's skeleton, ...). Unset shows every animation. */
 	TFunction<bool(const FAssetData&)> HideAsset;
@@ -167,6 +182,7 @@ public:
 private:
 	void RebuildNow();
 	void Arrange(bool bInWide);
+	void ApplyHeldItem();
 	TSharedRef<SWidget> MakePicker(FName Slot, int32 Index);
 	TSharedRef<SWidget> MakeSlotRow(const FMantleClipSlotDef& Def);
 

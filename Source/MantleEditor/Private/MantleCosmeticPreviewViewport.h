@@ -10,6 +10,8 @@
 class FEditorViewportClient;
 class UAnimationAsset;
 class UMaterialInterface;
+class USceneComponent;
+class UStreamableRenderAsset;
 class USkeletalMesh;
 class USkeletalMeshComponent;
 class UStaticMesh;
@@ -79,6 +81,21 @@ public:
 	/** Loops Animation on the body; null holds the reference pose. Kept but not applied while an avatar shows (its driver plays the idle). */
 	void SetAnimation(UAnimationAsset* Animation);
 
+	/**
+	 * A prop in the shown body's hand (or on any bone or socket of it): a static or skeletal mesh at Local from Socket,
+	 * following the pose. Null shows none. False (and none shown) when there is no body, no such socket or another kind of mesh.
+	 */
+	bool SetHeldItem(UStreamableRenderAsset* Mesh, FName Socket, const FTransform& Local);
+
+	/** The held item's component while one shows (tests), else null. */
+	USceneComponent* GetHeldItem() const;
+
+	/** Where Socket of the shown body is now, in the stage's world (tests). */
+	FTransform GetBodySocket(FName Socket) const;
+
+	/** Poses the playing clip at Time, in seconds (the framing's samples; tests). */
+	void PoseAt(float Time);
+
 	/** Frames the shown body so the playing clip stays whole (a raised arm, a jump); without a clip, the body at rest. */
 	void FrameClip();
 
@@ -126,6 +143,9 @@ private:
 	TObjectPtr<USkeletalMeshComponent> FaceComponent;
 	TObjectPtr<USkeletalMeshComponent> GarmentComponent;
 	TObjectPtr<UStaticMeshComponent> AccessoryComponent;
+	/** The held item (SetHeldItem): whichever fits the mesh's kind shows. */
+	TObjectPtr<UStaticMeshComponent> HeldStaticComponent;
+	TObjectPtr<USkeletalMeshComponent> HeldSkeletalComponent;
 	/** #283: the avatar preview's hidden UEFN driver, whose pose the body's retarget reads. */
 	TObjectPtr<USkeletalMeshComponent> DriverComponent;
 	TObjectPtr<UAnimationAsset> Animation;

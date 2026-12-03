@@ -10,6 +10,7 @@
 #include "MantleCustomAvatar.h"
 #include "AssetRegistry/AssetData.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/StreamableRenderAsset.h"
 #include "PropertyCustomizationHelpers.h"
 #include "Styling/AppStyle.h"
 #include "Widgets/Input/SButton.h"
@@ -355,6 +356,7 @@ void SMantleClipSlots::ShowPreviewBody()
 	{
 		Viewport->ShowOverlay(Body, nullptr, TMap<int32, UMaterialInterface*>(), TMap<int32, UMaterialInterface*>(), false, Body->GetPathName());
 	}
+	ApplyHeldItem();
 }
 
 void SMantleClipSlots::Preview(UAnimationAsset* Animation)
@@ -368,6 +370,15 @@ void SMantleClipSlots::Preview(UAnimationAsset* Animation)
 		Viewport->ShowOverlay(Body, nullptr, TMap<int32, UMaterialInterface*>(), TMap<int32, UMaterialInterface*>(), false, Body->GetPathName());
 		Viewport->SetAnimation(Animation);
 		Viewport->FrameClip();
+		ApplyHeldItem();
+	}
+}
+
+void SMantleClipSlots::ApplyHeldItem()
+{
+	if (Viewport.IsValid() && Model.IsValid())
+	{
+		Viewport->SetHeldItem(Model->HeldItem.Mesh.Get(), Model->HeldItem.Socket, Model->HeldItem.Local);
 	}
 }
 

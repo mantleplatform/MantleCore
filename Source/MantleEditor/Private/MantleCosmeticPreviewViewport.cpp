@@ -135,6 +135,13 @@ void SMantleCosmeticPreviewViewport::Construct(const FArguments& InArgs)
 	AccessoryComponent->SetCanEverAffectNavigation(false);
 	AccessoryComponent->SetVisibility(false);
 	Scene->AddComponent(AccessoryComponent, FTransform::Identity);
+	HeldSkeletalComponent = MakeComponent(*Scene);
+	HeldStaticComponent = NewObject<UStaticMeshComponent>(GetTransientPackage(), NAME_None, RF_Transient);
+	HeldStaticComponent->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+	HeldStaticComponent->SetGenerateOverlapEvents(false);
+	HeldStaticComponent->SetCanEverAffectNavigation(false);
+	HeldStaticComponent->SetVisibility(false);
+	Scene->AddComponent(HeldStaticComponent, FTransform::Identity);
 	// #283: never drawn, but it animates and refreshes its bones every frame: the avatar's retarget reads them.
 	DriverComponent = MakeComponent(*Scene);
 	DriverComponent->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
@@ -163,6 +170,8 @@ void SMantleCosmeticPreviewViewport::AddReferencedObjects(FReferenceCollector& C
 	Collector.AddReferencedObject(FaceComponent);
 	Collector.AddReferencedObject(GarmentComponent);
 	Collector.AddReferencedObject(AccessoryComponent);
+	Collector.AddReferencedObject(HeldStaticComponent);
+	Collector.AddReferencedObject(HeldSkeletalComponent);
 	Collector.AddReferencedObject(DriverComponent);
 	Collector.AddReferencedObject(Animation);
 	Collector.AddReferencedObject(AvatarRetargeter);
@@ -195,6 +204,7 @@ void SMantleCosmeticPreviewViewport::Show(const FMantlePreviewView& View)
 		return;
 	}
 	LeaveAvatarMode();
+	SetHeldItem(nullptr, NAME_None, FTransform::Identity);
 	AccessoryComponent->SetVisibility(false);
 	AccessoryComponent->SetStaticMesh(nullptr);
 	BodyComponent->SetSkeletalMeshAsset(View.Body);
@@ -433,6 +443,7 @@ void SMantleCosmeticPreviewViewport::LeaveAvatarMode()
 void SMantleCosmeticPreviewViewport::ClearStage()
 {
 	LeaveAvatarMode();
+	SetHeldItem(nullptr, NAME_None, FTransform::Identity);
 	AccessoryComponent->SetVisibility(false);
 	AccessoryComponent->SetStaticMesh(nullptr);
 	for (USkeletalMeshComponent* Component : { BodyComponent.Get(), FaceComponent.Get(), GarmentComponent.Get(), DriverComponent.Get() })
@@ -533,15 +544,13 @@ void SMantleCosmeticPreviewViewport::FrameClip()
 		constexpr int32 Samples = 16;
 		for (int32 Index = 0; Index <= Samples; ++Index)
 		{
-			BodyComponent->SetPosition(Clip->GetPlayLength() * Index / Samples, /*bFireNotifies*/ false);
-			BodyComponent->TickAnimation(0.0f, false);
-			BodyComponent->RefreshBoneTransforms();
+			PoseAt(Clip->GetPlayLength() * Index / Samples);
 			for (const FTransform& Bone : BodyComponent->GetComponentSpaceTransforms())
 			{
 				Posed += Bone.GetLocation();
 			}
 		}
-		BodyComponent->SetPosition(0.0f, false);
+		PoseAt(0.0f);
 		Box = ClipFrameBox(Box, RefBones, Posed);
 	}
 	MantleCosmeticPreviewViewportPrivate::FPreviewViewportClient& Preview = static_cast<MantleCosmeticPreviewViewportPrivate::FPreviewViewportClient&>(*Client);
@@ -550,6 +559,56 @@ void SMantleCosmeticPreviewViewport::FrameClip()
 	{
 		Preview.SetFrame(Box);
 	}
+}
+
+void SMantleCosmeticPreviewViewport::PoseAt(float Time)
+{
+	if (BodyComponent && BodyComponent->GetSingleNodeInstance())
+	{
+		BodyComponent->SetPosition(Time, /*bFireNotifies*/ false);
+		BodyComponent->TickAnimation(0.0f, false);
+		BodyComponent->RefreshBoneTransforms();
+	}
+}
+
+bool SMantleCosmeticPreviewViewport::SetHeldItem(UStreamableRenderAsset* Mesh, FName Socket, const FTransform& Local)
+{
+	if (!BodyComponent || !HeldStaticComponent || !HeldSkeletalComponent)
+	{
+		return false;
+	}
+	const bool bFits = Mesh && GetShownBody() && BodyComponent->DoesSocketExist(Socket);
+	UStaticMesh* Static = bFits ? Cast<UStaticMesh>(Mesh) : nullptr;
+	USkeletalMesh* Skeletal = bFits ? Cast<USkeletalMesh>(Mesh) : nullptr;
+	HeldStaticComponent->SetStaticMesh(Static);
+	HeldStaticComponent->SetVisibility(Static != nullptr);
+	HeldSkeletalComponent->SetSkeletalMeshAsset(Skeletal);
+	HeldSkeletalComponent->SetVisibility(Skeletal != nullptr);
+	USceneComponent* Held = GetHeldItem();
+	if (Held)
+	{
+		Held->AttachToComponent(BodyComponent, FAttachmentTransformRules::KeepRelativeTransform, Socket);
+		Held->SetRelativeTransform(Local);
+	}
+	if (Client.IsValid())
+	{
+		Client->Invalidate();
+	}
+	return Held != nullptr;
+}
+
+USceneComponent* SMantleCosmeticPreviewViewport::GetHeldItem() const
+{
+	if (HeldStaticComponent && HeldStaticComponent->GetStaticMesh())
+	{
+		return HeldStaticComponent;
+	}
+	return HeldSkeletalComponent && HeldSkeletalComponent->GetSkeletalMeshAsset() ? HeldSkeletalComponent.Get() : nullptr;
+}
+
+FTransform SMantleCosmeticPreviewViewport::GetBodySocket(FName Socket) const
+{
+	return BodyComponent ? BodyComponent->GetSocketTransform(Socket) : FTransform::Identity;
 }
 
 FBox SMantleCosmeticPreviewViewport::GetFrameBox() const
