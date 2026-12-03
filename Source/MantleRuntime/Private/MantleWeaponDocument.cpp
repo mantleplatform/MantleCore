@@ -93,7 +93,7 @@ namespace MantleWeaponDocumentPrivate
 		}
 		return false;
 	}
-	const TCHAR* const GWeaponDocConsumableEffectNames[] = { TEXT("heal"), TEXT("none") };
+	const TCHAR* const GWeaponDocConsumableEffectNames[] = { TEXT("heal"), TEXT("none"), TEXT("stamina"), TEXT("hunger"), TEXT("thirst") };
 	// extra.kind, the schema's enum in order. Every kind is built.
 	const TCHAR* const GWeaponDocExtraNames[] = { TEXT("none"), TEXT("telekinesis"), TEXT("blink"), TEXT("heal"), TEXT("dash"), TEXT("levitate") };
 	// extra.look, blink's looks in the enum's order (overhead the default).
@@ -1623,7 +1623,8 @@ namespace MantleWeaponDocumentPrivate
 
 		void ReadConsumable(const TSharedPtr<FJsonObject>& Obj, const FString& Path, FMantleWeaponDocConsumable& Out)
 		{
-			Keys(Obj, Path, { TEXT("style"), TEXT("effect"), TEXT("heal"), TEXT("healSeconds"), TEXT("uses"), TEXT("useSeconds"), TEXT("cooldownSeconds"), TEXT("moveWhileUsing") },
+			Keys(Obj, Path, { TEXT("style"), TEXT("effect"), TEXT("heal"), TEXT("healSeconds"), TEXT("stamina"), TEXT("hunger"), TEXT("thirst"), TEXT("uses"), TEXT("useSeconds"),
+				TEXT("cooldownSeconds"), TEXT("moveWhileUsing") },
 				{ TEXT("style") });
 			if (const TSharedPtr<FJsonValue> Style = Field(Obj, TEXT("style")))
 			{
@@ -1632,6 +1633,9 @@ namespace MantleWeaponDocumentPrivate
 			OptChoice(Obj, Path, TEXT("effect"), GWeaponDocConsumableEffectNames, Out.Effect);
 			OptNumber(Obj, Path, TEXT("heal"), 1.0, 1000.0, Out.Heal);
 			OptNumber(Obj, Path, TEXT("healSeconds"), 0.0, 60.0, Out.HealSeconds);
+			OptNumber(Obj, Path, TEXT("stamina"), 1.0, 10000.0, Out.Stamina);
+			OptNumber(Obj, Path, TEXT("hunger"), 1.0, 10000.0, Out.Hunger);
+			OptNumber(Obj, Path, TEXT("thirst"), 1.0, 10000.0, Out.Thirst);
 			OptInteger(Obj, Path, TEXT("uses"), 1, 100, Out.Uses);
 			OptNumber(Obj, Path, TEXT("useSeconds"), 0.5, 10.0, Out.UseSeconds);
 			OptNumber(Obj, Path, TEXT("cooldownSeconds"), 0.0, 600.0, Out.CooldownSeconds);
@@ -2564,6 +2568,9 @@ namespace MantleWeaponDocumentPrivate
 			}
 			Number(Node, TEXT("heal"), In.Heal);
 			Number(Node, TEXT("healSeconds"), In.HealSeconds);
+			Number(Node, TEXT("stamina"), In.Stamina);
+			Number(Node, TEXT("hunger"), In.Hunger);
+			Number(Node, TEXT("thirst"), In.Thirst);
 			Integer(Node, TEXT("uses"), In.Uses);
 			Number(Node, TEXT("useSeconds"), In.UseSeconds);
 			Number(Node, TEXT("cooldownSeconds"), In.CooldownSeconds);
@@ -4052,16 +4059,24 @@ void FMantleWeaponDocument::CheckRules(const FMantleWeaponDesc& D, TArray<FMantl
 		}
 	}
 
-	// A consumable whose effect is none does nothing itself, so it has no heal numbers.
-	if (D.Consumable.bSet && D.Consumable.Value.Effect.Value == EMantleWeaponDocConsumableEffect::None)
+	// Each consumable amount only on its own effect (#333 G4): heal and healSeconds on heal (the default), stamina, hunger and thirst on
+	// theirs; none has no amount.
+	if (D.Consumable.bSet)
 	{
-		if (D.Consumable.Value.Heal.bSet)
+		using EEffect = EMantleWeaponDocConsumableEffect;
+		const FMantleWeaponDocConsumable& C = D.Consumable.Value;
+		const struct { const TCHAR* Field; bool bSet; EEffect Owner; } Amounts[] = {
+			{ TEXT("heal"), C.Heal.bSet, EEffect::Heal }, { TEXT("healSeconds"), C.HealSeconds.bSet, EEffect::Heal },
+			{ TEXT("stamina"), C.Stamina.bSet, EEffect::Stamina }, { TEXT("hunger"), C.Hunger.bSet, EEffect::Hunger }, { TEXT("thirst"), C.Thirst.bSet, EEffect::Thirst },
+		};
+		for (const auto& Amount : Amounts)
 		{
-			R.Add(TEXT("consumable/heal"), TEXT("mantle"), TEXT("is a heal's, but the effect is none: drop it, or write effect heal"));
-		}
-		if (D.Consumable.Value.HealSeconds.bSet)
-		{
-			R.Add(TEXT("consumable/healSeconds"), TEXT("mantle"), TEXT("is a heal's, but the effect is none: drop it, or write effect heal"));
+			if (Amount.bSet && C.Effect.Value != Amount.Owner)
+			{
+				const TCHAR* Owner = WeaponDocNameAt(GWeaponDocConsumableEffectNames, static_cast<int32>(Amount.Owner));
+				R.Add(FString::Printf(TEXT("consumable/%s"), Amount.Field), TEXT("mantle"), FString::Printf(TEXT("is the %s effect's, but the effect is %s: drop it, or write effect %s"),
+					Owner, WeaponDocNameAt(GWeaponDocConsumableEffectNames, static_cast<int32>(C.Effect.Value)), Owner));
+			}
 		}
 	}
 
