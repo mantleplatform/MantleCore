@@ -1,5 +1,7 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleAssetCleanup.h"
+#include "MantleAvatarContract.h"
+#include "MantleBuiltInMannequin.h"
 #include "MantlePlaceAssetConverter.h"
 #include "MantlePlaceAssets.h"
 #include "MantlePng.h"
@@ -11,6 +13,7 @@
 #include "MantleWeaponSource.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
+#include "Animation/AnimSequence.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/Material.h"
@@ -442,6 +445,86 @@ bool FMantleWeaponPublishRoundTest::RunTest(const FString& Parameters)
 	// A round missing from the folder is named, in plain words.
 	const FString Missing = Text.Replace(*RoundName, TEXT("NoSuchRound"));
 	TestTrue(TEXT("a missing round is named"), FMantlePlaceAssets::WeaponDocumentProblem(Weapon.Name, Missing).Contains(TEXT("NoSuchRound")));
+	return true;
+}
+
+// mantle #333: an item's clips are limited together (8 MiB), and a clip another weapon of the same publish already converted still counts.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleWeaponPublishSharedClipTotalTest,
+	"Mantle.WeaponPublish.Parts.AClipAlreadyConvertedStillCountsTowardTheItemTotal",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleWeaponPublishSharedClipTotalTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleWeaponPublishPartsTestPrivate;
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	FString Error;
+	const FMantleAvatarContract* Contract = FMantleAvatarContract::Get(&Error);
+	USkeletalMesh* Mannequin = Contract ? FMantleBuiltInMannequin::UEFNMannequin(*Contract, &Error) : nullptr;
+	if (!TestNotNull(TEXT("fixture cube"), Cube) || !TestNotNull(FString::Printf(TEXT("the UEFN mannequin (%s)"), *Error), Mannequin))
+	{
+		return false;
+	}
+
+	FExportedWeapon Item;
+	UMantleWeaponSource* Input = NewObject<UMantleWeaponSource>();
+	Input->DisplayName = Item.Name;
+	Input->Hold = EMantleWeaponHold::Consumable;
+	Input->Model = Cube;
+	Input->bScaleOverridden = true;
+	Input->FitScale = 1.f;
+	TArray<FText> Messages;
+	if (!TestTrue(TEXT("the builder exports the item"), FMantleWeaponBuilderExport::Export(*Input, Messages)))
+	{
+		for (const FText& Message : Messages)
+		{
+			AddError(Message.ToString());
+		}
+		return false;
+	}
+	// Two clips in its folder, named in its settings file. Their bytes are what an earlier item of the same publish converted.
+	TArray<FString> Keys;
+	for (const TCHAR* Name : { TEXT("Hold_A"), TEXT("Use_A") })
+	{
+		UPackage* Package = CreatePackage(*(Item.PackageFolder() / Name));
+		UAnimSequence* Sequence = NewObject<UAnimSequence>(Package, Name, RF_Public | RF_Standalone | RF_Transient);
+		Sequence->SetSkeleton(Mannequin->GetSkeleton());
+		Keys.Add(FString::Printf(TEXT("itemclip:%s"), *Sequence->GetPathName()));
+	}
+	const FString File = Item.Folder() / (Item.Name + TEXT(".weapon.json"));
+	FString Text;
+	if (!TestTrue(TEXT("its settings file is written"), FFileHelper::LoadFileToString(Text, *File)))
+	{
+		return false;
+	}
+	const int32 Open = Text.Find(TEXT("{"));
+	Text.InsertAt(Open + 1, TEXT("\"clips\":{\"hold\":\"Hold_A\",\"use\":\"Use_A\"},"));
+	if (!TestTrue(TEXT("the clips block is saved"), FFileHelper::SaveStringToFile(Text, *File)))
+	{
+		return false;
+	}
+	FMantlePlaceDependencies Dependencies;
+	if (!TestTrue(TEXT("the item is gathered"), Dependencies.AddBuiltWeapon(Item.Name, TEXT("Spawn"))) || !TestEqual(TEXT("one item"), Dependencies.Weapons.Num(), 1))
+	{
+		return false;
+	}
+
+	const auto Convert = [&](const int32 BytesEach, FMantlePlaceAssetSet& Set)
+	{
+		for (const FString& Key : Keys)
+		{
+			FMantleConvertedClip& Earlier = Set.Clips.AddDefaulted_GetRef();
+			Earlier.Key = Key;
+			Earlier.Bytes.SetNumZeroed(BytesEach);
+		}
+		FMantlePlaceAssetConverter Converter;
+		return Converter.ConvertWeapon(Dependencies.Weapons[0], Set);
+	};
+	FMantlePlaceAssetSet Fits;
+	TestTrue(TEXT("two earlier 4 MiB clips are exactly the item's room"), Convert(4 << 20, Fits));
+	FMantlePlaceAssetSet Over;
+	TestFalse(TEXT("two earlier 5 MiB clips are too much together"), Convert(5 << 20, Over));
+	TestTrue(TEXT("and the refusal says so"), Over.Issues.ContainsByPredicate([](const FMantleValidationIssue& Issue) { return Issue.Problem.Contains(TEXT("together")); }));
 	return true;
 }
 

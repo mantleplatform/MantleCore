@@ -49,6 +49,8 @@ enum class EMantlePlaceUploadStage : uint8
 	Wheel,
 	/** A Custom avatar (#326): its document names its skeletal mesh's, materials' and clips' ids, so it goes after them. */
 	CustomAvatar,
+	/** An animation pack (#333 G10): its document names its clips' ids, so it goes after them. */
+	AnimPack,
 	/** A cell file of the place's scenery (large places): it names assets by id only, uploaded by a queue of its own after them. */
 	Cell,
 	/** The cell index: it names the cell files' uploaded ids, so it goes after them. */
@@ -576,6 +578,9 @@ struct MANTLEEDITOR_API FMantleConvertedWeapon
 	/** #898: FMantlePlaceAssets::SoundKey of the attack sounds (sounds.fire, sounds.fireSuppressed), empty for one the file leaves. */
 	FString FireSoundKey;
 	FString FireSuppressedSoundKey;
+
+	/** mantle #333: slot name (hold, use, equip, putAway) and the key of the animclip upload (FMantlePlaceAssetSet::Clips) that clips.<slot> names. */
+	TArray<TPair<FString, FString>> ClipKeys;
 };
 
 /**
@@ -652,6 +657,31 @@ struct MANTLEEDITOR_API FMantleConvertedCustomAvatar
 	FString ThumbnailKey;
 };
 
+/**
+ * One animation pack (#333 G10), ready but for its ids: each clip's name, the key of its animclip upload (FMantleConvertedClip::Key) and
+ * its skeleton field ("uefn" or a skeleton hash). FMantlePlaceAssetSet::AnimPackBytes writes its document (FMantleAnimPack::WriteDocument)
+ * once the clips have ids.
+ */
+struct MANTLEEDITOR_API FMantleConvertedAnimPack
+{
+	struct FEntry
+	{
+		FString Name;
+		FString ClipKey;
+		FString Skeleton;
+	};
+
+	/** The publish's key. */
+	FString Key;
+	FString Name;
+
+	/** /Game/MantleAnimPacks/<Name>: what its library item is remembered under. */
+	FString Path;
+
+	/** The clips, in the order the creator gave them. */
+	TArray<FEntry> Entries;
+};
+
 /** One file for the upload queue (F4 #338): its kind and options, bytes, content address, and the Unreal asset to name in messages. */
 struct MANTLEEDITOR_API FMantlePlaceUpload
 {
@@ -716,6 +746,9 @@ struct MANTLEEDITOR_API FMantlePlaceAssetSet
 	/** Custom avatars (#326), uploaded after the wheels: their documents name their body's, materials' and clips' ids. */
 	TArray<FMantleConvertedCustomAvatar> CustomAvatars;
 
+	/** Animation packs (#333 G10), uploaded after the Custom avatars: their documents name their clips' ids. */
+	TArray<FMantleConvertedAnimPack> AnimPacks;
+
 	/** What conversion changed or could not do, in plain words, naming the Unreal asset. Errors stop the publish. */
 	TArray<FMantleValidationIssue> Issues;
 
@@ -758,6 +791,7 @@ struct MANTLEEDITOR_API FMantlePlaceAssetSet
 	const FMantleConvertedWeapon* FindWeapon(const FString& Key) const;
 	const FMantleConvertedWheel* FindWheel(const FString& Key) const;
 	const FMantleConvertedCustomAvatar* FindCustomAvatar(const FString& Key) const;
+	const FMantleConvertedAnimPack* FindAnimPack(const FString& Key) const;
 
 	/** Records an uploaded (or already held) asset under its local key. */
 	void RecordUpload(const FString& Key, const FString& Id, const FString& Hash, int64 Bytes);
@@ -858,6 +892,9 @@ struct MANTLEEDITOR_API FMantlePlaceAssetSet
 
 	/** A Custom avatar's upload bytes: its document with the uploaded ids of its body, materials and clips. False naming the first without an id. */
 	bool CustomAvatarBytes(const FMantleConvertedCustomAvatar& Avatar, TArray<uint8>& OutBytes, FString& OutError) const;
+
+	/** An animation pack's upload bytes: its document (FMantleAnimPack::WriteDocument) with the uploaded id of each clip. False naming the first clip without an id. */
+	bool AnimPackBytes(const FMantleConvertedAnimPack& Pack, TArray<uint8>& OutBytes, FString& OutError) const;
 
 	/** A wheel's upload bytes: its document (FMantleWheelDocument::Build) with the uploaded ids of its model and materials. False naming the first without an id. */
 	bool WheelBytes(const FMantleConvertedWheel& Wheel, TArray<uint8>& OutBytes, FString& OutError) const;
@@ -1161,6 +1198,14 @@ public:
 	 * materials convert on their own, as gathered. Not cached: it is a small text file.
 	 */
 	bool ConvertWeapon(const FMantleGatheredWeapon& Weapon, FMantlePlaceAssetSet& Out);
+
+	/**
+	 * mantle #333: an item's own clips by slot (FMantleBuiltWeaponParts::Clips), converted to the UEFN mannequin's skeleton and added
+	 * to Out as animclips, checked one by one and together. OutSlotKeys gets {slot, upload key} per filled slot. False, with the
+	 * reasons in Out.Issues and no clip added, when one cannot be used.
+	 */
+	bool ConvertItemClips(const FString& WeaponName, const TMap<FName, UAnimSequence*>& Clips, FMantlePlaceAssetSet& Out,
+		TArray<TPair<FString, FString>>& OutSlotKeys);
 
 	/**
 	 * A wheel's library picture (#124), the same shared thumbnail system a weapon's uses: the creator's saved choice for this wheel

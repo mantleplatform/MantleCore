@@ -101,7 +101,7 @@ class Entity:
         """Push a physics entity: impulse is in kg*cm/s along the world axes, so its velocity changes by impulse / Mass. Does nothing while it is Anchored. Errors on an entity with no physics block."""
         ...
     def attach_to(self, target: Entity, options: dict[str, Any] = ..., /) -> None:
-        """Stick this entity to target so it follows it wherever it goes: a car, a lift or moving platform, an NPC, or a player's character (player.Character). It is sent to players once and then rides by itself, never lagging behind. options.Offset is where it sits in the target's own space (cm, (0, 0, 0) by default: the target's middle, or the bone's), options.Rotation its turn there as (pitch, yaw, roll) degrees, and options.Bone a bone or socket of the target's skeleton ('hand_r', 'head', 'spine_03') to follow instead of the whole target; Bone = 'HeldItem' follows where the player's held tool or gun sits, so a light attached there points where they aim. Attaching again moves it to the new target or offset. What can be attached: an entity a script may move (a clone, an Assets:Spawn mesh, a light, an effect, a place entity marked 'dynamic', a physics entity); a player's character, an NPC or a vehicle can't be (attach things to them instead). A physics entity is held Anchored while attached, and Detach gives it back what Anchored was, so a crate let go off a truck falls. Attached to a player, an NPC, a vehicle or a physics entity it blocks nothing, so it can't push what carries it (overlaps, Touched and raycasts still find it); attached to anything else it keeps its collision, so a floor riding a lift still holds players up. If the target goes (destroyed, or a player's character replaced when they respawn or leave), the attachment ends and the entity stays where it was. Setting its Position or Rotation, or tweening either, detaches it first. On a player's character Offset may be at most 50 cm and the entity at most 2 m across; anywhere else Offset may be up to 100 m. A place holds at most 256 attachments. Errors for an unknown Bone, a target that rides this entity, or past these limits. On the server everyone sees it; on a client only that player does (a physics entity is attached by a server script only). An attached entity can't be cloned. Example, a flashlight: `local light = Lights:Spawn('Spot', Vector3.new(0, 0, 0)) light:AttachTo(player.Character, {Bone = 'HeldItem', Offset = Vector3.new(0, 20, 0)})`."""
+        """Stick this entity to target so it follows it wherever it goes: a car, a lift or moving platform, an NPC, or a player's character (player.Character). It is sent to players once and then rides by itself, never lagging behind. options.Offset is where it sits in the target's own space (cm, (0, 0, 0) by default: the target's middle, or the bone's), options.Rotation its turn there as (pitch, yaw, roll) degrees, and options.Bone a bone or socket of the target's skeleton ('hand_r', 'head', 'spine_03') to follow instead of the whole target; Bone = 'HeldItem' follows where the player's held tool or gun sits, so a light attached there points where they aim. While a usable item or a consumable is in their hand it follows the palm holding it instead, turned as the item is (Offset and Rotation are then along the item mesh's own axes). Attaching again moves it to the new target or offset. What can be attached: an entity a script may move (a clone, an Assets:Spawn mesh, a light, an effect, a place entity marked 'dynamic', a physics entity); a player's character, an NPC or a vehicle can't be (attach things to them instead). A physics entity is held Anchored while attached, and Detach gives it back what Anchored was, so a crate let go off a truck falls. Attached to a player, an NPC, a vehicle or a physics entity it blocks nothing, so it can't push what carries it (overlaps, Touched and raycasts still find it); attached to anything else it keeps its collision, so a floor riding a lift still holds players up. If the target goes (destroyed, or a player's character replaced when they respawn or leave), the attachment ends and the entity stays where it was. Setting its Position or Rotation, or tweening either, detaches it first. On a player's character Offset may be at most 50 cm and the entity at most 2 m across; anywhere else Offset may be up to 100 m. A place holds at most 256 attachments. Errors for an unknown Bone, a target that rides this entity, or past these limits. On the server everyone sees it; on a client only that player does (a physics entity is attached by a server script only). An attached entity can't be cloned. Example, a flashlight: `local light = Lights:Spawn('Spot', Vector3.new(0, 0, 0)) light:AttachTo(player.Character, {Bone = 'HeldItem', Offset = Vector3.new(0, 20, 0)})`."""
         ...
     def clear_highlight(self) -> None:
         """Remove the outline SetHighlight drew around this entity. On the server it goes for everyone; on a client it removes only that client's own highlight (the server's, if any, shows again). Does nothing when it has none."""
@@ -213,6 +213,10 @@ class Player:
     health: Optional[float]
     health_enabled: bool
     held_tool_id: Optional[str]
+    hunger: Optional[float]
+    hunger_damage: Optional[float]
+    hunger_drain: Optional[float]
+    hunger_enabled: Optional[bool]
     input_enabled: Optional[bool]
     is_crouched: Optional[bool]
     is_grounded: Optional[bool]
@@ -224,8 +228,10 @@ class Player:
     jump_stamina_cost: Optional[float]
     max_breath: Optional[float]
     max_health: Optional[float]
+    max_hunger: Optional[float]
     max_shield: Optional[float]
     max_stamina: Optional[float]
+    max_thirst: Optional[float]
     name: str
     ping: float
     place_avatar: Optional[str]
@@ -246,6 +252,10 @@ class Player:
     stamina_regen: Optional[float]
     stamina_regen_delay: Optional[float]
     team: Optional[str]
+    thirst: Optional[float]
+    thirst_damage: Optional[float]
+    thirst_drain: Optional[float]
+    thirst_enabled: Optional[bool]
     tools_enabled: Optional[bool]
     top_tucked: bool
     user_id: str
@@ -263,6 +273,7 @@ class Player:
     crouch_started: Signal
     crouch_stopped: Signal
     damaged: Signal
+    dehydrated: Signal
     died: Signal
     dimension_changed: Signal
     dodged: Signal
@@ -270,6 +281,7 @@ class Player:
     entered_water: Signal
     grab_refused: Signal
     health_changed: Signal
+    hunger_changed: Signal
     jumped: Signal
     landed: Signal
     left_water: Signal
@@ -284,9 +296,11 @@ class Player:
     sprint_stopped: Signal
     staff_extra_used: Signal
     stamina_changed: Signal
+    starving: Signal
     stun_ended: Signal
     stunned: Signal
     surfaced: Signal
+    thirst_changed: Signal
     went_underwater: Signal
     def fade_screen(self, options: Optional[dict[str, Any]] = ..., /) -> None:
         """Fade this player's screen to a color and back (server only), as Camera:Fade does on their own client: player:FadeScreen({To = 1, Duration = 0.4, Audio = true}), move them, then player:FadeScreen({To = 0}). options: To (how covered the screen ends, 0 clear to 1 solid color, default 1), Duration (seconds, 0 to 60, default 0.5; 0 cuts), Color ('#RRGGBB', default black), Audio (default false: true turns all in-game sound down with the picture, all the way at 1; voice chat is not faded; a later fade back toward clear brings the sound up with the picture) and Hold (default true: the screen stays at To once there; false clears it when the fade ends, for a flash). The fade runs from wherever the screen is now, so a fade back in started halfway through a fade out turns back without a jump, and a new fade replaces the last one, its color at once. A fade ending at 0 clears the screen and the sound. Only the 3D picture fades: the HUD, script UI (labels placed in the world included) and the Esc menu draw over it and stay usable. It is kept through a respawn (so a fade can cover one) and clears at once when the script that made it stops. An unknown option or a value of the wrong type is an error that names it. The player's client scripts can fade too; the last fade wins. Does nothing for a player who has left."""
@@ -335,7 +349,7 @@ Example: player:Launch(Vector3.new(0, 0, 1500), {OverrideZ = true})"""
         """Call handler with the player's attribute value now and every time it changes. The easy way to keep a HUD or nameplate in sync."""
         ...
     def play_clip(self, clip: str, options: dict[str, Any] = ..., /) -> bool:
-        """Play a clip on the player's body, on the server, and tell everyone (a player who joins later sees it in step). For now this works on a player who is a Custom avatar (SetAvatar): clip is one of its slots ('roar', 'attack'), 'slot:N' (the Nth clip of a slot, from 0), one of its extras by name, or a place clip id (ast_...) made on the avatar's own skeleton. On a player in a human avatar it returns false (clips on human players come with the creator-clips work, #333). Options: Layer 'full' (the whole body, the default) or 'upper' (from the avatar's upper-body bone up, the legs keep moving; an avatar with no upper-body bone plays it full); Loop (left out: a slot's own rule, so an attack plays once and a walk loops); PlayRate (0.1 to 4, 1 by default); StartOffset (seconds into the clip); BlendIn and BlendOut (seconds, 0 to 2, 0.2 when left out: the fade into the clip and out of it); StopOnMove (stop when the player moves); KeepTool (a Custom avatar holds no tool). The last call wins: a new clip replaces the one that plays (ClipEnded 'replaced'). Returns false, and plays nothing, with a reason in the script log, when the clip is unknown, the player is dead, or they are not a Custom avatar."""
+        """Play a clip on the player's body, on the server, and tell everyone (a player who joins later sees it in step). On a player in a human avatar, clip is a place clip id (ast_...) made on the UEFN mannequin, or a built-in clip: 'pickup', 'drink', 'use', 'sit_bench' (loops), 'fidget' or 'look_around'. On a Custom avatar (SetAvatar), clip is one of its slots ('roar', 'attack'), 'slot:N' (the Nth clip of a slot, from 0), one of its extras by name, or a place clip id made on the avatar's own skeleton. On either, clip can be '<pack>/<name>': the clip named name in the animation pack the place pins under the storage name pack (an avatarStorage entry of kind animPack), made on the body's skeleton. Options: Layer 'full' (the whole body, the default) or 'upper' (the upper body: from spine_01 up on a human, from the avatar's upper-body bone up on a Custom avatar, which plays it full when it has none; the legs keep moving); Loop (left out: a slot's own rule, so an attack plays once and a walk loops; a place clip plays once); PlayRate (0.1 to 4, 1 by default); StartOffset (seconds into the clip); BlendIn and BlendOut (seconds, 0 to 2, 0.2 when left out: the fade into the clip and out of it); StopOnMove (stop when the player moves or leaves the ground); KeepTool (a full-body clip on a human puts the held tool away unless KeepTool is true; a Custom avatar holds no tool). The clip ends early when the player dies, is knocked down or sits, when they attack, reload or aim, and (a full-body clip) when they climb, vault or dodge or react to a hit; an upper-body clip steps aside for a climb or vault and comes back after it. The last call wins: a new clip replaces the one that plays (ClipEnded 'replaced'), an emote replaces the clip and a clip the emote. Returns false, and plays nothing, with a reason in the script log, when the clip is unknown or made on another skeleton (a pack the place does not pin, or a name the pack lacks, is unknown), or the player is dead, knocked down or seated."""
         ...
     def ragdoll(self, seconds: Optional[float] = ..., velocity: Optional[Vector3] = ..., /) -> bool:
         """Knock the character down: it goes limp for everyone, the player cannot move or act, and when the time is up (or Recover is called) it stands back up where it lies with a get-up animation. seconds is how long to stay down, 0.1 to 300; leave it out to stay down until Recover (at most five minutes). velocity is an optional shove in centimeters per second; without it the character keeps the speed it had. Ragdolled fires now and Recovered when it gets up. Returns false when the player has no character on foot, is dead, is sitting in a vehicle or is already knocked down."""
@@ -369,7 +383,7 @@ TopDown options: Distance (cm from the character, default 1400), MinDistance and
         """Stop the clip PlayClip started on the player; ClipEnded fires with 'stopped'. blendOut (seconds, 0 to 2) is how long the body takes to fade out of the clip; left out, the clip's own BlendOut (0.2 s by default). Returns false when nothing played."""
         ...
     def take_damage(self, amount: float, source: Optional[Player] = ..., damageType: Optional[str] = ..., /) -> bool:
-        """Hurt the character through the same path weapons use, so the game's damage rules apply: friendly fire, Armor, then Shield, then health. source is the player to credit: if this hit kills, Died names them as the killer. damageType tags the hit for Damaged and Died ('Generic' when left out); use a built-in such as 'Bullet', 'Melee', 'Explosion', 'Fall', 'Vehicle', 'Area', 'Magic' or 'Drown', or any word of your own up to 32 characters, such as 'Poison'. Returns false when the player has no character on foot (respawning or driving), is already dead, or nothing got through (friendly fire off, or Armor 100)."""
+        """Hurt the character through the same path weapons use, so the game's damage rules apply: friendly fire, Armor, then Shield, then health. source is the player to credit: if this hit kills, Died names them as the killer. damageType tags the hit for Damaged and Died ('Generic' when left out); use a built-in such as 'Bullet', 'Melee', 'Explosion', 'Fall', 'Vehicle', 'Area', 'Magic', 'Drown', 'Hunger' or 'Thirst', or any word of your own up to 32 characters, such as 'Poison'. Returns false when the player has no character on foot (respawning or driving), is already dead, or nothing got through (friendly fire off, or Armor 100)."""
         ...
     def teleport(self, position: Vector3, /) -> bool:
         """Move the player's character instantly. Always lands exactly at position, even inside solid geometry; returns false only when the player has no character to move right now."""
@@ -941,6 +955,7 @@ class _BackpackService:
     item_used: Signal
     loadout_changed: Signal
     local_changed: Signal
+    tool_used: Signal
     def apply_loadout(self, player: Player, toolId: str, loadout: dict[str, Any], /) -> dict[str, Any]:
         """Put a whole loadout on the weapon, all or nothing: the slots it does not name end up empty, the stats it does not name go back to 1, and a loadout with no round key leaves the weapon's round as it is (1.81: ClearRound takes it off). Returns { ok = true }, or { ok = false, error = ... } as SetAttachment does ('not an option' when the loadout names an option the weapon no longer has, for the script to decide what to do). A loadout that is not the right shape errors."""
         ...

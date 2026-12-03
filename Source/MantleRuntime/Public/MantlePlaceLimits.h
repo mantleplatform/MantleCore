@@ -620,8 +620,19 @@ struct MANTLERUNTIME_API FMantlePlaceLimits
 	/** True when Id is "uid_" followed by 1 to 40 of a-z, 0-9 and '_'. */
 	static bool IsUIDocumentId(const FString& Id);
 
-	/** storage[]: the library items a place holds, 0 to this many. Mirrors the schema's maxItems. */
-	static constexpr int32 MaxStorageEntries = 32;
+	/**
+	 * storage[]: the library items a place holds, 0 to this many. Mirrors the schema's maxItems and the backend. It is
+	 * what one storage resolve request holds: the API reads at most 64 KiB of its body and an entry takes at most 70
+	 * bytes of it.
+	 */
+	static constexpr int32 MaxStorageEntries = 936;
+
+	/**
+	 * How many storage[] entries may be anything but a script package: vehicles, weapons and wheels count together
+	 * (script packages have no limit of their own). A place file does not say an entry's kind, so the parser cannot
+	 * count them; the editor does where it knows the kind, and the backend's publish does. Mirrors the backend.
+	 */
+	static constexpr int32 MaxStoredItems = 32;
 
 	/** avatarStorage[]: the avatar items and custom avatars a place stores, 0 to this many (#296). Mirrors the schema's maxItems. */
 	static constexpr int32 MaxAvatarStorageEntries = 1000;

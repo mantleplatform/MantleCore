@@ -3,11 +3,17 @@
 #include "MantleAccessoryPlacement.h"
 #include "MantleAccessorySettings.h"
 #include "MantleAvatarContract.h"
+#include "MantleBuiltInMannequin.h"
+#include "MantleEmoteRetarget.h"
 #include "MantleClipAnimInstance.h"
 #include "MantleCosmeticPreview.h"
 #include "MantleCosmeticPreviewRetarget.h"
 #include "MantleCosmeticThumbnail.h"
 
+#include "Animation/AnimSingleNodeInstance.h"
+#include "AnimationRuntime.h"
+#include "SceneManagement.h"
+#include "Settings/LevelEditorViewportSettings.h"
 #include "Animation/AnimationAsset.h"
 #include "Animation/Skeleton.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -55,9 +61,58 @@ namespace MantleCosmeticPreviewViewportPrivate
 			EngineShowFlags.SetGrid(false);
 		}
 
+		/** What the camera holds whole. The view's shape is known only once the widget is laid out, so a new size frames it again. */
+		void SetFrame(const FBox& Box)
+		{
+			FrameBox = Box;
+			ApplyFrame();
+		}
+
+		const FBox& GetFrame() const { return FrameBox; }
+
+		/** The body, drawn as a figure of its bones when it is Mantle's built-in mannequin: that mesh has nothing of its own to show. */
+		TWeakObjectPtr<USkeletalMeshComponent> Figure;
+
+		using FEditorViewportClient::Draw;
+		virtual void Draw(const FSceneView* View, FPrimitiveDrawInterface* PDI) override
+		{
+			FEditorViewportClient::Draw(View, PDI);
+			const USkeletalMeshComponent* Body = Figure.Get();
+			const USkeletalMesh* Mesh = Body && Body->IsVisible() ? Body->GetSkeletalMeshAsset() : nullptr;
+			if (!Mesh || !FMantleBuiltInMannequin::Is(Mesh))
+			{
+				return;
+			}
+			const FReferenceSkeleton& Skeleton = Mesh->GetRefSkeleton();
+			const FLinearColor Color(0.85f, 0.55f, 0.25f);
+			for (int32 Bone = 0; Bone < Skeleton.GetNum(); ++Bone)
+			{
+				const int32 Parent = Skeleton.GetParentIndex(Bone);
+				const FName Name = Skeleton.GetBoneName(Bone);
+				if (Parent <= 0 || !FMantleEmoteRetarget::IsBodyBone(Name))
+				{
+					continue;
+				}
+				const FVector From = Body->GetBoneTransform(Parent).GetLocation();
+				const FVector To = Body->GetBoneTransform(Bone).GetLocation();
+				const FString Text = Name.ToString();
+				const bool bFinger = Text.StartsWith(TEXT("thumb")) || Text.StartsWith(TEXT("index")) || Text.StartsWith(TEXT("middle"))
+					|| Text.StartsWith(TEXT("ring")) || Text.StartsWith(TEXT("pinky"));
+				PDI->DrawLine(From, To, Color, SDPG_World, bFinger ? 0.9f : 4.0f);
+				if (Name == TEXT("head"))
+				{
+					DrawWireSphere(PDI, To + (To - From).GetSafeNormal() * 8.0, Color, 10.0, 16, SDPG_World, 1.0f);
+				}
+			}
+		}
+
 		virtual void Tick(float DeltaSeconds) override
 		{
 			FEditorViewportClient::Tick(DeltaSeconds);
+			if (FrameBox.IsValid && Viewport && Viewport->GetSizeXY() != FramedSize)
+			{
+				ApplyFrame();
+			}
 			if (UWorld* World = Stage.GetWorld())
 			{
 				World->Tick(LEVELTICK_All, DeltaSeconds);
@@ -65,11 +120,34 @@ namespace MantleCosmeticPreviewViewportPrivate
 		}
 
 	private:
+		void ApplyFrame()
+		{
+			if (!FrameBox.IsValid)
+			{
+				return;
+			}
+			FramedSize = Viewport ? Viewport->GetSizeXY() : FIntPoint::ZeroValue;
+			const float Fit = SMantleCosmeticPreviewViewport::FitFieldOfView(ViewFOV, FramedSize,
+				GetDefault<ULevelEditorViewportSettings>()->AspectRatioAxisConstraint, AspectRatio);
+			SetViewLocation(FMantleCosmeticThumbnail::FrameCamera(FrameBox, BodyViewRotation(), Fit, FMantleCosmeticThumbnail::FrameMargin));
+			SetViewRotation(BodyViewRotation());
+			Invalidate();
+		}
+
+		static FRotator BodyViewRotation();
+
 		FPreviewScene& Stage;
+		FBox FrameBox = FBox(ForceInit);
+		FIntPoint FramedSize = FIntPoint::ZeroValue;
 	};
 
 	/** The thumbnail's body view: 20 degrees off the front (meshes face +Y), slightly from above. */
 	const FRotator BodyView(-4.0f, -70.0f, 0.0f);
+
+	FRotator FPreviewViewportClient::BodyViewRotation()
+	{
+		return BodyView;
+	}
 
 	USkeletalMeshComponent* MakeComponent(FPreviewScene& Stage)
 	{
@@ -95,10 +173,18 @@ void SMantleCosmeticPreviewViewport::Construct(const FArguments& InArgs)
 	AccessoryComponent->SetCanEverAffectNavigation(false);
 	AccessoryComponent->SetVisibility(false);
 	Scene->AddComponent(AccessoryComponent, FTransform::Identity);
+	HeldSkeletalComponent = MakeComponent(*Scene);
+	HeldStaticComponent = NewObject<UStaticMeshComponent>(GetTransientPackage(), NAME_None, RF_Transient);
+	HeldStaticComponent->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+	HeldStaticComponent->SetGenerateOverlapEvents(false);
+	HeldStaticComponent->SetCanEverAffectNavigation(false);
+	HeldStaticComponent->SetVisibility(false);
+	Scene->AddComponent(HeldStaticComponent, FTransform::Identity);
 	// #283: never drawn, but it animates and refreshes its bones every frame: the avatar's retarget reads them.
 	DriverComponent = MakeComponent(*Scene);
 	DriverComponent->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 	SEditorViewport::Construct(SEditorViewport::FArguments());
+	static_cast<MantleCosmeticPreviewViewportPrivate::FPreviewViewportClient&>(*Client).Figure = BodyComponent;
 }
 
 SMantleCosmeticPreviewViewport::~SMantleCosmeticPreviewViewport()
@@ -123,6 +209,8 @@ void SMantleCosmeticPreviewViewport::AddReferencedObjects(FReferenceCollector& C
 	Collector.AddReferencedObject(FaceComponent);
 	Collector.AddReferencedObject(GarmentComponent);
 	Collector.AddReferencedObject(AccessoryComponent);
+	Collector.AddReferencedObject(HeldStaticComponent);
+	Collector.AddReferencedObject(HeldSkeletalComponent);
 	Collector.AddReferencedObject(DriverComponent);
 	Collector.AddReferencedObject(Animation);
 	Collector.AddReferencedObject(AvatarRetargeter);
@@ -155,6 +243,7 @@ void SMantleCosmeticPreviewViewport::Show(const FMantlePreviewView& View)
 		return;
 	}
 	LeaveAvatarMode();
+	SetHeldItem(nullptr, NAME_None, FTransform::Identity);
 	AccessoryComponent->SetVisibility(false);
 	AccessoryComponent->SetStaticMesh(nullptr);
 	BodyComponent->SetSkeletalMeshAsset(View.Body);
@@ -393,6 +482,7 @@ void SMantleCosmeticPreviewViewport::LeaveAvatarMode()
 void SMantleCosmeticPreviewViewport::ClearStage()
 {
 	LeaveAvatarMode();
+	SetHeldItem(nullptr, NAME_None, FTransform::Identity);
 	AccessoryComponent->SetVisibility(false);
 	AccessoryComponent->SetStaticMesh(nullptr);
 	for (USkeletalMeshComponent* Component : { BodyComponent.Get(), FaceComponent.Get(), GarmentComponent.Get(), DriverComponent.Get() })
@@ -440,12 +530,100 @@ void SMantleCosmeticPreviewViewport::Frame(const USkeletalMesh* Body)
 	{
 		return;
 	}
-	const FBox Bounds = Body->GetImportedBounds().GetBox();
-	if (!Bounds.IsValid)
+	static_cast<MantleCosmeticPreviewViewportPrivate::FPreviewViewportClient&>(*Client).SetFrame(BodyBox(Body));
+}
+
+FBox SMantleCosmeticPreviewViewport::BodyBox(const USkeletalMesh* Body)
+{
+	if (!Body)
 	{
-		return;
+		return FBox(ForceInit);
 	}
-	const FRotator View = MantleCosmeticPreviewViewportPrivate::BodyView;
-	Client->SetViewLocation(FMantleCosmeticThumbnail::FrameCamera(Bounds, View, Client->ViewFOV, FMantleCosmeticThumbnail::FrameMargin));
-	Client->SetViewRotation(View);
+	if (!FMantleBuiltInMannequin::Is(Body))
+	{
+		return Body->GetImportedBounds().GetBox();
+	}
+	// The built-in mannequin's one triangle says nothing about its size: its bones at rest do.
+	TArray<FTransform> Rest;
+	FAnimationRuntime::FillUpComponentSpaceTransforms(Body->GetRefSkeleton(), Body->GetRefSkeleton().GetRefBonePose(), Rest);
+	FBox Box(ForceInit);
+	for (int32 Bone = 0; Bone < Rest.Num(); ++Bone)
+	{
+		if (FMantleEmoteRetarget::IsBodyBone(Body->GetRefSkeleton().GetBoneName(Bone)))
+		{
+			Box += Rest[Bone].GetLocation();
+		}
+	}
+	// The crown above the head bone, and the flesh around the others.
+	return Box.ExpandBy(FVector(6.0, 6.0, 0.0), FVector(6.0, 6.0, 18.0));
+}
+
+float SMantleCosmeticPreviewViewport::FitFieldOfView(float ViewFOV, const FIntPoint& Size, int32 AxisConstraint, float CameraAspect)
+{
+	if (Size.X <= 0 || Size.Y <= 0)
+	{
+		return ViewFOV;
+	}
+	// FEditorViewportClient::CalcSceneView: which tangent the view's FOV sets, and the other from the widget's shape.
+	const double Base = FMath::Tan(FMath::DegreesToRadians(static_cast<double>(ViewFOV)) * 0.5);
+	const double Shape = static_cast<double>(Size.X) / Size.Y;
+	const bool bMaintainX = AxisConstraint == AspectRatio_MaintainXFOV || (AxisConstraint == AspectRatio_MajorAxisFOV && Size.X > Size.Y);
+	const double Vertical = bMaintainX ? Base / Shape : (CameraAspect != 0.0f ? Base / CameraAspect : Base);
+	const double Horizontal = bMaintainX ? Base : Vertical * Shape;
+	return static_cast<float>(FMath::RadiansToDegrees(FMath::Atan(FMath::Min(Horizontal, Vertical)) * 2.0));
+}
+
+void SMantleCosmeticPreviewViewport::PoseAt(float Time)
+{
+	if (BodyComponent && BodyComponent->GetSingleNodeInstance())
+	{
+		BodyComponent->SetPosition(Time, /*bFireNotifies*/ false);
+		BodyComponent->TickAnimation(0.0f, false);
+		BodyComponent->RefreshBoneTransforms();
+	}
+}
+
+bool SMantleCosmeticPreviewViewport::SetHeldItem(UStreamableRenderAsset* Mesh, FName Socket, const FTransform& Local)
+{
+	if (!BodyComponent || !HeldStaticComponent || !HeldSkeletalComponent)
+	{
+		return false;
+	}
+	const bool bFits = Mesh && GetShownBody() && BodyComponent->DoesSocketExist(Socket);
+	UStaticMesh* Static = bFits ? Cast<UStaticMesh>(Mesh) : nullptr;
+	USkeletalMesh* Skeletal = bFits ? Cast<USkeletalMesh>(Mesh) : nullptr;
+	HeldStaticComponent->SetStaticMesh(Static);
+	HeldStaticComponent->SetVisibility(Static != nullptr);
+	HeldSkeletalComponent->SetSkeletalMeshAsset(Skeletal);
+	HeldSkeletalComponent->SetVisibility(Skeletal != nullptr);
+	USceneComponent* Held = GetHeldItem();
+	if (Held)
+	{
+		Held->AttachToComponent(BodyComponent, FAttachmentTransformRules::KeepRelativeTransform, Socket);
+		Held->SetRelativeTransform(Local);
+	}
+	if (Client.IsValid())
+	{
+		Client->Invalidate();
+	}
+	return Held != nullptr;
+}
+
+USceneComponent* SMantleCosmeticPreviewViewport::GetHeldItem() const
+{
+	if (HeldStaticComponent && HeldStaticComponent->GetStaticMesh())
+	{
+		return HeldStaticComponent;
+	}
+	return HeldSkeletalComponent && HeldSkeletalComponent->GetSkeletalMeshAsset() ? HeldSkeletalComponent.Get() : nullptr;
+}
+
+FTransform SMantleCosmeticPreviewViewport::GetBodySocket(FName Socket) const
+{
+	return BodyComponent ? BodyComponent->GetSocketTransform(Socket) : FTransform::Identity;
+}
+
+FBox SMantleCosmeticPreviewViewport::GetFrameBox() const
+{
+	return Client.IsValid() ? static_cast<const MantleCosmeticPreviewViewportPrivate::FPreviewViewportClient&>(*Client).GetFrame() : FBox(ForceInit);
 }

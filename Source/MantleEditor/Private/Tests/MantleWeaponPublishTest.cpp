@@ -402,7 +402,7 @@ bool FMantleWeaponPublishSourceTest::RunTest(const FString& Parameters)
 	using namespace MantleWeaponPublishTestPrivate;
 	TestFalse(TEXT("a name outside the builder's folder is refused"), FMantleWeaponPublishSource::ProblemWith(TEXT("..\\Elsewhere")).IsEmpty());
 	TestTrue(TEXT("a weapon with no settings file is refused in plain words"),
-		FMantleWeaponPublishSource::ProblemWith(TEXT("ZzNoSuchWeapon")).Contains(TEXT("Press Create weapon")));
+		FMantleWeaponPublishSource::ProblemWith(TEXT("ZzNoSuchWeapon")).Contains(TEXT("Press Create item")));
 
 	{
 		FBuiltWeaponFolder Sword(TEXT("melee_1h"));

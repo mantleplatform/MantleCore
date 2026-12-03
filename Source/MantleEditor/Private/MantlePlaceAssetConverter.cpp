@@ -1,6 +1,8 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantlePlaceAssetConverter.h"
 #include "MantleAnimClipWriter.h"
+#include "MantleCreatorClips.h"
+#include "MantleAnimPack.h"
 #include "MantleCustomAvatar.h"
 #include "MantleCosmeticExport.h"
 #include "MantleHeightfieldReader.h"
@@ -1332,6 +1334,11 @@ const FMantleConvertedCustomAvatar* FMantlePlaceAssetSet::FindCustomAvatar(const
 	return CustomAvatars.FindByPredicate([&Key](const FMantleConvertedCustomAvatar& Avatar) { return Avatar.Key == Key; });
 }
 
+const FMantleConvertedAnimPack* FMantlePlaceAssetSet::FindAnimPack(const FString& Key) const
+{
+	return AnimPacks.FindByPredicate([&Key](const FMantleConvertedAnimPack& Pack) { return Pack.Key == Key; });
+}
+
 void FMantlePlaceAssetSet::RecordUpload(const FString& Key, const FString& Id, const FString& Hash, int64 Bytes)
 {
 	FMantlePlaceUploadedRef& Ref = Uploaded.FindOrAdd(Key);
@@ -1538,6 +1545,28 @@ bool FMantlePlaceAssetSet::CustomAvatarBytes(const FMantleConvertedCustomAvatar&
 	return true;
 }
 
+bool FMantlePlaceAssetSet::AnimPackBytes(const FMantleConvertedAnimPack& Pack, TArray<uint8>& OutBytes, FString& OutError) const
+{
+	TArray<FMantleAnimPack::FEntry> Entries;
+	for (const FMantleConvertedAnimPack::FEntry& Source : Pack.Entries)
+	{
+		const FMantlePlaceUploadedRef* Ref = Uploaded.Find(Source.ClipKey);
+		if (!Ref || Ref->Id.IsEmpty())
+		{
+			OutError = FString::Printf(TEXT("Animation pack '%s' was not uploaded because its clip '%s' could not be."), *Pack.Name, *Source.Name);
+			return false;
+		}
+		FMantleAnimPack::FEntry& Out = Entries.AddDefaulted_GetRef();
+		Out.Name = Source.Name;
+		Out.AssetId = Ref->Id;
+		Out.Skeleton = Source.Skeleton;
+	}
+	const FTCHARToUTF8 Utf8(*FMantleAnimPack::WriteDocument(Entries));
+	OutBytes.SetNumUninitialized(Utf8.Length());
+	FMemory::Memcpy(OutBytes.GetData(), Utf8.Get(), Utf8.Length());
+	return true;
+}
+
 bool FMantlePlaceAssetSet::WheelBytes(const FMantleConvertedWheel& Wheel, TArray<uint8>& OutBytes, FString& OutError) const
 {
 	const FMantlePlaceUploadedRef* MeshRef = Uploaded.Find(Wheel.MeshKey);
@@ -1685,6 +1714,18 @@ bool FMantlePlaceAssetSet::WeaponBytes(const FMantleConvertedWeapon& Weapon, TAr
 			return false;
 		}
 		(*SoundsBlock)->SetStringField(Sound.Key, SoundRef->Id);
+	}
+	// mantle #333: the item's own clips by uploaded id.
+	for (const TPair<FString, FString>& Slot : Weapon.ClipKeys)
+	{
+		const TSharedPtr<FJsonObject>* ClipsBlock = nullptr;
+		const FMantlePlaceUploadedRef* ClipRef = Uploaded.Find(Slot.Value);
+		if (!Root->TryGetObjectField(TEXT("clips"), ClipsBlock) || !ClipsBlock || !ClipRef || ClipRef->Id.IsEmpty())
+		{
+			OutError = FString::Printf(TEXT("Weapon '%s' was not uploaded because its %s clip could not be."), *Weapon.Name, *Slot.Key);
+			return false;
+		}
+		(*ClipsBlock)->SetStringField(Slot.Key, ClipRef->Id);
 	}
 	FString Json;
 	const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer = TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Json);
@@ -1864,6 +1905,23 @@ bool FMantlePlaceAssetSet::TakeUploads(EMantlePlaceUploadStage Stage, TArray<FMa
 			}
 			Upload.Hash = FMantleSha256::AssetHash(Upload.Bytes);
 			Upload.SourceName = Avatar.Name;
+			OutUploads.Add(MoveTemp(Upload));
+		}
+		return true;
+	case EMantlePlaceUploadStage::AnimPack:
+		for (const FMantleConvertedAnimPack& Pack : AnimPacks)
+		{
+			FMantlePlaceUpload Upload;
+			Upload.Key = Pack.Key;
+			Upload.Stage = Stage;
+			Upload.Options.Kind = FMantleAnimPack::DocumentKind();
+			if (!AnimPackBytes(Pack, Upload.Bytes, OutError))
+			{
+				OutUploads.Reset();
+				return false;
+			}
+			Upload.Hash = FMantleSha256::AssetHash(Upload.Bytes);
+			Upload.SourceName = Pack.Name;
 			OutUploads.Add(MoveTemp(Upload));
 		}
 		return true;
@@ -3684,6 +3742,94 @@ bool FMantlePlaceAssetConverter::ConvertVehicle(UMantleVehicleSource* Vehicle, F
 	return true;
 }
 
+// mantle #333: an item's own clips, converted to the UEFN mannequin's skeleton (retargeted when they are made on another body) and
+// uploaded as animclips. Checked one by one (the place clip limits), then together (8 MiB). One animation in two
+// slots uploads once.
+bool FMantlePlaceAssetConverter::ConvertItemClips(const FString& WeaponName, const TMap<FName, UAnimSequence*>& Clips, FMantlePlaceAssetSet& Out,
+	TArray<TPair<FString, FString>>& OutSlotKeys)
+{
+	using namespace MantlePlaceAssetConverterPrivate;
+	const FMantlePlaceAssetLimits ClipLimits = FMantlePlaceAssetLimits::FromContract();
+	TArray<const FMantleCreatorClip*> Distinct;
+	TArray<FMantleConvertedClip> Made;
+	TArray<FMantleCreatorClip> Creator;
+	Creator.Reserve(Clips.Num());
+	TSet<FString> Counted;
+	bool bRefused = false;
+	for (const TCHAR* SlotName : FMantleCreatorClips::ItemSlotNames())
+	{
+		UAnimSequence* const* Found = Clips.Find(FName(SlotName));
+		if (!Found || !*Found)
+		{
+			continue;
+		}
+		UAnimSequence* Sequence = *Found;
+		const FString ClipKey = FString::Printf(TEXT("itemclip:%s"), *Sequence->GetPathName());
+		OutSlotKeys.Emplace(SlotName, ClipKey);
+		if (Made.ContainsByPredicate([&ClipKey](const FMantleConvertedClip& Each) { return Each.Key == ClipKey; }) || Counted.Contains(ClipKey))
+		{
+			continue;
+		}
+		if (const FMantleConvertedClip* Earlier = Out.FindClip(ClipKey))
+		{
+			// Already converted for another weapon: it still counts toward this item's total.
+			Counted.Add(ClipKey);
+			Creator.AddDefaulted_GetRef().Bytes = Earlier->Bytes;
+			Distinct.Add(&Creator.Last());
+			continue;
+		}
+		FMantleCreatorClip& Clip = Creator.AddDefaulted_GetRef();
+		FString ClipError;
+		TArray<FMantleValidationIssue> Checked;
+		if (!FMantleCreatorClips::ConvertToUefn(Sequence, Clip, ClipError))
+		{
+			Out.Issues.Add(ErrorIssue(FString::Printf(TEXT("The %s clip '%s' of weapon '%s' can't be used: %s"), SlotName, *Sequence->GetName(), *WeaponName, *ClipError),
+				TEXT("Pick an animation made on the UEFN Mannequin, a MetaHuman, the UE5 Mannequin or the UE4 Mannequin.")));
+			bRefused = true;
+			continue;
+		}
+		if (!FMantleCreatorClips::CheckClip(Sequence->GetName(), Sequence, &Clip, ClipLimits, Checked))
+		{
+			bRefused = true;
+		}
+		for (FMantleValidationIssue& Issue : Checked)
+		{
+			Out.Issues.Add(MoveTemp(Issue));
+		}
+		Distinct.Add(&Clip);
+		FMantleConvertedClip& Upload = Made.AddDefaulted_GetRef();
+		Upload.Key = ClipKey;
+		Upload.Name = FString::Printf(TEXT("%s %s"), *WeaponName, SlotName);
+		Upload.Path = Sequence->GetPathName();
+		Upload.Frames = Clip.Frames;
+		Upload.Tracks = Clip.Tracks;
+		Upload.SkeletonHash = Clip.SkeletonHash;
+		Upload.Bytes = Clip.Bytes;
+		Upload.Hash = Clip.Hash;
+		UE_LOG(LogMantle, Log, TEXT("MANTLE_ITEM_CLIP %s slot=%s frames=%d tracks=%d bytes=%d skeleton=%s. %s"), *WeaponName, SlotName, Clip.Frames, Clip.Tracks,
+			Clip.Bytes.Num(), *Clip.SkeletonHash, *Clip.Note);
+	}
+	TArray<FMantleValidationIssue> TotalIssues;
+	if (!FMantleCreatorClips::CheckItemTotal(Distinct, TotalIssues))
+	{
+		bRefused = true;
+	}
+	for (FMantleValidationIssue& Issue : TotalIssues)
+	{
+		Issue.Problem = FString::Printf(TEXT("Weapon '%s': %s"), *WeaponName, *Issue.Problem);
+		Out.Issues.Add(MoveTemp(Issue));
+	}
+	if (bRefused)
+	{
+		return false;
+	}
+	for (FMantleConvertedClip& Upload : Made)
+	{
+		Out.Clips.Add(MoveTemp(Upload));
+	}
+	return true;
+}
+
 bool FMantlePlaceAssetConverter::ConvertWeapon(const FMantleGatheredWeapon& Weapon, FMantlePlaceAssetSet& Out)
 {
 	using namespace MantlePlaceAssetConverterPrivate;
@@ -3696,7 +3842,7 @@ bool FMantlePlaceAssetConverter::ConvertWeapon(const FMantleGatheredWeapon& Weap
 	if (!Mesh || !FFileHelper::LoadFileToString(Text, *AMantleWeaponSpawnPoint::BuiltDocumentFile(Weapon.Name)))
 	{
 		Out.Issues.Add(ErrorIssue(FString::Printf(TEXT("The weapon '%s' could not be loaded."), *Weapon.Name),
-			TEXT("Open Tools > Mantle > Build a weapon and press Create weapon again, then publish again.")));
+			TEXT("Open Tools > Mantle > Build an item and press Create item again, then publish again.")));
 		return false;
 	}
 	FMantleBuiltWeaponParts Parts;
@@ -3704,7 +3850,7 @@ bool FMantlePlaceAssetConverter::ConvertWeapon(const FMantleGatheredWeapon& Weap
 	if (!Problem.IsEmpty())
 	{
 		Out.Issues.Add(ErrorIssue(FString::Printf(TEXT("The weapon '%s' %s."), *Weapon.Name, *Problem),
-			TEXT("Open Tools > Mantle > Build a weapon and press Create weapon again, then publish again.")));
+			TEXT("Open Tools > Mantle > Build an item and press Create item again, then publish again.")));
 		return false;
 	}
 	FMantleConvertedWeapon Converted;
@@ -3755,7 +3901,12 @@ bool FMantlePlaceAssetConverter::ConvertWeapon(const FMantleGatheredWeapon& Weap
 	ReadPart(Parts.Projectile, Converted.Projectile);
 	Converted.FireSoundKey = Parts.Fire ? FMantlePlaceAssets::SoundKey(Parts.Fire) : FString();
 	Converted.FireSuppressedSoundKey = Parts.FireSuppressed ? FMantlePlaceAssets::SoundKey(Parts.FireSuppressed) : FString();
-	// #124: its library picture, from the creator's choice (the weapon builder's Thumbnail step) or Automatic: the model in the catalog's thumbnail scene. A texture
+	// mantle #333: an item's own clips, uploaded as animclips before the weapon.
+	if (!ConvertItemClips(Weapon.Name, Parts.Clips, Out, Converted.ClipKeys))
+	{
+		return false;
+	}
+	// #124: its library picture, from the creator's choice (the item builder's Thumbnail step) or Automatic: the model in the catalog's thumbnail scene. A texture
 	// upload beside the weapon's, like a vehicle's, named on its library item. A weapon that cannot get one (no renderer) publishes without, as before.
 	{
 		FMantleThumbnailChoice Choice;
@@ -3776,19 +3927,19 @@ bool FMantlePlaceAssetConverter::ConvertWeapon(const FMantleGatheredWeapon& Weap
 			Converted.ThumbnailKey = Out.AddTexture(MoveTemp(Texture));
 			if (!Picture.Warning.IsEmpty())
 			{
-				Out.Issues.Add(WarningIssue(FString::Printf(TEXT("The weapon '%s' thumbnail: %s"), *Weapon.Name, *Picture.Warning), TEXT("Use a bigger picture in the weapon builder's Thumbnail step.")));
+				Out.Issues.Add(WarningIssue(FString::Printf(TEXT("The weapon '%s' thumbnail: %s"), *Weapon.Name, *Picture.Warning), TEXT("Use a bigger picture in the item builder's Thumbnail step.")));
 			}
 		}
 		else if (Choice.Mode == EMantleThumbnailMode::Custom)
 		{
 			Out.Issues.Add(ErrorIssue(FString::Printf(TEXT("The weapon '%s' thumbnail's custom image could not be used: %s"), *Weapon.Name, *Picture.Error),
-				TEXT("Open Tools > Mantle > Build a weapon, choose another picture in the Thumbnail step, press Create weapon, then publish again.")));
+				TEXT("Open Tools > Mantle > Build an item, choose another picture in the Thumbnail step, press Create item, then publish again.")));
 			return false;
 		}
 		else if (FMantleCosmeticThumbnail::CanCapture())
 		{
 			Out.Issues.Add(WarningIssue(FString::Printf(TEXT("The weapon '%s' thumbnail could not be taken (%s), so its library card has no picture."), *Weapon.Name, *Picture.Error),
-				TEXT("Publish again; if it keeps happening, choose a Custom image in the weapon builder's Thumbnail step.")));
+				TEXT("Publish again; if it keeps happening, choose a Custom image in the item builder's Thumbnail step.")));
 		}
 	}
 	Out.Weapons.Add(MoveTemp(Converted));

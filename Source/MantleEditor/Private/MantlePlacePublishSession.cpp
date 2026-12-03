@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantlePlacePublishSession.h"
+#include "MantleAnimPack.h"
 #include "MantleCustomAvatar.h"
 #include "MantlePlaceThumbnail.h"
 #include "MantleMinimap.h"
@@ -1797,6 +1798,23 @@ bool FMantlePlacePublishSession::PrepareCustomAvatar(const FString& Key, FMantle
 	return true;
 }
 
+bool FMantlePlacePublishSession::PrepareAnimPack(const FString& Key, FMantleQueuedUpload& Item, FString& OutWhyNot)
+{
+	const FMantleConvertedAnimPack* Pack = Set.FindAnimPack(Key);
+	if (!Pack)
+	{
+		OutWhyNot = FString::Printf(TEXT("Animation pack '%s' was not prepared."), *Item.Name);
+		return false;
+	}
+	// Its document names its clips' ids, which the earlier stage has just recorded.
+	if (!Set.AnimPackBytes(*Pack, Item.Bytes, OutWhyNot))
+	{
+		return false;
+	}
+	Item.Hash = FMantleSha256::AssetHash(Item.Bytes);
+	return true;
+}
+
 void FMantlePlacePublishSession::StartUploads()
 {
 	// A credit Mantle would refuse is said now, before anything is sent, rather than after the uploads.
@@ -1954,6 +1972,21 @@ void FMantlePlacePublishSession::StartUploads()
 		{
 			const TSharedPtr<FMantlePlacePublishSession> This = WeakThis.Pin();
 			return This.IsValid() && This->PrepareCustomAvatar(Key, Out, OutWhyNot);
+		};
+	}
+	// Animation packs (#333 G10), after them: their documents name their clips' ids.
+	for (const FMantleConvertedAnimPack& Pack : Set.AnimPacks)
+	{
+		FMantleQueuedUpload& Item = Items.AddDefaulted_GetRef();
+		Item.Key = Pack.Key;
+		Item.Stage = static_cast<int32>(EMantlePlaceUploadStage::AnimPack);
+		Item.Name = Pack.Name;
+		Item.Options.Kind = FMantleAnimPack::DocumentKind();
+		const FString Key = Pack.Key;
+		Item.Prepare = [WeakThis, Key](FMantleQueuedUpload& Out, FString& OutWhyNot)
+		{
+			const TSharedPtr<FMantlePlacePublishSession> This = WeakThis.Pin();
+			return This.IsValid() && This->PrepareAnimPack(Key, Out, OutWhyNot);
 		};
 	}
 	if (Items.Num() == 0)
@@ -2275,7 +2308,7 @@ void FMantlePlacePublishSession::AfterExport(FString Json)
 		AddLog(Note);
 	}
 	Result.PlaceJson = MoveTemp(Json);
-	if (Set.Vehicles.Num() > 0 || Set.Weapons.Num() > 0 || Set.Wheels.Num() > 0 || Set.CustomAvatars.Num() > 0 || Packages.Num() > 0)
+	if (Set.Vehicles.Num() > 0 || Set.Weapons.Num() > 0 || Set.Wheels.Num() > 0 || Set.CustomAvatars.Num() > 0 || Set.AnimPacks.Num() > 0 || Packages.Num() > 0)
 	{
 		if (bGoLive)
 		{
@@ -2286,7 +2319,7 @@ void FMantlePlacePublishSession::AfterExport(FString Json)
 			Tick();
 			return;
 		}
-		if (Set.Vehicles.Num() > 0 || Set.Weapons.Num() > 0 || Set.Wheels.Num() > 0 || Set.CustomAvatars.Num() > 0)
+		if (Set.Vehicles.Num() > 0 || Set.Weapons.Num() > 0 || Set.Wheels.Num() > 0 || Set.CustomAvatars.Num() > 0 || Set.AnimPacks.Num() > 0)
 		{
 			AddLog(TEXT("Vehicles and weapons are uploaded and saved in the draft by their upload id; they become library items when you publish"));
 		}
@@ -2580,6 +2613,28 @@ void FMantlePlacePublishSession::TickLibrary()
 			{
 				Job.ThumbnailId = AvatarPicture->Id;
 			}
+		}
+		// Animation packs (#333 G10): library only, never named by a place file; no picture of their own.
+		for (const FMantleConvertedAnimPack& Pack : Set.AnimPacks)
+		{
+			const FMantlePlaceUploadedRef* Uploaded = Set.Uploaded.Find(Pack.Key);
+			if (!Uploaded || !bLibraryOnly)
+			{
+				continue;
+			}
+			const FString SourcePath = MantlePlacePublishSessionPrivate::ConvertedObjectPath(Pack.Path, Pack.Key);
+			if (FLibraryJob* Same = FindJobByAsset(Uploaded->Id))
+			{
+				Same->Paths.AddUnique(SourcePath);
+				continue;
+			}
+			FLibraryJob& Job = LibraryJobs.AddDefaulted_GetRef();
+			Job.bAnimPack = true;
+			Job.Name = Pack.Name;
+			Job.Path = SourcePath;
+			Job.Paths.Add(SourcePath);
+			Job.AssetId = Uploaded->Id;
+			Job.Provenance = FMantleProvenance::Make(SourcePath, FString());
 		}
 		// #838: each script package, once all its files are on Mantle; remembered by its folder like a vehicle by its asset.
 		PackageRefs.Reset();

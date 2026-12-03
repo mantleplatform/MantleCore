@@ -11,15 +11,17 @@
 // meshes and sounds are local names inside the weapon's own set, which the reader of the document resolves. No UObjects:
 // any thread.
 //
-// Schema v2 names the hold (sixteen: the eight firearm archetypes, then melee_1h, melee_2h, spear, staff, bow,
-// unarmed, shield, throwable) and the delivery (hitscan, projectile, sweep, beam), with charge, block, a resource and each
-// delivery's numbers. A v1 document (archetype) reads as v2 with hold = archetype, delivery = hitscan and resource =
+// Schema v2 names the hold (eighteen: the eight firearm archetypes, then melee_1h, melee_2h, spear, staff, bow,
+// unarmed, shield, throwable, consumable, item) and the delivery (hitscan, projectile, sweep, beam, use, signal), with
+// charge, block, a resource and each delivery's numbers. A v1 document (archetype) reads as v2 with hold = archetype, delivery = hitscan and resource =
 // magazine; Write always writes v2. Decision 4 (2026-10-11): a shield is its own item (hold shield), which the client
 // pairs at run time with a main-hand weapon by the schema's x-pairings (MantleWeaponArchetypeLibrary::FindPairing); a
 // document has no off-hand mesh.
 //
 // The consumable hold (a potion, a medkit, food) with its one delivery, use, and the consumable block: an item used
-// on its holder, no fire. It has no clips of its own: its use plays the potion clip of whatever the holder holds.
+// on its holder, no fire. It has no built-in clips of its own: its use plays the potion clip of whatever the holder holds.
+// The item hold (#333) with its one delivery, signal, is a creator's usable item: no fire and no effect, each use told
+// to the place's script. Both may carry creator clips (x-clips).
 
 /**
  * An optional value of the document: Value holds the schema's default until the document sets it, and bSet says whether
@@ -80,6 +82,8 @@ enum class EMantleWeaponDocHold : uint8
 	Throwable,
 	/** An item used on its holder (delivery use, the consumable block). */
 	Consumable,
+	/** A creator's usable item (delivery signal, #333): no built-in attack or effect; each use reaches the place's script. */
+	Item,
 	Count
 };
 
@@ -92,6 +96,8 @@ enum class EMantleWeaponDocDelivery : uint8
 	Beam,
 	/** No attack; the item is used on its holder (a consumable). */
 	Use,
+	/** No built-in attack or effect; each use is reported to the place's script (a usable item, #333). */
+	Signal,
 	Count
 };
 
@@ -321,6 +327,8 @@ struct FMantleWeaponDocHoldInfo
 	bool bHasShieldThrow = false;
 	/** The hold may fight with the Melee key in its own combo (x-staffMelee: the staff). */
 	bool bHasStaffMelee = false;
+	/** The hold takes creator clips (x-clips: the consumable and the usable item). The effect moment is the consumable's alone. */
+	bool bHasClips = false;
 	/** The hold carries one extra on Q (x-extra: the staff). */
 	bool bHasExtra = false;
 	/** The hold may be a gravity gun (x-gravity: the firearm holds). */
@@ -710,6 +718,12 @@ enum class EMantleWeaponDocConsumableEffect : uint8
 	Heal,
 	/** Nothing built in: the place's server script does it all (Backpack.ItemUsed fires either way). */
 	None,
+	/** #333 G4: gives the holder stamina (Stamina), while the place's script has it on. */
+	Stamina,
+	/** #333 G4: fills the holder's hunger (Hunger), while the place's script has it on. */
+	Hunger,
+	/** #333 G4: fills the holder's thirst (Thirst), while the place's script has it on. */
+	Thirst,
 	Count
 };
 
@@ -723,6 +737,10 @@ struct FMantleWeaponDocConsumable
 	TMantleWeaponDocValue<double> Heal{ 50.0 };
 	/** With effect heal. 0: the whole heal at the effect moment; above 0: spread evenly over this many seconds from it. */
 	TMantleWeaponDocValue<double> HealSeconds{ 0.0 };
+	/** #333 G4, each with its own effect only: stamina given (up to the maximum), hunger and thirst filled (up to theirs). 1 to 10000. */
+	TMantleWeaponDocValue<double> Stamina{ 50.0 };
+	TMantleWeaponDocValue<double> Hunger{ 50.0 };
+	TMantleWeaponDocValue<double> Thirst{ 50.0 };
 	TMantleWeaponDocValue<int32> Uses{ 1 };
 	/** Seconds one use takes; unset: the clip's own length (the value here is only the clips' length, 2.5). */
 	TMantleWeaponDocValue<double> UseSeconds{ 2.5 };
@@ -952,6 +970,22 @@ struct MANTLERUNTIME_API FMantleWeaponDesc
 	 * library thumbnail. Empty: the hotbar shows no picture.
 	 */
 	FString Icon;
+	/**
+	 * Optional, consumables and usable items only (x-clips, #333): animclip assets (ast_u... ids) replacing the built-in animations. Each slot is optional and
+	 * empty keeps the built-in: Hold loops on the upper body while the item is held, Use plays on use, Equip when it is taken out, PutAway
+	 * when it is put away. A weapon keeps its own animations and refuses the block.
+	 */
+	FString ClipHold;
+	FString ClipUse;
+	FString ClipEquip;
+	FString ClipPutAway;
+	/** True when the document wrote a clips block, even an empty one. */
+	bool bClips = false;
+	/**
+	 * Optional, consumables only (#333): seconds after the Use clip starts when the effect lands. The plugin writes 0.6 x the Use clip's
+	 * length; the backend bounds it (at least 0, before the clip's end).
+	 */
+	TMantleWeaponDocValue<double> UseEffectSeconds;
 	/** The hold's sockets are required, its optional sockets allowed (x-holds); the sockets block is written when any is set. */
 	TMantleWeaponDocValue<FMantleWeaponDocSocket> Sockets[static_cast<int32>(EMantleWeaponDocSocket::Count)];
 	TMantleWeaponDocValue<FMantleWeaponDocParts> Parts;
@@ -1095,6 +1129,9 @@ public:
 
 	/** A firearm hold: one of the eight archetypes. */
 	static bool IsFirearmHold(EMantleWeaponDocHold Hold);
+
+	/** A delivery that attacks with nothing, so the document has no fire and no weapon numbers: use (a consumable) and signal (a usable item). */
+	static bool IsUsedNotFired(EMantleWeaponDocDelivery Delivery);
 
 	/** Archetype's hold. */
 	static EMantleWeaponDocHold HoldOfArchetype(EMantleWeaponDocArchetype Archetype);

@@ -6,8 +6,10 @@
 #include "MantleCoverage.h"
 #include "MantleTargetFeatures.h"
 
+class FMantlePlaceAssetConverter;
 class UWorld;
 struct FMantleCosmeticPackage;
+struct FMantlePlaceAssetSet;
 struct FMantlePlace;
 class FJsonObject;
 struct FMantleLocalScriptPackage;
@@ -162,6 +164,14 @@ public:
 
 	/** #729: true when the client these features describe reads a weapon settings file (the weaponDocument feature). */
 	static bool ClientReadsWeapons(const FMantleTargetFeatures& Features);
+
+	/**
+	 * mantle #333: the clips a weapon's settings file names (a consumable's or a usable item's own), converted into Set as the upload
+	 * makes them. OutClipKeys gets the file's local name of each clip and its upload key; nothing for a file without clips. False,
+	 * with the reason in Set.Issues, when one is missing or cannot be used.
+	 */
+	static bool ConvertWeaponClips(const FMantleWeaponToTry& Weapon, const FString& DocumentText, FMantlePlaceAssetConverter& Converter,
+		FMantlePlaceAssetSet& Set, TMap<FString, FString>& OutClipKeys);
 
 	/** #729: what the creator is told when the Mantle app is too old for a weapon preview, in plain words. */
 	static FString WeaponsNeedNewerClientMessage();

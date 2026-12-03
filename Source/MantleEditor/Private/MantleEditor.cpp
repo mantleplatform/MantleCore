@@ -211,7 +211,7 @@ namespace
 		{
 			FMessageDialog::Open(EAppMsgType::Ok,
 				LOCTEXT("AddWeaponSpawnNoWeapons",
-					"Added a weapon spawn.\n\nYou have not built a weapon yet. Use Tools > Mantle > Build a weapon to make one, "
+					"Added a weapon spawn.\n\nYou have not built a weapon yet. Use Tools > Mantle > Build an item to make one, "
 					"then pick it in this spawn's Weapon list."));
 		}
 	}
@@ -560,7 +560,7 @@ void FMantleEditorModule::StartupModule()
 	SMantleVehicleBuilder::RegisterTab();
 	// #614 stage 6: Tools > Mantle > Library..., browse vehicles and weapons and add them to the place's storage.
 	SMantleLibraryPanel::RegisterTab();
-	// #729: Tools > Mantle > Build a weapon..., the guided weapon builder.
+	// #729: Tools > Mantle > Build an item..., the guided item builder.
 	FMantleWeaponBuilderPanel::RegisterTab();
 	// #563 stage 3: the Mantle Preview panel that Test Locally opens.
 	SMantlePreviewPanel::RegisterTab();
@@ -849,8 +849,8 @@ void FillMantleSection(FToolMenuSection& Section)
 
 	Section.AddMenuEntry(
 		TEXT("MantleBuildWeapon"),
-		LOCTEXT("BuildWeaponLabel", "Build a weapon..."),
-		LOCTEXT("BuildWeaponTooltip", "Turn a 3D model into a weapon players can use: a gun, a bow, a blade or another weapon."),
+		LOCTEXT("BuildItemLabel", "Build an item..."),
+		LOCTEXT("BuildItemTooltip", "Turn a 3D model into an item players can use: a weapon such as a gun, bow or blade, a consumable, or a usable item."),
 		FSlateIcon(),
 		FUIAction(FExecuteAction::CreateStatic(&FMantleWeaponBuilderPanel::TryInvokeTab)));
 

@@ -21,7 +21,10 @@ void SMantleBuilderFlow::Construct(const FArguments& InArgs)
 		SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight().Padding(12.f, 10.f, 12.f, 6.f)
 		[
-			MakeStepBar()
+			SAssignNew(BarBox, SBox)
+			[
+				MakeStepBar()
+			]
 		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(16.f, 6.f, 16.f, 2.f)
 		[
@@ -152,6 +155,17 @@ void SMantleBuilderFlow::GoTo(int32 Index)
 	if (Steps[Current].OnEnter)
 	{
 		Steps[Current].OnEnter();
+	}
+	BuildContent();
+}
+
+void SMantleBuilderFlow::SetSteps(const TArray<FMantleBuilderStep>& InSteps)
+{
+	Steps = InSteps;
+	Current = FMath::Clamp(Current, 0, FMath::Max(0, Steps.Num() - 1));
+	if (BarBox.IsValid())
+	{
+		BarBox->SetContent(MakeStepBar());
 	}
 	BuildContent();
 }

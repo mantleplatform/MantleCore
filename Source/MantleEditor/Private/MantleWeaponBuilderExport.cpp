@@ -1,12 +1,15 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleWeaponBuilderExport.h"
+#include "MantleConsumableEffect.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
+#include "Animation/AnimSequence.h"
 #include "Engine/SkeletalMesh.h"
 #include "MantlePlaceLimits.h"
 #include "Engine/StaticMesh.h"
 #include "HAL/FileManager.h"
 #include "MantleBuilderPoint.h"
+#include "MantleItemClips.h"
 #include "MantleWeaponBuilderKind.h"
 #include "MantleWeaponBuilderLogic.h"
 #include "MantleWeaponDocument.h"
@@ -39,6 +42,43 @@ namespace MantleWeaponBuilderExportPrivate
 	}
 
 	bool IsMesh(UObject* Asset) { return Cast<UStaticMesh>(Asset) || Cast<USkeletalMesh>(Asset); }
+
+	/** The creator clips of a source, in the order the Clips control shows them: hold, use, equip, putAway (mantle #333). */
+	TArray<const TSoftObjectPtr<UAnimSequence>*> ClipSlots(const UMantleWeaponSource& Source)
+	{
+		return { &Source.ClipHold, &Source.ClipUse, &Source.ClipEquip, &Source.ClipPutAway };
+	}
+
+	/** The local name slot Slot's clip goes by in the item's folder; one animation in two slots is copied once, under the first slot's name. */
+	FString ClipLocalName(const UMantleWeaponSource& Source, const int32 Slot)
+	{
+		const TArray<const TSoftObjectPtr<UAnimSequence>*> Slots = ClipSlots(Source);
+		int32 First = Slot;
+		for (int32 Earlier = 0; Earlier < Slot; ++Earlier)
+		{
+			if (Slots[Earlier]->ToSoftObjectPath() == Slots[Slot]->ToSoftObjectPath())
+			{
+				First = Earlier;
+				break;
+			}
+		}
+		return AuxiliaryName(Source, *FString::Printf(TEXT("Clip%d"), First));
+	}
+
+	/** Creator clips (mantle #333): the slots name the copies made in the item's folder; the upload swaps the names for uploaded ids. */
+	void SetClips(const UMantleWeaponSource& Source, FMantleWeaponDesc& Desc)
+	{
+		const TArray<const TSoftObjectPtr<UAnimSequence>*> Slots = ClipSlots(Source);
+		FString* const Fields[] = { &Desc.ClipHold, &Desc.ClipUse, &Desc.ClipEquip, &Desc.ClipPutAway };
+		for (int32 Slot = 0; Slot < Slots.Num(); ++Slot)
+		{
+			if (!Slots[Slot]->IsNull())
+			{
+				*Fields[Slot] = ClipLocalName(Source, Slot);
+				Desc.bClips = true;
+			}
+		}
+	}
 
 	/** The extra's cooldown, written only when the creator chose one that is not the kind's own (below 0 = never chosen). */
 	void SetExtraCooldownIfChosen(FMantleWeaponDocExtra& Extra, const float Seconds)
@@ -219,7 +259,7 @@ bool FMantleWeaponBuilderExport::BuildDocument(const UMantleWeaponSource& Source
 	using namespace MantleWeaponBuilderExportPrivate;
 	using namespace MantleWeaponBuilderLogic;
 	Out = FMantleWeaponDesc();
-	if (Source.Hold >= EMantleWeaponHold::Count || Source.Delivery > EMantleWeaponSourceDelivery::Use || Source.Resource > EMantleWeaponSourceResource::None)
+	if (Source.Hold >= EMantleWeaponHold::Count || Source.Delivery > EMantleWeaponSourceDelivery::Signal || Source.Resource > EMantleWeaponSourceResource::None)
 	{
 		OutMessages.Add(LOCTEXT("InvalidChoice", "Pick a supported hold, delivery and resource for your weapon."));
 		return false;
@@ -367,52 +407,81 @@ bool FMantleWeaponBuilderExport::BuildDocument(const UMantleWeaponSource& Source
 			}
 		}
 	}
-	if (Desc.GetHold() == EMantleWeaponDocHold::Consumable)
+	if (FMantleWeaponDocument::IsUsedNotFired(Desc.GetDelivery()))
 	{
-		// #1025: a consumable is used up, never fired: no attack, spread, recoil, parts, attachments or sounds, just its own block.
-		const FMantleWeaponSourceConsumable& C = Source.Consumable;
-		const bool bHeals = C.Effect == EMantleWeaponSourceConsumableEffect::Heal;
-		if (bHeals && (!FMath::IsFinite(C.Heal) || C.Heal < 1.f || C.Heal > 1000.f || !FMath::IsFinite(C.HealSeconds) || C.HealSeconds < 0.f || C.HealSeconds > 60.f))
+		// #1025, #333: a consumable and a usable item are used, never fired: no attack, spread, recoil, parts, attachments or sounds. A
+		// consumable has its own block; what using a usable item does is the place's script's.
+		if (Desc.GetHold() == EMantleWeaponDocHold::Consumable)
 		{
-			OutMessages.Add(LOCTEXT("BadHeal", "Set the health between 1 and 1000, and the time to spread it over between 0 and 60 seconds."));
-			return false;
+			const FMantleWeaponSourceConsumable& C = Source.Consumable;
+			const bool bHeals = C.Effect == EMantleWeaponSourceConsumableEffect::Heal;
+			if (bHeals && (!FMath::IsFinite(C.Heal) || C.Heal < 1.f || C.Heal > 1000.f || !FMath::IsFinite(C.HealSeconds) || C.HealSeconds < 0.f || C.HealSeconds > 60.f))
+			{
+				OutMessages.Add(LOCTEXT("BadHeal", "Set the health between 1 and 1000, and the time to spread it over between 0 and 60 seconds."));
+				return false;
+			}
+			const bool bAmount = !bHeals && C.Effect != EMantleWeaponSourceConsumableEffect::None;
+			if (bAmount && (!FMath::IsFinite(C.Amount) || C.Amount < 1.f || C.Amount > 10000.f))
+			{
+				OutMessages.Add(LOCTEXT("BadAmount", "Set the amount between 1 and 10000."));
+				return false;
+			}
+			if (C.Uses < 1 || C.Uses > 100)
+			{
+				OutMessages.Add(LOCTEXT("BadUses", "Set the uses between 1 and 100."));
+				return false;
+			}
+			if (C.bOverrideUseSeconds && (!FMath::IsFinite(C.UseSeconds) || C.UseSeconds < 0.5f || C.UseSeconds > 10.f))
+			{
+				OutMessages.Add(LOCTEXT("BadUseSeconds", "Set the use time between 0.5 and 10 seconds."));
+				return false;
+			}
+			if (!FMath::IsFinite(C.CooldownSeconds) || C.CooldownSeconds < 0.f || C.CooldownSeconds > 600.f)
+			{
+				OutMessages.Add(LOCTEXT("BadCooldown", "Set the wait between uses between 0 and 600 seconds."));
+				return false;
+			}
+			FMantleWeaponDocConsumable Consumable;
+			Consumable.Style = C.Style == EMantleWeaponSourceUseStyle::EatDrink ? EMantleWeaponDocUseStyle::EatDrink : EMantleWeaponDocUseStyle::Use;
+			switch (C.Effect)
+			{
+			case EMantleWeaponSourceConsumableEffect::Heal:
+				Consumable.Heal.Set(C.Heal);
+				Consumable.HealSeconds.Set(C.HealSeconds);
+				break;
+			// The document takes each amount only beside its own effect.
+			case EMantleWeaponSourceConsumableEffect::Stamina:
+				Consumable.Effect.Set(EMantleWeaponDocConsumableEffect::Stamina);
+				Consumable.Stamina.Set(C.Amount);
+				break;
+			case EMantleWeaponSourceConsumableEffect::Hunger:
+				Consumable.Effect.Set(EMantleWeaponDocConsumableEffect::Hunger);
+				Consumable.Hunger.Set(C.Amount);
+				break;
+			case EMantleWeaponSourceConsumableEffect::Thirst:
+				Consumable.Effect.Set(EMantleWeaponDocConsumableEffect::Thirst);
+				Consumable.Thirst.Set(C.Amount);
+				break;
+			case EMantleWeaponSourceConsumableEffect::None:
+				Consumable.Effect.Set(EMantleWeaponDocConsumableEffect::None);
+				break;
+			}
+			Consumable.Uses.Set(C.Uses);
+			if (C.bOverrideUseSeconds) Consumable.UseSeconds.Set(C.UseSeconds);
+			Consumable.CooldownSeconds.Set(C.CooldownSeconds);
+			Consumable.bMoveWhileUsing.Set(C.bMoveWhileUsing);
+			Desc.Consumable.Set(Consumable);
+			// #333: with the creator's own Use clip, the hidden effect moment goes with it.
+			if (const TOptional<double> Moment = FMantleConsumableEffect::DocumentSeconds(Source))
+			{
+				Desc.UseEffectSeconds.Set(Moment.GetValue());
+			}
 		}
-		if (C.Uses < 1 || C.Uses > 100)
+		SetClips(Source, Desc);
+		TArray<FMantleWeaponDocError> UseErrors;
+		if (!FMantleWeaponDocument::Validate(Desc, UseErrors))
 		{
-			OutMessages.Add(LOCTEXT("BadUses", "Set the uses between 1 and 100."));
-			return false;
-		}
-		if (C.bOverrideUseSeconds && (!FMath::IsFinite(C.UseSeconds) || C.UseSeconds < 0.5f || C.UseSeconds > 10.f))
-		{
-			OutMessages.Add(LOCTEXT("BadUseSeconds", "Set the use time between 0.5 and 10 seconds."));
-			return false;
-		}
-		if (!FMath::IsFinite(C.CooldownSeconds) || C.CooldownSeconds < 0.f || C.CooldownSeconds > 600.f)
-		{
-			OutMessages.Add(LOCTEXT("BadCooldown", "Set the wait between uses between 0 and 600 seconds."));
-			return false;
-		}
-		FMantleWeaponDocConsumable Consumable;
-		Consumable.Style = C.Style == EMantleWeaponSourceUseStyle::EatDrink ? EMantleWeaponDocUseStyle::EatDrink : EMantleWeaponDocUseStyle::Use;
-		if (bHeals)
-		{
-			Consumable.Heal.Set(C.Heal);
-			Consumable.HealSeconds.Set(C.HealSeconds);
-		}
-		else
-		{
-			// The document refuses heal and healSeconds beside effect none.
-			Consumable.Effect.Set(EMantleWeaponDocConsumableEffect::None);
-		}
-		Consumable.Uses.Set(C.Uses);
-		if (C.bOverrideUseSeconds) Consumable.UseSeconds.Set(C.UseSeconds);
-		Consumable.CooldownSeconds.Set(C.CooldownSeconds);
-		Consumable.bMoveWhileUsing.Set(C.bMoveWhileUsing);
-		Desc.Consumable.Set(Consumable);
-		TArray<FMantleWeaponDocError> ConsumableErrors;
-		if (!FMantleWeaponDocument::Validate(Desc, ConsumableErrors))
-		{
-			for (const auto& Error : ConsumableErrors)
+			for (const auto& Error : UseErrors)
 			{
 				OutMessages.Add(FText::FromString(Error.ToString()));
 				UE_LOG(LogMantleWeaponBuilderExport, Warning, TEXT("Weapon '%s' settings refused: %s"), *Desc.Name, *Error.ToString());
@@ -748,6 +817,7 @@ bool FMantleWeaponBuilderExport::BuildDocument(const UMantleWeaponSource& Source
 		if (!Source.FireSoundTrigger.IsEmpty()) Sounds.Trigger.Set(Source.FireSoundTrigger);
 		Desc.Sounds.Set(Sounds);
 	}
+	SetClips(Source, Desc);
 	TArray<FMantleWeaponDocError> Errors;
 	if (!FMantleWeaponDocument::Validate(Desc, Errors))
 	{
@@ -826,6 +896,11 @@ bool FMantleWeaponBuilderExport::Export(const UMantleWeaponSource& Source, TArra
 	};
 	for (const auto& Point : Guesses) if (!AddPoint(Point)) return false;
 	for (const auto& Point : Source.Points) if (!AddPoint(Point)) return false;
+	// A consumable's and a usable item's grip is written only once the creator moves it: without one the game holds the item at its default.
+	if ((Source.Hold == EMantleWeaponHold::Consumable || Source.Hold == EMantleWeaponHold::Item) && !FMantleItemClips::PlacedGrip(Source.Points))
+	{
+		InMesh.Remove(TEXT("Grip"));
+	}
 	TMap<FName, FTransform> InWeapon;
 	for (const auto& Point : InMesh)
 	{
@@ -851,7 +926,9 @@ bool FMantleWeaponBuilderExport::Export(const UMantleWeaponSource& Source, TArra
 			if (const auto* Point = InMesh.Find(SocketRole(Socket))) MeshInput.Sockets.Add(SocketRole(Socket), *Point);
 		}
 	}
-	for (const auto& Section : Source.MagazineSections)
+	// A consumable and a usable item are the model alone: parts left over from a gun are not baked into it (they would move its default grip).
+	const bool bModelAlone = Source.Hold == EMantleWeaponHold::Consumable || Source.Hold == EMantleWeaponHold::Item;
+	for (const auto& Section : bModelAlone ? TArray<TSoftObjectPtr<UObject>>() : Source.MagazineSections)
 	{
 		UObject* Asset = Section.LoadSynchronous();
 		if (!CheckAsset(Asset, true, FString())) return false;
@@ -861,7 +938,7 @@ bool FMantleWeaponBuilderExport::Export(const UMantleWeaponSource& Source, TArra
 		if (!MeshInput.Magazine.IsSet()) MeshInput.Magazine = Part;
 		// Only the first magazine section is used; further sections are validated but not exported.
 	}
-	for (const auto& In : Source.Parts)
+	for (const auto& In : bModelAlone ? TArray<FMantleWeaponSourcePart>() : Source.Parts)
 	{
 		if (!In.InBody.IsValid() || In.InBody.GetScale3D().GetAbsMin() <= UE_SMALL_NUMBER)
 		{
@@ -891,6 +968,33 @@ bool FMantleWeaponBuilderExport::Export(const UMantleWeaponSource& Source, TArra
 	}
 	if (!Source.FireSound.IsNull() && !CheckAsset(Source.FireSound.LoadSynchronous(), false, AuxiliaryName(Source, TEXT("Fire")))) return false;
 	if (!Source.FireSuppressedSound.IsNull() && !CheckAsset(Source.FireSuppressedSound.LoadSynchronous(), false, AuxiliaryName(Source, TEXT("FireSuppressed")))) return false;
+	{
+		// Creator clips: each is an animation (a skeleton the upload accepts is checked when the item is converted), kept outside the output folder like the models.
+		const TArray<const TSoftObjectPtr<UAnimSequence>*> Slots = ClipSlots(Source);
+		for (int32 Slot = 0; Slot < Slots.Num(); ++Slot)
+		{
+			if (Slots[Slot]->IsNull())
+			{
+				continue;
+			}
+			UAnimSequence* Clip = Slots[Slot]->LoadSynchronous();
+			if (!Clip)
+			{
+				OutMessages.Add(LOCTEXT("BadClip", "A clip needs an animation sequence."));
+				return false;
+			}
+			if (Clip->GetOutermost()->GetName().StartsWith(PackageFolder + TEXT("/"), ESearchCase::IgnoreCase))
+			{
+				OutMessages.Add(LOCTEXT("ClipInOutput", "Keep the original clips outside this item's output folder, then try again."));
+				return false;
+			}
+			const FString LocalName = ClipLocalName(Source, Slot);
+			if (!Auxiliary.ContainsByPredicate([&LocalName](const TPair<UObject*, FString>& Each) { return Each.Value == LocalName; }))
+			{
+				Auxiliary.Emplace(Clip, LocalName);
+			}
+		}
+	}
 	FOutputBackup Backup(Name, OutMessages);
 	if (!Backup.bReady) return false;
 	// Keep the existing firearm eye placement; non-firearm framing comes from its hold library.

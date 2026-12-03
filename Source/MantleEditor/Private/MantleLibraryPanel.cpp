@@ -330,8 +330,18 @@ FString FMantleLibraryStorage::TakenDownNote()
 	return TEXT("This item was taken down by a Mantle moderator after a complaint, so a place can no longer use it.");
 }
 
+int32 FMantleLibraryStorage::CountStoredItems(const TArray<FMantleStorageSetting>& Storage)
+{
+	int32 Count = 0;
+	for (const FMantleStorageSetting& Entry : Storage)
+	{
+		Count += !Entry.Kind.IsEmpty() && !Entry.Kind.Equals(FMantleStorage::KindScript, ESearchCase::CaseSensitive) ? 1 : 0;
+	}
+	return Count;
+}
+
 FMantleLibraryAddPlan FMantleLibraryStorage::PlanAdd(const TArray<FMantleStorageEntry>& Entries, const FString& ItemId,
-	const FString& ItemName, const int32 Version, const FString& Status)
+	const FString& ItemName, const int32 Version, const FString& Status, const FString& Kind, const int32 CountedStored)
 {
 	FMantleLibraryAddPlan Plan;
 	if (!FMantlePlaceLimits::IsLibraryItemId(ItemId))
@@ -387,6 +397,14 @@ FMantleLibraryAddPlan FMantleLibraryStorage::PlanAdd(const TArray<FMantleStorage
 		Plan.Result = EMantleLibraryAdd::Full;
 		Plan.Message = FString::Printf(TEXT("This place already stores %d items, the most it can. Remove one first."),
 			FMantlePlaceLimits::MaxStorageEntries);
+		return Plan;
+	}
+
+	if (!Kind.IsEmpty() && !Kind.Equals(FMantleStorage::KindScript, ESearchCase::CaseSensitive) && CountedStored >= FMantlePlaceLimits::MaxStoredItems)
+	{
+		Plan.Result = EMantleLibraryAdd::Full;
+		Plan.Message = FString::Printf(TEXT("This place already stores %d vehicles, weapons and wheels, the most it can. Remove one first."),
+			FMantlePlaceLimits::MaxStoredItems);
 		return Plan;
 	}
 
@@ -1510,7 +1528,9 @@ bool SMantleLibraryPanel::ApplyAdd(const FMantleLibraryCard& Card, FString& OutM
 	}
 	TArray<FMantleStorageEntry> Entries;
 	AMantlePlaceSettingsActor::ApplyStorageTo(World, Entries);
-	const FMantleLibraryAddPlan Plan = FMantleLibraryStorage::PlanAdd(Entries, Card.Id, Card.Name, Card.LatestVersion, Card.Status);
+	const AMantlePlaceSettingsActor* CurrentSettings = AMantlePlaceSettingsActor::Find(World);
+	const FMantleLibraryAddPlan Plan = FMantleLibraryStorage::PlanAdd(Entries, Card.Id, Card.Name, Card.LatestVersion, Card.Status, Card.Kind,
+		CurrentSettings ? FMantleLibraryStorage::CountStoredItems(CurrentSettings->Storage) : 0);
 	if (Plan.Result != EMantleLibraryAdd::Added)
 	{
 		OutMessage = Plan.Message;
@@ -1658,8 +1678,8 @@ TSharedRef<SWidget> SMantleLibraryPanel::MakeStorageSection()
 				.Font(FAppStyle::GetFontStyle("NormalFontBold"))
 				.Text_Lambda([this]
 				{
-					return FText::Format(LOCTEXT("StorageHeading", "This place's storage ({0} of {1})"),
-						FText::AsNumber(StorageSnapshot.Num()), FText::AsNumber(FMantlePlaceLimits::MaxStorageEntries));
+					return FText::Format(LOCTEXT("StorageHeadingCounted", "This place's storage: {0} items ({1} of {2} vehicles, weapons and wheels)"),
+						FText::AsNumber(StorageSnapshot.Num()), FText::AsNumber(StoredItemsSnapshot), FText::AsNumber(FMantlePlaceLimits::MaxStoredItems));
 				})
 			]
 			+ SHorizontalBox::Slot().AutoWidth()
@@ -1710,8 +1730,10 @@ void SMantleLibraryPanel::RefreshStorageSnapshot()
 	}
 	StorageSnapshot.Reset();
 	AvatarStorageSnapshot.Reset();
+	StoredItemsSnapshot = 0;
 	if (Settings)
 	{
+		StoredItemsSnapshot = FMantleLibraryStorage::CountStoredItems(Settings->Storage);
 		for (const FMantleStorageSetting& Setting : Settings->Storage)
 		{
 			FMantleStorageEntry Stored;

@@ -3,6 +3,7 @@
 
 #include "MantleWeaponBuilderExport.h"
 #include "MantleWeaponBuilderLogic.h"
+#include "MantleHandAttach.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "MeshDescription.h"
@@ -368,7 +369,9 @@ TArray<FMantleBuilderPointRole> FMantleWeaponBuilderKind::GetRoles() const
 		{
 			const FName Name = MantleWeaponBuilderLogic::SocketRole(Socket);
 			const bool bHand = Socket == EMantleWeaponDocSocket::GripR || Socket == EMantleWeaponDocSocket::GripL || Socket == EMantleWeaponDocSocket::Grip;
-			const FText Help = bHand ? LOCTEXT("HeldGripHelp", "The middle of the hand's palm on the handle. Check its position and orientation.")
+			const bool bHeldAtDefault = Socket == EMantleWeaponDocSocket::Grip && (Hold == EMantleWeaponFitHold::Consumable || Hold == EMantleWeaponFitHold::Item);
+			const FText Help = bHeldAtDefault ? LOCTEXT("ItemGripHelp", "Where the palm holds the item. Left where it is, the hand holds the item upright at its bottom; move it to hold it somewhere else.")
+				: bHand ? LOCTEXT("HeldGripHelp", "The middle of the hand's palm on the handle. Check its position and orientation.")
 				: LOCTEXT("HeldContactHelp", "The weapon's contact or launch point. The arrow points along the edge, cast, arrow or shield face.");
 			Roles.Add(MakeRole(*Name.ToString(), FText::FromName(Name), Help, bHand ? EMantleBuilderPointShape::Hand : EMantleBuilderPointShape::Arrow, bRequired, true));
 		};
@@ -446,6 +449,21 @@ TArray<FMantleBuilderPoint> FMantleWeaponBuilderKind::GuessPointsFromPositions(c
 		LastFit.GripFromRearCm *= Ratio;
 		LastFit.Scale = ScaleOverride;
 		LastFit.ScaleReason = TEXT("You set the size yourself.");
+	}
+
+	// A consumable and a usable item: no grip is written until the creator moves it, so the guess is where the game then holds it
+	// (in whichever hand; the left's turn here), measured on the item as the export bakes it, after the creator's turn and size.
+	if (Hold == EMantleWeaponFitHold::Consumable || Hold == EMantleWeaponFitHold::Item)
+	{
+		FBox Bounds(ForceInit);
+		for (const FVector3f& Position : Positions)
+		{
+			Bounds += LastFit.MeshToWeapon.TransformPosition(FVector(Position));
+		}
+		if (FTransform* Grip = LastFit.Points.Find(FName(TEXT("Grip"))); Grip && Bounds.IsValid)
+		{
+			*Grip = MantleHandAttach::DefaultGripInMesh(Bounds, /*bRightHand*/ false);
+		}
 	}
 
 	// The surface, sampled about 1 cm apart in the weapon frame's units, for the hand and sight checks.
@@ -608,7 +626,7 @@ namespace MantleWeaponBuilderKindHeld
 		{
 			return { FVector(0.0, 1.0, 0.0), FVector(-1.0, 0.0, 0.0), FVector(0.0, 0.0, 1.0) };
 		}
-		if (Hold < EMantleWeaponFitHold::Melee1h || Hold == EMantleWeaponFitHold::Shield || Hold == EMantleWeaponFitHold::Consumable)
+		if (Hold < EMantleWeaponFitHold::Melee1h || Hold == EMantleWeaponFitHold::Shield || Hold == EMantleWeaponFitHold::Consumable || Hold == EMantleWeaponFitHold::Item)
 		{
 			return { FVector(1.0, 0.0, 0.0), FVector(0.0, 1.0, 0.0), FVector(0.0, 0.0, 1.0) };
 		}
@@ -724,8 +742,8 @@ namespace MantleWeaponBuilderKindHeld
 			AddBody(Out, Frame, Palm, HandL.GetValue(), Right, Left, 0.15);
 			return;
 		}
-		// A shield and a consumable are each one item in the left hand (the bow's clips use the right, but the ghost only needs a hand there).
-		if (Hold == EMantleWeaponFitHold::Shield || Hold == EMantleWeaponFitHold::Consumable)
+		// A shield, a consumable and a usable item are each one item in the left hand (the bow's clips use the right, but the ghost only needs a hand there).
+		if (Hold == EMantleWeaponFitHold::Shield || Hold == EMantleWeaponFitHold::Consumable || Hold == EMantleWeaponFitHold::Item)
 		{
 			if (!HandL.IsSet())
 			{
@@ -1128,7 +1146,7 @@ const FMantleWeaponBuilderKind::FContactCache& FMantleWeaponBuilderKind::Contact
 		return A.IsSet() == B.IsSet() && (!A.IsSet() || A.GetValue() == B.GetValue());
 	};
 	const TOptional<FVector> HandR = ToWeapon(GripR);
-	const TOptional<FVector> HandL = ToWeapon(Hold == EMantleWeaponFitHold::Shield || Hold == EMantleWeaponFitHold::Consumable ? FName(TEXT("Grip")) : GripL);
+	const TOptional<FVector> HandL = ToWeapon(Hold == EMantleWeaponFitHold::Shield || Hold == EMantleWeaponFitHold::Consumable || Hold == EMantleWeaponFitHold::Item ? FName(TEXT("Grip")) : GripL);
 	const TOptional<FVector> SightLoc = ToWeapon(Sight);
 	if (Cache.bValid && Cache.Hold == Hold && Cache.MeshToWeapon.Equals(MeshToWeapon, 0.f) && Same(Cache.HandR, HandR) && Same(Cache.HandL, HandL) && Same(Cache.Sight, SightLoc))
 	{

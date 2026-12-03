@@ -14,7 +14,7 @@ enum class EMantleWeaponFitHold : uint8
 	PumpShotgun,
 	BoltSniper,
 	Lmg,
-	Melee1h, Melee2h, Spear, Staff, Bow, Unarmed, Shield, Throwable, Consumable,
+	Melee1h, Melee2h, Spear, Staff, Bow, Unarmed, Shield, Throwable, Consumable, Item,
 	Count
 };
 
@@ -103,6 +103,10 @@ struct MANTLEEDITOR_API FMantleWeaponFit
 	/** A throwable is "handled" (a knife, a hatchet: held by the handle end, like a blade) when its long axis is at least this many times
 	 *  the larger of the other two; a grenade or a ball is compact and is held at its middle (#840). */
 	static constexpr double ElongatedThrowableRatio = 2.5;
+
+	/** A consumable and a usable item keep the model's own up and front; one whose Y side is more than this many times its other sides lies
+	 *  along Y, and is turned a quarter to point forward. */
+	static constexpr double ItemLyingAlongYRatio = 1.25;
 
 	/** A shield's Grip guess (the middle of the left palm) sits this far behind the back of the shield, at its middle: the
 	 *  SwordShield pack's palm is 0.5 to 2.4 cm behind its shield's back in the idle and the guard (#840 step 2). */

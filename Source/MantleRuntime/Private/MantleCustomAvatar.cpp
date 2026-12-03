@@ -296,6 +296,39 @@ float FMantleCustomClipFact::MarkerTime(const FName Name) const
 	return -1.0f;
 }
 
+bool FMantleAnimPackFacts::FromJson(const FJsonObject& Facts, FMantleAnimPackFacts& OutFacts, FString& OutError)
+{
+	using namespace MantleCustomAvatarPrivate;
+	FMantleAnimPackFacts Out;
+	Facts.TryGetStringField(TEXT("document"), Out.Document);
+	const TArray<TSharedPtr<FJsonValue>>* Clips = nullptr;
+	if (!Facts.TryGetArrayField(TEXT("clips"), Clips) || Clips->IsEmpty())
+	{
+		OutError = TEXT("the pack names no clips");
+		return false;
+	}
+	for (const TSharedPtr<FJsonValue>& Value : *Clips)
+	{
+		const TSharedPtr<FJsonObject>* Object = nullptr;
+		FMantleAnimPackClipFact Fact;
+		if (!Value.IsValid() || !Value->TryGetObject(Object) || !Object || !ReadClipFact(*Object, Fact)
+			|| !(*Object)->TryGetStringField(TEXT("name"), Fact.Name) || Fact.Name.IsEmpty()
+			|| !(*Object)->TryGetStringField(TEXT("skeleton"), Fact.Skeleton))
+		{
+			OutError = TEXT("a pack clip has no name, asset, skeleton or length");
+			return false;
+		}
+		Out.Clips.Add(MoveTemp(Fact));
+	}
+	OutFacts = MoveTemp(Out);
+	return true;
+}
+
+const FMantleAnimPackClipFact* FMantleAnimPackFacts::Find(const FString& Name) const
+{
+	return Clips.FindByPredicate([&Name](const FMantleAnimPackClipFact& Clip) { return Clip.Name.Equals(Name, ESearchCase::IgnoreCase); });
+}
+
 bool FMantleCustomAvatarFacts::FromJson(const FJsonObject& Facts, FMantleCustomAvatarFacts& OutFacts, FString& OutError)
 {
 	using namespace MantleCustomAvatarPrivate;

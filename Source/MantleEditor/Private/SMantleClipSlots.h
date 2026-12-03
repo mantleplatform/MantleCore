@@ -7,8 +7,10 @@
 
 class SMantleCosmeticPreviewViewport;
 class SVerticalBox;
+class SWidget;
 class UAnimSequence;
 class UAnimationAsset;
+class UStreamableRenderAsset;
 class USkeletalMesh;
 
 /**
@@ -38,6 +40,17 @@ struct FMantleClipSlotDef
 	bool bImpact = false;
 };
 
+/** A prop the preview body holds while it plays the clips. */
+struct FMantlePreviewHeldItem
+{
+	/** A static or skeletal mesh (the owner keeps it alive); none holds nothing. */
+	TWeakObjectPtr<UStreamableRenderAsset> Mesh;
+
+	/** The bone or socket of the preview body it hangs from, and where it sits from there. */
+	FName Socket;
+	FTransform Local = FTransform::Identity;
+};
+
 /**
  * The shared Clips control's data (#326, built first; mantle #333's item and consumable clips use it too): the slots, the clips picked in each
  * (a clip is an animation asset), the speeds typed, and what to filter and preview on. The owner reads it when it publishes.
@@ -60,11 +73,20 @@ struct FMantleClipSlotsModel
 	/** The body the preview plays the clips on (the picked avatar, or a mannequin), and the key the camera frames once per change of. */
 	TWeakObjectPtr<USkeletalMesh> PreviewMesh;
 
+	/** Optional: held in the preview. Refresh() the control after changing it. */
+	FMantlePreviewHeldItem HeldItem;
+
 	/** True hides an animation from the pickers (not on the body's skeleton, ...). Unset shows every animation. */
 	TFunction<bool(const FAssetData&)> HideAsset;
 
 	/** Called after any change. */
 	FSimpleDelegate OnChanged;
+
+	/**
+	 * What the Play button shows for a clip, when it is not the clip as it is on PreviewMesh: returns the animation to loop and may name another
+	 * body for it (InOutBody starts as PreviewMesh). Null result: the body holds its reference pose. Unset: the clip itself on PreviewMesh.
+	 */
+	TFunction<UAnimationAsset*(UAnimSequence* Clip, USkeletalMesh*& InOutBody)> PreviewAs;
 
 	const FMantleClipSlotDef* Find(FName Slot) const;
 	int32 NumClips(FName Slot) const;
@@ -95,11 +117,37 @@ struct FMantleClipSlotsModel
 
 	/** The labels of the required slots that hold no clip. */
 	TArray<FString> MissingRequired() const;
+
+	/**
+	 * Free-named mode (an animation pack): there is no fixed slot table. The creator adds rows, each one clip with a name of their own typed in the
+	 * row (the slot's Label); the control draws the name box, a Remove button and an "Add a clip" button. A row's Slots entry is named by an id
+	 * ("clip_1", ...) that stays the same when the row is renamed, so Clips, Speeds and the rest keep following it. Off by default: the fixed-table
+	 * callers are unchanged.
+	 */
+	bool bFreeNamed = false;
+
+	/** Free-named mode: a widget drawn under each row (the owner puts what is particular to its clips there, such as the skeleton). Unset: nothing. */
+	TFunction<TSharedRef<SWidget>(FName)> RowExtra;
+
+	/** Free-named mode: adds an empty row called Name and returns its id. */
+	FName AddFreeSlot(const FString& Name);
+
+	/** Free-named mode: the row's name as typed. */
+	FString NameOf(FName Slot) const;
+
+	/** Free-named mode: renames a row (the id stays). */
+	void RenameFreeSlot(FName Slot, const FString& NewName);
+
+	/** Free-named mode: removes the row and its clip. */
+	void RemoveFreeSlot(FName Slot);
+
+	/** The next row id's number. */
+	int32 NextFreeId = 1;
 };
 
 /**
  * The shared Clips control: a preview of the body, then each slot as a labeled row of pickers (the same browse box and "use selected" arrow
- * Build a weapon's picker has, SMantleWeaponBuilder.cpp MakeMeshOrSoundPicker), a play button that shows the clip on the preview, and a speed box
+ * Build an item's picker has, SMantleWeaponBuilder.cpp MakeMeshOrSoundPicker), a play button that shows the clip on the preview, and a speed box
  * for a moving slot. A slot with room shows one empty picker more. It edits the model and tells it OnChanged; it publishes nothing.
  */
 class SMantleClipSlots : public SCompoundWidget
@@ -119,19 +167,43 @@ public:
 	/** Shows Animation looping on the preview body; null holds the reference pose. */
 	void Preview(UAnimationAsset* Animation);
 
+	/** The Play button: Clip as the model's PreviewAs shows it (itself on the preview body when unset). */
+	void PlayClip(UAnimSequence* Clip);
+
 	/** Puts the model's preview body on the stage (reference pose, camera framed on it) when it is not there already. */
 	void ShowPreviewBody();
+
+	/** The line over the rows: what happens to the clips; "Slots marked *" only when a slot is required. Pure (tested). */
+	static FText HelpText(const FMantleClipSlotsModel& InModel);
+
+	/** The line under the preview when the body shown has no mesh to draw (Mantle's built-in mannequin, drawn as a figure of its bones); empty otherwise. Pure (tested). */
+	static FText BodyNote(const USkeletalMesh* Shown);
+
+	/** The preview stands beside the rows from this width, else above them, low enough that the rows stay in sight. */
+	static constexpr float WideFromWidth = 640.0f;
+	static constexpr float SidePreviewWidth = 260.0f;
+	static constexpr float SidePreviewHeight = 300.0f;
+	static constexpr float StackedPreviewHeight = 180.0f;
+	static bool IsWideEnough(float Width) { return Width >= WideFromWidth; }
+
+	virtual void Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime) override;
 
 	/** The stage, for tests. */
 	TSharedPtr<SMantleCosmeticPreviewViewport> GetPreviewViewport() const { return Viewport; }
 
 private:
 	void RebuildNow();
+	void Arrange(bool bInWide);
+	void ApplyHeldItem();
+	void ShowClip(USkeletalMesh* Body, UAnimationAsset* Animation);
 	TSharedRef<SWidget> MakePicker(FName Slot, int32 Index);
 	TSharedRef<SWidget> MakeSlotRow(const FMantleClipSlotDef& Def);
 
 	TSharedPtr<FMantleClipSlotsModel> Model;
 	TSharedPtr<SVerticalBox> Rows;
+	TSharedPtr<SWidget> Help;
+	TSharedPtr<SWidget> Note;
+	bool bWide = false;
 	TSharedPtr<SMantleCosmeticPreviewViewport> Viewport;
 	bool bRebuildQueued = false;
 };

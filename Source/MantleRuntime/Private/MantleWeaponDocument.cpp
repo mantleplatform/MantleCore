@@ -17,9 +17,9 @@ namespace MantleWeaponDocumentPrivate
 	const TCHAR* const GWeaponDocHoldNames[] = {
 		TEXT("pistol"), TEXT("revolver"), TEXT("rifle"), TEXT("smg"), TEXT("dmr"), TEXT("pump_shotgun"), TEXT("bolt_sniper"), TEXT("lmg"),
 		TEXT("melee_1h"), TEXT("melee_2h"), TEXT("spear"), TEXT("staff"), TEXT("bow"), TEXT("unarmed"), TEXT("shield"), TEXT("throwable"),
-		TEXT("consumable")
+		TEXT("consumable"), TEXT("item")
 	};
-	const TCHAR* const GWeaponDocDeliveryNames[] = { TEXT("hitscan"), TEXT("projectile"), TEXT("sweep"), TEXT("beam"), TEXT("use") };
+	const TCHAR* const GWeaponDocDeliveryNames[] = { TEXT("hitscan"), TEXT("projectile"), TEXT("sweep"), TEXT("beam"), TEXT("use"), TEXT("signal") };
 	const TCHAR* const GWeaponDocResourceNames[] = { TEXT("magazine"), TEXT("quiver"), TEXT("charges"), TEXT("none") };
 	// The firearms' three, then the elements (EMantleWeaponDocEffects).
 	const TCHAR* const GWeaponDocEffectsNames[] = {
@@ -46,9 +46,9 @@ namespace MantleWeaponDocumentPrivate
 	const TCHAR* const GWeaponDocV2Fields[] = {
 		TEXT("hold"), TEXT("delivery"), TEXT("charge"), TEXT("block"), TEXT("resource"), TEXT("charges"), TEXT("projectile"), TEXT("sweep"),
 		TEXT("beam"), TEXT("effectsColor"), TEXT("consumable"), TEXT("equipStyle"), TEXT("dodgeStyle"), TEXT("comboSet"), TEXT("quiver"), TEXT("style"), TEXT("bash"),
-		TEXT("throw"), TEXT("tapLook"), TEXT("holdLook"), TEXT("stance"), TEXT("staffMelee"), TEXT("extra"), TEXT("gravity"), TEXT("suppressor"), TEXT("bipod"), TEXT("paintSlots")
+		TEXT("throw"), TEXT("tapLook"), TEXT("holdLook"), TEXT("stance"), TEXT("staffMelee"), TEXT("clips"), TEXT("useEffectSeconds"), TEXT("extra"), TEXT("gravity"), TEXT("suppressor"), TEXT("bipod"), TEXT("paintSlots")
 	};
-	// consumable.style, and what a consumable (delivery use) refuses: a weapon's numbers, and attachments (its mesh shows alone).
+	// consumable.style, and what a consumable (delivery use) and a usable item (delivery signal) refuse: a weapon's numbers, and attachments (its mesh shows alone).
 	const TCHAR* const GWeaponDocUseStyleNames[] = { TEXT("eatDrink"), TEXT("use") };
 	// equipStyle: a shipped hold's named draw/put-away option.
 	const TCHAR* const GWeaponDocEquipStyleNames[] = {
@@ -93,7 +93,7 @@ namespace MantleWeaponDocumentPrivate
 		}
 		return false;
 	}
-	const TCHAR* const GWeaponDocConsumableEffectNames[] = { TEXT("heal"), TEXT("none") };
+	const TCHAR* const GWeaponDocConsumableEffectNames[] = { TEXT("heal"), TEXT("none"), TEXT("stamina"), TEXT("hunger"), TEXT("thirst") };
 	// extra.kind, the schema's enum in order. Every kind is built.
 	const TCHAR* const GWeaponDocExtraNames[] = { TEXT("none"), TEXT("telekinesis"), TEXT("blink"), TEXT("heal"), TEXT("dash"), TEXT("levitate") };
 	// extra.look, blink's looks in the enum's order (overhead the default).
@@ -518,7 +518,18 @@ namespace MantleWeaponDocumentPrivate
 		Table.Add(WeaponDocHold(false, { EAction::Equip, EAction::Holster, EAction::Idle, EAction::Throw }, { EDelivery::Projectile },
 			ECharge::None, { EResource::None }, EBlock::None, { ESocket::GripR }, { ESocket::Tip }));
 		// consumable: used on its holder, one hand; where the palm holds it is optional (grip).
-		Table.Add(WeaponDocHold(false, { EAction::Use }, { EDelivery::Use }, ECharge::None, { EResource::None }, EBlock::None, {}, { ESocket::Grip }));
+		{
+			FMantleWeaponDocHoldInfo Consumable = WeaponDocHold(false, { EAction::Use }, { EDelivery::Use }, ECharge::None, { EResource::None }, EBlock::None, {}, { ESocket::Grip });
+			// Creator clips and the effect moment (x-clips, #333).
+			Consumable.bHasClips = true;
+			Table.Add(Consumable);
+		}
+		// item (#333): a creator's usable item, the consumable's contract with the signal delivery.
+		{
+			FMantleWeaponDocHoldInfo Item = WeaponDocHold(false, { EAction::Use }, { EDelivery::Signal }, ECharge::None, { EResource::None }, EBlock::None, {}, { ESocket::Grip });
+			Item.bHasClips = true;
+			Table.Add(Item);
+		}
 		check(Table.Num() == static_cast<int32>(EMantleWeaponDocHold::Count));
 		return Table;
 	}
@@ -1612,7 +1623,8 @@ namespace MantleWeaponDocumentPrivate
 
 		void ReadConsumable(const TSharedPtr<FJsonObject>& Obj, const FString& Path, FMantleWeaponDocConsumable& Out)
 		{
-			Keys(Obj, Path, { TEXT("style"), TEXT("effect"), TEXT("heal"), TEXT("healSeconds"), TEXT("uses"), TEXT("useSeconds"), TEXT("cooldownSeconds"), TEXT("moveWhileUsing") },
+			Keys(Obj, Path, { TEXT("style"), TEXT("effect"), TEXT("heal"), TEXT("healSeconds"), TEXT("stamina"), TEXT("hunger"), TEXT("thirst"), TEXT("uses"), TEXT("useSeconds"),
+				TEXT("cooldownSeconds"), TEXT("moveWhileUsing") },
 				{ TEXT("style") });
 			if (const TSharedPtr<FJsonValue> Style = Field(Obj, TEXT("style")))
 			{
@@ -1621,6 +1633,9 @@ namespace MantleWeaponDocumentPrivate
 			OptChoice(Obj, Path, TEXT("effect"), GWeaponDocConsumableEffectNames, Out.Effect);
 			OptNumber(Obj, Path, TEXT("heal"), 1.0, 1000.0, Out.Heal);
 			OptNumber(Obj, Path, TEXT("healSeconds"), 0.0, 60.0, Out.HealSeconds);
+			OptNumber(Obj, Path, TEXT("stamina"), 1.0, 10000.0, Out.Stamina);
+			OptNumber(Obj, Path, TEXT("hunger"), 1.0, 10000.0, Out.Hunger);
+			OptNumber(Obj, Path, TEXT("thirst"), 1.0, 10000.0, Out.Thirst);
 			OptInteger(Obj, Path, TEXT("uses"), 1, 100, Out.Uses);
 			OptNumber(Obj, Path, TEXT("useSeconds"), 0.5, 10.0, Out.UseSeconds);
 			OptNumber(Obj, Path, TEXT("cooldownSeconds"), 0.0, 600.0, Out.CooldownSeconds);
@@ -1751,8 +1766,8 @@ namespace MantleWeaponDocumentPrivate
 					}
 				}
 			}
-			// A consumable is used, never fired: no weapon numbers, and its mesh alone.
-			if (D.GetDelivery() == EMantleWeaponDocDelivery::Use)
+			// A consumable and a usable item are used, never fired: no weapon numbers, and their mesh alone.
+			if (FMantleWeaponDocument::IsUsedNotFired(D.GetDelivery()))
 			{
 				for (const TCHAR* Key : GWeaponDocUseRefused)
 				{
@@ -1835,7 +1850,7 @@ namespace MantleWeaponDocumentPrivate
 			const FString Path;
 			Keys(Root, Path,
 				{ TEXT("schemaVersion"), TEXT("name"), TEXT("archetype"), TEXT("hold"), TEXT("delivery"), TEXT("twoHanded"), TEXT("effects"),
-				  TEXT("equipStyle"), TEXT("dodgeStyle"), TEXT("comboSet"), TEXT("quiver"), TEXT("style"), TEXT("suppressor"), TEXT("tapLook"), TEXT("holdLook"), TEXT("stance"), TEXT("staffMelee"), TEXT("color"), TEXT("effectsColor"), TEXT("mesh"), TEXT("materials"), TEXT("paintSlots"), TEXT("icon"), TEXT("sockets"), TEXT("parts"), TEXT("attachments"), TEXT("fire"),
+				  TEXT("equipStyle"), TEXT("dodgeStyle"), TEXT("comboSet"), TEXT("quiver"), TEXT("style"), TEXT("suppressor"), TEXT("tapLook"), TEXT("holdLook"), TEXT("stance"), TEXT("staffMelee"), TEXT("clips"), TEXT("useEffectSeconds"), TEXT("color"), TEXT("effectsColor"), TEXT("mesh"), TEXT("materials"), TEXT("paintSlots"), TEXT("icon"), TEXT("sockets"), TEXT("parts"), TEXT("attachments"), TEXT("fire"),
 				  TEXT("charge"), TEXT("magazine"), TEXT("reload"), TEXT("resource"), TEXT("charges"), TEXT("projectile"), TEXT("sweep"), TEXT("beam"),
 				  TEXT("consumable"), TEXT("block"), TEXT("bash"), TEXT("bipod"), TEXT("throw"), TEXT("extra"), TEXT("gravity"), TEXT("sounds"), TEXT("firstPerson"), TEXT("spread"), TEXT("sway"), TEXT("recoil") },
 				{ TEXT("schemaVersion"), TEXT("name") });
@@ -1897,8 +1912,8 @@ namespace MantleWeaponDocumentPrivate
 					Out.Delivery.Set(Delivery);
 				}
 			}
-			// Fire on every delivery but use (a version-1 document's hitscan included); use refuses it (CheckKeys).
-			if (!(Out.Delivery.bSet && Out.Delivery.Value == EMantleWeaponDocDelivery::Use))
+			// Fire on every delivery but use and signal (a version-1 document's hitscan included); those refuse it (CheckKeys).
+			if (!(Out.Delivery.bSet && FMantleWeaponDocument::IsUsedNotFired(Out.Delivery.Value)))
 			{
 				Required(Root, Path, { TEXT("fire") });
 			}
@@ -1926,6 +1941,25 @@ namespace MantleWeaponDocumentPrivate
 			{
 				Text(Icon, TEXT("icon"), EWeaponDocText::LocalName, Out.Icon);
 			}
+			if (const TSharedPtr<FJsonValue> Clips = Field(Root, TEXT("clips")))
+			{
+				TSharedPtr<FJsonObject> ClipsObj;
+				if (Object(Clips, TEXT("clips"), ClipsObj))
+				{
+					Out.bClips = true;
+					Keys(ClipsObj, TEXT("clips"), { TEXT("hold"), TEXT("use"), TEXT("equip"), TEXT("putAway") }, {});
+					FString* const Slots[] = { &Out.ClipHold, &Out.ClipUse, &Out.ClipEquip, &Out.ClipPutAway };
+					const TCHAR* const SlotKeys[] = { TEXT("hold"), TEXT("use"), TEXT("equip"), TEXT("putAway") };
+					for (int32 Slot = 0; Slot < 4; ++Slot)
+					{
+						if (const TSharedPtr<FJsonValue> Value = Field(ClipsObj, SlotKeys[Slot]))
+						{
+							Text(Value, At(TEXT("clips"), SlotKeys[Slot]), EWeaponDocText::LocalName, *Slots[Slot]);
+						}
+					}
+				}
+			}
+			OptNumber(Root, Path, TEXT("useEffectSeconds"), 0.0, 60.0, Out.UseEffectSeconds);
 			if (const TSharedPtr<FJsonValue> Sockets = Field(Root, TEXT("sockets")))
 			{
 				TSharedPtr<FJsonObject> SocketsObj;
@@ -2534,6 +2568,9 @@ namespace MantleWeaponDocumentPrivate
 			}
 			Number(Node, TEXT("heal"), In.Heal);
 			Number(Node, TEXT("healSeconds"), In.HealSeconds);
+			Number(Node, TEXT("stamina"), In.Stamina);
+			Number(Node, TEXT("hunger"), In.Hunger);
+			Number(Node, TEXT("thirst"), In.Thirst);
 			Integer(Node, TEXT("uses"), In.Uses);
 			Number(Node, TEXT("useSeconds"), In.UseSeconds);
 			Number(Node, TEXT("cooldownSeconds"), In.CooldownSeconds);
@@ -2879,6 +2916,24 @@ namespace MantleWeaponDocumentPrivate
 			{
 				WeaponDocPut(Node, TEXT("icon"), WeaponDocStringNode(D.Icon));
 			}
+			if (D.bClips)
+			{
+				FWeaponDocNodePtr Clips = WeaponDocObjectNode();
+				const FString* const Slots[] = { &D.ClipHold, &D.ClipUse, &D.ClipEquip, &D.ClipPutAway };
+				const TCHAR* const SlotKeys[] = { TEXT("hold"), TEXT("use"), TEXT("equip"), TEXT("putAway") };
+				for (int32 Slot = 0; Slot < 4; ++Slot)
+				{
+					if (!Slots[Slot]->IsEmpty())
+					{
+						WeaponDocPut(Clips, SlotKeys[Slot], WeaponDocStringNode(*Slots[Slot]));
+					}
+				}
+				WeaponDocPut(Node, TEXT("clips"), Clips);
+			}
+			if (D.UseEffectSeconds.bSet)
+			{
+				WeaponDocPut(Node, TEXT("useEffectSeconds"), WeaponDocNumberNode(D.UseEffectSeconds.Value));
+			}
 			FWeaponDocNodePtr Sockets = WeaponDocObjectNode();
 			for (int32 Index = 0; Index < static_cast<int32>(EMantleWeaponDocSocket::Count); ++Index)
 			{
@@ -2899,8 +2954,8 @@ namespace MantleWeaponDocumentPrivate
 				}
 				WeaponDocPut(Node, TEXT("attachments"), Attachments);
 			}
-			// A consumable has no fire.
-			if (D.GetDelivery() != EMantleWeaponDocDelivery::Use)
+			// A consumable and a usable item have no fire.
+			if (!FMantleWeaponDocument::IsUsedNotFired(D.GetDelivery()))
 			{
 				WeaponDocPut(Node, TEXT("fire"), Fire(D.Fire));
 			}
@@ -3820,6 +3875,16 @@ void FMantleWeaponDocument::CheckRules(const FMantleWeaponDesc& D, TArray<FMantl
 	{
 		R.Add(TEXT("staffMelee"), TEXT("mantle"), FString::Printf(TEXT("a %s has no staff melee: drop staffMelee"), Hold));
 	}
+	// Creator clips (#333): only a hold that takes them (the consumable, the item) has clips, a weapon keeps its own animations;
+	// the effect moment is a consumable's alone.
+	if (D.bClips && !Info.bHasClips)
+	{
+		R.Add(TEXT("clips"), TEXT("mantle"), FString::Printf(TEXT("a %s keeps its own animations: drop clips"), Hold));
+	}
+	if (D.UseEffectSeconds.bSet && HoldValue != EMantleWeaponDocHold::Consumable)
+	{
+		R.Add(TEXT("useEffectSeconds"), TEXT("mantle"), FString::Printf(TEXT("a %s has no effect moment: only a consumable does; drop useEffectSeconds"), Hold));
+	}
 	// The extra: only a hold with an extra on Q (the staff) takes one; maxMass only on the extra that lifts; maxHeight and
 	// durationSeconds only on levitate; range and look only on blink, heal only on heal. A Battle Mage takes any one.
 	if (D.Extra.bSet)
@@ -3994,16 +4059,24 @@ void FMantleWeaponDocument::CheckRules(const FMantleWeaponDesc& D, TArray<FMantl
 		}
 	}
 
-	// A consumable whose effect is none does nothing itself, so it has no heal numbers.
-	if (D.Consumable.bSet && D.Consumable.Value.Effect.Value == EMantleWeaponDocConsumableEffect::None)
+	// Each consumable amount only on its own effect (#333 G4): heal and healSeconds on heal (the default), stamina, hunger and thirst on
+	// theirs; none has no amount.
+	if (D.Consumable.bSet)
 	{
-		if (D.Consumable.Value.Heal.bSet)
+		using EEffect = EMantleWeaponDocConsumableEffect;
+		const FMantleWeaponDocConsumable& C = D.Consumable.Value;
+		const struct { const TCHAR* Field; bool bSet; EEffect Owner; } Amounts[] = {
+			{ TEXT("heal"), C.Heal.bSet, EEffect::Heal }, { TEXT("healSeconds"), C.HealSeconds.bSet, EEffect::Heal },
+			{ TEXT("stamina"), C.Stamina.bSet, EEffect::Stamina }, { TEXT("hunger"), C.Hunger.bSet, EEffect::Hunger }, { TEXT("thirst"), C.Thirst.bSet, EEffect::Thirst },
+		};
+		for (const auto& Amount : Amounts)
 		{
-			R.Add(TEXT("consumable/heal"), TEXT("mantle"), TEXT("is a heal's, but the effect is none: drop it, or write effect heal"));
-		}
-		if (D.Consumable.Value.HealSeconds.bSet)
-		{
-			R.Add(TEXT("consumable/healSeconds"), TEXT("mantle"), TEXT("is a heal's, but the effect is none: drop it, or write effect heal"));
+			if (Amount.bSet && C.Effect.Value != Amount.Owner)
+			{
+				const TCHAR* Owner = WeaponDocNameAt(GWeaponDocConsumableEffectNames, static_cast<int32>(Amount.Owner));
+				R.Add(FString::Printf(TEXT("consumable/%s"), Amount.Field), TEXT("mantle"), FString::Printf(TEXT("is the %s effect's, but the effect is %s: drop it, or write effect %s"),
+					Owner, WeaponDocNameAt(GWeaponDocConsumableEffectNames, static_cast<int32>(C.Effect.Value)), Owner));
+			}
 		}
 	}
 
@@ -4164,6 +4237,11 @@ const TCHAR* FMantleWeaponDocument::ArchetypeName(const EMantleWeaponDocArchetyp
 const TCHAR* FMantleWeaponDocument::HoldName(const EMantleWeaponDocHold Hold)
 {
 	return MantleWeaponDocumentPrivate::WeaponDocNameAt(MantleWeaponDocumentPrivate::GWeaponDocHoldNames, static_cast<int32>(Hold));
+}
+
+bool FMantleWeaponDocument::IsUsedNotFired(const EMantleWeaponDocDelivery Delivery)
+{
+	return Delivery == EMantleWeaponDocDelivery::Use || Delivery == EMantleWeaponDocDelivery::Signal;
 }
 
 const TCHAR* FMantleWeaponDocument::DeliveryName(const EMantleWeaponDocDelivery Delivery)

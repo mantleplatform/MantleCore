@@ -1007,6 +1007,19 @@ TSharedPtr<const FMantleAnimClip> FMantlePlaceAssets::FindLiveClip(const FString
 	return nullptr;
 }
 
+bool FMantlePlaceAssets::IsLiveClip(const FString& Id)
+{
+	using namespace MantlePlaceAssetsPrivate;
+	for (int32 Index = GLiveSets.Num() - 1; Index >= 0; --Index)
+	{
+		if (GLiveSets[Index]->FindRecord(Id, EAssetKind::AnimClip))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 UMantleBuiltVehicle* FMantlePlaceAssets::FindLiveVehicle(const FString& Id, FString& OutError)
 {
 	using namespace MantlePlaceAssetsPrivate;
@@ -2654,6 +2667,11 @@ void FMantlePlaceAssets::QueueWeaponPartsOf(const FString& WeaponId, const FMant
 				MaterialIds.AddUnique(Material);
 			}
 		}
+	}
+	// A consumable's or an item's own clips (#333): played on its holder, and their lengths timed by the server (which reads only their headers).
+	for (const FString& Clip : Named.Clips)
+	{
+		QueuePart(Clip, EAssetKind::AnimClip, false);
 	}
 	QueueMaterialsOf(WeaponId, MaterialIds);
 	QueueSoundsOf(WeaponId, Named.Sounds);

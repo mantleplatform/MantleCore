@@ -47,6 +47,10 @@
 #include "MantleModelThumbnail.h"
 #include "MantleThumbnailStore.h"
 #include "SMantleThumbnailSection.h"
+#include "MantleItemClips.h"
+#include "MantleConsumableEffect.h"
+#include "SMantleClipSlots.h"
+#include "Animation/AnimSequence.h"
 
 #define LOCTEXT_NAMESPACE "MantleWeaponBuilder"
 
@@ -59,7 +63,7 @@ namespace MantleWeaponBuilderPanelPrivate
 	{
 		return SNew(SDockTab)
 			.TabRole(ETabRole::NomadTab)
-			.Label(LOCTEXT("TabLabel", "Build a weapon"))
+			.Label(LOCTEXT("TabLabel", "Build an item"))
 			[
 				SNew(SMantleWeaponBuilder)
 			];
@@ -103,6 +107,7 @@ namespace MantleWeaponBuilderPanelPrivate
 			? LOCTEXT("DeliveryBeamGun", "Beam (laser, flamethrower)")
 			: LOCTEXT("DeliveryBeam", "Held beam");
 		case EMantleWeaponSourceDelivery::Use: return LOCTEXT("DeliveryUse", "Use it up");
+		case EMantleWeaponSourceDelivery::Signal: return LOCTEXT("DeliverySignal", "Your script decides");
 		}
 		return FText::GetEmpty();
 	}
@@ -252,6 +257,7 @@ namespace MantleWeaponBuilderPanelPrivate
 		case EMantleWeaponHold::Shield: return LOCTEXT("BlurbShield", "A left-hand shield for blocking and bashing.");
 		case EMantleWeaponHold::Throwable: return LOCTEXT("BlurbThrowable", "A one-handed item thrown at a target.");
 		case EMantleWeaponHold::Consumable: return LOCTEXT("BlurbConsumable", "A potion, medkit or snack the character drinks, eats or uses up to heal.");
+		case EMantleWeaponHold::Item: return LOCTEXT("BlurbItem", "Anything the character holds and uses; your place's script decides what using it does.");
 		case EMantleWeaponHold::Count: break;
 		}
 		return FText::GetEmpty();
@@ -810,8 +816,8 @@ namespace MantleWeaponBuilderPanelPrivate
 void FMantleWeaponBuilderPanel::RegisterTab()
 {
 	FGlobalTabmanager::Get()->RegisterNomadTabSpawner(TabName, FOnSpawnTab::CreateStatic(&MantleWeaponBuilderPanelPrivate::SpawnWeaponBuilderTab))
-		.SetDisplayName(LOCTEXT("TabTitle", "Build a weapon"))
-		.SetTooltipText(LOCTEXT("TabTooltip", "Turn a 3D model into a weapon players can use."))
+		.SetDisplayName(LOCTEXT("TabTitle", "Build an item"))
+		.SetTooltipText(LOCTEXT("TabTooltip", "Turn a 3D model into an item players can use: a weapon, a consumable or a usable item."))
 		.SetMenuType(ETabSpawnerMenuType::Hidden);
 }
 
@@ -844,7 +850,7 @@ void SMantleWeaponBuilder::Construct(const FArguments& InArgs)
 
 	SAssignNew(Flow, SMantleBuilderFlow)
 		.Steps(MakeSteps())
-		.FinishLabel(LOCTEXT("CreateWeapon", "Create weapon"))
+		.FinishLabel(LOCTEXT("CreateItem", "Create item"))
 		.OnFinish(FSimpleDelegate::CreateSP(this, &SMantleWeaponBuilder::Create));
 
 	ChildSlot
@@ -864,26 +870,36 @@ SMantleWeaponBuilder::~SMantleWeaponBuilder()
 TArray<FMantleBuilderStep> SMantleWeaponBuilder::MakeSteps()
 {
 	TArray<FMantleBuilderStep> Steps;
+	StepsType = MantleWeaponBuilderLogic::ItemTypeOf(Working->Hold);
+	const bool bWeapon = StepsType == MantleWeaponBuilderLogic::EItemType::Weapon;
+	const bool bUsableItem = StepsType == MantleWeaponBuilderLogic::EItemType::Item;
 
 	{
 		FMantleBuilderStep& Step = Steps.AddDefaulted_GetRef();
-		Step.Title = LOCTEXT("StepKind", "What kind of weapon?");
-		Step.Help = LOCTEXT("StepKindHelp", "Pick the closest match. This decides how the character holds your weapon. Then give it a name.");
-		Step.MakeContent = [this] { return MakeKindStep(); };
+		Step.Title = LOCTEXT("StepType", "What kind of item?");
+		Step.Help = LOCTEXT("StepTypeHelp", "Pick what you are making and give it a name. The next screens are the ones that kind of item needs.");
+		Step.MakeContent = [this] { return MakeTypeStep(); };
 		Step.CanContinue = [this](FText& OutWhyNot)
 		{
 			if (Working->DisplayName.TrimStartAndEnd().IsEmpty())
 			{
-				OutWhyNot = LOCTEXT("NeedName", "Give your weapon a name first.");
+				OutWhyNot = LOCTEXT("NeedName", "Give your item a name first.");
 				return false;
 			}
 			return true;
 		};
 	}
+	if (bWeapon)
+	{
+		FMantleBuilderStep& Step = Steps.AddDefaulted_GetRef();
+		Step.Title = LOCTEXT("StepKind", "What kind of weapon?");
+		Step.Help = LOCTEXT("StepKindHelp", "Pick the closest match. This decides how the character holds your weapon.");
+		Step.MakeContent = [this] { return MakeKindStep(); };
+	}
 	{
 		FMantleBuilderStep& Step = Steps.AddDefaulted_GetRef();
 		Step.Title = LOCTEXT("StepModel", "Choose the 3D model");
-		Step.Help = LOCTEXT("StepModelHelp", "Pick the model you imported. Every weapon needs a 3D model.");
+		Step.Help = LOCTEXT("StepModelHelp", "Pick the model you imported. Every item needs a 3D model.");
 		Step.MakeContent = [this] { return MakeModelStep(); };
 		Step.CanContinue = [this](FText& OutWhyNot)
 		{
@@ -898,29 +914,48 @@ TArray<FMantleBuilderStep> SMantleWeaponBuilder::MakeSteps()
 	{
 		FMantleBuilderStep& Step = Steps.AddDefaulted_GetRef();
 		Step.Title = LOCTEXT("StepSize", "Size and direction");
-		Step.Help = LOCTEXT("StepSizeHelp", "Check that this weapon model is the right size and faces the right direction for its hold. The gray figure shows how it fits beside a character.");
+		Step.Help = LOCTEXT("StepSizeHelp", "Check that the model is the right size and faces the right direction. The gray figure shows how it fits beside a character.");
 		Step.OnEnter = [this] { Refit(); };
 		Step.MakeContent = [this] { return MakeSizeStep(); };
 	}
 	{
 		FMantleBuilderStep& Step = Steps.AddDefaulted_GetRef();
 		Step.Title = LOCTEXT("StepPoints", "Place hands and action points");
-		Step.Help = LOCTEXT("StepPointsHelp", "Choose a point in the list, then drag it in the picture onto the right place on your model. Hand points mark the middle of each palm. Other points mark where an aim, shot, swing, cast, arrow or shield action starts.");
+		Step.Help = bWeapon
+			? LOCTEXT("StepPointsHelp", "Choose a point in the list, then drag it in the picture onto the right place on your model. Hand points mark the middle of each palm. Other points mark where an aim, shot, swing, cast, arrow or shield action starts.")
+			: LOCTEXT("StepGripHelp", "Choose the point in the list, then drag it in the picture to where the middle of the palm holds your model.");
 		Step.OnEnter = [this] { Refit(); };
 		Step.MakeContent = [this] { return MakePointsStep(); };
 		Step.CanContinue = [this](FText& OutWhyNot) { return HasAllRequiredPoints(OutWhyNot); };
 	}
+	// A usable item has no attack or effect of its own, so nothing to set.
+	if (!bUsableItem)
 	{
 		FMantleBuilderStep& Step = Steps.AddDefaulted_GetRef();
-		Step.Title = LOCTEXT("StepTuning", "Attack and effect");
-		Step.Help = LOCTEXT("StepTuningHelp", "These settings start with sensible values for this kind of weapon. Change them if you like; each number stays inside its allowed range.");
+		Step.Title = bWeapon ? LOCTEXT("StepTuning", "Attack and effect") : LOCTEXT("StepUse", "Use and effect");
+		Step.Help = bWeapon
+			? LOCTEXT("StepTuningHelp", "These settings start with sensible values for this kind of weapon. Change them if you like; each number stays inside its allowed range.")
+			: LOCTEXT("StepUseHelp", "What using it does. The settings start with sensible values; change them if you like.");
 		Step.MakeContent = [this] { return MakeTuningStep(); };
 	}
+	if (bWeapon)
 	{
 		FMantleBuilderStep& Step = Steps.AddDefaulted_GetRef();
 		Step.Title = LOCTEXT("StepPartsSound", "Parts and sound");
 		Step.Help = LOCTEXT("StepPartsSoundHelp", "Add moving magazine, round or arrow pieces, fixed details and sounds. Each choice is saved with this weapon.");
 		Step.MakeContent = [this] { return MakePartsAndSoundStep(); };
+	}
+	else
+	{
+		FMantleBuilderStep& Step = Steps.AddDefaulted_GetRef();
+		Step.Title = LOCTEXT("StepAnimations", "Animations");
+		Step.Help = LOCTEXT("StepAnimationsHelp", "Every slot is optional: an empty one plays Mantle's own animation. Press Play to see a clip as players will.");
+		Step.MakeContent = [this] { return MakeAnimationsStep(); };
+		Step.CanContinue = [this](FText& OutWhyNot)
+		{
+			OutWhyNot = FText::FromString(ClipProblems);
+			return ClipProblems.IsEmpty();
+		};
 	}
 	{
 		FMantleBuilderStep& Step = Steps.AddDefaulted_GetRef();
@@ -931,7 +966,7 @@ TArray<FMantleBuilderStep> SMantleWeaponBuilder::MakeSteps()
 	{
 		FMantleBuilderStep& Step = Steps.AddDefaulted_GetRef();
 		Step.Title = LOCTEXT("StepCreate", "Create");
-		Step.Help = LOCTEXT("StepCreateHelp", "This is what you chose. Press Create weapon to save it. You can go back to any step first.");
+		Step.Help = LOCTEXT("StepCreateHelp", "This is what you chose. Press Create item to save it. You can go back to any step first.");
 		Step.MakeContent = [this] { return MakeCreateStep(); };
 	}
 	return Steps;
@@ -969,6 +1004,18 @@ void SMantleWeaponBuilder::SetHold(EMantleWeaponHold Hold)
 		return;
 	}
 	Working->Hold = Hold;
+	if (ItemTypeOf(Hold) == EItemType::Weapon)
+	{
+		LastWeaponHold = Hold;
+	}
+	if (!TakesClips(Hold))
+	{
+		// A weapon keeps Mantle's animations: clips picked for another kind of item do not follow it (the document refuses them).
+		Working->ClipHold.Reset();
+		Working->ClipUse.Reset();
+		Working->ClipEquip.Reset();
+		Working->ClipPutAway.Reset();
+	}
 	Kind->SetHold(ToFitHold(Hold));
 	TSet<FName> ValidPointRoles;
 	for (const FMantleBuilderPointRole& Role : Kind->GetRoles())
@@ -1041,6 +1088,24 @@ void SMantleWeaponBuilder::SetHold(EMantleWeaponHold Hold)
 	{
 		Working->DisplayName = DefaultName(Hold);
 	}
+	RefreshStepsForType();
+}
+
+void SMantleWeaponBuilder::SetItemType(MantleWeaponBuilderLogic::EItemType Type)
+{
+	using namespace MantleWeaponBuilderLogic;
+	if (ItemTypeOf(Working->Hold) != Type)
+	{
+		SetHold(Type == EItemType::Consumable ? EMantleWeaponHold::Consumable : Type == EItemType::Item ? EMantleWeaponHold::Item : LastWeaponHold);
+	}
+}
+
+void SMantleWeaponBuilder::RefreshStepsForType()
+{
+	if (Flow.IsValid() && MantleWeaponBuilderLogic::ItemTypeOf(Working->Hold) != StepsType)
+	{
+		Flow->SetSteps(MakeSteps());
+	}
 }
 
 void SMantleWeaponBuilder::LoadSourceAsset(UMantleWeaponSource* Source)
@@ -1062,7 +1127,7 @@ void SMantleWeaponBuilder::LoadSourceAsset(UMantleWeaponSource* Source)
 	}
 	if (EditSignature(*Working) != SourceBaselineSignature
 		&& FMessageDialog::Open(EAppMsgType::YesNo,
-			LOCTEXT("DiscardWeaponEdits", "This weapon has changes that have not been created yet. Replace them with the saved weapon you selected?")) != EAppReturnType::Yes)
+			LOCTEXT("DiscardItemEdits", "This item has changes that have not been created yet. Replace them with the saved item you selected?")) != EAppReturnType::Yes)
 	{
 		return;
 	}
@@ -1087,9 +1152,20 @@ void SMantleWeaponBuilder::LoadSourceAsset(UMantleWeaponSource* Source)
 	Kind->SetHold(ToFitHold(Working->Hold));
 	Kind->SetFlipRotation(Working->FlipRotation);
 	Kind->SetScaleOverride(Working->bScaleOverridden ? Working->FitScale : 0.f);
+	if (ItemTypeOf(Working->Hold) == EItemType::Weapon)
+	{
+		LastWeaponHold = Working->Hold;
+	}
 	if (Flow.IsValid())
 	{
-		Flow->Refresh();
+		if (ItemTypeOf(Working->Hold) != StepsType)
+		{
+			Flow->SetSteps(MakeSteps());
+		}
+		else
+		{
+			Flow->Refresh();
+		}
 	}
 }
 
@@ -1113,6 +1189,14 @@ void SMantleWeaponBuilder::TurnFit(const FQuat& Turn)
 {
 	Working->FlipRotation = (Turn * Working->FlipRotation).GetNormalized();
 	Refit();
+	// A quarter turn swings a consumable or a usable item out of the close-up the screen opens with: frame it again, with the figure.
+	if (MantleWeaponBuilderLogic::ItemTypeOf(Working->Hold) != MantleWeaponBuilderLogic::EItemType::Weapon)
+	{
+		if (const TSharedPtr<SMantleBuilderViewport> Viewport = SizeViewport.Pin())
+		{
+			Viewport->SetMesh(LoadModel());
+		}
+	}
 }
 
 void SMantleWeaponBuilder::Refit()
@@ -1212,7 +1296,7 @@ FText SMantleWeaponBuilder::SummaryText() const
 	const FMantleWeaponTuning& T = Working->Tuning;
 	TArray<FString> Lines;
 	Lines.Add(FString::Printf(TEXT("Name: %s"), *Working->DisplayName.TrimStartAndEnd()));
-	Lines.Add(FString::Printf(TEXT("Weapon type: %s"), *HoldLabel(Working->Hold).ToString()));
+	Lines.Add(FString::Printf(TEXT("%s: %s"), ItemTypeOf(Working->Hold) == EItemType::Weapon ? TEXT("Weapon type") : TEXT("Item type"), *HoldLabel(Working->Hold).ToString()));
 	if (Working->Model.IsNull())
 	{
 		Lines.Add(TEXT("3D model: none selected"));
@@ -1228,21 +1312,40 @@ FText SMantleWeaponBuilder::SummaryText() const
 	const auto SourceDelivery = static_cast<EMantleWeaponSourceDelivery>(static_cast<uint8>(Delivery) + 1);
 	const EMantleWeaponDocResource Resource = EffectiveResource(*Working);
 	const auto SourceResource = static_cast<EMantleWeaponSourceResource>(static_cast<uint8>(Resource) + 1);
-	if (Working->Hold == EMantleWeaponHold::Consumable)
+	if (TakesClips(Working->Hold))
 	{
-		const FMantleWeaponSourceConsumable& C = Working->Consumable;
-		Lines.Add(FString::Printf(TEXT("Used by: %s"), C.Style == EMantleWeaponSourceUseStyle::EatDrink ? TEXT("eating or drinking") : TEXT("using it (lift and crush)")));
-		if (C.Effect == EMantleWeaponSourceConsumableEffect::Heal)
+		if (Working->Hold == EMantleWeaponHold::Consumable)
 		{
-			Lines.Add(FString::Printf(TEXT("Heals: %.0f%s; uses: %d"), C.Heal, C.HealSeconds > 0.f ? *FString::Printf(TEXT(" over %.1f seconds"), C.HealSeconds) : TEXT(""), C.Uses));
+			const FMantleWeaponSourceConsumable& C = Working->Consumable;
+			Lines.Add(FString::Printf(TEXT("Used by: %s"), !Working->ClipUse.IsNull() ? TEXT("your own Use animation")
+				: C.Style == EMantleWeaponSourceUseStyle::EatDrink ? TEXT("eating or drinking") : TEXT("using it (lift and crush)")));
+			if (C.Effect == EMantleWeaponSourceConsumableEffect::Heal)
+			{
+				Lines.Add(FString::Printf(TEXT("Heals: %.0f%s; uses: %d"), C.Heal, C.HealSeconds > 0.f ? *FString::Printf(TEXT(" over %.1f seconds"), C.HealSeconds) : TEXT(""), C.Uses));
+			}
+			else if (C.Effect == EMantleWeaponSourceConsumableEffect::None)
+			{
+				Lines.Add(FString::Printf(TEXT("Effect: none of its own (a script does it); uses: %d"), C.Uses));
+			}
+			else
+			{
+				const TCHAR* const What = C.Effect == EMantleWeaponSourceConsumableEffect::Stamina ? TEXT("stamina") : C.Effect == EMantleWeaponSourceConsumableEffect::Hunger ? TEXT("hunger") : TEXT("thirst");
+				Lines.Add(FString::Printf(TEXT("Gives %s: %.0f; uses: %d"), What, C.Amount, C.Uses));
+			}
+			Lines.Add(FString::Printf(TEXT("Use time: %s; wait between uses: %.1f seconds; %s"),
+				C.bOverrideUseSeconds ? *FString::Printf(TEXT("%.1f seconds"), C.UseSeconds) : TEXT("the animation's own length"), C.CooldownSeconds,
+				C.bMoveWhileUsing ? TEXT("can walk while using") : TEXT("stands still while using")));
 		}
 		else
 		{
-			Lines.Add(FString::Printf(TEXT("Effect: none of its own (a script does it); uses: %d"), C.Uses));
+			Lines.Add(TEXT("Using it: your place's script decides what happens"));
 		}
-		Lines.Add(FString::Printf(TEXT("Use time: %s; wait between uses: %.1f seconds; %s"),
-			C.bOverrideUseSeconds ? *FString::Printf(TEXT("%.1f seconds"), C.UseSeconds) : TEXT("the animation's own length"), C.CooldownSeconds,
-			C.bMoveWhileUsing ? TEXT("can walk while using") : TEXT("stands still while using")));
+		TArray<FString> Own;
+		if (!Working->ClipHold.IsNull()) Own.Add(TEXT("Hold"));
+		if (!Working->ClipUse.IsNull()) Own.Add(TEXT("Use"));
+		if (!Working->ClipEquip.IsNull()) Own.Add(TEXT("Equip"));
+		if (!Working->ClipPutAway.IsNull()) Own.Add(TEXT("Put away"));
+		Lines.Add(Own.IsEmpty() ? FString(TEXT("Animations: Mantle's own")) : FString::Printf(TEXT("Your animations: %s"), *FString::Join(Own, TEXT(", "))));
 		return FText::FromString(FString::Join(Lines, TEXT("\n")));
 	}
 	Lines.Add(FString::Printf(TEXT("Attack: %s; resource: %s"), *DeliveryLabel(SourceDelivery, IsFirearm(Working->Hold)).ToString(), *ResourceLabel(SourceResource).ToString()));
@@ -1365,27 +1468,72 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeHoldCard(EMantleWeaponHold Hold)
 		];
 }
 
-TSharedRef<SWidget> SMantleWeaponBuilder::MakeKindStep()
+TSharedRef<SWidget> SMantleWeaponBuilder::MakeTypeCard(MantleWeaponBuilderLogic::EItemType Type)
 {
+	using namespace MantleWeaponBuilderLogic;
+	const FText Title = Type == EItemType::Weapon ? LOCTEXT("TypeWeapon", "Weapon")
+		: Type == EItemType::Consumable ? LOCTEXT("TypeConsumable", "Consumable") : LOCTEXT("TypeItem", "Usable item");
+	const FText Blurb = Type == EItemType::Weapon
+		? LOCTEXT("TypeWeaponBlurb", "A gun, bow, blade, staff, shield or throwable. It attacks and plays Mantle's own animations.")
+		: Type == EItemType::Consumable
+		? LOCTEXT("TypeConsumableBlurb", "A potion, medkit or snack that is used up. It can have an effect and bring your own animations.")
+		: LOCTEXT("TypeItemBlurb", "Anything else the character holds and uses. Your place's script decides what using it does. It can bring your own animations.");
+	return SNew(SBox)
+		.WidthOverride(250.f)
+		.HeightOverride(110.f)
+		.Padding(FMargin(0.f, 0.f, 8.f, 8.f))
+		[
+			SNew(SBorder)
+			.BorderImage(FAppStyle::GetBrush("WhiteBrush"))
+			.BorderBackgroundColor_Lambda([this, Type]
+			{
+				return FSlateColor(ItemTypeOf(Working->Hold) == Type ? FLinearColor(0.10f, 0.40f, 0.80f) : FLinearColor(0.10f, 0.10f, 0.10f));
+			})
+			.Padding(2.f)
+			[
+				SNew(SButton)
+				.HAlign(HAlign_Fill)
+				.VAlign(VAlign_Fill)
+				.OnClicked_Lambda([this, Type]
+				{
+					SetItemType(Type);
+					return FReply::Handled();
+				})
+				[
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						SNew(STextBlock)
+						.Font(FAppStyle::GetFontStyle("DetailsView.CategoryFontStyle"))
+						.Text(Title)
+					]
+					+ SVerticalBox::Slot().FillHeight(1.f).Padding(0.f, 4.f, 0.f, 0.f)
+					[
+						SNew(STextBlock)
+						.AutoWrapText(true)
+						.ColorAndOpacity(FSlateColor::UseSubduedForeground())
+						.Text(Blurb)
+					]
+				]
+			]
+		];
+}
+
+TSharedRef<SWidget> SMantleWeaponBuilder::MakeTypeStep()
+{
+	using namespace MantleWeaponBuilderLogic;
 	using namespace MantleWeaponBuilderPanelPrivate;
 	TSharedRef<SWrapBox> Cards = SNew(SWrapBox).UseAllottedSize(true);
-	// The guns first, then the rest.
-	const EMantleWeaponHold Order[] = {
-		EMantleWeaponHold::Pistol, EMantleWeaponHold::Rifle,
-		EMantleWeaponHold::Revolver, EMantleWeaponHold::Smg, EMantleWeaponHold::Dmr,
-		EMantleWeaponHold::PumpShotgun, EMantleWeaponHold::BoltSniper, EMantleWeaponHold::Lmg,
-		EMantleWeaponHold::Melee1h, EMantleWeaponHold::Melee2h, EMantleWeaponHold::Spear, EMantleWeaponHold::Staff,
-		EMantleWeaponHold::Bow, EMantleWeaponHold::Unarmed, EMantleWeaponHold::Shield, EMantleWeaponHold::Throwable, EMantleWeaponHold::Consumable, };
-	for (const EMantleWeaponHold Hold : Order)
+	for (const EItemType Type : { EItemType::Weapon, EItemType::Consumable, EItemType::Item })
 	{
-		Cards->AddSlot()[MakeHoldCard(Hold)];
+		Cards->AddSlot()[MakeTypeCard(Type)];
 	}
 
 	return SNew(SScrollBox)
 		+ SScrollBox::Slot().Padding(0.f, 0.f, 0.f, 12.f)
 		[
-			MakeRow(LOCTEXT("OpenSavedWeapon", "Open a saved weapon to edit"),
-				LOCTEXT("OpenSavedWeaponTip", "Choose a weapon you made earlier to reopen its saved points, size, attack settings, details and sounds."),
+			MakeRow(LOCTEXT("OpenSavedItem", "Open a saved item to edit"),
+				LOCTEXT("OpenSavedItemTip", "Choose an item you made earlier to reopen its saved points, size, settings, details, sounds and animations."),
 				SNew(SObjectPropertyEntryBox)
 					.AllowedClass(UMantleWeaponSource::StaticClass())
 					.DisplayThumbnail(false)
@@ -1410,15 +1558,87 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeKindStep()
 		]
 		+ SScrollBox::Slot().Padding(0.f, 12.f, 0.f, 0.f)
 		[
-			MakeRow(LOCTEXT("NameLabel", "Name your weapon"), LOCTEXT("NameTip", "Players see this name."),
+			MakeRow(LOCTEXT("NameLabel", "Name your item"), LOCTEXT("NameTip", "Players see this name."),
 				SNew(SEditableTextBox)
-				.HintText(LOCTEXT("NameHint", "Name your weapon"))
+				.HintText(LOCTEXT("NameHint", "Name your item"))
 				.Text_Lambda([this] { return FText::FromString(Working->DisplayName); })
 				.OnTextChanged_Lambda([this](const FText& NewText)
 				{
 					Working->DisplayName = NewText.ToString();
 					bNameEdited = true;
 				}))
+		];
+}
+
+TSharedRef<SWidget> SMantleWeaponBuilder::MakeKindStep()
+{
+	TSharedRef<SWrapBox> Cards = SNew(SWrapBox).UseAllottedSize(true);
+	// The guns first, then the rest.
+	const EMantleWeaponHold Order[] = {
+		EMantleWeaponHold::Pistol, EMantleWeaponHold::Rifle,
+		EMantleWeaponHold::Revolver, EMantleWeaponHold::Smg, EMantleWeaponHold::Dmr,
+		EMantleWeaponHold::PumpShotgun, EMantleWeaponHold::BoltSniper, EMantleWeaponHold::Lmg,
+		EMantleWeaponHold::Melee1h, EMantleWeaponHold::Melee2h, EMantleWeaponHold::Spear, EMantleWeaponHold::Staff,
+		EMantleWeaponHold::Bow, EMantleWeaponHold::Unarmed, EMantleWeaponHold::Shield, EMantleWeaponHold::Throwable, };
+	for (const EMantleWeaponHold Hold : Order)
+	{
+		Cards->AddSlot()[MakeHoldCard(Hold)];
+	}
+
+	return SNew(SScrollBox)
+		+ SScrollBox::Slot()
+		[
+			Cards
+		];
+}
+
+TSharedRef<SWidget> SMantleWeaponBuilder::MakeAnimationsStep()
+{
+	using namespace MantleWeaponBuilderPanelPrivate;
+	ClipsModel = FMantleItemClips::MakeModel();
+	FMantleItemClips::ReadSource(*ClipsModel, *Working);
+	// The item in the preview's hand, where the game holds it, placed anew for each body the preview shows.
+	PreviewedItem.Reset(LoadModel());
+	ClipsModel->HeldItem = FMantleItemClips::HeldItem(*Working, PreviewedItem.Get(), ClipsModel->PreviewMesh.Get());
+	ClipPreviewError.Reset();
+	// Checked when the screen opens and after each pick, not every frame the Next button asks.
+	ClipProblems = FMantleItemClips::Problems(*ClipsModel);
+	ClipEffectLine = FMantleConsumableEffect::Line(*Working);
+	ClipsModel->OnChanged.BindSPLambda(this, [this]
+	{
+		FMantleItemClips::WriteSource(*ClipsModel, *Working);
+		ClipProblems = FMantleItemClips::Problems(*ClipsModel);
+		ClipEffectLine = FMantleConsumableEffect::Line(*Working);
+		ClipPreviewError.Reset();
+		// The screen draws again on its own body.
+		ClipsModel->HeldItem = FMantleItemClips::HeldItem(*Working, PreviewedItem.Get(), ClipsModel->PreviewMesh.Get());
+	});
+	ClipsModel->PreviewAs = [this](UAnimSequence* Clip, USkeletalMesh*& InOutBody) -> UAnimationAsset*
+	{
+		UAnimationAsset* Shown = FMantleItemClips::MakePreview(Clip, InOutBody, PreviewedClip, ClipPreviewError);
+		ClipsModel->HeldItem = FMantleItemClips::HeldItem(*Working, PreviewedItem.Get(), InOutBody);
+		return Shown;
+	};
+	const TSharedRef<SMantleClipSlots> Slots = SNew(SMantleClipSlots).Model(ClipsModel);
+	ClipsView = Slots;
+	return SNew(SScrollBox)
+		+ SScrollBox::Slot()
+		[
+			Slots
+		]
+		+ SScrollBox::Slot().Padding(0.f, 6.f, 0.f, 0.f)
+		[
+			SNew(STextBlock)
+			.AutoWrapText(true)
+			.Visibility_Lambda([this] { return ClipEffectLine.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
+			.Text_Lambda([this] { return ClipEffectLine; })
+		]
+		+ SScrollBox::Slot().Padding(0.f, 6.f)
+		[
+			SNew(STextBlock)
+			.AutoWrapText(true)
+			.ColorAndOpacity(FSlateColor(WarnColor()))
+			.Text_Lambda([this] { return FText::FromString(ClipPreviewError); })
 		];
 }
 
@@ -1451,7 +1671,7 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeModelStep()
 			.ColorAndOpacity(FSlateColor::UseSubduedForeground())
 			.Text_Lambda([this]
 			{
-				return LOCTEXT("ModelHint", "Click the box and pick your weapon model from the list, or drag it in from your project's files.");
+				return LOCTEXT("ModelHint", "Click the box and pick your model from the list, or drag it in from your project's files.");
 			})
 		];
 }
@@ -1468,7 +1688,7 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeSizeStep()
 			[
 				SNew(STextBlock)
 				.AutoWrapText(true)
-				.Text(LOCTEXT("SizeNeedsModel", "Choose your weapon's 3D model on the previous page first; its size is set from the model."))
+				.Text(LOCTEXT("SizeNeedsModel", "Choose the 3D model on the previous page first; its size is set from the model."))
 			];
 	}
 	TSharedRef<SMantleBuilderViewport> Viewport = MakeViewport();
@@ -1500,12 +1720,12 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeSizeStep()
 					SNew(STextBlock)
 					.Text_Lambda([this]
 					{
-						return FText::Format(LOCTEXT("LengthNow", "The longest side of this weapon model is about {0} cm."), FText::AsNumber(FMath::RoundToInt(ModelLengthCm())));
+						return FText::Format(LOCTEXT("LengthNow", "The longest side of this model is about {0} cm."), FText::AsNumber(FMath::RoundToInt(ModelLengthCm())));
 					})
 				]
 				+ SVerticalBox::Slot().AutoHeight()
 				[
-					MakeRow(LOCTEXT("SizeLabel", "Model size (1 = as imported)"), LOCTEXT("SizeTip", "Makes the weapon model bigger or smaller. The gray figure shows how it fits beside a character."),
+					MakeRow(LOCTEXT("SizeLabel", "Model size (1 = as imported)"), LOCTEXT("SizeTip", "Makes the model bigger or smaller. The gray figure shows how it fits beside a character."),
 						SNew(SHorizontalBox)
 						+ SHorizontalBox::Slot().FillWidth(1.f)
 						[
@@ -1545,9 +1765,19 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeSizeStep()
 							return FReply::Handled();
 						})
 					]
+					+ SHorizontalBox::Slot().AutoWidth()
+					[
+						// A consumable and a usable item may stand any way round; a weapon's fit only ever gets front or top wrong.
+						SNew(SBox)
+						.Visibility_Lambda([this] { return MantleWeaponBuilderLogic::ItemTypeOf(Working->Hold) != MantleWeaponBuilderLogic::EItemType::Weapon ? EVisibility::Visible : EVisibility::Collapsed; })
+						[
+							MakeQuarterTurnButtons()
+						]
+					]
 					+ SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 8.f, 0.f)
 					[
 						SNew(SButton)
+						.Visibility_Lambda([this] { return MantleWeaponBuilderLogic::ItemTypeOf(Working->Hold) == MantleWeaponBuilderLogic::EItemType::Weapon ? EVisibility::Visible : EVisibility::Collapsed; })
 						.Text(LOCTEXT("FlipFrontBack", "Flip front and back"))
 						.ToolTipText(LOCTEXT("FlipFrontBackTip", "Turn the model around if its front and back face the wrong way for this hold."))
 						.OnClicked_Lambda([this]
@@ -1560,6 +1790,7 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeSizeStep()
 					+ SHorizontalBox::Slot().AutoWidth()
 					[
 						SNew(SButton)
+						.Visibility_Lambda([this] { return MantleWeaponBuilderLogic::ItemTypeOf(Working->Hold) == MantleWeaponBuilderLogic::EItemType::Weapon ? EVisibility::Visible : EVisibility::Collapsed; })
 						.Text(LOCTEXT("TurnUpsideDown", "Turn upside down"))
 						.ToolTipText(LOCTEXT("TurnUpsideDownTip", "Turn the model over if its grip points away from the hand."))
 						.OnClicked_Lambda([this]
@@ -1621,6 +1852,35 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeSizeStep()
 					})
 				]
 			]
+		];
+}
+
+TSharedRef<SWidget> SMantleWeaponBuilder::MakeQuarterTurnButtons()
+{
+	using namespace MantleWeaponBuilderLogic;
+	auto Button = [this](const FText& Label, const FText& Tip, const EQuarterTurn Turn) -> TSharedRef<SWidget>
+	{
+		return SNew(SButton)
+			.Text(Label)
+			.ToolTipText(Tip)
+			.OnClicked_Lambda([this, Turn]
+			{
+				TurnFit(QuarterTurn(Turn));
+				return FReply::Handled();
+			});
+	};
+	return SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 8.f, 0.f)
+		[
+			Button(LOCTEXT("TurnAround", "Turn around"), LOCTEXT("TurnAroundTip", "Turn the model a quarter turn about its up direction."), EQuarterTurn::Around)
+		]
+		+ SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 8.f, 0.f)
+		[
+			Button(LOCTEXT("TipForward", "Tip forward"), LOCTEXT("TipForwardTip", "Tip the model a quarter turn, its top toward the front."), EQuarterTurn::Forward)
+		]
+		+ SHorizontalBox::Slot().AutoWidth()
+		[
+			Button(LOCTEXT("TipSideways", "Tip sideways"), LOCTEXT("TipSidewaysTip", "Tip the model a quarter turn to the side."), EQuarterTurn::Sideways)
 		];
 }
 
@@ -1787,21 +2047,44 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeTuningStep()
 		};
 		const TArray<TPair<EMantleWeaponSourceConsumableEffect, FText>> Effects = {
 			{ EMantleWeaponSourceConsumableEffect::Heal, LOCTEXT("EffectHeal", "Heal") },
+			{ EMantleWeaponSourceConsumableEffect::Stamina, LOCTEXT("EffectStamina", "Stamina") },
+			{ EMantleWeaponSourceConsumableEffect::Hunger, LOCTEXT("EffectHunger", "Hunger") },
+			{ EMantleWeaponSourceConsumableEffect::Thirst, LOCTEXT("EffectThirst", "Thirst") },
 			{ EMantleWeaponSourceConsumableEffect::None, LOCTEXT("EffectNone", "Nothing of its own (a script does it)") },
 		};
 		const TFunction<EVisibility()> ShowHeal = [this]
 		{
 			return Working->Consumable.Effect == EMantleWeaponSourceConsumableEffect::Heal ? EVisibility::Visible : EVisibility::Collapsed;
 		};
+		const TFunction<EVisibility()> ShowAmount = [this]
+		{
+			const EMantleWeaponSourceConsumableEffect Effect = Working->Consumable.Effect;
+			return Effect != EMantleWeaponSourceConsumableEffect::Heal && Effect != EMantleWeaponSourceConsumableEffect::None ? EVisibility::Visible : EVisibility::Collapsed;
+		};
 		return SNew(SScrollBox)
 			+ SScrollBox::Slot().Padding(0.f, 6.f)
 			[
 				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()[MakeRow(LOCTEXT("UseStyle", "How it is used"),
-					LOCTEXT("UseStyleTip", "Eat or drink plays the drinking animation of whatever the character holds. Use plays the lift-and-crush animation, a good fit for a medkit."),
-					MakeChoiceControl<EMantleWeaponSourceUseStyle>(Styles, [this] { return Working->Consumable.Style; }, [this](EMantleWeaponSourceUseStyle V) { Working->Consumable.Style = V; }))]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					// The style only picks Mantle's own animation: with the creator's Use clip it has nothing to choose.
+					SNew(SBox).IsEnabled_Lambda([this] { return Working->ClipUse.IsNull(); })
+					[
+						MakeRow(LOCTEXT("UseStyle", "How it is used"),
+							LOCTEXT("UseStyleTip", "Eat or drink plays the drinking animation of whatever the character holds. Use plays the lift-and-crush animation, a good fit for a medkit."),
+							MakeChoiceControl<EMantleWeaponSourceUseStyle>(Styles, [this] { return Working->Consumable.Style; }, [this](EMantleWeaponSourceUseStyle V) { Working->Consumable.Style = V; }))
+					]
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(STextBlock)
+					.AutoWrapText(true)
+					.ColorAndOpacity(FSlateColor::UseSubduedForeground())
+					.Visibility_Lambda([this] { return Working->ClipUse.IsNull() ? EVisibility::Collapsed : EVisibility::Visible; })
+					.Text(LOCTEXT("UseStyleOwnClip", "Your own Use animation plays instead."))
+				]
 				+ SVerticalBox::Slot().AutoHeight()[MakeRow(LOCTEXT("UseEffect", "What it does"),
-					LOCTEXT("UseEffectTip", "Heal gives health. Nothing gives none of its own: a script in your place does the rest."),
+					LOCTEXT("UseEffectTip", "Heal gives health. Stamina, Hunger and Thirst give that instead. Nothing gives none of its own: a script in your place does the rest."),
 					MakeChoiceControl<EMantleWeaponSourceConsumableEffect>(Effects, [this] { return Working->Consumable.Effect; }, [this](EMantleWeaponSourceConsumableEffect V) { Working->Consumable.Effect = V; }))]
 				+ SVerticalBox::Slot().AutoHeight()[SNew(SBox).Visibility_Lambda([ShowHeal] { return ShowHeal(); })[MakeRow(LOCTEXT("Heal", "Health given"),
 					LOCTEXT("HealTip", "How much health one use gives, from 1 to 1000, up to the character's maximum."),
@@ -1809,6 +2092,25 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeTuningStep()
 				+ SVerticalBox::Slot().AutoHeight()[SNew(SBox).Visibility_Lambda([ShowHeal] { return ShowHeal(); })[MakeRow(LOCTEXT("HealSeconds", "Spread over (seconds)"),
 					LOCTEXT("HealSecondsTip", "0 gives all of it at once. Above 0 spreads it evenly over this many seconds."),
 					MakeFloatSpin(0.f, 60.f, 0.5f, [this] { return Working->Consumable.HealSeconds; }, [this](float V) { Working->Consumable.HealSeconds = V; }))]]
+				+ SVerticalBox::Slot().AutoHeight()[SNew(SBox).Visibility_Lambda([ShowAmount] { return ShowAmount(); })[MakeRow(LOCTEXT("Amount", "Amount"),
+					LOCTEXT("AmountTip", "How much one use gives, from 1 to 10000, up to the character's maximum."),
+					MakeFloatSpin(1.f, 10000.f, 5.f, [this] { return Working->Consumable.Amount; }, [this](float V) { Working->Consumable.Amount = V; }))]]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(STextBlock)
+					.AutoWrapText(true)
+					.ColorAndOpacity(FSlateColor::UseSubduedForeground())
+					.Visibility_Lambda([ShowAmount] { return ShowAmount(); })
+					.Text_Lambda([this]
+					{
+						switch (Working->Consumable.Effect)
+						{
+						case EMantleWeaponSourceConsumableEffect::Hunger: return LOCTEXT("HungerNote", "Hunger counts only in places whose script turns it on.");
+						case EMantleWeaponSourceConsumableEffect::Thirst: return LOCTEXT("ThirstNote", "Thirst counts only in places whose script turns it on.");
+						default: return LOCTEXT("StaminaNote", "Stamina counts only in places whose script turns it on.");
+						}
+					})
+				]
 				+ SVerticalBox::Slot().AutoHeight()[MakeRow(LOCTEXT("Uses", "Uses"),
 					LOCTEXT("UsesTip", "How many times it can be used before it is gone."),
 					MakeIntSpin(1, 100, [this] { return Working->Consumable.Uses; }, [this](int32 V) { Working->Consumable.Uses = V; }))]
@@ -1826,7 +2128,7 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeTuningStep()
 				[
 					SNew(SBox).Visibility_Lambda([this] { return Working->Consumable.bOverrideUseSeconds ? EVisibility::Visible : EVisibility::Collapsed; })
 					[
-						MakeRow(LOCTEXT("UseSeconds", "Use time (seconds)"), LOCTEXT("UseSecondsTip", "From 0.5 to 10 seconds. The health arrives at the same point of the animation, scaled to this time."),
+						MakeRow(LOCTEXT("UseSeconds", "Use time (seconds)"), LOCTEXT("UseSecondsTip", "From 0.5 to 10 seconds. The effect happens at the same point of the animation, scaled to this time."),
 							MakeFloatSpin(0.5f, 10.f, 0.1f, [this] { return Working->Consumable.UseSeconds; }, [this](float V) { Working->Consumable.UseSeconds = V; }))
 					]
 				]
@@ -2567,11 +2869,6 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeTuningStep()
 TSharedRef<SWidget> SMantleWeaponBuilder::MakePartsAndSoundStep()
 {
 	using namespace MantleWeaponBuilderPanelPrivate;
-	if (Working->Hold == EMantleWeaponHold::Consumable)
-	{
-		return SNew(STextBlock).AutoWrapText(true)
-			.Text(LOCTEXT("ConsumableNoParts", "A consumable has no moving parts, extra details or custom sounds. Go on to Create."));
-	}
 	const TArray<TPair<EMantleWeaponSourcePartRole, FText>> PartChoices = PartRoleChoices(Working->Hold);
 	// An attachment's effect is an element's held effect (#904).
 	TArray<TPair<EMantleWeaponSourceStyle, FText>> Styles = AllStyles();
@@ -3146,8 +3443,8 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeCreateStep()
 					.ToolTipText_Lambda([this]
 					{
 						return CanTestLocally()
-							? LOCTEXT("TestLocallyTip", "Opens the game with this weapon in your hands.")
-							: LOCTEXT("TestLocallyTipOff", "Press Create weapon first. If you change anything after that, press it again.");
+							? LOCTEXT("TestLocallyTip", "Opens the game with this item in your hands.")
+							: LOCTEXT("TestLocallyTipOff", "Press Create item first. If you change anything after that, press it again.");
 					})
 					.OnClicked_Lambda([this]
 					{
@@ -3165,8 +3462,8 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeCreateStep()
 					.Text_Lambda([this]
 					{
 						return CanTestLocally()
-							? LOCTEXT("TestLocallyHelp", "Opens the game with this weapon in your hands.")
-							: LOCTEXT("TestLocallyHelpOff", "Press Create weapon first, and again after any change. Then you can try it here.");
+							? LOCTEXT("TestLocallyHelp", "Opens the game with this item in your hands.")
+							: LOCTEXT("TestLocallyHelpOff", "Press Create item first, and again after any change. Then you can try it here.");
 					})
 				]
 			]
@@ -3240,7 +3537,7 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeCreateStep()
 					.ButtonStyle(&FAppStyle::Get(), "PrimaryButton")
 					.Text(LOCTEXT("Publish", "Publish"))
 					.IsEnabled_Lambda([this] { return CanPublish(); })
-					.ToolTipText(LOCTEXT("PublishTip", "Uploads this weapon and adds it to your Mantle library. Publishing again after a change adds a new version."))
+					.ToolTipText(LOCTEXT("PublishTip", "Uploads this item and adds it to your Mantle library. Publishing again after a change adds a new version."))
 					.OnClicked_Lambda([this]
 					{
 						Publish();
@@ -3258,13 +3555,13 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeCreateStep()
 					{
 						if (!CanTestLocally())
 						{
-							return LOCTEXT("PublishHelpOff", "Press Create weapon first, and again after any change. Then you can publish it.");
+							return LOCTEXT("PublishHelpOff", "Press Create item first, and again after any change. Then you can publish it.");
 						}
 						if (PublishChoice.bPublic && !PublishChoice.bRightsDeclared)
 						{
 							return LOCTEXT("PublishHelpRights", "Tick the declaration to publish publicly, or choose Private.");
 						}
-						return LOCTEXT("PublishHelp", "Adds this weapon to your library. A place then stores it in Place Settings > Storage.");
+						return LOCTEXT("PublishHelp", "Adds this item to your library. A place then stores it in Place Settings > Storage.");
 					})
 				]
 			]
@@ -3363,6 +3660,8 @@ bool SMantleWeaponBuilder::IsSelectedAssetPackage(const UObject* Object) const
 	};
 	if (Matches(Working->Model.ToSoftObjectPath()) || Matches(Working->Projectile.Model.ToSoftObjectPath())
 		|| Matches(Working->FireSound.ToSoftObjectPath()) || Matches(Working->FireSuppressedSound.ToSoftObjectPath())
+		|| Matches(Working->ClipHold.ToSoftObjectPath()) || Matches(Working->ClipUse.ToSoftObjectPath())
+		|| Matches(Working->ClipEquip.ToSoftObjectPath()) || Matches(Working->ClipPutAway.ToSoftObjectPath())
 		|| Matches(SourceAssetPath))
 	{
 		return true;
@@ -3390,7 +3689,7 @@ void SMantleWeaponBuilder::OnObjectPropertyChanged(UObject* Object, FPropertyCha
 	}
 	bSelectedAssetEditedSinceCreate = true;
 	CreatedSignature.Reset();
-	TestResult = LOCTEXT("SelectedAssetChanged", "A selected model or sound changed. Create the weapon again before testing it.");
+	TestResult = LOCTEXT("SelectedAssetChanged", "A selected model, sound or animation changed. Create the item again before testing it.");
 	bTestResultIsError = false;
 }
 
@@ -3400,7 +3699,7 @@ void SMantleWeaponBuilder::TestLocally()
 	{
 		return;
 	}
-	TestResult = LOCTEXT("TestStarting", "Getting your weapon ready to try...");
+	TestResult = LOCTEXT("TestStarting", "Getting your item ready to try...");
 	bTestResultIsError = false;
 
 	FString Error;
@@ -3408,7 +3707,7 @@ void SMantleWeaponBuilder::TestLocally()
 	const bool bOk = FMantleTestLocally::Get().RunWithWeapon(FMantleWeaponToTry::FromBuilderName(CreatedSafeName), Error, Notice);
 	if (bOk)
 	{
-		FString Said = TEXT("The game is opening with your weapon in your hands.");
+		FString Said = TEXT("The game is opening with your item in your hands.");
 		if (!Notice.IsEmpty())
 		{
 			Said += TEXT(" ") + Notice;

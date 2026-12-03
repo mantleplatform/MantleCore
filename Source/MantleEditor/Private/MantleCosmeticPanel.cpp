@@ -18,6 +18,7 @@
 #include "MantleUnriggedAsIs.h"
 #include "SMantleThumbnailSection.h"
 #include "SMantleCustomAvatarSection.h"
+#include "SMantleAnimPackSection.h"
 #include "IImageWrapper.h"
 #include "IImageWrapperModule.h"
 #include "MantleCosmeticUpload.h"
@@ -1253,6 +1254,17 @@ void SMantleCosmeticPanel::Construct(const FArguments& InArgs)
 					[
 						SNew(SMantleBulkUploadSection)
 						.GetDraft([this] { return Draft; })
+					]
+				]
+				// mantle #333 G10: an animation pack, a library item of named clips for any skeleton.
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 0)
+				[
+					SNew(SExpandableArea)
+					.InitiallyCollapsed(true)
+					.AreaTitle(LOCTEXT("AnimPackTitle", "Animation pack"))
+					.BodyContent()
+					[
+						SNew(SMantleAnimPackSection)
 					]
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 0)

@@ -12,6 +12,34 @@
  */
 namespace MantleWeaponBuilderLogic
 {
+	/** Build an item's first choice (mantle #333): which kind of thing is being made. Which screens follow depends on it. */
+	enum class EItemType : uint8
+	{
+		Weapon,
+		Consumable,
+		/** A usable item: no built-in attack or effect; the place's script decides what using it does. */
+		Item,
+	};
+
+	MANTLEEDITOR_API EItemType ItemTypeOf(EMantleWeaponHold Hold);
+
+	/** A consumable's and a usable item's turn buttons: a quarter turn each, together reaching every way of standing a model. */
+	enum class EQuarterTurn : uint8
+	{
+		/** About up: the front goes to the side. */
+		Around,
+		/** The top goes to the front. */
+		Forward,
+		/** About the front: the top goes to the side. */
+		Sideways,
+	};
+
+	/** The turn in the item's frame (+X forward, +Z up), to be applied after the ones before it. */
+	MANTLEEDITOR_API FQuat QuarterTurn(EQuarterTurn Turn);
+
+	/** Whether an item with this hold brings its own clips (the document's x-clips). A weapon keeps Mantle's animations. */
+	MANTLEEDITOR_API bool TakesClips(EMantleWeaponHold Hold);
+
 	struct FRange
 	{
 		float Min = 0.f;

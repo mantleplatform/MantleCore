@@ -662,11 +662,12 @@ TArray<FMantleStorageProblem> FMantleStorage::CheckAvatarEntries(const TArray<FM
 				SameFoldedName.Add(i);
 			}
 		}
-		if (!Entry.Kind.Equals(TEXT("avatarItem"), ESearchCase::CaseSensitive) && !Entry.Kind.Equals(TEXT("customAvatar"), ESearchCase::CaseSensitive))
+		if (!Entry.Kind.Equals(TEXT("avatarItem"), ESearchCase::CaseSensitive) && !Entry.Kind.Equals(TEXT("customAvatar"), ESearchCase::CaseSensitive)
+			&& !Entry.Kind.Equals(TEXT("animPack"), ESearchCase::CaseSensitive))
 		{
 			Problems.Add(FMantleStorageProblem{
 				Path + TEXT("/kind"),
-				FString::Printf(TEXT("'%s' must be avatarItem or customAvatar"), *Entry.Kind) });
+				FString::Printf(TEXT("'%s' must be avatarItem, customAvatar or animPack"), *Entry.Kind) });
 		}
 		if (!FMantlePlaceLimits::IsLibraryItemId(Entry.Item))
 		{
@@ -1309,6 +1310,38 @@ void FMantleStorage::ResolveLocalAvatarStorageAsync(const FString& PlaceId, cons
 						if (Stored.Kind == TEXT("customAvatar") && Stored.Item == Item)
 						{
 							FMantleAvatarCheck::Get().RecordCustom(Stored.Name, Item, static_cast<int32>(Version), Facts);
+						}
+					}
+				}
+			}
+			// And its animation packs (#333): {animPacks: [{item, version, facts}]}, recorded by storage name as the check route would answer them.
+			const TArray<TSharedPtr<FJsonValue>>* Packs = nullptr;
+			if (Root.IsValid() && Root->TryGetArrayField(TEXT("animPacks"), Packs))
+			{
+				for (const TSharedPtr<FJsonValue>& Value : *Packs)
+				{
+					const TSharedPtr<FJsonObject>* Object = nullptr;
+					const TSharedPtr<FJsonObject>* FactsObject = nullptr;
+					FString Item;
+					double Version = 0.0;
+					if (!Value.IsValid() || !Value->TryGetObject(Object) || !(*Object)->TryGetStringField(TEXT("item"), Item)
+						|| !(*Object)->TryGetObjectField(TEXT("facts"), FactsObject) || !FactsObject)
+					{
+						continue;
+					}
+					(*Object)->TryGetNumberField(TEXT("version"), Version);
+					const TSharedRef<FMantleAnimPackFacts> Facts = MakeShared<FMantleAnimPackFacts>();
+					FString FactsError;
+					if (!FMantleAnimPackFacts::FromJson(**FactsObject, *Facts, FactsError))
+					{
+						UE_LOG(LogMantle, Warning, TEXT("MANTLE_AVATAR_STORAGE place %s: animation pack %s facts unusable: %s"), *PlaceId, *Item, *FactsError);
+						continue;
+					}
+					for (const FMantleAvatarStorageEntry& Stored : PlaceEntries)
+					{
+						if (Stored.Kind == TEXT("animPack") && Stored.Item == Item)
+						{
+							FMantleAvatarCheck::Get().RecordAnimPack(Stored.Name, Item, static_cast<int32>(Version), Facts);
 						}
 					}
 				}

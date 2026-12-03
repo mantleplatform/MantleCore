@@ -141,17 +141,19 @@ struct FMantlePreviewManifest
 };
 
 /**
- * The bounds of a local preview bundle. Place and script sizes are the publishing limits (the
+ * The bounds of a local preview bundle. Place and per-script sizes are the publishing limits (the
  * backend's places.MaxPlaceFileBytes and scripts.MaxScriptSourceBytes), so a bundle that previews is a
- * bundle that publishes; the manifest and script count only keep the bundle finite.
+ * bundle that publishes; the manifest, the script count and the scripts' total only keep the bundle
+ * finite, far above what a place with many script packages needs.
  */
 namespace MantlePreviewLimits
 {
-	constexpr int64 MaxManifestBytes = 1024 * 1024;
+	constexpr int64 MaxManifestBytes = 16 * 1024 * 1024;
 	constexpr int64 MaxPlaceFileBytes = 8 * 1024 * 1024;
 	constexpr int64 MaxScriptBytes = 1024 * 1024;
-	constexpr int64 MaxTotalScriptBytes = 8 * 1024 * 1024;
-	constexpr int32 MaxScripts = 256;
+	constexpr int64 MaxTotalScriptBytes = 256 * 1024 * 1024;
+	/** The place's own scripts and every script package's files (up to 64 a package) are all listed. */
+	constexpr int32 MaxScripts = 65536;
 
 	/** Schema 2: the asset count, one asset file and all asset files together. */
 	constexpr int32 MaxAssets = 4096;

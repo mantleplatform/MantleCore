@@ -975,8 +975,24 @@ void FMantleEmoteRetarget::ReleaseRestHandsCopy(UObject* Copy)
 bool FMantleEmoteRetarget::RetargetAndSample(UAnimSequence* Sequence, const FString& SkeletonId, USkeletalMesh* SourceMesh, USkeletalMesh* TargetMesh,
 	const FMantleAvatarContract& Contract, FMantleAnimClipData& OutClip, FString& OutError, FString* OutHandsNote)
 {
-	using namespace MantleEmoteRetargetPrivate;
 	OutClip = FMantleAnimClipData();
+	return RetargetAndUse(Sequence, SkeletonId, SourceMesh, TargetMesh, Contract,
+		[&Contract, &OutClip, Sequence](UAnimSequence& Retargeted, FString& OutUseError)
+		{
+			FString SampleError;
+			if (!FMantleAnimClipWriter::Sample(&Retargeted, Contract, OutClip, SampleError))
+			{
+				OutUseError = FString::Printf(TEXT("the retargeted %s could not be read: %s"), *Sequence->GetName(), *SampleError);
+				return false;
+			}
+			return true;
+		}, OutError, OutHandsNote);
+}
+
+bool FMantleEmoteRetarget::RetargetAndUse(UAnimSequence* Sequence, const FString& SkeletonId, USkeletalMesh* SourceMesh, USkeletalMesh* TargetMesh,
+	const FMantleAvatarContract& Contract, TFunctionRef<bool(UAnimSequence& Retargeted, FString& OutUseError)> Use, FString& OutError, FString* OutHandsNote)
+{
+	using namespace MantleEmoteRetargetPrivate;
 	const TCHAR* const RetargeterPath = RetargeterPathFor(SkeletonId);
 	if (!Sequence)
 	{
@@ -1045,17 +1061,7 @@ bool FMantleEmoteRetarget::RetargetAndSample(UAnimSequence* Sequence, const FStr
 		ReleaseRestHandsCopy(Matched);
 	};
 	const double Frame = Contract.EmoteFrameRate > 0.0f ? 1.0 / Contract.EmoteFrameRate : 1.0 / 30.0;
-	return RetargetThrough(Sequence, SourceMesh, TargetMesh, Matched, Frame,
-		[&Contract, &OutClip, Sequence](UAnimSequence& Retargeted, FString& OutUseError)
-		{
-			FString SampleError;
-			if (!FMantleAnimClipWriter::Sample(&Retargeted, Contract, OutClip, SampleError))
-			{
-				OutUseError = FString::Printf(TEXT("the retargeted %s could not be read: %s"), *Sequence->GetName(), *SampleError);
-				return false;
-			}
-			return true;
-		}, OutError);
+	return RetargetThrough(Sequence, SourceMesh, TargetMesh, Matched, Frame, Use, OutError);
 }
 
 bool FMantleEmoteRetarget::RetargetThrough(UAnimSequence* Sequence, USkeletalMesh* SourceMesh, USkeletalMesh* TargetMesh, UObject* Retargeter,

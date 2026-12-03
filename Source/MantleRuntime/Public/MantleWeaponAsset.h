@@ -32,6 +32,9 @@ struct MANTLERUNTIME_API FMantleWeaponAsset
 	/** Shot sound ids, each once. */
 	TArray<FString> Sounds;
 
+	/** The animclip ids of the document's clips block (a consumable's or a usable item's own animations, #333), each once. */
+	TArray<FString> Clips;
+
 	/** The hotbar icon's texture id, "" when the document names none. */
 	FString Icon;
 
@@ -45,7 +48,7 @@ struct MANTLERUNTIME_API FMantleWeaponAsset
 	 */
 	TMap<FString, TArray<FString>> AttachmentMaterials;
 
-	/** Every distinct asset id the document names (mesh, attachments, sounds, materials, attachments' materials, icon). */
+	/** Every distinct asset id the document names (mesh, attachments, sounds, materials, attachments' materials, icon, clips). */
 	TArray<FString> NamedIds() const;
 
 	/** Reads MWP1 bytes with the strict document reader. False with every problem in OutError. */

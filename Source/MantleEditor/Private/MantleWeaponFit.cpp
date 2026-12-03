@@ -33,6 +33,8 @@ namespace MantleWeaponFitImpl
 			{TEXT("shield"), 70.f, 25.f, 130.f},
 			{TEXT("throwable"), 15.f, 3.f, 70.f},
 			{TEXT("consumable"), 15.f, 4.f, 35.f},
+			// A creator's usable item can be anything held in a hand (a key, a phone, a lantern, a fishing rod).
+			{TEXT("usable item"), 25.f, 3.f, 150.f},
 		};
 		static_assert(UE_ARRAY_COUNT(Table) == static_cast<int32>(EMantleWeaponFitHold::Count), "one size per hold");
 		return Table[FMath::Clamp<int32>(static_cast<int32>(Hold), 0, UE_ARRAY_COUNT(Table) - 1)];
@@ -187,7 +189,8 @@ namespace MantleWeaponFitImpl
 		for (int32 H = 0; H < static_cast<int32>(EMantleWeaponFitHold::Count); ++H)
 		{
 			const EMantleWeaponFitHold Other = static_cast<EMantleWeaponFitHold>(H);
-			if (Other == Skip || !FitsHold(Other, Cm))
+			// A usable item has no shape of its own, so it is never suggested for something else.
+			if (Other == Skip || Other == EMantleWeaponFitHold::Item || !FitsHold(Other, Cm))
 			{
 				continue;
 			}
@@ -265,7 +268,7 @@ namespace MantleWeaponFitImpl
 				for (int32 H = 0; H < static_cast<int32>(EMantleWeaponFitHold::Count); ++H)
 				{
 					const EMantleWeaponFitHold Other = static_cast<EMantleWeaponFitHold>(H);
-					if ((bChosenHoldOnly && Other != Current) || !FitsHold(Other, Fixed))
+					if ((bChosenHoldOnly && Other != Current) || (Other == EMantleWeaponFitHold::Item && Current != Other) || !FitsHold(Other, Fixed))
 					{
 						continue;
 					}
@@ -395,6 +398,8 @@ FMantleWeaponFitResult FMantleWeaponFit::Fit(const FMantleWeaponFitInput& In)
 		const bool bBow = In.Hold == EMantleWeaponFitHold::Bow;
 		const bool bShield = In.Hold == EMantleWeaponFitHold::Shield;
 		const bool bStaff = In.Hold == EMantleWeaponFitHold::Staff;
+		// A consumable and a usable item have no shaft to find: a bottle's longest side is its height.
+		const bool bWhole = In.Hold == EMantleWeaponFitHold::Consumable || In.Hold == EMantleWeaponFitHold::Item;
 		FVector X = bBow ? Axes[1] : bShield ? Axes[2] : Axes[0];
 		FVector Z = (bBow || bShield) ? Axes[0] : Axes[1];
 		// Stable sign on symmetric models; the creator confirms the front and handle with Flip/Turn and the points.
@@ -406,6 +411,14 @@ FMantleWeaponFitResult FMantleWeaponFit::Fit(const FMantleWeaponFitInput& In)
 		};
 		X = StableSign(X);
 		Z = StableSign(Z);
+		// Held whole: the model stands as it was made, its own up and its own front. Only one clearly lying along its Y (a flashlight
+		// made sideways) is turned a quarter, to point forward. The builder's quarter turns reach any other way round.
+		if (bWhole)
+		{
+			const FVector Size = Bounds.GetSize();
+			X = Size.Y > FMantleWeaponFit::ItemLyingAlongYRatio * FMath::Max(Size.X, Size.Z) ? FVector::YAxisVector : FVector::XAxisVector;
+			Z = FVector::UpVector;
+		}
 		// A blade runs handle to tip along +X. The handle is the end with the crossguard: the widest cross-section in the
 		// outer third at either end (a tip tapers to nothing), whatever way the model happened to face in its file. The
 		// creator's Flip (bReverseLength) puts the handle at the other end.
@@ -501,7 +514,7 @@ FMantleWeaponFitResult FMantleWeaponFit::Fit(const FMantleWeaponFitInput& In)
 		const FMatrix Frame(FVector(X.X, Y.X, Z.X), FVector(X.Y, Y.Y, Z.Y), FVector(X.Z, Y.Z, Z.Z), FVector::ZeroVector);
 		FBox Box(ForceInit);
 		for (const auto& P : Pts) Box += FVector((P - Centroid) | X, (P - Centroid) | Y, (P - Centroid) | Z);
-		const double Length = (bBow || bShield) ? Box.GetSize().Z : Box.GetSize().X;
+		const double Length = bWhole ? Box.GetSize().GetMax() : (bBow || bShield) ? Box.GetSize().Z : Box.GetSize().X;
 		const FScaleDecision Decision = DecideScale(In.Hold, Length);
 		const double Scale = Decision.Scale;
 		Result.Scale = static_cast<float>(Scale);
@@ -573,9 +586,10 @@ FMantleWeaponFitResult FMantleWeaponFit::Fit(const FMantleWeaponFitInput& In)
 		Result.GripFromRearCm = static_cast<float>((Grip.X - Box.Min.X) * Scale);
 		Result.MeshToWeapon = FTransform(FQuat(Frame), -FVector(Centroid | X, Centroid | Y, Centroid | Z) * Scale - Origin, FVector(Scale));
 		auto Point = [&](const TCHAR* Role, FVector P) { Result.Points.Add(FName(Role), FTransform(FQuat::Identity, P * Scale - Origin)); };
-		if (In.Hold == EMantleWeaponFitHold::Consumable)
+		if (In.Hold == EMantleWeaponFitHold::Consumable || In.Hold == EMantleWeaponFitHold::Item)
 		{
-			// An item held whole in the palm: its middle is the grip.
+			// An item held whole in the palm. The builder moves this to the game's default grip once the creator's turn and size are in
+			// (FMantleWeaponBuilderKind).
 			Point(TEXT("Grip"), Center);
 		}
 		else if (bShield)

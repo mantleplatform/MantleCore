@@ -574,6 +574,10 @@ public:
 	 */
 	static TSharedPtr<const FMantleAnimClip> FindLiveClip(const FString& Id, FString& OutError, bool* bOutStillLoading = nullptr);
 
+	/** #333: whether a live set holds the clip Id (loaded or still on its way): a place clip, or one a stored or Test Locally weapon
+	 *  brought (a consumable's or an item's own clips, which the place's asset list does not name). */
+	static bool IsLiveClip(const FString& Id);
+
 	/**
 	 * The decoded sound for an uploaded id in the newest live set that has it; null with the
 	 * reason otherwise. bOutStillLoading, when given, says the null is only because it has not

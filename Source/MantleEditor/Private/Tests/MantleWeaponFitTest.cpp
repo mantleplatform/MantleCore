@@ -1,5 +1,7 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleWeaponFit.h"
+#include "MantleBuilderPoint.h"
+#include "MantleWeaponBuilderKind.h"
 
 #include "Misc/AutomationTest.h"
 
@@ -488,6 +490,54 @@ bool FMantleWeaponFitStaffTest::RunTest(const FString& Parameters)
 		const double PalmX = Case.bFlip ? 62.0 - FMantleWeaponFit::StaffGripFromButtShare * Length : -119.0 + FMantleWeaponFit::StaffGripFromButtShare * Length;
 		const FVector OnShaft = ToWeapon(FVector(PalmX, 0, 0));
 		TestTrue(*FString::Printf(TEXT("%s: the palm is on the shaft's line"), Case.Name), OnShaft.Size() < 1.0);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleWeaponFitItemUprightTest, "Mantle.Editor.WeaponFit.ATallItemStaysUpright",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+bool FMantleWeaponFitItemUprightTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleWeaponFitTestPrivate;
+	struct FCase
+	{
+		const TCHAR* What;
+		FVector Size;
+		/** The mesh axis that ends up forward. */
+		FVector Front;
+	};
+	const FCase Cases[] = {
+		{ TEXT("a tall bottle"), FVector(6, 6, 25), FVector::XAxisVector },
+		{ TEXT("a phone standing, wider than it is deep"), FVector(1, 7, 15), FVector::XAxisVector },
+		{ TEXT("a rod lying along X"), FVector(30, 5, 5), FVector::XAxisVector },
+		{ TEXT("a flashlight lying along Y"), FVector(6, 30, 8), FVector::YAxisVector },
+	};
+	for (const EMantleWeaponFitHold Hold : { EMantleWeaponFitHold::Consumable, EMantleWeaponFitHold::Item })
+	{
+		for (const FCase& Case : Cases)
+		{
+			// Standing on its pivot.
+			TArray<FVector3f> Positions;
+			AddBox(Positions, FVector(-0.5 * Case.Size.X, -0.5 * Case.Size.Y, 0.0), FVector(0.5 * Case.Size.X, 0.5 * Case.Size.Y, Case.Size.Z));
+			FMantleWeaponFitInput In;
+			In.Positions = Positions;
+			In.Hold = Hold;
+			const FMantleWeaponFitResult Fit = FMantleWeaponFit::Fit(In);
+			const FQuat Turn = Fit.MeshToWeapon.GetRotation();
+			TestTrue(FString::Printf(TEXT("%s keeps its own up"), Case.What), Turn.RotateVector(FVector::UpVector).Equals(FVector::UpVector, 1.0e-4));
+			TestTrue(FString::Printf(TEXT("%s: the front"), Case.What), Turn.RotateVector(Case.Front).Equals(FVector::ForwardVector, 1.0e-4));
+			TestEqual(FString::Printf(TEXT("%s is sized by its longest side"), Case.What), double(Fit.LengthCm), Case.Size.GetMax(), 0.01);
+
+			// So the default grip is the bottom it stands on.
+			FMantleWeaponBuilderKind Kind(Hold);
+			const TArray<FMantleBuilderPoint> Guesses = Kind.GuessPointsFromPositions(Positions, TArray<int32>());
+			const FMantleBuilderPoint* Grip = Guesses.FindByPredicate([](const FMantleBuilderPoint& Point) { return Point.Role == FName(TEXT("Grip")); });
+			if (TestNotNull(FString::Printf(TEXT("%s has a grip"), Case.What), Grip))
+			{
+				TestTrue(FString::Printf(TEXT("%s is held at its bottom (%s)"), Case.What, *Grip->Transform.GetLocation().ToString()),
+					Grip->Transform.GetLocation().Equals(FVector::ZeroVector, 0.01));
+			}
+		}
 	}
 	return true;
 }

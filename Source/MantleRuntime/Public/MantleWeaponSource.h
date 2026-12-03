@@ -29,12 +29,14 @@ enum class EMantleWeaponHold : uint8
 	Throwable,
 	/** A potion, a medkit, food: used on its holder (delivery Use, the Consumable numbers). */
 	Consumable,
+	/** A usable item (#333): held and used, with no effect of its own (delivery Signal; the place's script hears Backpack.ToolUsed). */
+	Item,
 	Count UMETA(Hidden)
 };
 
 /** Default uses the hold's first allowed delivery/resource, so old firearm sources remain hitscan/magazine. */
 UENUM()
-enum class EMantleWeaponSourceDelivery : uint8 { Default, Hitscan, Projectile, Sweep, Beam, Use };
+enum class EMantleWeaponSourceDelivery : uint8 { Default, Hitscan, Projectile, Sweep, Beam, Use, Signal };
 UENUM()
 enum class EMantleWeaponSourceResource : uint8 { Default, Magazine, Quiver, Charges, None };
 UENUM()
@@ -53,9 +55,10 @@ enum class EMantleWeaponSourceAction : uint8
 /** Which of each hold's two potion clips a consumable plays (the document's consumable.style). */
 UENUM()
 enum class EMantleWeaponSourceUseStyle : uint8 { EatDrink, Use };
-/** What a consumable does by itself (the document's consumable.effect): heal, or nothing (the place's script does it). */
+/** What a consumable does by itself (the document's consumable.effect): heal, nothing (the place's script does it), or (#333 G4, appended so saved
+ *  sources keep their numbers) stamina, hunger or thirst. */
 UENUM()
-enum class EMantleWeaponSourceConsumableEffect : uint8 { Heal, None };
+enum class EMantleWeaponSourceConsumableEffect : uint8 { Heal, None, Stamina, Hunger, Thirst };
 
 USTRUCT()
 struct MANTLERUNTIME_API FMantleWeaponSourceCharge
@@ -131,6 +134,8 @@ struct MANTLERUNTIME_API FMantleWeaponSourceConsumable
 	/** With effect Heal: health given (1..1000), and 0 for all at once or the seconds it is spread over. */
 	UPROPERTY(EditAnywhere, Category = "Mantle") float Heal = 50.f;
 	UPROPERTY(EditAnywhere, Category = "Mantle") float HealSeconds = 0.f;
+	/** With effect Stamina, Hunger or Thirst: how much one use gives (1..10000). */
+	UPROPERTY(EditAnywhere, Category = "Mantle") float Amount = 50.f;
 	UPROPERTY(EditAnywhere, Category = "Mantle") int32 Uses = 1;
 	/** False: one use takes the clip's own length (2.5 s) and useSeconds is not written. */
 	UPROPERTY(EditAnywhere, Category = "Mantle") bool bOverrideUseSeconds = false;
@@ -388,4 +393,9 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Mantle") TSoftObjectPtr<class USoundWave> FireSuppressedSound;
 	UPROPERTY(EditAnywhere, Category = "Mantle") bool bSuppressed = false;
 	UPROPERTY(EditAnywhere, Category = "Mantle") FString FireSoundTrigger;
+	/** (mantle #333) Creator clips, Usable item and consumable holds only: animations copied into the item's assets, replacing the built-in ones. Hold loops on the upper body while the item is held, Use plays on use, Equip when it is taken out, PutAway when it is put away. Unset keeps the built-in. */
+	UPROPERTY(EditAnywhere, Category = "Mantle") TSoftObjectPtr<class UAnimSequence> ClipHold;
+	UPROPERTY(EditAnywhere, Category = "Mantle") TSoftObjectPtr<class UAnimSequence> ClipUse;
+	UPROPERTY(EditAnywhere, Category = "Mantle") TSoftObjectPtr<class UAnimSequence> ClipEquip;
+	UPROPERTY(EditAnywhere, Category = "Mantle") TSoftObjectPtr<class UAnimSequence> ClipPutAway;
 };

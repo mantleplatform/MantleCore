@@ -51,6 +51,9 @@ struct FMantleCustomAvatarDraft
  */
 class SMantleCustomAvatarSection : public SCompoundWidget
 {
+	/** Mantle.Dev.ClipSlotShots sets the section up and scrolls to its clips. */
+	friend struct FMantleClipSlotShotAccess;
+
 public:
 	DECLARE_DELEGATE(FOnSizeChanged);
 
