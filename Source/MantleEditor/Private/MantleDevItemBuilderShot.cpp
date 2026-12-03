@@ -10,6 +10,7 @@
 #include "MantleRuntime.h"
 #include "MantleWeaponBuilderLogic.h"
 #include "MantleWeaponSource.h"
+#include "SMantleBuilderViewport.h"
 #include "SMantleClipSlots.h"
 #include "SMantleWeaponBuilder.h"
 
@@ -46,6 +47,42 @@ struct FMantleItemBuilderShotAccess
 		/** The step just done takes no picture. */
 		bool bSkip = false;
 	};
+
+	/** The usable item's "Size and direction" screen: as it opens, after "Tip forward", and framed again; the pistol's as it opens, to compare. */
+	static void AddSizeShots(const TSharedRef<FRun>& Run, const FString& Prefix, const EMantleWeaponHold Hold, UObject* Model)
+	{
+		using namespace MantleWeaponBuilderLogic;
+		const TWeakPtr<FRun> Weak = Run;
+		const int32 Count = Hold == EMantleWeaponHold::Item ? 3 : 1;
+		for (int32 Part = 0; Part < Count; ++Part)
+		{
+			const TCHAR* const Names[] = { TEXT("_size"), TEXT("_size_tipped"), TEXT("_size_framed") };
+			Run->Shots.Add({ Prefix + Names[Part], [Weak, Hold, Model, Part]
+			{
+				const TSharedPtr<FRun> Held = Weak.Pin();
+				SMantleWeaponBuilder& Panel = *Held->Panel;
+				if (Part == 0)
+				{
+					const TArray<FMantleBuilderStep>& Steps = Panel.Flow->GetSteps();
+					for (int32 Step = 0; Step < Steps.Num(); ++Step)
+					{
+						if (Steps[Step].Title.ToString() == TEXT("Size and direction"))
+						{
+							Panel.Flow->GoTo(Step);
+						}
+					}
+				}
+				else if (Part == 1)
+				{
+					Panel.TurnFit(QuarterTurn(EQuarterTurn::Forward));
+				}
+				else if (const TSharedPtr<SMantleBuilderViewport> Viewport = Panel.SizeViewport.Pin())
+				{
+					Viewport->SetMesh(Model);
+				}
+			} });
+		}
+	}
 
 	static UObject* Load(FString Path)
 	{
@@ -98,10 +135,9 @@ struct FMantleItemBuilderShotAccess
 					return;
 				}
 				const FString Title = Panel.Flow->GetSteps()[Step].Title.ToString();
-				// Pictures are of the builder's new screens only: the type picker, the Animations screen and the usable item's size screen with
-				// its turn buttons, the model tipped forward. The other screens are gone through unphotographed.
-				const bool bTurn = Hold == EMantleWeaponHold::Item && Title == TEXT("Size and direction");
-				Held->bSkip = Title != TEXT("Animations") && !bTurn;
+				// Pictures are of the builder's new screens only: the type picker and the Animations screen (the size screen has its own shots
+				// after the item is created). The other screens are gone through unphotographed.
+				Held->bSkip = Title != TEXT("Animations");
 				if (Panel.Working->Model.IsNull())
 				{
 					Panel.SetModel(Model);
@@ -112,10 +148,6 @@ struct FMantleItemBuilderShotAccess
 					Field = Clip;
 				}
 				Panel.Flow->GoTo(Step);
-				if (bTurn)
-				{
-					Panel.TurnFit(QuarterTurn(EQuarterTurn::Forward));
-				}
 				UE_LOG(LogMantle, Display, TEXT("MANTLE_ITEM_SHOT screen %d %s"), Step, *Title);
 				if (Step == Panel.Flow->GetSteps().Num() - 1)
 				{
@@ -151,6 +183,10 @@ struct FMantleItemBuilderShotAccess
 					UE_LOG(LogMantle, Error, TEXT("MANTLE_ITEM_SHOT no Animations screen to play on"));
 				}
 			} });
+		}
+		if (Hold != EMantleWeaponHold::Consumable)
+		{
+			AddSizeShots(Run, Prefix, Hold, Model);
 		}
 	}
 
