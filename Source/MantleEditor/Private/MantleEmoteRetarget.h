@@ -124,6 +124,14 @@ struct FMantleEmoteRetarget
 		const FMantleAvatarContract& Contract, FMantleAnimClipData& OutClip, FString& OutError, FString* OutHandsNote = nullptr);
 
 	/**
+	 * Everything RetargetAndSample does, but hands the retargeted copy to Use instead of sampling it as an emote (mantle #333: creator
+	 * clips sample it over the UEFN mesh as a place clip). RetargetAndSample runs through it.
+	 */
+	static bool RetargetAndUse(UAnimSequence* Sequence, const FString& SkeletonId, USkeletalMesh* SourceMesh, USkeletalMesh* TargetMesh,
+		const FMantleAvatarContract& Contract, TFunctionRef<bool(UAnimSequence& Retargeted, FString& OutUseError)> Use, FString& OutError,
+		FString* OutHandsNote = nullptr);
+
+	/**
 	 * The retarget itself, through any retargeter: IK Rig's batch retarget of Sequence (played on SourceMesh) onto
 	 * TargetMesh through Retargeter into TransientFolder, checked to be one animation on TargetMesh's skeleton whose length
 	 * is Sequence's within LengthTolerance seconds, handed to Use while it exists, then deleted. False with a sentence when
