@@ -213,6 +213,10 @@ class Player:
     health: Optional[float]
     health_enabled: bool
     held_tool_id: Optional[str]
+    hunger: Optional[float]
+    hunger_damage: Optional[float]
+    hunger_drain: Optional[float]
+    hunger_enabled: Optional[bool]
     input_enabled: Optional[bool]
     is_crouched: Optional[bool]
     is_grounded: Optional[bool]
@@ -224,8 +228,10 @@ class Player:
     jump_stamina_cost: Optional[float]
     max_breath: Optional[float]
     max_health: Optional[float]
+    max_hunger: Optional[float]
     max_shield: Optional[float]
     max_stamina: Optional[float]
+    max_thirst: Optional[float]
     name: str
     ping: float
     place_avatar: Optional[str]
@@ -246,6 +252,10 @@ class Player:
     stamina_regen: Optional[float]
     stamina_regen_delay: Optional[float]
     team: Optional[str]
+    thirst: Optional[float]
+    thirst_damage: Optional[float]
+    thirst_drain: Optional[float]
+    thirst_enabled: Optional[bool]
     tools_enabled: Optional[bool]
     top_tucked: bool
     user_id: str
@@ -263,6 +273,7 @@ class Player:
     crouch_started: Signal
     crouch_stopped: Signal
     damaged: Signal
+    dehydrated: Signal
     died: Signal
     dimension_changed: Signal
     dodged: Signal
@@ -270,6 +281,7 @@ class Player:
     entered_water: Signal
     grab_refused: Signal
     health_changed: Signal
+    hunger_changed: Signal
     jumped: Signal
     landed: Signal
     left_water: Signal
@@ -284,9 +296,11 @@ class Player:
     sprint_stopped: Signal
     staff_extra_used: Signal
     stamina_changed: Signal
+    starving: Signal
     stun_ended: Signal
     stunned: Signal
     surfaced: Signal
+    thirst_changed: Signal
     went_underwater: Signal
     def fade_screen(self, options: Optional[dict[str, Any]] = ..., /) -> None:
         """Fade this player's screen to a color and back (server only), as Camera:Fade does on their own client: player:FadeScreen({To = 1, Duration = 0.4, Audio = true}), move them, then player:FadeScreen({To = 0}). options: To (how covered the screen ends, 0 clear to 1 solid color, default 1), Duration (seconds, 0 to 60, default 0.5; 0 cuts), Color ('#RRGGBB', default black), Audio (default false: true turns all in-game sound down with the picture, all the way at 1; voice chat is not faded; a later fade back toward clear brings the sound up with the picture) and Hold (default true: the screen stays at To once there; false clears it when the fade ends, for a flash). The fade runs from wherever the screen is now, so a fade back in started halfway through a fade out turns back without a jump, and a new fade replaces the last one, its color at once. A fade ending at 0 clears the screen and the sound. Only the 3D picture fades: the HUD, script UI (labels placed in the world included) and the Esc menu draw over it and stay usable. It is kept through a respawn (so a fade can cover one) and clears at once when the script that made it stops. An unknown option or a value of the wrong type is an error that names it. The player's client scripts can fade too; the last fade wins. Does nothing for a player who has left."""
@@ -369,7 +383,7 @@ TopDown options: Distance (cm from the character, default 1400), MinDistance and
         """Stop the clip PlayClip started on the player; ClipEnded fires with 'stopped'. blendOut (seconds, 0 to 2) is how long the body takes to fade out of the clip; left out, the clip's own BlendOut (0.2 s by default). Returns false when nothing played."""
         ...
     def take_damage(self, amount: float, source: Optional[Player] = ..., damageType: Optional[str] = ..., /) -> bool:
-        """Hurt the character through the same path weapons use, so the game's damage rules apply: friendly fire, Armor, then Shield, then health. source is the player to credit: if this hit kills, Died names them as the killer. damageType tags the hit for Damaged and Died ('Generic' when left out); use a built-in such as 'Bullet', 'Melee', 'Explosion', 'Fall', 'Vehicle', 'Area', 'Magic' or 'Drown', or any word of your own up to 32 characters, such as 'Poison'. Returns false when the player has no character on foot (respawning or driving), is already dead, or nothing got through (friendly fire off, or Armor 100)."""
+        """Hurt the character through the same path weapons use, so the game's damage rules apply: friendly fire, Armor, then Shield, then health. source is the player to credit: if this hit kills, Died names them as the killer. damageType tags the hit for Damaged and Died ('Generic' when left out); use a built-in such as 'Bullet', 'Melee', 'Explosion', 'Fall', 'Vehicle', 'Area', 'Magic', 'Drown', 'Hunger' or 'Thirst', or any word of your own up to 32 characters, such as 'Poison'. Returns false when the player has no character on foot (respawning or driving), is already dead, or nothing got through (friendly fire off, or Armor 100)."""
         ...
     def teleport(self, position: Vector3, /) -> bool:
         """Move the player's character instantly. Always lands exactly at position, even inside solid geometry; returns false only when the player has no character to move right now."""

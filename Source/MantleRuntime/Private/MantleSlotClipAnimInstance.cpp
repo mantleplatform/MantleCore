@@ -280,6 +280,11 @@ float FMantleSlotClipPlay::TimeAt(const double ServerSeconds) const
 	{
 		return 0.0f;
 	}
+	if (ServerSeconds < StartServerSeconds)
+	{
+		// A client whose server clock is still behind the start holds the first frame; wrapping a negative time would flash the loop's end.
+		return static_cast<float>(FMath::Clamp(StartOffset, 0.0, Length));
+	}
 	double Time = StartOffset + (ServerSeconds - StartServerSeconds) * Rate;
 	if (!bLoop)
 	{

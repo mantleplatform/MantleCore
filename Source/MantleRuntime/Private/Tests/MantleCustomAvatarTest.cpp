@@ -236,6 +236,15 @@ bool FMantleCustomAvatarClipTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("not ended yet"), Once.HasEnded(10.5));
 	TestTrue(TEXT("ended after its length"), Once.HasEnded(11.5));
 	TestFalse(TEXT("a loop never ends"), Loop.HasEnded(100.0));
+	// A clock behind the start (negative elapsed time) holds the first frame, never the loop's end.
+	Loop.StartOffset = 0.3;
+	Once.StartOffset = 0.3;
+	TestTrue(TEXT("a looping clip before its start holds StartOffset"), FMath::IsNearlyEqual(Loop.TimeAt(9.9), 0.3f, 1.0e-4f));
+	TestTrue(TEXT("a one-shot before its start holds StartOffset"), FMath::IsNearlyEqual(Once.TimeAt(9.9), 0.3f, 1.0e-4f));
+	Loop.StartOffset = 0.0;
+	Once.StartOffset = 0.0;
+	TestTrue(TEXT("a looping clip before its start holds the first frame"), FMath::IsNearlyEqual(Loop.TimeAt(9.5), 0.0f, 1.0e-4f));
+	TestTrue(TEXT("a one-shot before its start holds the first frame"), FMath::IsNearlyEqual(Once.TimeAt(9.5), 0.0f, 1.0e-4f));
 	return true;
 }
 
