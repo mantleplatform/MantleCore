@@ -255,6 +255,7 @@ namespace MantleWeaponBuilderPanelPrivate
 		case EMantleWeaponHold::Shield: return LOCTEXT("BlurbShield", "A left-hand shield for blocking and bashing.");
 		case EMantleWeaponHold::Throwable: return LOCTEXT("BlurbThrowable", "A one-handed item thrown at a target.");
 		case EMantleWeaponHold::Consumable: return LOCTEXT("BlurbConsumable", "A potion, medkit or snack the character drinks, eats or uses up to heal.");
+		case EMantleWeaponHold::Item: return LOCTEXT("BlurbItem", "Anything the character holds and uses; your place's script decides what using it does.");
 		case EMantleWeaponHold::Count: break;
 		}
 		return FText::GetEmpty();
@@ -869,6 +870,7 @@ TArray<FMantleBuilderStep> SMantleWeaponBuilder::MakeSteps()
 	TArray<FMantleBuilderStep> Steps;
 	StepsType = MantleWeaponBuilderLogic::ItemTypeOf(Working->Hold);
 	const bool bWeapon = StepsType == MantleWeaponBuilderLogic::EItemType::Weapon;
+	const bool bUsableItem = StepsType == MantleWeaponBuilderLogic::EItemType::Item;
 
 	{
 		FMantleBuilderStep& Step = Steps.AddDefaulted_GetRef();
@@ -924,6 +926,8 @@ TArray<FMantleBuilderStep> SMantleWeaponBuilder::MakeSteps()
 		Step.MakeContent = [this] { return MakePointsStep(); };
 		Step.CanContinue = [this](FText& OutWhyNot) { return HasAllRequiredPoints(OutWhyNot); };
 	}
+	// A usable item has no attack or effect of its own, so nothing to set.
+	if (!bUsableItem)
 	{
 		FMantleBuilderStep& Step = Steps.AddDefaulted_GetRef();
 		Step.Title = bWeapon ? LOCTEXT("StepTuning", "Attack and effect") : LOCTEXT("StepUse", "Use and effect");
@@ -1090,7 +1094,7 @@ void SMantleWeaponBuilder::SetItemType(MantleWeaponBuilderLogic::EItemType Type)
 	using namespace MantleWeaponBuilderLogic;
 	if (ItemTypeOf(Working->Hold) != Type)
 	{
-		SetHold(Type == EItemType::Consumable ? EMantleWeaponHold::Consumable : LastWeaponHold);
+		SetHold(Type == EItemType::Consumable ? EMantleWeaponHold::Consumable : Type == EItemType::Item ? EMantleWeaponHold::Item : LastWeaponHold);
 	}
 }
 
@@ -1298,21 +1302,28 @@ FText SMantleWeaponBuilder::SummaryText() const
 	const auto SourceDelivery = static_cast<EMantleWeaponSourceDelivery>(static_cast<uint8>(Delivery) + 1);
 	const EMantleWeaponDocResource Resource = EffectiveResource(*Working);
 	const auto SourceResource = static_cast<EMantleWeaponSourceResource>(static_cast<uint8>(Resource) + 1);
-	if (Working->Hold == EMantleWeaponHold::Consumable)
+	if (TakesClips(Working->Hold))
 	{
-		const FMantleWeaponSourceConsumable& C = Working->Consumable;
-		Lines.Add(FString::Printf(TEXT("Used by: %s"), C.Style == EMantleWeaponSourceUseStyle::EatDrink ? TEXT("eating or drinking") : TEXT("using it (lift and crush)")));
-		if (C.Effect == EMantleWeaponSourceConsumableEffect::Heal)
+		if (Working->Hold == EMantleWeaponHold::Consumable)
 		{
-			Lines.Add(FString::Printf(TEXT("Heals: %.0f%s; uses: %d"), C.Heal, C.HealSeconds > 0.f ? *FString::Printf(TEXT(" over %.1f seconds"), C.HealSeconds) : TEXT(""), C.Uses));
+			const FMantleWeaponSourceConsumable& C = Working->Consumable;
+			Lines.Add(FString::Printf(TEXT("Used by: %s"), C.Style == EMantleWeaponSourceUseStyle::EatDrink ? TEXT("eating or drinking") : TEXT("using it (lift and crush)")));
+			if (C.Effect == EMantleWeaponSourceConsumableEffect::Heal)
+			{
+				Lines.Add(FString::Printf(TEXT("Heals: %.0f%s; uses: %d"), C.Heal, C.HealSeconds > 0.f ? *FString::Printf(TEXT(" over %.1f seconds"), C.HealSeconds) : TEXT(""), C.Uses));
+			}
+			else
+			{
+				Lines.Add(FString::Printf(TEXT("Effect: none of its own (a script does it); uses: %d"), C.Uses));
+			}
+			Lines.Add(FString::Printf(TEXT("Use time: %s; wait between uses: %.1f seconds; %s"),
+				C.bOverrideUseSeconds ? *FString::Printf(TEXT("%.1f seconds"), C.UseSeconds) : TEXT("the animation's own length"), C.CooldownSeconds,
+				C.bMoveWhileUsing ? TEXT("can walk while using") : TEXT("stands still while using")));
 		}
 		else
 		{
-			Lines.Add(FString::Printf(TEXT("Effect: none of its own (a script does it); uses: %d"), C.Uses));
+			Lines.Add(TEXT("Using it: your place's script decides what happens"));
 		}
-		Lines.Add(FString::Printf(TEXT("Use time: %s; wait between uses: %.1f seconds; %s"),
-			C.bOverrideUseSeconds ? *FString::Printf(TEXT("%.1f seconds"), C.UseSeconds) : TEXT("the animation's own length"), C.CooldownSeconds,
-			C.bMoveWhileUsing ? TEXT("can walk while using") : TEXT("stands still while using")));
 		TArray<FString> Own;
 		if (!Working->ClipHold.IsNull()) Own.Add(TEXT("Hold"));
 		if (!Working->ClipUse.IsNull()) Own.Add(TEXT("Use"));
@@ -1444,7 +1455,13 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeHoldCard(EMantleWeaponHold Hold)
 TSharedRef<SWidget> SMantleWeaponBuilder::MakeTypeCard(MantleWeaponBuilderLogic::EItemType Type)
 {
 	using namespace MantleWeaponBuilderLogic;
-	const bool bWeapon = Type == EItemType::Weapon;
+	const FText Title = Type == EItemType::Weapon ? LOCTEXT("TypeWeapon", "Weapon")
+		: Type == EItemType::Consumable ? LOCTEXT("TypeConsumable", "Consumable") : LOCTEXT("TypeItem", "Usable item");
+	const FText Blurb = Type == EItemType::Weapon
+		? LOCTEXT("TypeWeaponBlurb", "A gun, bow, blade, staff, shield or throwable. It attacks and plays Mantle's own animations.")
+		: Type == EItemType::Consumable
+		? LOCTEXT("TypeConsumableBlurb", "A potion, medkit or snack that is used up. It can have an effect and bring your own animations.")
+		: LOCTEXT("TypeItemBlurb", "Anything else the character holds and uses. Your place's script decides what using it does. It can bring your own animations.");
 	return SNew(SBox)
 		.WidthOverride(250.f)
 		.HeightOverride(110.f)
@@ -1472,16 +1489,14 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeTypeCard(MantleWeaponBuilderLogic:
 					[
 						SNew(STextBlock)
 						.Font(FAppStyle::GetFontStyle("DetailsView.CategoryFontStyle"))
-						.Text(bWeapon ? LOCTEXT("TypeWeapon", "Weapon") : LOCTEXT("TypeConsumable", "Consumable"))
+						.Text(Title)
 					]
 					+ SVerticalBox::Slot().FillHeight(1.f).Padding(0.f, 4.f, 0.f, 0.f)
 					[
 						SNew(STextBlock)
 						.AutoWrapText(true)
 						.ColorAndOpacity(FSlateColor::UseSubduedForeground())
-						.Text(bWeapon
-							? LOCTEXT("TypeWeaponBlurb", "A gun, bow, blade, staff, shield or throwable. It attacks and plays Mantle's own animations.")
-							: LOCTEXT("TypeConsumableBlurb", "A potion, medkit or snack that is used up. It can have an effect and bring your own animations."))
+						.Text(Blurb)
 					]
 				]
 			]
@@ -1493,7 +1508,7 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeTypeStep()
 	using namespace MantleWeaponBuilderLogic;
 	using namespace MantleWeaponBuilderPanelPrivate;
 	TSharedRef<SWrapBox> Cards = SNew(SWrapBox).UseAllottedSize(true);
-	for (const EItemType Type : { EItemType::Weapon, EItemType::Consumable })
+	for (const EItemType Type : { EItemType::Weapon, EItemType::Consumable, EItemType::Item })
 	{
 		Cards->AddSlot()[MakeTypeCard(Type)];
 	}

@@ -27,7 +27,7 @@ namespace MantleWeaponBuilderPanelPrivate
 
 /**
  * The "Build an item" window (#729, mantle #333): a guided flow, one decision per screen, that turns a creator's 3D model into a
- * saved item: a weapon or a consumable. The rules that need no window live in MantleWeaponBuilderLogic.
+ * saved item: a weapon, a consumable or a usable item. The rules that need no window live in MantleWeaponBuilderLogic.
  */
 class SMantleWeaponBuilder : public SCompoundWidget
 {

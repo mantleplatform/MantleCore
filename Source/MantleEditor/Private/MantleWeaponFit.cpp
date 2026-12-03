@@ -33,6 +33,8 @@ namespace MantleWeaponFitImpl
 			{TEXT("shield"), 70.f, 25.f, 130.f},
 			{TEXT("throwable"), 15.f, 3.f, 70.f},
 			{TEXT("consumable"), 15.f, 4.f, 35.f},
+			// A creator's usable item can be anything held in a hand (a key, a phone, a lantern, a fishing rod).
+			{TEXT("usable item"), 25.f, 3.f, 150.f},
 		};
 		static_assert(UE_ARRAY_COUNT(Table) == static_cast<int32>(EMantleWeaponFitHold::Count), "one size per hold");
 		return Table[FMath::Clamp<int32>(static_cast<int32>(Hold), 0, UE_ARRAY_COUNT(Table) - 1)];
@@ -187,7 +189,8 @@ namespace MantleWeaponFitImpl
 		for (int32 H = 0; H < static_cast<int32>(EMantleWeaponFitHold::Count); ++H)
 		{
 			const EMantleWeaponFitHold Other = static_cast<EMantleWeaponFitHold>(H);
-			if (Other == Skip || !FitsHold(Other, Cm))
+			// A usable item has no shape of its own, so it is never suggested for something else.
+			if (Other == Skip || Other == EMantleWeaponFitHold::Item || !FitsHold(Other, Cm))
 			{
 				continue;
 			}
@@ -265,7 +268,7 @@ namespace MantleWeaponFitImpl
 				for (int32 H = 0; H < static_cast<int32>(EMantleWeaponFitHold::Count); ++H)
 				{
 					const EMantleWeaponFitHold Other = static_cast<EMantleWeaponFitHold>(H);
-					if ((bChosenHoldOnly && Other != Current) || !FitsHold(Other, Fixed))
+					if ((bChosenHoldOnly && Other != Current) || (Other == EMantleWeaponFitHold::Item && Current != Other) || !FitsHold(Other, Fixed))
 					{
 						continue;
 					}
@@ -573,7 +576,7 @@ FMantleWeaponFitResult FMantleWeaponFit::Fit(const FMantleWeaponFitInput& In)
 		Result.GripFromRearCm = static_cast<float>((Grip.X - Box.Min.X) * Scale);
 		Result.MeshToWeapon = FTransform(FQuat(Frame), -FVector(Centroid | X, Centroid | Y, Centroid | Z) * Scale - Origin, FVector(Scale));
 		auto Point = [&](const TCHAR* Role, FVector P) { Result.Points.Add(FName(Role), FTransform(FQuat::Identity, P * Scale - Origin)); };
-		if (In.Hold == EMantleWeaponFitHold::Consumable)
+		if (In.Hold == EMantleWeaponFitHold::Consumable || In.Hold == EMantleWeaponFitHold::Item)
 		{
 			// An item held whole in the palm: its middle is the grip.
 			Point(TEXT("Grip"), Center);

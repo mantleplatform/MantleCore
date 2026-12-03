@@ -17,6 +17,8 @@ namespace MantleWeaponBuilderLogic
 	{
 		Weapon,
 		Consumable,
+		/** A usable item: no built-in attack or effect; the place's script decides what using it does. */
+		Item,
 	};
 
 	MANTLEEDITOR_API EItemType ItemTypeOf(EMantleWeaponHold Hold);

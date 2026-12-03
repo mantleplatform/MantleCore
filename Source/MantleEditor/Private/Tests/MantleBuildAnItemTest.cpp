@@ -2,7 +2,9 @@
 #include "MantleAvatarContract.h"
 #include "MantleBuiltInMannequin.h"
 #include "MantleItemClips.h"
+#include "MantleWeaponBuilderExport.h"
 #include "MantleWeaponBuilderLogic.h"
+#include "MantleWeaponDocument.h"
 #include "MantleWeaponSource.h"
 #include "SMantleBuilderFlow.h"
 #include "SMantleWeaponBuilder.h"
@@ -96,10 +98,51 @@ bool FMantleBuildAnItemScreensTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("it has the Animations screen"), Consumable.Contains(TEXT("Animations")));
 
 	Builder->Working->ClipUse = TSoftObjectPtr<UAnimSequence>(FSoftObjectPath(TEXT("/Game/__MantleBuildAnItemTest/AS_Sip.AS_Sip")));
+	Builder->SetItemType(EItemType::Item);
+	TestTrue(TEXT("the usable item hold is chosen"), Builder->Working->Hold == EMantleWeaponHold::Item);
+	TestFalse(TEXT("its clips stay"), Builder->Working->ClipUse.IsNull());
+	const TArray<FString> Usable = StepTitles(*Builder->Flow);
+	TestTrue(TEXT("a usable item has the Animations screen"), Usable.Contains(TEXT("Animations")));
+	TestFalse(TEXT("and nothing about an attack, an effect or a weapon kind"),
+		Usable.Contains(TEXT("Use and effect")) || Usable.Contains(TEXT("Attack and effect")) || Usable.Contains(TEXT("What kind of weapon?")) || Usable.Contains(TEXT("Parts and sound")));
 	Builder->SetItemType(EItemType::Weapon);
 	TestTrue(TEXT("back to the weapon hold chosen before"), Builder->Working->Hold == EMantleWeaponHold::Pistol);
 	TestTrue(TEXT("a weapon keeps no clips"), Builder->Working->ClipUse.IsNull());
 	TestTrue(TEXT("the weapon screens are back"), StepTitles(*Builder->Flow) == Weapon);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleBuildAnItemUsableTest, "Mantle.Editor.BuildAnItem.AUsableItemExportsNoAttackAndNoEffect",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+bool FMantleBuildAnItemUsableTest::RunTest(const FString& Parameters)
+{
+	UMantleWeaponSource* Source = NewObject<UMantleWeaponSource>(GetTransientPackage());
+	Source->DisplayName = TEXT("Lantern");
+	Source->Hold = EMantleWeaponHold::Item;
+	Source->ClipHold = TSoftObjectPtr<UAnimSequence>(FSoftObjectPath(TEXT("/Game/__MantleBuildAnItemTest/AS_Carry.AS_Carry")));
+	TMap<FName, FTransform> Points;
+	Points.Add(FName(TEXT("Grip")), FTransform(FVector(0.0, 0.0, -6.0)));
+	// With the grip point and without it: the point is optional.
+	for (const TMap<FName, FTransform>& Placed : { Points, TMap<FName, FTransform>() })
+	{
+		FMantleWeaponDesc Desc;
+		TArray<FText> Messages;
+		if (!TestTrue(TEXT("a usable item builds"), FMantleWeaponBuilderExport::BuildDocument(*Source, Placed, TEXT("FixtureMesh"), Desc, Messages)))
+		{
+			for (const FText& Message : Messages) AddError(Message.ToString());
+			return true;
+		}
+		TestTrue(TEXT("hold item, delivery signal"), Desc.GetHold() == EMantleWeaponDocHold::Item && Desc.GetDelivery() == EMantleWeaponDocDelivery::Signal);
+		TestTrue(TEXT("its clip is named"), Desc.bClips && !Desc.ClipHold.IsEmpty());
+		TestEqual(TEXT("the grip is written only when placed"), Desc.Socket(EMantleWeaponDocSocket::Grip).bSet, Placed.Num() > 0);
+		const FString Json = FMantleWeaponDocument::Write(Desc);
+		TestFalse(TEXT("no fire, consumable or effect moment"),
+			Json.Contains(TEXT("\"fire\"")) || Json.Contains(TEXT("\"consumable\"")) || Json.Contains(TEXT("\"useEffectSeconds\"")));
+		FMantleWeaponDesc Back;
+		FString Error;
+		const bool bRead = FMantleWeaponDocument::Parse(Json, Back, Error);
+		TestTrue(FString::Printf(TEXT("the document reads back (%s)"), *Error), bRead);
+	}
 	return true;
 }
 
