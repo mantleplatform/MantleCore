@@ -113,6 +113,11 @@ bool FMantleAvatarStorageParserTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("Storage stays a namespace of its own"), Result.Place.Storage.Num(), 0);
 
+	// #333: an animation pack is an avatarStorage entry kind too.
+	const FMantleParseResult Pack = FMantlePlaceParser::ParseFromString(PlaceJson(TEXT("[") + Entry(TEXT("Gestures"), TEXT("animPack"), ItemBody, 1) + TEXT("]")));
+	TestTrue(TEXT("an animation pack entry parses and is kept by kind"),
+		Pack.bSuccess && Pack.Place.AvatarStorage.Num() == 1 && Pack.Place.AvatarStorage[0].Kind == TEXT("animPack"));
+
 	// A place with none, and an empty array, are valid.
 	TestTrue(TEXT("an empty array parses"), FMantlePlaceParser::ParseFromString(PlaceJson(TEXT("[]"))).bSuccess);
 

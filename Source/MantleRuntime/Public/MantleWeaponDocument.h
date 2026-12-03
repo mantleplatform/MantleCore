@@ -11,15 +11,17 @@
 // meshes and sounds are local names inside the weapon's own set, which the reader of the document resolves. No UObjects:
 // any thread.
 //
-// Schema v2 names the hold (sixteen: the eight firearm archetypes, then melee_1h, melee_2h, spear, staff, bow,
-// unarmed, shield, throwable) and the delivery (hitscan, projectile, sweep, beam), with charge, block, a resource and each
-// delivery's numbers. A v1 document (archetype) reads as v2 with hold = archetype, delivery = hitscan and resource =
+// Schema v2 names the hold (eighteen: the eight firearm archetypes, then melee_1h, melee_2h, spear, staff, bow,
+// unarmed, shield, throwable, consumable, item) and the delivery (hitscan, projectile, sweep, beam, use, signal), with
+// charge, block, a resource and each delivery's numbers. A v1 document (archetype) reads as v2 with hold = archetype, delivery = hitscan and resource =
 // magazine; Write always writes v2. Decision 4 (2026-10-11): a shield is its own item (hold shield), which the client
 // pairs at run time with a main-hand weapon by the schema's x-pairings (MantleWeaponArchetypeLibrary::FindPairing); a
 // document has no off-hand mesh.
 //
 // The consumable hold (a potion, a medkit, food) with its one delivery, use, and the consumable block: an item used
-// on its holder, no fire. It has no clips of its own: its use plays the potion clip of whatever the holder holds.
+// on its holder, no fire. It has no built-in clips of its own: its use plays the potion clip of whatever the holder holds.
+// The item hold (#333) with its one delivery, signal, is a creator's usable item: no fire and no effect, each use told
+// to the place's script. Both may carry creator clips (x-clips).
 
 /**
  * An optional value of the document: Value holds the schema's default until the document sets it, and bSet says whether
@@ -80,6 +82,8 @@ enum class EMantleWeaponDocHold : uint8
 	Throwable,
 	/** An item used on its holder (delivery use, the consumable block). */
 	Consumable,
+	/** A creator's usable item (delivery signal, #333): no built-in attack or effect; each use reaches the place's script. */
+	Item,
 	Count
 };
 
@@ -92,6 +96,8 @@ enum class EMantleWeaponDocDelivery : uint8
 	Beam,
 	/** No attack; the item is used on its holder (a consumable). */
 	Use,
+	/** No built-in attack or effect; each use is reported to the place's script (a usable item, #333). */
+	Signal,
 	Count
 };
 
@@ -321,7 +327,7 @@ struct FMantleWeaponDocHoldInfo
 	bool bHasShieldThrow = false;
 	/** The hold may fight with the Melee key in its own combo (x-staffMelee: the staff). */
 	bool bHasStaffMelee = false;
-	/** The hold takes creator clips and the effect moment (x-clips: the consumable; usable items join later). */
+	/** The hold takes creator clips (x-clips: the consumable and the usable item). The effect moment is the consumable's alone. */
 	bool bHasClips = false;
 	/** The hold carries one extra on Q (x-extra: the staff). */
 	bool bHasExtra = false;
@@ -955,7 +961,7 @@ struct MANTLERUNTIME_API FMantleWeaponDesc
 	 */
 	FString Icon;
 	/**
-	 * Optional, consumables only (x-clips, #333): animclip assets (ast_u... ids) replacing the built-in animations. Each slot is optional and
+	 * Optional, consumables and usable items only (x-clips, #333): animclip assets (ast_u... ids) replacing the built-in animations. Each slot is optional and
 	 * empty keeps the built-in: Hold loops on the upper body while the item is held, Use plays on use, Equip when it is taken out, PutAway
 	 * when it is put away. A weapon keeps its own animations and refuses the block.
 	 */
@@ -1113,6 +1119,9 @@ public:
 
 	/** A firearm hold: one of the eight archetypes. */
 	static bool IsFirearmHold(EMantleWeaponDocHold Hold);
+
+	/** A delivery that attacks with nothing, so the document has no fire and no weapon numbers: use (a consumable) and signal (a usable item). */
+	static bool IsUsedNotFired(EMantleWeaponDocDelivery Delivery);
 
 	/** Archetype's hold. */
 	static EMantleWeaponDocHold HoldOfArchetype(EMantleWeaponDocArchetype Archetype);

@@ -662,11 +662,12 @@ TArray<FMantleStorageProblem> FMantleStorage::CheckAvatarEntries(const TArray<FM
 				SameFoldedName.Add(i);
 			}
 		}
-		if (!Entry.Kind.Equals(TEXT("avatarItem"), ESearchCase::CaseSensitive) && !Entry.Kind.Equals(TEXT("customAvatar"), ESearchCase::CaseSensitive))
+		if (!Entry.Kind.Equals(TEXT("avatarItem"), ESearchCase::CaseSensitive) && !Entry.Kind.Equals(TEXT("customAvatar"), ESearchCase::CaseSensitive)
+			&& !Entry.Kind.Equals(TEXT("animPack"), ESearchCase::CaseSensitive))
 		{
 			Problems.Add(FMantleStorageProblem{
 				Path + TEXT("/kind"),
-				FString::Printf(TEXT("'%s' must be avatarItem or customAvatar"), *Entry.Kind) });
+				FString::Printf(TEXT("'%s' must be avatarItem, customAvatar or animPack"), *Entry.Kind) });
 		}
 		if (!FMantlePlaceLimits::IsLibraryItemId(Entry.Item))
 		{

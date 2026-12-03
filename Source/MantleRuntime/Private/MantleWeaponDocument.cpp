@@ -17,9 +17,9 @@ namespace MantleWeaponDocumentPrivate
 	const TCHAR* const GWeaponDocHoldNames[] = {
 		TEXT("pistol"), TEXT("revolver"), TEXT("rifle"), TEXT("smg"), TEXT("dmr"), TEXT("pump_shotgun"), TEXT("bolt_sniper"), TEXT("lmg"),
 		TEXT("melee_1h"), TEXT("melee_2h"), TEXT("spear"), TEXT("staff"), TEXT("bow"), TEXT("unarmed"), TEXT("shield"), TEXT("throwable"),
-		TEXT("consumable")
+		TEXT("consumable"), TEXT("item")
 	};
-	const TCHAR* const GWeaponDocDeliveryNames[] = { TEXT("hitscan"), TEXT("projectile"), TEXT("sweep"), TEXT("beam"), TEXT("use") };
+	const TCHAR* const GWeaponDocDeliveryNames[] = { TEXT("hitscan"), TEXT("projectile"), TEXT("sweep"), TEXT("beam"), TEXT("use"), TEXT("signal") };
 	const TCHAR* const GWeaponDocResourceNames[] = { TEXT("magazine"), TEXT("quiver"), TEXT("charges"), TEXT("none") };
 	// The firearms' three, then the elements (EMantleWeaponDocEffects).
 	const TCHAR* const GWeaponDocEffectsNames[] = {
@@ -48,7 +48,7 @@ namespace MantleWeaponDocumentPrivate
 		TEXT("beam"), TEXT("effectsColor"), TEXT("consumable"), TEXT("equipStyle"), TEXT("dodgeStyle"), TEXT("comboSet"), TEXT("quiver"), TEXT("style"), TEXT("bash"),
 		TEXT("throw"), TEXT("tapLook"), TEXT("holdLook"), TEXT("stance"), TEXT("staffMelee"), TEXT("clips"), TEXT("useEffectSeconds"), TEXT("extra"), TEXT("gravity"), TEXT("suppressor"), TEXT("bipod"), TEXT("paintSlots")
 	};
-	// consumable.style, and what a consumable (delivery use) refuses: a weapon's numbers, and attachments (its mesh shows alone).
+	// consumable.style, and what a consumable (delivery use) and a usable item (delivery signal) refuse: a weapon's numbers, and attachments (its mesh shows alone).
 	const TCHAR* const GWeaponDocUseStyleNames[] = { TEXT("eatDrink"), TEXT("use") };
 	// equipStyle: a shipped hold's named draw/put-away option.
 	const TCHAR* const GWeaponDocEquipStyleNames[] = {
@@ -523,6 +523,12 @@ namespace MantleWeaponDocumentPrivate
 			// Creator clips and the effect moment (x-clips, #333).
 			Consumable.bHasClips = true;
 			Table.Add(Consumable);
+		}
+		// item (#333): a creator's usable item, the consumable's contract with the signal delivery.
+		{
+			FMantleWeaponDocHoldInfo Item = WeaponDocHold(false, { EAction::Use }, { EDelivery::Signal }, ECharge::None, { EResource::None }, EBlock::None, {}, { ESocket::Grip });
+			Item.bHasClips = true;
+			Table.Add(Item);
 		}
 		check(Table.Num() == static_cast<int32>(EMantleWeaponDocHold::Count));
 		return Table;
@@ -1756,8 +1762,8 @@ namespace MantleWeaponDocumentPrivate
 					}
 				}
 			}
-			// A consumable is used, never fired: no weapon numbers, and its mesh alone.
-			if (D.GetDelivery() == EMantleWeaponDocDelivery::Use)
+			// A consumable and a usable item are used, never fired: no weapon numbers, and their mesh alone.
+			if (FMantleWeaponDocument::IsUsedNotFired(D.GetDelivery()))
 			{
 				for (const TCHAR* Key : GWeaponDocUseRefused)
 				{
@@ -1902,8 +1908,8 @@ namespace MantleWeaponDocumentPrivate
 					Out.Delivery.Set(Delivery);
 				}
 			}
-			// Fire on every delivery but use (a version-1 document's hitscan included); use refuses it (CheckKeys).
-			if (!(Out.Delivery.bSet && Out.Delivery.Value == EMantleWeaponDocDelivery::Use))
+			// Fire on every delivery but use and signal (a version-1 document's hitscan included); those refuse it (CheckKeys).
+			if (!(Out.Delivery.bSet && FMantleWeaponDocument::IsUsedNotFired(Out.Delivery.Value)))
 			{
 				Required(Root, Path, { TEXT("fire") });
 			}
@@ -2941,8 +2947,8 @@ namespace MantleWeaponDocumentPrivate
 				}
 				WeaponDocPut(Node, TEXT("attachments"), Attachments);
 			}
-			// A consumable has no fire.
-			if (D.GetDelivery() != EMantleWeaponDocDelivery::Use)
+			// A consumable and a usable item have no fire.
+			if (!FMantleWeaponDocument::IsUsedNotFired(D.GetDelivery()))
 			{
 				WeaponDocPut(Node, TEXT("fire"), Fire(D.Fire));
 			}
@@ -3862,14 +3868,15 @@ void FMantleWeaponDocument::CheckRules(const FMantleWeaponDesc& D, TArray<FMantl
 	{
 		R.Add(TEXT("staffMelee"), TEXT("mantle"), FString::Printf(TEXT("a %s has no staff melee: drop staffMelee"), Hold));
 	}
-	// Creator clips (#333): only a hold that takes them (the consumable) has clips or an effect moment; a weapon keeps its own animations.
+	// Creator clips (#333): only a hold that takes them (the consumable, the item) has clips, a weapon keeps its own animations;
+	// the effect moment is a consumable's alone.
 	if (D.bClips && !Info.bHasClips)
 	{
 		R.Add(TEXT("clips"), TEXT("mantle"), FString::Printf(TEXT("a %s keeps its own animations: drop clips"), Hold));
 	}
-	if (D.UseEffectSeconds.bSet && !Info.bHasClips)
+	if (D.UseEffectSeconds.bSet && HoldValue != EMantleWeaponDocHold::Consumable)
 	{
-		R.Add(TEXT("useEffectSeconds"), TEXT("mantle"), FString::Printf(TEXT("a %s keeps its own animations: drop useEffectSeconds"), Hold));
+		R.Add(TEXT("useEffectSeconds"), TEXT("mantle"), FString::Printf(TEXT("a %s has no effect moment: only a consumable does; drop useEffectSeconds"), Hold));
 	}
 	// The extra: only a hold with an extra on Q (the staff) takes one; maxMass only on the extra that lifts; maxHeight and
 	// durationSeconds only on levitate; range and look only on blink, heal only on heal. A Battle Mage takes any one.
@@ -4215,6 +4222,11 @@ const TCHAR* FMantleWeaponDocument::ArchetypeName(const EMantleWeaponDocArchetyp
 const TCHAR* FMantleWeaponDocument::HoldName(const EMantleWeaponDocHold Hold)
 {
 	return MantleWeaponDocumentPrivate::WeaponDocNameAt(MantleWeaponDocumentPrivate::GWeaponDocHoldNames, static_cast<int32>(Hold));
+}
+
+bool FMantleWeaponDocument::IsUsedNotFired(const EMantleWeaponDocDelivery Delivery)
+{
+	return Delivery == EMantleWeaponDocDelivery::Use || Delivery == EMantleWeaponDocDelivery::Signal;
 }
 
 const TCHAR* FMantleWeaponDocument::DeliveryName(const EMantleWeaponDocDelivery Delivery)

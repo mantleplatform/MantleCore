@@ -20,7 +20,7 @@ TArray<FString> FMantleWeaponAsset::NamedIds() const
 	TArray<FString> Ids;
 	MantleWeaponAssetPrivate::AddOnce(Ids, Mesh);
 	MantleWeaponAssetPrivate::AddOnce(Ids, Icon);
-	for (const TArray<FString>* List : { &Attachments, &Sounds, &Materials })
+	for (const TArray<FString>* List : { &Attachments, &Sounds, &Materials, &Clips })
 	{
 		for (const FString& Id : *List)
 		{
@@ -98,6 +98,10 @@ bool FMantleWeaponAsset::Read(const TConstArrayView<uint8> Bytes, FMantleWeaponA
 	if (Desc.Materials.bSet)
 	{
 		Out.Materials = Desc.Materials.Value;
+	}
+	for (const FString* Clip : { &Desc.ClipHold, &Desc.ClipUse, &Desc.ClipEquip, &Desc.ClipPutAway })
+	{
+		MantleWeaponAssetPrivate::AddOnce(Out.Clips, *Clip);
 	}
 	return true;
 }

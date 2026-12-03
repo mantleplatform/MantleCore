@@ -66,6 +66,7 @@ bool FMantleWeaponAssetReadTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("a sound used for both shots is listed once"), Asset.Sounds == TArray<FString>({ FString(SoundId) }));
 	TestTrue(TEXT("the slot materials keep their order"), Asset.Materials == TArray<FString>({ FString(MaterialA), FString(MaterialB) }));
 	TestEqual(TEXT("every named id once"), Asset.NamedIds().Num(), 5);
+	TestEqual(TEXT("a weapon names no clips"), Asset.Clips.Num(), 0);
 
 	// A byte-order mark in front is skipped.
 	TArray<uint8> WithBom = { 0xEF, 0xBB, 0xBF };
