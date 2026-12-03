@@ -185,6 +185,10 @@ struct FMantleClipSlotShotAccess
 			Held->Pack->ClipSlots->Refresh();
 			Show(*Held, Held->Pack.ToSharedRef(), FVector2D(890.0, 500.0));
 		} });
+		Run->Shots.Add({ TEXT("pack_playing_ue4_890x500"), [Weak, ClipB]
+		{
+			Weak.Pin()->Pack->ClipSlots->PlayClip(ClipB);
+		} });
 		Run->Shots.Add({ TEXT("held_item_890x500"), [Weak, Mesh, Cube, ClipA]
 		{
 			const TSharedPtr<FRun> Held = Weak.Pin();

@@ -15,6 +15,8 @@
 
 #include "Animation/AnimData/IAnimationDataModel.h"
 #include "Animation/AnimSequence.h"
+#include "Animation/IAnimationSequenceCompiler.h"
+#include "Animation/Skeleton.h"
 #include "Engine/SkeletalMesh.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/FileHelper.h"
@@ -102,6 +104,70 @@ namespace MantleCreatorClipsPrivate
 		Out.Seconds = Clip.DurationSeconds();
 		return true;
 	}
+}
+
+UAnimSequence* FMantleCreatorClips::MakePreview(UAnimSequence* Clip, USkeletalMesh*& InOutBody, TStrongObjectPtr<UAnimSequence>& Kept, FString& OutError)
+{
+	OutError.Reset();
+	if (!Clip || !Clip->GetSkeleton())
+	{
+		OutError = TEXT("No animation was chosen.");
+		return nullptr;
+	}
+	const FMantleAvatarContract* Contract = FMantleAvatarContract::Get(&OutError);
+	if (!Contract)
+	{
+		return nullptr;
+	}
+	FString Why;
+	const FString SkeletonId = FMantleEmoteRetarget::IdentifySkeleton(Clip->GetSkeleton(), *Contract, &Why);
+	if (SkeletonId.IsEmpty())
+	{
+		OutError = FString::Printf(TEXT("%s is not made for a body Mantle can use (%s)."), *Clip->GetName(), *Why);
+		return nullptr;
+	}
+	if (SkeletonId == Contract->EmoteSkeleton)
+	{
+		USkeletalMesh* Own = FMantleEmoteRetarget::ChooseSourceMesh(Clip, nullptr);
+		if (!Own)
+		{
+			OutError = FString::Printf(TEXT("No skeletal mesh in this project uses %s's skeleton, so it cannot be shown. Give the skeleton a preview mesh."), *Clip->GetName());
+			return nullptr;
+		}
+		InOutBody = Own;
+		return Clip;
+	}
+	USkeletalMesh* Target = FMantleBuiltInMannequin::UEFNMannequin(*Contract, &OutError);
+	if (!Target)
+	{
+		return nullptr;
+	}
+	TStrongObjectPtr<UAnimSequence> Made;
+	const bool bOk = FMantleEmoteRetarget::RetargetAndUse(Clip, SkeletonId, FMantleEmoteRetarget::ChooseSourceMesh(Clip, nullptr), Target, *Contract,
+		[&Made, Target](UAnimSequence& Retargeted, FString& OutUseError)
+		{
+			// The retargeted copy is deleted as soon as this returns: a duplicate stays for the preview. Its compression runs
+			// asynchronously, so let it land first.
+			UAnimSequence* const Compiling[] = { &Retargeted };
+			UE::Anim::IAnimSequenceCompilingManager::FinishCompilation(MakeArrayView(Compiling));
+			Made.Reset(DuplicateObject<UAnimSequence>(&Retargeted, GetTransientPackage()));
+			if (!Made.IsValid())
+			{
+				OutUseError = TEXT("the retargeted animation could not be copied.");
+				return false;
+			}
+			Made->ClearFlags(RF_Public | RF_Standalone);
+			Made->SetFlags(RF_Transient);
+			Made->SetPreviewMesh(Target);
+			return true;
+		}, OutError);
+	if (!bOk)
+	{
+		return nullptr;
+	}
+	Kept = MoveTemp(Made);
+	InOutBody = Target;
+	return Kept.Get();
 }
 
 bool FMantleCreatorClips::ConvertToUefn(UAnimSequence* Sequence, FMantleCreatorClip& Out, FString& OutError, USkeletalMesh* PickedBody)

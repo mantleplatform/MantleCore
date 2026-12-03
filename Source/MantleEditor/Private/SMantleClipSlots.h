@@ -82,6 +82,12 @@ struct FMantleClipSlotsModel
 	/** Called after any change. */
 	FSimpleDelegate OnChanged;
 
+	/**
+	 * What the Play button shows for a clip, when it is not the clip as it is on PreviewMesh: returns the animation to loop and may name another
+	 * body for it (InOutBody starts as PreviewMesh). Null result: the body holds its reference pose. Unset: the clip itself on PreviewMesh.
+	 */
+	TFunction<UAnimationAsset*(UAnimSequence* Clip, USkeletalMesh*& InOutBody)> PreviewAs;
+
 	const FMantleClipSlotDef* Find(FName Slot) const;
 	int32 NumClips(FName Slot) const;
 	int32 TotalClips() const;
@@ -161,6 +167,9 @@ public:
 	/** Shows Animation looping on the preview body; null holds the reference pose. */
 	void Preview(UAnimationAsset* Animation);
 
+	/** The Play button: Clip as the model's PreviewAs shows it (itself on the preview body when unset). */
+	void PlayClip(UAnimSequence* Clip);
+
 	/** Puts the model's preview body on the stage (reference pose, camera framed on it) when it is not there already. */
 	void ShowPreviewBody();
 
@@ -183,6 +192,7 @@ private:
 	void RebuildNow();
 	void Arrange(bool bInWide);
 	void ApplyHeldItem();
+	void ShowClip(USkeletalMesh* Body, UAnimationAsset* Animation);
 	TSharedRef<SWidget> MakePicker(FName Slot, int32 Index);
 	TSharedRef<SWidget> MakeSlotRow(const FMantleClipSlotDef& Def);
 

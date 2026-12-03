@@ -361,17 +361,38 @@ void SMantleClipSlots::ShowPreviewBody()
 
 void SMantleClipSlots::Preview(UAnimationAsset* Animation)
 {
-	if (!Viewport.IsValid() || !Model.IsValid())
+	if (Model.IsValid())
+	{
+		ShowClip(Model->PreviewMesh.Get(), Animation);
+	}
+}
+
+void SMantleClipSlots::PlayClip(UAnimSequence* Clip)
+{
+	if (!Model.IsValid() || !Model->PreviewAs)
+	{
+		Preview(Clip);
+		return;
+	}
+	if (!Viewport.IsValid() || !Clip)
 	{
 		return;
 	}
-	if (USkeletalMesh* Body = Model->PreviewMesh.Get())
+	USkeletalMesh* Body = Model->PreviewMesh.Get();
+	UAnimationAsset* Shown = Model->PreviewAs(Clip, Body);
+	ShowClip(Body, Shown);
+}
+
+void SMantleClipSlots::ShowClip(USkeletalMesh* Body, UAnimationAsset* Animation)
+{
+	if (!Viewport.IsValid() || !Body)
 	{
-		Viewport->ShowOverlay(Body, nullptr, TMap<int32, UMaterialInterface*>(), TMap<int32, UMaterialInterface*>(), false, Body->GetPathName());
-		Viewport->SetAnimation(Animation);
-		Viewport->FrameClip();
-		ApplyHeldItem();
+		return;
 	}
+	Viewport->ShowOverlay(Body, nullptr, TMap<int32, UMaterialInterface*>(), TMap<int32, UMaterialInterface*>(), false, Body->GetPathName());
+	Viewport->SetAnimation(Animation);
+	Viewport->FrameClip();
+	ApplyHeldItem();
 }
 
 void SMantleClipSlots::ApplyHeldItem()
@@ -475,7 +496,7 @@ TSharedRef<SWidget> SMantleClipSlots::MakeSlotRow(const FMantleClipSlotDef& Def)
 				.Text(LOCTEXT("Play", "Play"))
 				.OnClicked_Lambda([this, Held, Slot, Index]
 				{
-					Preview(Held->Load(Slot, Index));
+					PlayClip(Held->Load(Slot, Index));
 					return FReply::Handled();
 				})
 			]
