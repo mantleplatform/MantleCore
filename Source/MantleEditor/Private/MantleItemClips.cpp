@@ -2,6 +2,7 @@
 #include "MantleItemClips.h"
 
 #include "MantleAvatarContract.h"
+#include "MantleBuilderPoint.h"
 #include "MantleBuiltInMannequin.h"
 #include "MantleCreatorClips.h"
 #include "MantleEmoteRetarget.h"
@@ -125,6 +126,12 @@ UAnimSequence* FMantleItemClips::MakePreview(UAnimSequence* Clip, USkeletalMesh*
 	return FMantleCreatorClips::MakePreview(Clip, InOutBody, Kept, OutError);
 }
 
+const FMantleBuilderPoint* FMantleItemClips::PlacedGrip(const TArray<FMantleBuilderPoint>& Points)
+{
+	const int32 Last = Points.FindLastByPredicate([](const FMantleBuilderPoint& Point) { return Point.Role == FName(TEXT("Grip")); });
+	return Last != INDEX_NONE && Points[Last].Source == EMantleBuilderPointSource::Creator ? &Points[Last] : nullptr;
+}
+
 FMantlePreviewHeldItem FMantleItemClips::HeldItem(const UMantleWeaponSource& Source, UObject* Model, const USkeletalMesh* Body)
 {
 	FMantlePreviewHeldItem Held;
@@ -133,23 +140,16 @@ FMantlePreviewHeldItem FMantleItemClips::HeldItem(const UMantleWeaponSource& Sou
 	{
 		return Held;
 	}
-	// The same fit and grip point as the export (FMantleWeaponBuilderExport): the guess, unless the creator placed their own.
+	// The same fit and grip as the export and the game: the creator's, or else the builder's guess, which is the game's default.
 	FMantleWeaponBuilderKind Kind(MantleWeaponBuilderLogic::ToFitHold(Source.Hold));
 	Kind.SetFlipRotation(Source.FlipRotation);
 	Kind.SetScaleOverride(Source.bScaleOverridden ? Source.FitScale : 0.f);
 	const TArray<FMantleBuilderPoint> Guesses = Kind.GuessPoints(Model);
 	const FName GripRole(TEXT("Grip"));
-	const FMantleBuilderPoint* Grip = nullptr;
-	for (const TArray<FMantleBuilderPoint>* Points : { &Guesses, &Source.Points })
+	const FMantleBuilderPoint* Grip = PlacedGrip(Source.Points);
+	if (!Grip)
 	{
-		// As the export reads them: the creator's points over the guesses, the last of a name winning.
-		for (const FMantleBuilderPoint& Point : *Points)
-		{
-			if (Point.Role == GripRole)
-			{
-				Grip = &Point;
-			}
-		}
+		Grip = Guesses.FindByPredicate([&GripRole](const FMantleBuilderPoint& Point) { return Point.Role == GripRole; });
 	}
 	FTransform Parent = FTransform::Identity;
 	if (!Grip || (!Grip->Parent.IsNone() && !MantleBuilderViewportMath::ResolveParent(Model, Grip->Parent, Parent)))

@@ -1,9 +1,12 @@
 // Copyright Joshua Eger. All Rights Reserved.
+#include "MantleAssetCleanup.h"
 #include "MantleAvatarContract.h"
+#include "MantleBuilderKind.h"
 #include "MantleBuiltInMannequin.h"
 #include "MantleHandAttach.h"
 #include "MantleItemClips.h"
 #include "MantleWeaponBuilderExport.h"
+#include "MantleWeaponBuilderKind.h"
 #include "MantleWeaponBuilderLogic.h"
 #include "MantleWeaponDocument.h"
 #include "MantleWeaponSource.h"
@@ -13,8 +16,15 @@
 #include "Animation/AnimData/IAnimationDataController.h"
 #include "Animation/AnimSequence.h"
 #include "Engine/SkeletalMesh.h"
+#include "Dom/JsonObject.h"
 #include "Engine/StaticMesh.h"
+#include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
 #include "UObject/Package.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -264,6 +274,7 @@ bool FMantleBuildAnItemHeldTest::RunTest(const FString& Parameters)
 	FMantleBuilderPoint& Grip = Source->Points.AddDefaulted_GetRef();
 	Grip.Role = TEXT("Grip");
 	Grip.Transform = FTransform(FVector(10.0, 5.0, -30.0));
+	Grip.Source = EMantleBuilderPointSource::Creator;
 
 	const FMantlePreviewHeldItem Held = FMantleItemClips::HeldItem(*Source, Cube, Mannequin);
 	const MantleHandAttach::FPalm Palm = MantleHandAttach::FindPalm(*Mannequin, false);
@@ -273,6 +284,105 @@ bool FMantleBuildAnItemHeldTest::RunTest(const FString& Parameters)
 	TestTrue(FString::Printf(TEXT("its grip point in the palm (%s)"), *GripAt.ToString()), GripAt.Equals(Palm.Offset.GetLocation(), 0.01));
 	TestTrue(TEXT("at the fitted size"), Held.Local.GetScale3D().GetAbs().Equals(FVector(0.2), 0.001));
 	TestTrue(TEXT("nothing held without a model"), !FMantleItemClips::HeldItem(*Source, nullptr, Mannequin).Mesh.IsValid());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleBuildAnItemDefaultGripTest, "Mantle.Editor.BuildAnItem.AnUnmovedGripIsNotWrittenAndIsTheGamesDefault",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+bool FMantleBuildAnItemDefaultGripTest::RunTest(const FString& Parameters)
+{
+	FString Error;
+	const FMantleAvatarContract* Contract = FMantleAvatarContract::Get(&Error);
+	USkeletalMesh* Mannequin = Contract ? FMantleBuiltInMannequin::UEFNMannequin(*Contract, &Error) : nullptr;
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	if (!TestNotNull(FString::Printf(TEXT("the UEFN mannequin (%s)"), *Error), Mannequin) || !TestNotNull(TEXT("a model"), Cube))
+	{
+		return false;
+	}
+	const FString Name = TEXT("MantleDefaultGripTest");
+	const FString Folder = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / TEXT("MantleWeapons") / Name);
+	ON_SCOPE_EXIT
+	{
+		for (const TCHAR* Prefix : { TEXT("SKM_"), TEXT("SK_") })
+		{
+			const FString Asset = Prefix + Name;
+			if (UPackage* Package = FindPackage(nullptr, *(FString(TEXT("/Game/MantleWeapons/")) / Name / Asset)))
+			{
+				if (UObject* Found = FindObject<UObject>(Package, *Asset))
+				{
+					FMantleAssetCleanup::MoveAside({ Found });
+				}
+			}
+		}
+		IFileManager::Get().DeleteDirectory(*Folder, false, true);
+	};
+
+	for (const EMantleWeaponHold Hold : { EMantleWeaponHold::Item, EMantleWeaponHold::Consumable })
+	{
+		UMantleWeaponSource* Source = NewObject<UMantleWeaponSource>(GetTransientPackage());
+		Source->DisplayName = Name;
+		Source->Hold = Hold;
+		Source->Model = Cube;
+		Source->bScaleOverridden = true;
+		Source->FitScale = 0.2f;
+		Source->FlipRotation = FQuat(FVector::RightVector, UE_DOUBLE_HALF_PI / 3.0);
+
+		// The builder's own points, as it keeps them in the source: guesses.
+		FMantleWeaponBuilderKind Kind(MantleWeaponBuilderLogic::ToFitHold(Hold));
+		Kind.SetFlipRotation(Source->FlipRotation);
+		Kind.SetScaleOverride(Source->FitScale);
+		Source->Points = MantleBuilderPoints::MergeGuesses({}, Kind.GuessPoints(Cube));
+		FMantleBuilderPoint* Grip = Source->Points.FindByPredicate([](const FMantleBuilderPoint& Point) { return Point.Role == FName(TEXT("Grip")); });
+		if (!TestNotNull(TEXT("the builder shows a grip"), Grip))
+		{
+			return true;
+		}
+
+		// Exports the source and returns whether its document has a grip.
+		auto ExportsAGrip = [&]() -> TOptional<bool>
+		{
+			TArray<FText> Messages;
+			FString Json;
+			TSharedPtr<FJsonObject> Root;
+			if (!FMantleWeaponBuilderExport::Export(*Source, Messages) || !FFileHelper::LoadFileToString(Json, *(Folder / (Name + TEXT(".weapon.json"))))
+				|| !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Root) || !Root)
+			{
+				for (const FText& Message : Messages) AddError(Message.ToString());
+				return {};
+			}
+			const TSharedPtr<FJsonObject>* Sockets = nullptr;
+			return Root->TryGetObjectField(TEXT("sockets"), Sockets) && (*Sockets)->HasField(TEXT("grip"));
+		};
+
+		const TOptional<bool> Unmoved = ExportsAGrip();
+		if (!TestTrue(TEXT("it exports"), Unmoved.IsSet()))
+		{
+			return true;
+		}
+		TestFalse(TEXT("an unmoved grip is not written"), Unmoved.GetValue());
+
+		// The spot step four shows is the game's default on the exported mesh.
+		const USkeletalMesh* Item = LoadObject<USkeletalMesh>(nullptr, *FString::Printf(TEXT("/Game/MantleWeapons/%s/SKM_%s.SKM_%s"), *Name, *Name, *Name));
+		if (!TestNotNull(TEXT("the exported mesh"), Item))
+		{
+			return true;
+		}
+		const FTransform Default = MantleHandAttach::DefaultGripInMesh(Item->GetImportedBounds().GetBox(), false);
+		const FTransform MeshToWeapon = Kind.GetLastFit().MeshToWeapon;
+		const FVector ShownAt = MeshToWeapon.TransformPosition(Grip->Transform.GetLocation());
+		TestTrue(FString::Printf(TEXT("shown at the default spot (%s, %s)"), *ShownAt.ToString(), *Default.GetLocation().ToString()),
+			ShownAt.Equals(Default.GetLocation(), 0.01));
+		TestTrue(TEXT("with its turn"), (MeshToWeapon.GetRotation() * Grip->Transform.GetRotation()).Equals(Default.GetRotation(), 0.001));
+		const FMantlePreviewHeldItem Held = FMantleItemClips::HeldItem(*Source, Cube, Mannequin);
+		const FTransform Expected = MeshToWeapon * Default.Inverse() * MantleHandAttach::FindPalm(*Mannequin, false).Offset;
+		TestTrue(TEXT("the preview holds it as the game will"), Held.Local.Equals(Expected, 0.01));
+
+		Grip->Transform.AddToTranslation(FVector(0.0, 0.0, 10.0));
+		Grip->Source = EMantleBuilderPointSource::Creator;
+		TestTrue(TEXT("a moved grip is written"), ExportsAGrip().Get(false));
+		Grip->ResetToGuess();
+		TestFalse(TEXT("and not once reset"), ExportsAGrip().Get(true));
+	}
 	return true;
 }
 

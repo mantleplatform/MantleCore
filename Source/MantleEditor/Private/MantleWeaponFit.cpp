@@ -578,7 +578,8 @@ FMantleWeaponFitResult FMantleWeaponFit::Fit(const FMantleWeaponFitInput& In)
 		auto Point = [&](const TCHAR* Role, FVector P) { Result.Points.Add(FName(Role), FTransform(FQuat::Identity, P * Scale - Origin)); };
 		if (In.Hold == EMantleWeaponFitHold::Consumable || In.Hold == EMantleWeaponFitHold::Item)
 		{
-			// An item held whole in the palm: its middle is the grip.
+			// An item held whole in the palm. The builder moves this to the game's default grip once the creator's turn and size are in
+			// (FMantleWeaponBuilderKind).
 			Point(TEXT("Grip"), Center);
 		}
 		else if (bShield)

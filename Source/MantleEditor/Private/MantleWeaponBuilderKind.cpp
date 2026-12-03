@@ -3,6 +3,7 @@
 
 #include "MantleWeaponBuilderExport.h"
 #include "MantleWeaponBuilderLogic.h"
+#include "MantleHandAttach.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "MeshDescription.h"
@@ -368,7 +369,9 @@ TArray<FMantleBuilderPointRole> FMantleWeaponBuilderKind::GetRoles() const
 		{
 			const FName Name = MantleWeaponBuilderLogic::SocketRole(Socket);
 			const bool bHand = Socket == EMantleWeaponDocSocket::GripR || Socket == EMantleWeaponDocSocket::GripL || Socket == EMantleWeaponDocSocket::Grip;
-			const FText Help = bHand ? LOCTEXT("HeldGripHelp", "The middle of the hand's palm on the handle. Check its position and orientation.")
+			const bool bHeldAtDefault = Socket == EMantleWeaponDocSocket::Grip && (Hold == EMantleWeaponFitHold::Consumable || Hold == EMantleWeaponFitHold::Item);
+			const FText Help = bHeldAtDefault ? LOCTEXT("ItemGripHelp", "Where the palm holds the item. Left where it is, the hand holds the item upright at its bottom; move it to hold it somewhere else.")
+				: bHand ? LOCTEXT("HeldGripHelp", "The middle of the hand's palm on the handle. Check its position and orientation.")
 				: LOCTEXT("HeldContactHelp", "The weapon's contact or launch point. The arrow points along the edge, cast, arrow or shield face.");
 			Roles.Add(MakeRole(*Name.ToString(), FText::FromName(Name), Help, bHand ? EMantleBuilderPointShape::Hand : EMantleBuilderPointShape::Arrow, bRequired, true));
 		};
@@ -446,6 +449,21 @@ TArray<FMantleBuilderPoint> FMantleWeaponBuilderKind::GuessPointsFromPositions(c
 		LastFit.GripFromRearCm *= Ratio;
 		LastFit.Scale = ScaleOverride;
 		LastFit.ScaleReason = TEXT("You set the size yourself.");
+	}
+
+	// A consumable and a usable item: no grip is written until the creator moves it, so the guess is where the game then holds it
+	// (in whichever hand; the left's turn here), measured on the item as the export bakes it, after the creator's turn and size.
+	if (Hold == EMantleWeaponFitHold::Consumable || Hold == EMantleWeaponFitHold::Item)
+	{
+		FBox Bounds(ForceInit);
+		for (const FVector3f& Position : Positions)
+		{
+			Bounds += LastFit.MeshToWeapon.TransformPosition(FVector(Position));
+		}
+		if (FTransform* Grip = LastFit.Points.Find(FName(TEXT("Grip"))); Grip && Bounds.IsValid)
+		{
+			*Grip = MantleHandAttach::DefaultGripInMesh(Bounds, /*bRightHand*/ false);
+		}
 	}
 
 	// The surface, sampled about 1 cm apart in the weapon frame's units, for the hand and sight checks.

@@ -8,6 +8,7 @@
 #include "Engine/StaticMesh.h"
 #include "HAL/FileManager.h"
 #include "MantleBuilderPoint.h"
+#include "MantleItemClips.h"
 #include "MantleWeaponBuilderKind.h"
 #include "MantleWeaponBuilderLogic.h"
 #include "MantleWeaponDocument.h"
@@ -870,6 +871,11 @@ bool FMantleWeaponBuilderExport::Export(const UMantleWeaponSource& Source, TArra
 	};
 	for (const auto& Point : Guesses) if (!AddPoint(Point)) return false;
 	for (const auto& Point : Source.Points) if (!AddPoint(Point)) return false;
+	// A consumable's and a usable item's grip is written only once the creator moves it: without one the game holds the item at its default.
+	if ((Source.Hold == EMantleWeaponHold::Consumable || Source.Hold == EMantleWeaponHold::Item) && !FMantleItemClips::PlacedGrip(Source.Points))
+	{
+		InMesh.Remove(TEXT("Grip"));
+	}
 	TMap<FName, FTransform> InWeapon;
 	for (const auto& Point : InMesh)
 	{
