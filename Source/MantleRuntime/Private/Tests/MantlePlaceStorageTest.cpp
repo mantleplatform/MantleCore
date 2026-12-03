@@ -198,7 +198,32 @@ bool FMantlePlaceStorageParserRefusesTest::RunTest(const FString& Parameters)
 		TooMany += (i > 0 ? TEXT(",") : TEXT("")) + StorageEntry(*FString::Printf(TEXT("Item%d"), i), ItemTruck, 1);
 	}
 	TooMany += TEXT("]");
-	ExpectRefused(TEXT("more than 32 entries"), PlaceJson(FString(), TooMany), TEXT("/storage"));
+	ExpectRefused(TEXT("one entry past the most a place stores"), PlaceJson(FString(), TooMany), TEXT("/storage"));
+
+	// #475: 40 script packages beside 32 vehicles, weapons and wheels parse (the file does not say which entry is which),
+	// and the most entries a place stores still fit one resolve request, which the API reads at most 64 KiB of.
+	FString Many = TEXT("[");
+	TArray<FMantleStorageRef> FullRefs;
+	for (int32 i = 0; i < FMantlePlaceLimits::MaxStorageEntries; ++i)
+	{
+		const FString Item = FString::Printf(TEXT("itm_u%032d"), i);
+		if (i < FMantlePlaceLimits::MaxStoredItems + 40)
+		{
+			Many += (i > 0 ? TEXT(",") : TEXT("")) + StorageEntry(*FString::Printf(TEXT("Item%d"), i), *Item, 1);
+		}
+		FMantleStorageRef Ref;
+		Ref.Item = Item;
+		Ref.Version = MAX_int32;
+		FullRefs.Add(MoveTemp(Ref));
+	}
+	Many += TEXT("]");
+	const FMantleParseResult ManyParsed = FMantlePlaceParser::ParseFromString(PlaceJson(FString(), Many));
+	if (TestTrue(TEXT("72 entries parse"), ManyParsed.bSuccess))
+	{
+		TestEqual(TEXT("all of them"), ManyParsed.Place.Storage.Num(), FMantlePlaceLimits::MaxStoredItems + 40);
+	}
+	TestTrue(TEXT("a full storage's resolve request fits 64 KiB"),
+		FTCHARToUTF8(*FMantleApiClient::MakeResolveStorageBody(FullRefs)).Length() <= 64 * 1024);
 
 	// VehicleSpawn's storageItem and vehicle.
 	ExpectRefused(TEXT("a storageItem no entry names"),

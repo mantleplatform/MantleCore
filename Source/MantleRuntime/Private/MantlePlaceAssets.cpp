@@ -1007,6 +1007,19 @@ TSharedPtr<const FMantleAnimClip> FMantlePlaceAssets::FindLiveClip(const FString
 	return nullptr;
 }
 
+bool FMantlePlaceAssets::IsLiveClip(const FString& Id)
+{
+	using namespace MantlePlaceAssetsPrivate;
+	for (int32 Index = GLiveSets.Num() - 1; Index >= 0; --Index)
+	{
+		if (GLiveSets[Index]->FindRecord(Id, EAssetKind::AnimClip))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 UMantleBuiltVehicle* FMantlePlaceAssets::FindLiveVehicle(const FString& Id, FString& OutError)
 {
 	using namespace MantlePlaceAssetsPrivate;
