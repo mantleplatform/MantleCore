@@ -388,10 +388,7 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Mantle") TSoftObjectPtr<class USoundWave> FireSuppressedSound;
 	UPROPERTY(EditAnywhere, Category = "Mantle") bool bSuppressed = false;
 	UPROPERTY(EditAnywhere, Category = "Mantle") FString FireSoundTrigger;
-	/**
-	 * (mantle #333) Creator clips, usable item and consumable holds only: animations copied into the item's assets, replacing the built-in ones. Hold loops on
-	 * the upper body while the item is held, Use plays on use, Equip when it is taken out, PutAway when it is put away. Unset keeps the built-in.
-	 */
+	/** (mantle #333) Creator clips, Usable item and consumable holds only: animations copied into the item's assets, replacing the built-in ones. Hold loops on the upper body while the item is held, Use plays on use, Equip when it is taken out, PutAway when it is put away. Unset keeps the built-in. */
 	UPROPERTY(EditAnywhere, Category = "Mantle") TSoftObjectPtr<class UAnimSequence> ClipHold;
 	UPROPERTY(EditAnywhere, Category = "Mantle") TSoftObjectPtr<class UAnimSequence> ClipUse;
 	UPROPERTY(EditAnywhere, Category = "Mantle") TSoftObjectPtr<class UAnimSequence> ClipEquip;
