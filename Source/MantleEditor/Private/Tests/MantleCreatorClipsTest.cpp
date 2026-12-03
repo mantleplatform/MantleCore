@@ -350,4 +350,39 @@ bool FMantleAnimPackTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleCreatorClipsPropBoneTest, "Mantle.CreatorClips.TheBuiltInMannequinHasEveryUefnBoneSoAPropTrackSurvives",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMantleCreatorClipsPropBoneTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCreatorClipsTestPrivate;
+	FString Error;
+	const FMantleAvatarContract* Contract = FMantleAvatarContract::Get(&Error);
+	const FMantleContractSkeleton* Fixture = Contract ? Contract->FindSkeleton(Contract->EmoteSkeleton) : nullptr;
+	USkeletalMesh* Built = FMantleBuiltInMannequin::Get(&Error);
+	if (!TestNotNull(FString::Printf(TEXT("the contract's uefn skeleton and the built-in mannequin (%s)"), *Error), Fixture) || !TestNotNull(TEXT("the built-in mannequin"), Built))
+	{
+		return false;
+	}
+	for (const FName Bone : Fixture->Bones)
+	{
+		if (Built->GetRefSkeleton().FindRawBoneIndex(Bone) == INDEX_NONE)
+		{
+			AddError(FString::Printf(TEXT("the built-in mannequin lacks the uefn bone %s"), *Bone.ToString()));
+		}
+	}
+
+	// A clip that moves a prop bone keeps that track (it was lost when the mannequin lacked the bone).
+	const FName PropBone(TEXT("prop_01"));
+	UAnimSequence* Sequence = MakeClip(Built, TEXT("AS_CreatorProp"), PropBone);
+	FMantleCreatorClip Clip;
+	const bool bConverted = FMantleCreatorClips::ConvertToUefn(Sequence, Clip, Error);
+	Discard(Sequence);
+	if (TestTrue(FString::Printf(TEXT("a clip that only moves a prop bone converts (%s)"), *Error), bConverted))
+	{
+		TestEqual(TEXT("with its track"), Clip.Tracks, 1);
+	}
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

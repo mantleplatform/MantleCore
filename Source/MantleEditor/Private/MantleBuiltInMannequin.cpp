@@ -1,6 +1,7 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleBuiltInMannequin.h"
 
+#include "MantleAvatarContract.h"
 #include "MantleCosmeticExport.h"
 #include "MantleRuntime.h"
 #include "MantleRuntimeSkeletalMeshBuilder.h"
@@ -82,7 +83,33 @@ USkeletalMesh* FMantleBuiltInMannequin::Get(FString* OutError)
 	const FIKRigSkeleton& Skeleton = Rig->GetSkeleton();
 	FMantleSkinnedMesh Mesh;
 	FString Error;
-	if (!MakeMesh(Skeleton.BoneNames, Skeleton.ParentIndices, Skeleton.RefPoseGlobal, Mesh, Error))
+	// The rig lacks a few bones the backend's uefn skeleton has (the prop and virtual bones a held item's clip moves). They are added
+	// last, each at its parent's pose, so a clip's track on one of them is sampled instead of lost (mantle #333).
+	TArray<FName> BoneNames(Skeleton.BoneNames);
+	TArray<int32> ParentIndices(Skeleton.ParentIndices);
+	TArray<FTransform> RefPoseGlobal(Skeleton.RefPoseGlobal);
+	if (const FMantleAvatarContract* Contract = FMantleAvatarContract::Get())
+	{
+		if (const FMantleContractSkeleton* Fixture = Contract->FindSkeleton(Contract->EmoteSkeleton))
+		{
+			for (int32 Index = 0; Index < Fixture->Bones.Num(); ++Index)
+			{
+				if (BoneNames.Contains(Fixture->Bones[Index]) || Fixture->Parents[Index] == INDEX_NONE)
+				{
+					continue;
+				}
+				const int32 Parent = BoneNames.IndexOfByKey(Fixture->Bones[Fixture->Parents[Index]]);
+				if (Parent == INDEX_NONE)
+				{
+					continue;
+				}
+				BoneNames.Add(Fixture->Bones[Index]);
+				ParentIndices.Add(Parent);
+				RefPoseGlobal.Add(RefPoseGlobal[Parent]);
+			}
+		}
+	}
+	if (!MakeMesh(BoneNames, ParentIndices, RefPoseGlobal, Mesh, Error))
 	{
 		return Refuse(FString::Printf(TEXT("the Mantle plugin's IK rig %s stores no usable skeleton (%s)"), *Path.GetAssetName(), *Error));
 	}
