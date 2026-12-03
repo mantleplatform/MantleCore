@@ -212,7 +212,12 @@ bool FMantleBuildAnItemRetargetPreviewTest::RunTest(const FString& Parameters)
 		AddInfo(TEXT("this project has no UE5 Mannequin: nothing to retarget"));
 		return true;
 	}
-	UAnimSequence* Clip = MakeItemClip(Manny, TEXT("AS_ItemUe5"));
+	// The engine's own noise about a clip made in memory and its retargeted copies: it has no curves, and compression starts before
+	// the copy's import data has loaded.
+	AddExpectedMessagePlain(TEXT("No animation curves found for retargeting"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, -1);
+	AddExpectedMessagePlain(TEXT("EnsureDependenciesAreLoaded"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, -1);
+	// Named afresh and not discarded: the editor still holds a handle to a retargeted clip's source, and destroying it warns in a later test.
+	UAnimSequence* Clip = MakeItemClip(Manny, *FString::Printf(TEXT("AS_ItemUe5_%s"), *FGuid::NewGuid().ToString()));
 	USkeletalMesh* Body = nullptr;
 	TStrongObjectPtr<UAnimSequence> Kept;
 	FString Error;
@@ -233,7 +238,7 @@ bool FMantleBuildAnItemRetargetPreviewTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("that keeps the pelvis turn"), Start.GetRotation().AngularDistance(End.GetRotation()) > FMath::DegreesToRadians(20.0));
 		}
 	}
-	DiscardClip(Clip);
+	Clip->GetOutermost()->SetDirtyFlag(false);
 	return true;
 }
 
