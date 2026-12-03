@@ -395,15 +395,47 @@ bool FMantleAnimPackPublishTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	TestEqual(TEXT("the clip's key"), Set.Clips[0].Key, FMantleAnimPackPublishSource::ClipKeyFor(TEXT("Tricks"), TEXT("spin")));
+	TestEqual(TEXT("the clip's key"), Set.Clips[0].Key, FMantleAnimPackPublishSource::ClipKeyFor(Sequence->GetPathName(), Foreign->GetPathName()));
 	TestTrue(TEXT("the clip has bytes"), Set.Clips[0].Bytes.Num() > 0);
 	const FString Hash = FMantleSkeletonHash::Compute(Foreign->GetRefSkeleton());
 	TestEqual(TEXT("its skeleton field is the rig's hash"), Set.AnimPacks[0].Entries[0].Skeleton, Hash);
 
+	// Two names on the same animation and mesh: one clip is converted and uploaded, and both entries point at its key.
+	{
+		FMantleAnimPackInput Shared = Input;
+		FMantleAnimPackInput::FClip& Second = Shared.Clips.AddDefaulted_GetRef();
+		Second.Name = TEXT("spin2");
+		Second.Sequence = Sequence;
+		Second.OwnMesh = Foreign;
+		FMantleAnimPackPublishSource SharedSource(Shared);
+		FMantlePlaceAssetSet SharedSet;
+		SharedSource.Convert(0, SharedSet);
+		if (TestEqual(TEXT("two names on one animation upload one clip"), SharedSet.Clips.Num(), 1) && TestEqual(TEXT("one pack for them"), SharedSet.AnimPacks.Num(), 1)
+			&& TestEqual(TEXT("both names are in the pack"), SharedSet.AnimPacks[0].Entries.Num(), 2))
+		{
+			TestEqual(TEXT("both point at the same clip"), SharedSet.AnimPacks[0].Entries[0].ClipKey, SharedSet.AnimPacks[0].Entries[1].ClipKey);
+			TestEqual(TEXT("and the same skeleton field"), SharedSet.AnimPacks[0].Entries[0].Skeleton, SharedSet.AnimPacks[0].Entries[1].Skeleton);
+			SharedSet.RecordUpload(SharedSet.Clips[0].Key, TEXT("ast_u_shared"), TEXT("h"), 1);
+			TArray<uint8> SharedBytes;
+			FString SharedError;
+			if (TestTrue(TEXT("the document is written from the one upload"), SharedSet.AnimPackBytes(SharedSet.AnimPacks[0], SharedBytes, SharedError)))
+			{
+				const FUTF8ToTCHAR SharedText(reinterpret_cast<const ANSICHAR*>(SharedBytes.GetData()), SharedBytes.Num());
+				const FString SharedString(SharedText.Length(), SharedText.Get());
+				int32 Count = 0;
+				for (int32 At = SharedString.Find(TEXT("ast_u_shared")); At != INDEX_NONE; At = SharedString.Find(TEXT("ast_u_shared"), ESearchCase::CaseSensitive, ESearchDir::FromStart, At + 1))
+				{
+					++Count;
+				}
+				TestEqual(TEXT("the id is named by both entries"), Count, 2);
+			}
+		}
+	}
+
 	// A UEFN entry beside it (written by hand: no second rig needed to test the document).
 	FMantleConvertedAnimPack::FEntry& Uefn = Set.AnimPacks[0].Entries.AddDefaulted_GetRef();
 	Uefn.Name = TEXT("wave");
-	Uefn.ClipKey = TEXT("animpackclip:/Game/MantleAnimPacks/Tricks:wave");
+	Uefn.ClipKey = FMantleAnimPackPublishSource::ClipKeyFor(TEXT("/Game/Test/Wave"), FString());
 	Uefn.Skeleton = TEXT("uefn");
 
 	// Without ids nothing is written, and the first clip without one is named.

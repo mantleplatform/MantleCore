@@ -13,6 +13,7 @@
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/SNullWidget.h"
 #include "Widgets/Text/STextBlock.h"
 
 #define LOCTEXT_NAMESPACE "MantleClipSlots"
@@ -191,6 +192,40 @@ TArray<FString> FMantleClipSlotsModel::MissingRequired() const
 	return Missing;
 }
 
+FName FMantleClipSlotsModel::AddFreeSlot(const FString& Name)
+{
+	FMantleClipSlotDef& Def = Slots.AddDefaulted_GetRef();
+	Def.Name = FName(*FString::Printf(TEXT("clip_%d"), NextFreeId++));
+	Def.Label = FText::FromString(Name);
+	Def.MaxClips = 1;
+	const FName Id = Def.Name;
+	OnChanged.ExecuteIfBound();
+	return Id;
+}
+
+FString FMantleClipSlotsModel::NameOf(const FName Slot) const
+{
+	const FMantleClipSlotDef* Def = Find(Slot);
+	return Def ? Def->Label.ToString() : FString();
+}
+
+void FMantleClipSlotsModel::RenameFreeSlot(const FName Slot, const FString& NewName)
+{
+	if (FMantleClipSlotDef* Def = Slots.FindByPredicate([Slot](const FMantleClipSlotDef& Each) { return Each.Name == Slot; }))
+	{
+		Def->Label = FText::FromString(NewName);
+		OnChanged.ExecuteIfBound();
+	}
+}
+
+void FMantleClipSlotsModel::RemoveFreeSlot(const FName Slot)
+{
+	Slots.RemoveAll([Slot](const FMantleClipSlotDef& Each) { return Each.Name == Slot; });
+	Clips.Remove(Slot);
+	Speeds.Remove(Slot);
+	OnChanged.ExecuteIfBound();
+}
+
 // ---- the widget ----
 
 void SMantleClipSlots::Construct(const FArguments& InArgs)
@@ -214,6 +249,10 @@ void SMantleClipSlots::Construct(const FArguments& InArgs)
 		.ColorAndOpacity(FSlateColor::UseSubduedForeground())
 		.Text_Lambda([this]
 		{
+			if (Model.IsValid() && Model->bFreeNamed)
+			{
+				return LOCTEXT("FreeNamedHelp", "Give each clip a name and pick its animation. Scripts play a clip by its name.");
+			}
 			return Model.IsValid() && Model->Conversion == EMantleClipConversion::SampleOnOwnMesh
 				? LOCTEXT("ConvertOwn", "Each clip is kept on this model's own skeleton. Only animations made for it are listed. Slots marked * need a clip.")
 				: LOCTEXT("ConvertRetarget", "Each clip is retargeted to Mantle's character. Slots marked * need a clip.");
@@ -285,6 +324,26 @@ void SMantleClipSlots::RebuildNow()
 			MakeSlotRow(Def)
 		];
 	}
+	if (Model->bFreeNamed)
+	{
+		const TSharedPtr<FMantleClipSlotsModel> Held = Model;
+		Rows->AddSlot().AutoHeight().Padding(0, 8, 0, 0)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth()
+			[
+				SNew(SButton)
+				.Text(LOCTEXT("AddClip", "Add a clip"))
+				.ToolTipText(LOCTEXT("AddClipTip", "Add a row: a name, and the animation it plays."))
+				.OnClicked_Lambda([this, Held]
+				{
+					Held->AddFreeSlot(FString());
+					Refresh();
+					return FReply::Handled();
+				})
+			]
+		];
+	}
 }
 
 TSharedRef<SWidget> SMantleClipSlots::MakePicker(const FName Slot, const int32 Index)
@@ -306,6 +365,11 @@ TSharedRef<SWidget> SMantleClipSlots::MakePicker(const FName Slot, const int32 I
 		})
 		.OnObjectChanged_Lambda([this, Held, Slot, Index](const FAssetData& Asset)
 		{
+			if (Held->bFreeNamed && Asset.IsValid() && Held->NameOf(Slot).IsEmpty())
+			{
+				// A new row takes its name from the animation (lowercase), until the creator types another.
+				Held->RenameFreeSlot(Slot, Asset.AssetName.ToString().ToLower());
+			}
 			Held->SetClip(Slot, Index, Asset.IsValid() ? Asset.ToSoftObjectPath() : FSoftObjectPath());
 			Refresh();
 		});
@@ -333,7 +397,7 @@ TSharedRef<SWidget> SMantleClipSlots::MakeSlotRow(const FMantleClipSlotDef& Def)
 			+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
 			[
 				SNew(SButton)
-				.Visibility(bFilled ? EVisibility::Visible : EVisibility::Collapsed)
+				.Visibility(bFilled && (!Held->bFreeNamed || Viewport.IsValid()) ? EVisibility::Visible : EVisibility::Collapsed)
 				.ToolTipText(LOCTEXT("PlayTip", "Play this clip on the preview."))
 				.Text(LOCTEXT("Play", "Play"))
 				.OnClicked_Lambda([this, Held, Slot, Index]
@@ -397,20 +461,56 @@ TSharedRef<SWidget> SMantleClipSlots::MakeSlotRow(const FMantleClipSlotDef& Def)
 			One
 		];
 	}
-	TSharedRef<SHorizontalBox> Header = SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot().AutoWidth()
+	TSharedRef<SHorizontalBox> Header = SNew(SHorizontalBox);
+	if (Held->bFreeNamed)
+	{
+		// The creator's own name for this clip, and a way to take the row away.
+		Header->AddSlot().AutoWidth()
+		[
+			SNew(SBox).WidthOverride(160.0f)
+			[
+				SNew(SEditableTextBox)
+				.HintText(LOCTEXT("ClipNameHint", "clip name"))
+				.ToolTipText(LOCTEXT("ClipNameTip", "What a script plays this clip as."))
+				.Text_Lambda([Held, Slot] { return FText::FromString(Held->NameOf(Slot)); })
+				.OnTextCommitted_Lambda([Held, Slot](const FText& Text, ETextCommit::Type)
+				{
+					Held->RenameFreeSlot(Slot, Text.ToString().TrimStartAndEnd());
+				})
+			]
+		];
+		Header->AddSlot().FillWidth(1.0f)
+		[
+			SNullWidget::NullWidget
+		];
+		Header->AddSlot().AutoWidth().Padding(4, 0, 0, 0)
+		[
+			SNew(SButton)
+			.Text(LOCTEXT("RemoveClip", "Remove"))
+			.OnClicked_Lambda([this, Held, Slot]
+			{
+				Held->RemoveFreeSlot(Slot);
+				Refresh();
+				return FReply::Handled();
+			})
+		];
+	}
+	else
+	{
+		Header->AddSlot().AutoWidth()
 		[
 			SNew(STextBlock)
 			.Font(FAppStyle::GetFontStyle("BoldFont"))
 			.Text(Def.bRequired ? FText::Format(LOCTEXT("RequiredLabel", "{0} *"), Def.Label) : Def.Label)
-		]
-		+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(8, 0, 0, 0).VAlign(VAlign_Center)
+		];
+		Header->AddSlot().FillWidth(1.0f).Padding(8, 0, 0, 0).VAlign(VAlign_Center)
 		[
 			SNew(STextBlock)
 			.ColorAndOpacity(FSlateColor::UseSubduedForeground())
 			.AutoWrapText(true)
 			.Text(Def.Hint)
 		];
+	}
 	TSharedRef<SVerticalBox> Row = SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight()
 		[
@@ -420,6 +520,13 @@ TSharedRef<SWidget> SMantleClipSlots::MakeSlotRow(const FMantleClipSlotDef& Def)
 		[
 			Pickers
 		];
+	if (Held->bFreeNamed && Held->RowExtra)
+	{
+		Row->AddSlot().AutoHeight().Padding(0, 2, 0, 0)
+		[
+			Held->RowExtra(Slot)
+		];
+	}
 	if (Def.bSpeed && Filled > 0)
 	{
 		Row->AddSlot().AutoHeight().Padding(0, 2, 0, 0)

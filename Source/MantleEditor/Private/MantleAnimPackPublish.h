@@ -51,8 +51,8 @@ public:
 	/** The key its document goes by in a FMantlePlaceAssetSet (FMantleConvertedAnimPack::Key). */
 	static FString KeyFor(const FString& Name) { return TEXT("animpack:") + PathFor(Name); }
 
-	/** The key of one clip's upload. */
-	static FString ClipKeyFor(const FString& PackName, const FString& ClipName) { return TEXT("animpackclip:") + PathFor(PackName) + TEXT(":") + ClipName.ToLower(); }
+	/** The key of one clip's upload: the animation plus the mesh it is sampled over ("uefn" for the UEFN conversion), so two names on the same animation share one upload. */
+	static FString ClipKeyFor(const FString& SequencePath, const FString& OwnMeshPath) { return TEXT("animpackclip:") + SequencePath + TEXT("|") + (OwnMeshPath.IsEmpty() ? FString(TEXT("uefn")) : OwnMeshPath); }
 
 	virtual FString GetLevelName() const override { return Input.Name; }
 	virtual bool Prepare(FMantleValidationResult& OutValidation, FString& OutMessage) override;
@@ -96,6 +96,9 @@ public:
 	TSharedPtr<FMantlePlacePublishSession> GetSession() const { return Session; }
 	const FString& GetName() const { return Name; }
 
+	/** Quits the editor when the running publish ends (for a harness). */
+	void ExitWhenDone() { bExitWhenDone = true; }
+
 private:
 	bool Tick(float DeltaSeconds);
 
@@ -103,4 +106,5 @@ private:
 	TSharedPtr<FMantleAnimPackPublishSource> Source;
 	FString Name;
 	FTSTicker::FDelegateHandle TickerHandle;
+	bool bExitWhenDone = false;
 };

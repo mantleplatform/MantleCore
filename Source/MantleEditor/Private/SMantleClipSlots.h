@@ -7,6 +7,7 @@
 
 class SMantleCosmeticPreviewViewport;
 class SVerticalBox;
+class SWidget;
 class UAnimSequence;
 class UAnimationAsset;
 class USkeletalMesh;
@@ -95,6 +96,32 @@ struct FMantleClipSlotsModel
 
 	/** The labels of the required slots that hold no clip. */
 	TArray<FString> MissingRequired() const;
+
+	/**
+	 * Free-named mode (an animation pack): there is no fixed slot table. The creator adds rows, each one clip with a name of their own typed in the
+	 * row (the slot's Label); the control draws the name box, a Remove button and an "Add a clip" button. A row's Slots entry is named by an id
+	 * ("clip_1", ...) that stays the same when the row is renamed, so Clips, Speeds and the rest keep following it. Off by default: the fixed-table
+	 * callers are unchanged.
+	 */
+	bool bFreeNamed = false;
+
+	/** Free-named mode: a widget drawn under each row (the owner puts what is particular to its clips there, such as the skeleton). Unset: nothing. */
+	TFunction<TSharedRef<SWidget>(FName)> RowExtra;
+
+	/** Free-named mode: adds an empty row called Name and returns its id. */
+	FName AddFreeSlot(const FString& Name);
+
+	/** Free-named mode: the row's name as typed. */
+	FString NameOf(FName Slot) const;
+
+	/** Free-named mode: renames a row (the id stays). */
+	void RenameFreeSlot(FName Slot, const FString& NewName);
+
+	/** Free-named mode: removes the row and its clip. */
+	void RemoveFreeSlot(FName Slot);
+
+	/** The next row id's number. */
+	int32 NextFreeId = 1;
 };
 
 /**

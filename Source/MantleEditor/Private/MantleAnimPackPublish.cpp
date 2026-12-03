@@ -3,6 +3,8 @@
 
 #include "MantleAnimPack.h"
 #include "MantleApiClient.h"
+#include "MantleAvatarContract.h"
+#include "MantleEmoteRetarget.h"
 #include "MantleAttribution.h"
 #include "MantleCreatorClips.h"
 #include "MantleCreatorSignIn.h"
@@ -13,7 +15,12 @@
 #include "MantleSha256.h"
 
 #include "Animation/AnimSequence.h"
+#include "AssetRegistry/AssetData.h"
+#include "AssetRegistry/IAssetRegistry.h"
 #include "Engine/SkeletalMesh.h"
+#include "HAL/IConsoleManager.h"
+#include "HAL/PlatformMisc.h"
+#include "Misc/PackageName.h"
 
 // Named, not anonymous: MantleEditor builds as a unity build.
 namespace MantleAnimPackPublishPrivate
@@ -109,6 +116,7 @@ void FMantleAnimPackPublishSource::Convert(int32 Step, FMantlePlaceAssetSet& Set
 	Pack.Name = Input.Name;
 
 	TArray<FMantleConvertedClip> Made;
+	TMap<FString, FString> SkeletonByKey;
 	bool bRefused = false;
 	for (const FMantleAnimPackInput::FClip& Entry : Input.Clips)
 	{
@@ -118,6 +126,17 @@ void FMantleAnimPackPublishSource::Convert(int32 Step, FMantlePlaceAssetSet& Set
 			Set.Issues.Add(PackIssue(EMantleIssueSeverity::Error, FString::Printf(TEXT("The animation for the clip '%s' of '%s' could not be loaded."), *Entry.Name, *Input.Name),
 				TEXT("Pick the animation again, then publish again.")));
 			bRefused = true;
+			continue;
+		}
+		// Two names on the same animation (and the same mesh choice) are converted and uploaded once, and share one asset id.
+		const USkeletalMesh* OwnMeshForKey = Entry.OwnMesh.Get();
+		const FString SharedKey = ClipKeyFor(Sequence->GetPathName(), OwnMeshForKey ? OwnMeshForKey->GetPathName() : FString());
+		if (const FString* EarlierSkeleton = SkeletonByKey.Find(SharedKey))
+		{
+			FMantleConvertedAnimPack::FEntry& Shared = Pack.Entries.AddDefaulted_GetRef();
+			Shared.Name = Entry.Name;
+			Shared.ClipKey = SharedKey;
+			Shared.Skeleton = *EarlierSkeleton;
 			continue;
 		}
 		FMantleCreatorClip Clip;
@@ -141,7 +160,8 @@ void FMantleAnimPackPublishSource::Convert(int32 Step, FMantlePlaceAssetSet& Set
 		}
 
 		FMantleConvertedClip& Upload = Made.AddDefaulted_GetRef();
-		Upload.Key = ClipKeyFor(Input.Name, Entry.Name);
+		Upload.Key = SharedKey;
+		SkeletonByKey.Add(SharedKey, Skeleton);
 		Upload.Name = FString::Printf(TEXT("%s %s"), *Input.Name, *Entry.Name);
 		Upload.Path = Sequence->GetPathName();
 		Upload.Frames = Clip.Frames;
@@ -273,5 +293,151 @@ bool FMantleAnimPackPublish::Tick(float DeltaSeconds)
 		}
 	}
 	TickerHandle.Reset();
+	if (bExitWhenDone)
+	{
+		FPlatformMisc::RequestExit(false);
+	}
 	return false;
+}
+
+// =============================================================================================
+// The animation pack publish without the panel, for a harness
+
+namespace MantleAnimPackPublishPrivate
+{
+	// Mantle.Dev.PublishAnimPack <folder|animation path>... name=<PackName> [public|private] [exit]
+	FAutoConsoleCommand GMantleDevPublishAnimPackCommand(
+		TEXT("Mantle.Dev.PublishAnimPack"),
+		TEXT("Mantle.Dev.PublishAnimPack <folder|animation path>... name=<PackName> [mesh=<skeletal mesh>] [public|private] [exit] -- publishes an animation pack: a folder gives every ")
+		TEXT("animation under it (named by its asset name, lowercase), an animation path gives that one. A clip made on the UEFN, MetaHuman, UE5 or UE4 Mannequin is converted to UEFN; ")
+		TEXT("any other clip is sampled over mesh= (all such clips) or, without it, over its animation's preview mesh. Private unless public is given. ")
+		TEXT("Logs MANTLE_ANIM_PACK_PUBLISH_DONE or MANTLE_ANIM_PACK_PUBLISH_FAILED."),
+		FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& AllArgs)
+		{
+			auto Fail = [](const FString& Why) { UE_LOG(LogMantle, Error, TEXT("MANTLE_ANIM_PACK_PUBLISH_FAILED %s"), *Why); };
+			TArray<FString> Paths;
+			FString PackName;
+			FString MeshPath;
+			bool bPublic = false;
+			bool bExit = false;
+			for (const FString& Arg : AllArgs)
+			{
+				if (Arg.StartsWith(TEXT("name=")))
+				{
+					PackName = Arg.Mid(5);
+				}
+				else if (Arg.StartsWith(TEXT("mesh=")))
+				{
+					MeshPath = Arg.Mid(5);
+				}
+				else if (Arg == TEXT("public"))
+				{
+					bPublic = true;
+				}
+				else if (Arg == TEXT("private"))
+				{
+					bPublic = false;
+				}
+				else if (Arg == TEXT("exit"))
+				{
+					bExit = true;
+				}
+				else
+				{
+					Paths.Add(Arg);
+				}
+			}
+			if (Paths.IsEmpty() || PackName.IsEmpty())
+			{
+				Fail(TEXT("usage: Mantle.Dev.PublishAnimPack <folder|animation path>... name=<PackName> [mesh=<skeletal mesh>] [public|private] [exit]"));
+				return;
+			}
+			IAssetRegistry* Registry = IAssetRegistry::Get();
+			if (!Registry)
+			{
+				Fail(TEXT("the asset registry is not available"));
+				return;
+			}
+			Registry->WaitForCompletion();
+			USkeletalMesh* ForcedMesh = nullptr;
+			if (!MeshPath.IsEmpty())
+			{
+				FString Full = MeshPath;
+				if (!FPackageName::GetShortName(Full).Contains(TEXT(".")))
+				{
+					Full += TEXT(".") + FPackageName::GetShortName(Full);
+				}
+				ForcedMesh = LoadObject<USkeletalMesh>(nullptr, *Full);
+				if (!ForcedMesh)
+				{
+					Fail(FString::Printf(TEXT("%s did not load as a skeletal mesh"), *MeshPath));
+					return;
+				}
+			}
+
+			// Each path: a package folder (every animation sequence under it) or one animation.
+			TArray<UAnimSequence*> Found;
+			for (const FString& Path : Paths)
+			{
+				FString Folder = Path;
+				Folder.RemoveFromEnd(TEXT("/"));
+				TArray<FAssetData> Assets;
+				if (!Folder.Contains(TEXT(".")) && Registry->GetAssetsByPath(FName(*Folder), Assets, /*bRecursive*/ true) && Assets.Num() > 0)
+				{
+					Assets.RemoveAll([](const FAssetData& Asset) { return Asset.AssetClassPath != UAnimSequence::StaticClass()->GetClassPathName(); });
+					Assets.Sort([](const FAssetData& A, const FAssetData& B) { return A.AssetName.LexicalLess(B.AssetName); });
+					for (const FAssetData& Asset : Assets)
+					{
+						if (UAnimSequence* Sequence = Cast<UAnimSequence>(Asset.GetAsset()))
+						{
+							Found.AddUnique(Sequence);
+						}
+					}
+					continue;
+				}
+				FString Full = Path;
+				if (!FPackageName::GetShortName(Full).Contains(TEXT(".")))
+				{
+					Full += TEXT(".") + FPackageName::GetShortName(Full);
+				}
+				UAnimSequence* Sequence = LoadObject<UAnimSequence>(nullptr, *Full);
+				if (!Sequence)
+				{
+					Fail(FString::Printf(TEXT("%s is neither a folder with animations nor an animation"), *Path));
+					return;
+				}
+				Found.AddUnique(Sequence);
+			}
+
+			FMantleAnimPackInput Input;
+			Input.Name = PackName;
+			const FMantleAvatarContract* Contract = FMantleAvatarContract::Get();
+			for (UAnimSequence* Sequence : Found)
+			{
+				FMantleAnimPackInput::FClip& Clip = Input.Clips.AddDefaulted_GetRef();
+				Clip.Name = Sequence->GetName().ToLower();
+				Clip.Sequence = Sequence;
+				// The clip's own rig is read as UEFN when the converter accepts it; any other rig needs a mesh to sample over.
+				const bool bUefn = Contract && !FMantleEmoteRetarget::IdentifySkeleton(Sequence->GetSkeleton(), *Contract).IsEmpty();
+				if (!bUefn)
+				{
+					Clip.OwnMesh = ForcedMesh ? ForcedMesh : Sequence->GetPreviewMesh(/*bFindIfNotSet*/ false);
+				}
+				UE_LOG(LogMantle, Log, TEXT("MANTLE_ANIM_PACK clip %s <- %s (%s)"), *Clip.Name, *Sequence->GetPathName(),
+					bUefn ? TEXT("UEFN") : Clip.OwnMesh.IsValid() ? *Clip.OwnMesh->GetName() : TEXT("no mesh"));
+			}
+			FString Error;
+			FMantleVehicleLibraryChoice Choice;
+			Choice.bPublic = bPublic;
+			Choice.bRightsDeclared = bPublic;
+			if (!FMantleAnimPackPublish::Get().Start(MoveTemp(Input), Choice, Error))
+			{
+				Fail(Error);
+				return;
+			}
+			if (bExit)
+			{
+				FMantleAnimPackPublish::Get().ExitWhenDone();
+			}
+		}));
 }
