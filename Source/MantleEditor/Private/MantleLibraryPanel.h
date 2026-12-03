@@ -70,10 +70,17 @@ struct FMantleLibraryStorage
 	 * Whether {sanitized unique name of ItemName, ItemId, Version} may be appended to Entries. Refuses (and says why):
 	 * a bad item id or a version below 1; an item that is already stored, at any version; an item whose Status a place may
 	 * not newly add (IsUsableStatus: only an active item is added); a full place
-	 * (the schema's cap); and anything FMantleStorage::CheckEntries would report for the entries with it added.
+	 * (the schema's cap on all entries, or, for an item whose Kind is known and not a script package, CountedStored already at
+	 * FMantlePlaceLimits::MaxStoredItems); and anything FMantleStorage::CheckEntries would report for the entries with it added.
 	 */
 	static FMantleLibraryAddPlan PlanAdd(const TArray<FMantleStorageEntry>& Entries, const FString& ItemId, const FString& ItemName, int32 Version,
-		const FString& Status);
+		const FString& Status, const FString& Kind = FString(), int32 CountedStored = 0);
+
+	/**
+	 * How many of the level's storage entries count toward FMantlePlaceLimits::MaxStoredItems: vehicles, weapons and wheels, not
+	 * script packages (#475). An entry typed in by hand has no kind yet and is not counted here; publishing counts it.
+	 */
+	static int32 CountStoredItems(const TArray<FMantleStorageSetting>& Storage);
 
 	/** The index of the entry that stores ItemId (compared case-sensitively), or INDEX_NONE. */
 	static int32 FindItem(const TArray<FMantleStorageEntry>& Entries, const FString& ItemId);
@@ -272,6 +279,8 @@ private:
 
 	/** The level's storage as last read, and its signature: the timer rebuilds what shows it when it changes. */
 	TArray<FMantleStorageEntry> StorageSnapshot;
+	/** FMantleLibraryStorage::CountStoredItems of the level's storage, taken with StorageSnapshot. */
+	int32 StoredItemsSnapshot = 0;
 	TArray<FMantleAvatarStorageEntry> AvatarStorageSnapshot;
 	FString StorageSignature;
 	bool bStorageHasSettings = false;

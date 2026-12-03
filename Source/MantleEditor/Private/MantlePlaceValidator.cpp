@@ -15,6 +15,7 @@
 #include "MantlePlaceExporter.h"
 #include "MantlePlaceLimits.h"
 #include "MantlePlaceParser.h"
+#include "MantleLibraryPanel.h"
 #include "MantlePlaceSettingsActor.h"
 #include "MantlePlaceStorage.h"
 #include "MantlePlaceWorldPartition.h"
@@ -2492,7 +2493,8 @@ FMantleValidationResult FMantlePlaceValidator::Validate(UWorld* World)
 	CheckPlaceUIDocuments(World, Result);
 
 	// #614 stage 4: the storage entries in Mantle Place Settings, by the schema's rules (the parser's and the
-	// exporter's): at most 32, unique letter-first names, itm_u item ids, versions from 1.
+	// exporter's): the most entries, unique letter-first names, itm_u item ids, versions from 1; and at most
+	// MaxStoredItems of them vehicles, weapons and wheels, where the kind is known.
 	if (const AMantlePlaceSettingsActor* PlaceSettings = AMantlePlaceSettingsActor::Find(World))
 	{
 		TArray<FMantleStorageEntry> StorageEntries;
@@ -2504,6 +2506,15 @@ FMantleValidationResult FMantlePlaceValidator::Validate(UWorld* World)
 				LabelOf(PlaceSettings),
 				FString::Printf(TEXT("has a storage problem at %s: %s."), *Problem.Path, *Problem.Message),
 				TEXT("Fix it under Storage in Mantle Place Settings.") });
+		}
+		const int32 Counted = FMantleLibraryStorage::CountStoredItems(PlaceSettings->Storage);
+		if (Counted > FMantlePlaceLimits::MaxStoredItems)
+		{
+			Result.Issues.Add(FMantleValidationIssue{
+				EMantleIssueSeverity::Error,
+				LabelOf(PlaceSettings),
+				FString::Printf(TEXT("stores %d vehicles, weapons and wheels; a place stores at most %d."), Counted, FMantlePlaceLimits::MaxStoredItems),
+				TEXT("Remove some under Storage in Mantle Place Settings. Script packages do not count.") });
 		}
 		// mantle#296: the avatar items, at most 1,000; a place over that cannot publish, so it is named here first.
 		TArray<FMantleAvatarStorageEntry> AvatarEntries;

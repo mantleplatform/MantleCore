@@ -2,6 +2,7 @@
 #include "MantleApiClient.h"
 #include "MantleLibraryPanel.h"
 #include "MantlePlaceLimits.h"
+#include "MantlePlaceSettingsActor.h"
 #include "MantlePlaceStorage.h"
 #include "MantleVehicleSpawnPoint.h"
 
@@ -305,33 +306,61 @@ bool FMantleLibraryStorageSecondVersionTest::RunTest(const FString& Parameters)
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FMantleLibraryStorageCapTest,
-	"Mantle.Library.Storage.RefusesPastThe32Cap",
+	"Mantle.Library.Storage.CapsVehiclesWeaponsAndWheelsNotPackages",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
 
 bool FMantleLibraryStorageCapTest::RunTest(const FString& Parameters)
 {
 	using namespace MantleLibraryTestPrivate;
+	// #475: 40 script packages and MaxStoredItems vehicles, weapons and wheels all fit.
 	TArray<FMantleStorageEntry> Entries;
-	for (int32 Index = 1; Index <= FMantlePlaceLimits::MaxStorageEntries; ++Index)
+	TArray<FMantleStorageSetting> Settings;
+	const auto Add = [this, &Entries, &Settings](const int32 Number, const TCHAR* Kind)
 	{
-		const FMantleLibraryAddPlan Plan = FMantleLibraryStorage::PlanAdd(Entries, ItemId(Index), TEXT("Car"), 1, TEXT("active"));
-		if (!TestTrue(FString::Printf(TEXT("item %d fits"), Index), Plan.Result == EMantleLibraryAdd::Added))
+		const FMantleLibraryAddPlan Plan = FMantleLibraryStorage::PlanAdd(Entries, ItemId(Number), TEXT("Thing"), 1, TEXT("active"), Kind,
+			FMantleLibraryStorage::CountStoredItems(Settings));
+		if (!TestTrue(FString::Printf(TEXT("item %d (%s) fits"), Number, Kind), Plan.Result == EMantleLibraryAdd::Added))
 		{
 			AddError(Plan.Message);
-			return false;
+			return;
 		}
 		Entries.Add(Plan.Entry);
+		FMantleStorageSetting& Setting = Settings.AddDefaulted_GetRef();
+		Setting.Kind = Kind;
+	};
+	for (int32 Index = 1; Index <= 40; ++Index)
+	{
+		Add(Index, TEXT("script"));
 	}
-	TestEqual(TEXT("the place holds the most it can"), Entries.Num(), FMantlePlaceLimits::MaxStorageEntries);
-	TestEqual(TEXT("and passes the place's rules"), FMantleStorage::CheckEntries(Entries).Num(), 0);
+	const TCHAR* const Kinds[] = { TEXT("vehicle"), TEXT("weapon"), TEXT("wheel") };
+	for (int32 Index = 0; Index < FMantlePlaceLimits::MaxStoredItems; ++Index)
+	{
+		Add(100 + Index, Kinds[Index % 3]);
+	}
+	TestEqual(TEXT("packages do not count"), FMantleLibraryStorage::CountStoredItems(Settings), FMantlePlaceLimits::MaxStoredItems);
+	TestEqual(TEXT("and the storage passes the place's rules"), FMantleStorage::CheckEntries(Entries).Num(), 0);
 
-	const FMantleLibraryAddPlan Over = FMantleLibraryStorage::PlanAdd(Entries, ItemId(100), TEXT("Car"), 1, TEXT("active"));
-	TestTrue(TEXT("one more is refused as full"), Over.Result == EMantleLibraryAdd::Full);
-	TestTrue(TEXT("with the cap in the message"), Over.Message.Contains(FString::FromInt(FMantlePlaceLimits::MaxStorageEntries)));
+	for (const TCHAR* Kind : Kinds)
+	{
+		const FMantleLibraryAddPlan Over = FMantleLibraryStorage::PlanAdd(Entries, ItemId(500), TEXT("Thing"), 1, TEXT("active"), Kind,
+			FMantleLibraryStorage::CountStoredItems(Settings));
+		TestTrue(FString::Printf(TEXT("one more %s is refused as full"), Kind), Over.Result == EMantleLibraryAdd::Full);
+		TestTrue(TEXT("with the cap in the message"), Over.Message.Contains(FString::FromInt(FMantlePlaceLimits::MaxStoredItems)));
+	}
+	Add(501, TEXT("script"));
 
-	// An item already stored is reported as stored, even in a full place: that is what the creator should fix.
-	const FMantleLibraryAddPlan Again = FMantleLibraryStorage::PlanAdd(Entries, ItemId(1), TEXT("Car"), 2, TEXT("active"));
+	// An item already stored is reported as stored, even then: that is what the creator should fix.
+	const FMantleLibraryAddPlan Again = FMantleLibraryStorage::PlanAdd(Entries, ItemId(100), TEXT("Thing"), 2, TEXT("active"), TEXT("vehicle"),
+		FMantlePlaceLimits::MaxStoredItems);
 	TestTrue(TEXT("a stored item is reported as stored"), Again.Result == EMantleLibraryAdd::AlreadyStored);
+
+	// The whole storage has its own, much larger limit.
+	while (Entries.Num() < FMantlePlaceLimits::MaxStorageEntries)
+	{
+		Entries.Add(MakeEntry(FString::Printf(TEXT("Fill%d"), Entries.Num()), ItemId(1000 + Entries.Num()), 1));
+	}
+	const FMantleLibraryAddPlan Full = FMantleLibraryStorage::PlanAdd(Entries, ItemId(502), TEXT("Thing"), 1, TEXT("active"), TEXT("script"), 0);
+	TestTrue(TEXT("a package past the most a place stores is refused as full"), Full.Result == EMantleLibraryAdd::Full);
 	return true;
 }
 
