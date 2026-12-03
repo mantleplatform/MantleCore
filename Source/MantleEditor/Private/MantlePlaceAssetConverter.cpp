@@ -3777,6 +3777,7 @@ bool FMantlePlaceAssetConverter::ConvertWeapon(const FMantleGatheredWeapon& Weap
 		TArray<FMantleConvertedClip> Made;
 		TArray<FMantleCreatorClip> Creator;
 		Creator.Reserve(Parts.Clips.Num());
+		TSet<FString> Counted;
 		bool bRefused = false;
 		for (const TCHAR* SlotName : FMantleCreatorClips::ItemSlotNames())
 		{
@@ -3788,8 +3789,16 @@ bool FMantlePlaceAssetConverter::ConvertWeapon(const FMantleGatheredWeapon& Weap
 			UAnimSequence* Sequence = *Found;
 			const FString ClipKey = FString::Printf(TEXT("itemclip:%s"), *Sequence->GetPathName());
 			Converted.ClipKeys.Emplace(SlotName, ClipKey);
-			if (Made.ContainsByPredicate([&ClipKey](const FMantleConvertedClip& Each) { return Each.Key == ClipKey; }) || Out.FindClip(ClipKey))
+			if (Made.ContainsByPredicate([&ClipKey](const FMantleConvertedClip& Each) { return Each.Key == ClipKey; }) || Counted.Contains(ClipKey))
 			{
+				continue;
+			}
+			if (const FMantleConvertedClip* Earlier = Out.FindClip(ClipKey))
+			{
+				// Already converted for another weapon: it still counts toward this item's total.
+				Counted.Add(ClipKey);
+				Creator.AddDefaulted_GetRef().Bytes = Earlier->Bytes;
+				Distinct.Add(&Creator.Last());
 				continue;
 			}
 			FMantleCreatorClip& Clip = Creator.AddDefaulted_GetRef();

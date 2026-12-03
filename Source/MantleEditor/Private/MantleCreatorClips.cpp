@@ -60,7 +60,7 @@ namespace MantleCreatorClipsPrivate
 			Clip.Tracks.RemoveAll([Fixture](const FMantleAnimClipTrackData& Track) { return Fixture->Find(Track.Bone) == INDEX_NONE; });
 			if (!Dropped.IsEmpty())
 			{
-				UE_LOG(LogTemp, Display, TEXT("MANTLE_CREATOR_CLIP dropped %d tracks: %s (%s)"), Dropped.Num(), *FString::Join(Dropped, TEXT(", ")), *Sequence->GetName());
+				UE_LOG(LogMantleCreatorClips, Log, TEXT("MANTLE_CREATOR_CLIP dropped %d tracks: %s (%s)"), Dropped.Num(), *FString::Join(Dropped, TEXT(", ")), *Sequence->GetName());
 			}
 			if (Clip.Tracks.IsEmpty())
 			{
@@ -112,9 +112,15 @@ bool FMantleCreatorClips::ConvertToUefn(UAnimSequence* Sequence, FMantleCreatorC
 		OutError = FString::Printf(TEXT("Mantle's UEFN mannequin is not available to play %s on (%s): reinstall the Mantle plugin."), *Sequence->GetName(), *MeshError);
 		return false;
 	}
+	const FMantleContractSkeleton* UefnFixture = Contract->FindSkeleton(Contract->EmoteSkeleton);
+	if (!UefnFixture)
+	{
+		OutError = FString::Printf(TEXT("Mantle's contract has no %s skeleton to write %s against: reinstall the Mantle plugin."), *Contract->EmoteSkeleton, *Sequence->GetName());
+		return false;
+	}
 	if (SkeletonId == Contract->EmoteSkeleton)
 	{
-		if (!SampleAndEncode(Sequence, Target, Out, OutError, Contract->FindSkeleton(Contract->EmoteSkeleton)))
+		if (!SampleAndEncode(Sequence, Target, Out, OutError, UefnFixture))
 		{
 			return false;
 		}
@@ -126,7 +132,7 @@ bool FMantleCreatorClips::ConvertToUefn(UAnimSequence* Sequence, FMantleCreatorC
 	FString HandsNote;
 	FMantleCreatorClip Made;
 	const bool bOk = FMantleEmoteRetarget::RetargetAndUse(Sequence, SkeletonId, Source, Target, *Contract,
-		[&Made, Sequence, Target, Fixture = Contract->FindSkeleton(Contract->EmoteSkeleton)](UAnimSequence& Retargeted, FString& OutUseError)
+		[&Made, Sequence, Target, Fixture = UefnFixture](UAnimSequence& Retargeted, FString& OutUseError)
 		{
 			FString SampleError;
 			if (!SampleAndEncode(&Retargeted, Target, Made, SampleError, Fixture))
@@ -185,7 +191,7 @@ bool FMantleCreatorClips::CheckClip(const FString& Name, const UAnimSequence* Se
 				FString::Printf(TEXT("Clip '%s' is made for a skeleton with %d bones; a clip may have at most %d."), *Name, Converted->Bones, Limits.MaxSkeletalBones),
 				TEXT("Make it on a skeleton with fewer bones.")));
 		}
-		if (Converted->Seconds > Limits.MaxClipSeconds + 1.0e-6)
+		if (!Sequence && Converted->Seconds > Limits.MaxClipSeconds + 1.0e-6)
 		{
 			OutIssues.Add(Issue(EMantleIssueSeverity::Error,
 				FString::Printf(TEXT("Clip '%s' is %.1f s long; a clip may be at most %g s."), *Name, Converted->Seconds, Limits.MaxClipSeconds),
