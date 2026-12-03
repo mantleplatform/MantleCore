@@ -1038,6 +1038,14 @@ TSharedRef<SWidget> SMantleLibraryPanel::BuildTile(const FMantleLibraryCard& Car
 	{
 		KindWord = TEXT("Wheel");
 	}
+	else if (Card.Kind.Equals(TEXT("customAvatar"), ESearchCase::CaseSensitive))
+	{
+		KindWord = TEXT("Custom avatar");
+	}
+	else if (Card.Kind.Equals(TEXT("animPack"), ESearchCase::CaseSensitive))
+	{
+		KindWord = TEXT("Animation pack");
+	}
 	else if (bIsScript)
 	{
 		// The letter S, and what the package holds once its detail has answered.
@@ -1232,12 +1240,14 @@ TSharedRef<SWidget> SMantleLibraryPanel::BuildTile(const FMantleLibraryCard& Car
 
 	const bool bBusy = TileBusy.Contains(Card.Id);
 	const bool bCanUse = Card.CanUse();
-	const int32 StoredIndex = AvatarItem ? FMantleAvatarStorage::FindItem(AvatarStorageSnapshot, Card.Id) : FMantleLibraryStorage::FindItem(StorageSnapshot, Card.Id);
-	const bool bUpdatable = AvatarItem ? FMantleAvatarStorage::FindUpdatable(AvatarStorageSnapshot, Card.Id, Card.LatestVersion) != INDEX_NONE
+	// Avatar items, Custom avatars and animation packs are stored in the place's avatar storage; the rest in its storage.
+	const bool bAvatarStorage = !FMantleAvatarStorage::EntryKindFor(Card.Kind).IsEmpty();
+	const int32 StoredIndex = bAvatarStorage ? FMantleAvatarStorage::FindItem(AvatarStorageSnapshot, Card.Id) : FMantleLibraryStorage::FindItem(StorageSnapshot, Card.Id);
+	const bool bUpdatable = bAvatarStorage ? FMantleAvatarStorage::FindUpdatable(AvatarStorageSnapshot, Card.Id, Card.LatestVersion) != INDEX_NONE
 		: FMantleLibraryStorage::FindUpdatable(StorageSnapshot, Card.Id, Card.LatestVersion) != INDEX_NONE;
 
-	FText AddLabel = AvatarItem ? LOCTEXT("AddToAvatarStorage", "Add to place") : LOCTEXT("AddToStorage", "Add to storage");
-	FText AddTip = AvatarItem ? LOCTEXT("AddToAvatarStorageTip", "Add this item to this place's avatar storage, pinned at its current approved version.")
+	FText AddLabel = bAvatarStorage ? LOCTEXT("AddToAvatarStorage", "Add to place") : LOCTEXT("AddToStorage", "Add to storage");
+	FText AddTip = bAvatarStorage ? LOCTEXT("AddToAvatarStorageTip", "Add this item to this place's avatar storage, pinned at its current approved version.")
 		: LOCTEXT("AddToStorageTip", "Add this item to this place's storage, pinned at its latest version.");
 	bool bAddEnabled = bCanUse && !bBusy;
 	if (!bCanUse)
@@ -1485,7 +1495,7 @@ void SMantleLibraryPanel::FinishDelist(const FString& ItemId, const FString& Ite
 FReply SMantleLibraryPanel::OnAddClicked(FMantleLibraryCard Card)
 {
 	FString Message;
-	const bool bAvatar = Card.Kind.Equals(FMantleAvatarLibrary::KindFilter(), ESearchCase::CaseSensitive);
+	const bool bAvatar = !FMantleAvatarStorage::EntryKindFor(Card.Kind).IsEmpty();
 	const bool bUpdate = bAvatar ? FMantleAvatarStorage::FindUpdatable(AvatarStorageSnapshot, Card.Id, Card.LatestVersion) != INDEX_NONE
 		: FMantleLibraryStorage::FindUpdatable(StorageSnapshot, Card.Id, Card.LatestVersion) != INDEX_NONE;
 	Remember(Card);
@@ -2002,7 +2012,7 @@ void SMantleLibraryPanel::RebuildStorage()
 		];
 	}
 	TArray<FString> AvatarToLookUp;
-	AddAvatarStorageRows(AvatarToLookUp);
+	AddAvatarStorageRows(AvatarToLookUp, ToLookUp);
 	for (const FString& ItemId : ToLookUp)
 	{
 		LookUpItem(ItemId);
@@ -2066,7 +2076,8 @@ bool SMantleLibraryPanel::ApplyAvatarAdd(const FMantleLibraryCard& Card, FString
 	}
 	TArray<FMantleAvatarStorageEntry> Entries;
 	AMantlePlaceSettingsActor::ApplyAvatarStorageTo(World, Entries);
-	const FMantleAvatarAddPlan Plan = FMantleAvatarStorage::PlanAdd(Entries, Card.Id, Card.Name, Card.LatestVersion, Card.Status);
+	const FMantleAvatarAddPlan Plan = FMantleAvatarStorage::PlanAdd(Entries, Card.Id, Card.Name, Card.LatestVersion, Card.Status,
+		FMantleAvatarStorage::EntryKindFor(Card.Kind));
 	if (Plan.Result != EMantleAvatarAdd::Added)
 	{
 		OutMessage = Plan.Message;
@@ -2089,7 +2100,7 @@ bool SMantleLibraryPanel::ApplyAvatarAdd(const FMantleLibraryCard& Card, FString
 		Setting.Version = Plan.Entry.Version;
 		Settings->AvatarStorage.Add(MoveTemp(Setting));
 	}
-	OutMessage = Plan.Message + TEXT(" NPCs and looks in this place can use it by this name or its id.");
+	OutMessage = Plan.Message + TEXT(" ") + FMantleAvatarStorage::UseLine(Plan.Entry.Kind, Plan.Entry.Name);
 	return true;
 }
 
@@ -2143,7 +2154,7 @@ bool SMantleLibraryPanel::ApplyAvatarRemove(const FString& EntryName, FString& O
 	return true;
 }
 
-void SMantleLibraryPanel::AddAvatarStorageRows(TArray<FString>& ToLookUp)
+void SMantleLibraryPanel::AddAvatarStorageRows(TArray<FString>& ToLookUp, TArray<FString>& LibraryToLookUp)
 {
 	using namespace MantleLibraryPanelPrivate;
 	if (AvatarStorageSnapshot.IsEmpty())
@@ -2173,7 +2184,9 @@ void SMantleLibraryPanel::AddAvatarStorageRows(TArray<FString>& ToLookUp)
 		const FMantleLibraryCard* Item = Known.Find(Entry.Item);
 		if (!Item)
 		{
-			ToLookUp.AddUnique(Entry.Item);
+			// A Custom avatar or an animation pack is a library item; the avatar item route does not know it.
+			const bool bAvatarItem = Entry.Kind.IsEmpty() || Entry.Kind.Equals(FMantleAvatarStorage::KindItem(), ESearchCase::CaseSensitive);
+			(bAvatarItem ? ToLookUp : LibraryToLookUp).AddUnique(Entry.Item);
 		}
 		FString Detail;
 		bool bError = false;

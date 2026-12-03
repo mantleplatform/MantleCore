@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleAvatarLibrary.h"
+#include "MantleAnimPack.h"
 
 #include "MantleCosmeticPackage.h"
 #include "MantleLibraryPanel.h"
@@ -309,6 +310,38 @@ int32 FMantleAvatarStorage::FindUpdatable(const TArray<FMantleAvatarStorageEntry
 {
 	const int32 Index = FindItem(Entries, ItemId);
 	return Index != INDEX_NONE && Entries[Index].Version < LatestVersion ? Index : INDEX_NONE;
+}
+
+FString FMantleAvatarStorage::EntryKindFor(const FString& CardKind)
+{
+	if (CardKind.Equals(FMantleAvatarLibrary::KindFilter(), ESearchCase::CaseSensitive))
+	{
+		return KindItem();
+	}
+	if (CardKind.Equals(TEXT("customAvatar"), ESearchCase::CaseSensitive) || CardKind.Equals(FMantleAnimPack::LibraryKind(), ESearchCase::CaseSensitive))
+	{
+		return CardKind;
+	}
+	return FString();
+}
+
+FString FMantleAvatarStorage::UseLine(const FString& EntryKind, const FString& EntryName)
+{
+	if (EntryKind == TEXT("customAvatar"))
+	{
+		return FString::Printf(TEXT("Scripts turn a player into it with SetAvatar(\"%s\")."), *EntryName);
+	}
+	if (EntryKind == FMantleAnimPack::LibraryKind())
+	{
+		return FString::Printf(TEXT("Scripts play its clips as \"%s/<clip name>\"."), *EntryName);
+	}
+	return TEXT("NPCs and looks in this place can use it by this name or its id.");
+}
+
+FString FMantleAvatarStorage::PublishedMessage(const FString& Name, const bool bPublic, const int32 Version)
+{
+	return FString::Printf(TEXT("'%s' is in your library (%s, version %d). To use it in a place, open Tools > Mantle > Library and press Add to place on it: it goes into the place's Avatar Storage."),
+		*Name, bPublic ? TEXT("public") : TEXT("private"), Version);
 }
 
 FMantleAvatarAddPlan FMantleAvatarStorage::PlanAdd(const TArray<FMantleAvatarStorageEntry>& Entries, const FString& ItemId, const FString& ItemName,

@@ -40,12 +40,24 @@ struct FMantleAvatarMissing
 /**
  * The rules for a place's avatarStorage list (mantle#296), apart from Slate and the level so they are tested headless. The
  * schema's own rules (names, one entry per item, the 1,000 cap) are FMantleStorage::CheckAvatarEntries; this picks a legal name,
- * says why an add is refused, and moves a pin. The list is built generically: Kind avatarItem here, customAvatar for #326.
+ * says why an add is refused, and moves a pin. The list is built generically: Kind avatarItem, customAvatar (#326) or animPack (#333).
  */
 struct FMantleAvatarStorage
 {
 	/** The Kind of an avatar item entry. */
 	static const TCHAR* KindItem() { return TEXT("avatarItem"); }
+
+	/**
+	 * The avatarStorage kind a Library card goes in as: avatarItem for an avatar item's card, customAvatar and animPack for those
+	 * library kinds. Empty for a card plain Storage holds (vehicles, weapons, wheels, script packages).
+	 */
+	static FString EntryKindFor(const FString& CardKind);
+
+	/** The line after an add: how scripts use the entry, by its kind and storage name. */
+	static FString UseLine(const FString& EntryKind, const FString& EntryName);
+
+	/** What a finished publish of a Custom avatar or an animation pack tells the creator: both are stored in Avatar Storage. */
+	static FString PublishedMessage(const FString& Name, bool bPublic, int32 Version);
 
 	/** The index of the entry that stores ItemId (case-sensitive), or INDEX_NONE. */
 	static int32 FindItem(const TArray<FMantleAvatarStorageEntry>& Entries, const FString& ItemId);
