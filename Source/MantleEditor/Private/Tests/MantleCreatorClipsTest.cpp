@@ -5,6 +5,7 @@
 #include "AssetCompilingManager.h"
 #include "MantleCosmeticPreviewViewport.h"
 #include "SMantleClipSlots.h"
+#include "SMantleAnimPackSection.h"
 #include "MantleAnimClipWriter.h"
 #include "MantleAnimPack.h"
 #include "MantleAnimPackPublish.h"
@@ -74,6 +75,8 @@ namespace MantleCreatorClipsTestPrivate
 
 	void Discard(UObject* Object)
 	{
+		// A made clip compresses in the background; thrown away before that lands, the engine warns.
+		FAssetCompilingManager::Get().FinishAllCompilation();
 		Object->ClearFlags(RF_Public | RF_Standalone);
 		Object->MarkAsGarbage();
 	}
@@ -597,6 +600,49 @@ bool FMantleCreatorClipsHeldItemTest::RunTest(const FString& Parameters)
 	Control->ShowPreviewBody();
 	TestNull(TEXT("a bone the body lacks holds nothing"), Stage->GetHeldItem());
 	Discard(Clip);
+	return true;
+}
+
+// A pack row says which rig its clip was made on, and Play puts that clip on the preview as players will see it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleCreatorClipsPackPreviewTest, "Mantle.CreatorClips.APackRowNamesItsSourceRigAndPlaysTheClip",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMantleCreatorClipsPackPreviewTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCreatorClipsTestPrivate;
+	TestEqual(TEXT("UEFN"), SMantleAnimPackSection::RigText(TEXT("uefn"), TEXT("SK_A")), FString(TEXT("Skeleton: UEFN")));
+	TestEqual(TEXT("UE4"), SMantleAnimPackSection::RigText(TEXT("ue4mannequin"), TEXT("SK_A")), FString(TEXT("Skeleton: UE4 Mannequin (converted to UEFN)")));
+	TestEqual(TEXT("UE5"), SMantleAnimPackSection::RigText(TEXT("ue5mannequin"), TEXT("SK_A")), FString(TEXT("Skeleton: UE5 Mannequin (converted to UEFN)")));
+	TestEqual(TEXT("MetaHuman"), SMantleAnimPackSection::RigText(TEXT("metahuman"), TEXT("SK_A")), FString(TEXT("Skeleton: MetaHuman (converted to UEFN)")));
+	TestEqual(TEXT("own rig"), SMantleAnimPackSection::RigText(FString(), TEXT("SK_A")), FString(TEXT("Skeleton: Own rig: SK_A")));
+
+	FString Error;
+	const FMantleAvatarContract* Contract = FMantleAvatarContract::Get(&Error);
+	USkeletalMesh* Mannequin = Contract ? FMantleBuiltInMannequin::UEFNMannequin(*Contract, &Error) : nullptr;
+	if (!TestNotNull(FString::Printf(TEXT("the UEFN mannequin (%s)"), *Error), Mannequin))
+	{
+		return false;
+	}
+	UAnimSequence* Sequence = MakeClip(Mannequin, TEXT("AS_CreatorPackPreview"), TEXT("upperarm_r"));
+	TStrongObjectPtr<UAnimSequence> Kept;
+	USkeletalMesh* Body = nullptr;
+	TestTrue(TEXT("a UEFN clip previews as it is"), FMantleCreatorClips::MakePreview(Sequence, Body, Kept, Error) == Sequence);
+	TestTrue(TEXT("on a body of its skeleton"), Body && Body->GetSkeleton() == Sequence->GetSkeleton());
+
+	if (FSlateApplication::IsInitialized())
+	{
+		TSharedRef<FMantleClipSlotsModel> Model = MakeShared<FMantleClipSlotsModel>();
+		Model->PreviewAs = [Mannequin, Sequence](UAnimSequence*, USkeletalMesh*& InOutBody) -> UAnimationAsset*
+		{
+			InOutBody = Mannequin;
+			return Sequence;
+		};
+		TSharedRef<SMantleClipSlots> Control = SNew(SMantleClipSlots).Model(Model);
+		Control->PlayClip(Sequence);
+		TestTrue(TEXT("Play shows the body the owner names"), Control->GetPreviewViewport()->GetShownBody() == Mannequin);
+		TestTrue(TEXT("and plays what the owner returns"), Control->GetPreviewViewport()->GetAnimation() == Sequence);
+	}
+	Discard(Sequence);
 	return true;
 }
 

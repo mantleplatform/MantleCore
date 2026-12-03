@@ -3,6 +3,8 @@
 
 #include "MantleAnimPack.h"
 #include "MantleAvatarContract.h"
+#include "MantleBuiltInMannequin.h"
+#include "MantleCreatorClips.h"
 #include "MantleEmoteRetarget.h"
 #include "MantleRuntime.h"
 
@@ -34,6 +36,11 @@ void SMantleAnimPackSection::Construct(const FArguments& InArgs)
 	Clips->bFreeNamed = true;
 	Clips->Conversion = EMantleClipConversion::SampleOnOwnMesh;
 	Clips->RowExtra = [this](FName Slot) { return MakeRowExtra(Slot); };
+	Clips->PreviewAs = [this](UAnimSequence* Clip, USkeletalMesh*& InOutBody) { return ShowForPreview(Clip, InOutBody); };
+	if (const FMantleAvatarContract* Contract = FMantleAvatarContract::Get())
+	{
+		Clips->PreviewMesh = FMantleBuiltInMannequin::UEFNMannequin(*Contract);
+	}
 	// One empty row to start with; the control's "Add a clip" makes more.
 	Clips->AddFreeSlot(FString());
 	Clips->OnChanged.BindRaw(this, &SMantleAnimPackSection::ClipsChanged);
@@ -72,7 +79,14 @@ void SMantleAnimPackSection::Construct(const FArguments& InArgs)
 		]
 		+ SVerticalBox::Slot().AutoHeight()
 		[
-			SAssignNew(ClipSlots, SMantleClipSlots).Model(Clips).ShowPreview(false)
+			SAssignNew(ClipSlots, SMantleClipSlots).Model(Clips)
+		]
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(STextBlock).AutoWrapText(true)
+			.ColorAndOpacity(FSlateColor(PackWarnColor()))
+			.Visibility_Lambda([this] { return PreviewError.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
+			.Text_Lambda([this] { return FText::FromString(PreviewError); })
 		]
 		// Publish.
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 14, 0, 0)
@@ -162,7 +176,8 @@ const SMantleAnimPackSection::FRigInfo* SMantleAnimPackSection::RigInfoFor(const
 	const USkeleton* Skeleton = Sequence->GetSkeleton();
 	Info.SkeletonName = Skeleton ? Skeleton->GetName() : FString(TEXT("unknown"));
 	const FMantleAvatarContract* Contract = FMantleAvatarContract::Get();
-	Info.bUefn = Contract && Skeleton && !FMantleEmoteRetarget::IdentifySkeleton(Skeleton, *Contract).IsEmpty();
+	Info.SkeletonId = Contract && Skeleton ? FMantleEmoteRetarget::IdentifySkeleton(Skeleton, *Contract) : FString();
+	Info.bUefn = !Info.SkeletonId.IsEmpty();
 	if (const USkeletalMesh* Preview = Sequence->GetPreviewMesh())
 	{
 		Info.DefaultMeshPath = Preview->GetPathName();
@@ -194,7 +209,46 @@ FString SMantleAnimPackSection::RigLine(const FName Slot) const
 	{
 		return FString(TEXT("Skeleton: pick an animation"));
 	}
-	return Info->bUefn ? FString(TEXT("Skeleton: UEFN")) : FString::Printf(TEXT("Skeleton: Own rig: %s"), *Info->SkeletonName);
+	return RigText(Info->SkeletonId, Info->SkeletonName);
+}
+
+FString SMantleAnimPackSection::RigText(const FString& SkeletonId, const FString& SkeletonName)
+{
+	if (SkeletonId.IsEmpty())
+	{
+		return FString::Printf(TEXT("Skeleton: Own rig: %s"), *SkeletonName);
+	}
+	const TCHAR* Converted = SkeletonId == TEXT("metahuman") ? TEXT("MetaHuman")
+		: SkeletonId == TEXT("ue5mannequin") ? TEXT("UE5 Mannequin")
+		: SkeletonId == TEXT("ue4mannequin") ? TEXT("UE4 Mannequin") : nullptr;
+	return Converted ? FString::Printf(TEXT("Skeleton: %s (converted to UEFN)"), Converted) : FString(TEXT("Skeleton: UEFN"));
+}
+
+UAnimationAsset* SMantleAnimPackSection::ShowForPreview(UAnimSequence* Clip, USkeletalMesh*& InOutBody)
+{
+	PreviewError.Reset();
+	// The control names the clip, not its row: the first row holding it says which mesh a rig of the creator's own plays on.
+	for (const FMantleClipSlotDef& Def : Clips->Slots)
+	{
+		if (Clips->Load(Def.Name, 0) != Clip)
+		{
+			continue;
+		}
+		const FRigInfo* Info = RigInfoFor(Def.Name);
+		if (Info && !Info->bUefn)
+		{
+			USkeletalMesh* Own = OwnMeshFor(Def.Name);
+			if (!Own || Own->GetSkeleton() != Clip->GetSkeleton())
+			{
+				PreviewError = FString::Printf(TEXT("Pick a mesh made for %s on the clip's row to see it."), *Info->SkeletonName);
+				return nullptr;
+			}
+			InOutBody = Own;
+			return Clip;
+		}
+		break;
+	}
+	return FMantleCreatorClips::MakePreview(Clip, InOutBody, Previewed, PreviewError);
 }
 
 TSharedRef<SWidget> SMantleAnimPackSection::MakeRowExtra(const FName Slot)

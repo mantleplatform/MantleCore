@@ -192,6 +192,7 @@ private:
 	void RebuildNow();
 	void Arrange(bool bInWide);
 	void ApplyHeldItem();
+	void ShowClip(USkeletalMesh* Body, UAnimationAsset* Animation);
 	TSharedRef<SWidget> MakePicker(FName Slot, int32 Index);
 	TSharedRef<SWidget> MakeSlotRow(const FMantleClipSlotDef& Def);
 

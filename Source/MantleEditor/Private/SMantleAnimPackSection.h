@@ -5,6 +5,7 @@
 #include "MantleAnimPackPublish.h"
 #include "MantleLibraryPublish.h"
 #include "SMantleClipSlots.h"
+#include "UObject/StrongObjectPtr.h"
 #include "Widgets/DeclarativeSyntaxSupport.h"
 #include "Widgets/SCompoundWidget.h"
 
@@ -34,12 +35,17 @@ public:
 	/** Why it cannot be published now, in plain words; empty when it can (worked out when something changed, not every frame). */
 	FString Problem() const { return CachedProblem; }
 
+	/** A row's skeleton line: the rig its animation was made on (SkeletonId, a contract id; empty for a rig of the creator's own, SkeletonName), and what happens to it. Pure (tested). */
+	static FString RigText(const FString& SkeletonId, const FString& SkeletonName);
+
 private:
 	/** What a row's animation is made on, read once per animation. */
 	struct FRigInfo
 	{
 		/** The UEFN, MetaHuman, UE5 or UE4 Mannequin skeleton: converted to UEFN, no mesh needed. */
 		bool bUefn = false;
+		/** Which of those it is (the contract's id); empty for a rig of the creator's own. */
+		FString SkeletonId;
 		FString SkeletonName;
 		/** The animation's own preview mesh, the mesh used when none is picked on the row. */
 		FString DefaultMeshPath;
@@ -48,6 +54,8 @@ private:
 	const FRigInfo* RigInfoFor(FName Slot) const;
 	USkeletalMesh* OwnMeshFor(FName Slot) const;
 	FString RigLine(FName Slot) const;
+	/** Play: the clip as players will see it (retargeted onto the UEFN mannequin, or on the row's mesh for a rig of the creator's own). */
+	UAnimationAsset* ShowForPreview(UAnimSequence* Clip, USkeletalMesh*& InOutBody);
 	TSharedRef<SWidget> MakeRowExtra(FName Slot);
 	void ClipsChanged();
 	void Recompute();
@@ -56,6 +64,9 @@ private:
 
 	TSharedRef<FMantleClipSlotsModel> Clips = MakeShared<FMantleClipSlotsModel>();
 	TSharedPtr<SMantleClipSlots> ClipSlots;
+	/** The retargeted copy on the preview, and why the last Play showed nothing. */
+	TStrongObjectPtr<UAnimSequence> Previewed;
+	FString PreviewError;
 
 	/** What the creator typed for the pack's name. */
 	FString PackName;

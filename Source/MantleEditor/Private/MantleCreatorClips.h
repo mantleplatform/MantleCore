@@ -3,6 +3,7 @@
 
 #include "CoreMinimal.h"
 #include "MantlePlaceAssets.h"
+#include "UObject/StrongObjectPtr.h"
 
 class UAnimSequence;
 class USkeletalMesh;
@@ -45,6 +46,13 @@ struct FMantleCreatorClips
 
 	/** A clip made for Mesh's own skeleton (Custom avatars), sampled over Mesh's bones as a place does. */
 	static bool ConvertOnOwnMesh(const UAnimSequence* Sequence, const USkeletalMesh* Mesh, FMantleCreatorClip& Out, FString& OutError);
+
+	/**
+	 * Clip as it plays on every player, for a preview: a UEFN clip on a UEFN body as it is, a MetaHuman, UE5 or UE4 Mannequin clip
+	 * retargeted onto the built-in UEFN mannequin (the copy lives in Kept until the next preview). InOutBody becomes the body it plays on.
+	 * Null with OutError, a sentence for the creator, when it cannot be shown. Game thread.
+	 */
+	static UAnimSequence* MakePreview(UAnimSequence* Clip, USkeletalMesh*& InOutBody, TStrongObjectPtr<UAnimSequence>& Kept, FString& OutError);
 
 	/**
 	 * The place clip limits that a clip is checked against before it is converted (its length) and after (its cooked

@@ -361,24 +361,9 @@ void SMantleClipSlots::ShowPreviewBody()
 
 void SMantleClipSlots::Preview(UAnimationAsset* Animation)
 {
-	if (!Viewport.IsValid() || !Model.IsValid())
+	if (Model.IsValid())
 	{
-		return;
-	}
-	if (USkeletalMesh* Body = Model->PreviewMesh.Get())
-	{
-		Viewport->ShowOverlay(Body, nullptr, TMap<int32, UMaterialInterface*>(), TMap<int32, UMaterialInterface*>(), false, Body->GetPathName());
-		Viewport->SetAnimation(Animation);
-		Viewport->FrameClip();
-		ApplyHeldItem();
-	}
-}
-
-void SMantleClipSlots::ApplyHeldItem()
-{
-	if (Viewport.IsValid() && Model.IsValid())
-	{
-		Viewport->SetHeldItem(Model->HeldItem.Mesh.Get(), Model->HeldItem.Socket, Model->HeldItem.Local);
+		ShowClip(Model->PreviewMesh.Get(), Animation);
 	}
 }
 
@@ -395,10 +380,26 @@ void SMantleClipSlots::PlayClip(UAnimSequence* Clip)
 	}
 	USkeletalMesh* Body = Model->PreviewMesh.Get();
 	UAnimationAsset* Shown = Model->PreviewAs(Clip, Body);
-	if (Body)
+	ShowClip(Body, Shown);
+}
+
+void SMantleClipSlots::ShowClip(USkeletalMesh* Body, UAnimationAsset* Animation)
+{
+	if (!Viewport.IsValid() || !Body)
 	{
-		Viewport->ShowOverlay(Body, nullptr, TMap<int32, UMaterialInterface*>(), TMap<int32, UMaterialInterface*>(), false, Body->GetPathName());
-		Viewport->SetAnimation(Shown);
+		return;
+	}
+	Viewport->ShowOverlay(Body, nullptr, TMap<int32, UMaterialInterface*>(), TMap<int32, UMaterialInterface*>(), false, Body->GetPathName());
+	Viewport->SetAnimation(Animation);
+	Viewport->FrameClip();
+	ApplyHeldItem();
+}
+
+void SMantleClipSlots::ApplyHeldItem()
+{
+	if (Viewport.IsValid() && Model.IsValid())
+	{
+		Viewport->SetHeldItem(Model->HeldItem.Mesh.Get(), Model->HeldItem.Socket, Model->HeldItem.Local);
 	}
 }
 
