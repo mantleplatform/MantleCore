@@ -7,7 +7,8 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 // The Nanite and Lumen side files carry the engine release they were baked by. The editor from Epic's launcher says "5.8.3-58210709"
-// and a source build (the release builder's engine) says "5.8.3-0": the same release, so the shipped game must take the files.
+// and a source build (the release builder's engine) says "5.8.3-0": the same release, so the shipped game must take the files. Creators and
+// players can also be on another 5.8 patch, and the checked ones read each other's.
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FMantleEngineTagTest,
@@ -22,9 +23,23 @@ bool FMantleEngineTagTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("a tag with no changelist takes the old tag"), MantleEngineTag::Matches(TEXT("5.8.3-58210709"), TEXT("5.8.3")));
 	TestTrue(TEXT("the same tag"), MantleEngineTag::Matches(TEXT("5.8.3"), TEXT("5.8.3")));
 
+	// 5.8.0 to 5.8.4 are one checked family: any two read each other's files, in both directions.
+	for (int32 FilePatch = 0; FilePatch <= 4; ++FilePatch)
+	{
+		for (int32 ThisPatch = 0; ThisPatch <= 4; ++ThisPatch)
+		{
+			TestTrue(*FString::Printf(TEXT("5.8.%d reads a 5.8.%d file"), ThisPatch, FilePatch),
+				MantleEngineTag::Matches(FString::Printf(TEXT("5.8.%d-58210709"), FilePatch), FString::Printf(TEXT("5.8.%d-0"), ThisPatch)));
+		}
+	}
+
+	// A release nobody has checked reads only its own files.
+	TestFalse(TEXT("an unchecked patch's file"), MantleEngineTag::Matches(TEXT("5.8.5-0"), TEXT("5.8.4-0")));
+	TestFalse(TEXT("an unchecked patch reads no family file"), MantleEngineTag::Matches(TEXT("5.8.4"), TEXT("5.8.5")));
+	TestTrue(TEXT("an unchecked patch reads its own"), MantleEngineTag::Matches(TEXT("5.8.5-1"), TEXT("5.8.5")));
+	TestFalse(TEXT("two unchecked releases"), MantleEngineTag::Matches(TEXT("5.9.0"), TEXT("5.9.1")));
+
 	// Another release is refused, in each part.
-	TestFalse(TEXT("an older patch"), MantleEngineTag::Matches(TEXT("5.8.2-58210709"), TEXT("5.8.3-0")));
-	TestFalse(TEXT("a newer patch"), MantleEngineTag::Matches(TEXT("5.8.4-0"), TEXT("5.8.3-0")));
 	TestFalse(TEXT("another minor"), MantleEngineTag::Matches(TEXT("5.9.0-0"), TEXT("5.8.3-0")));
 	TestFalse(TEXT("another major"), MantleEngineTag::Matches(TEXT("4.8.3-0"), TEXT("5.8.3-0")));
 	TestFalse(TEXT("parts are numbers, not text: 5.8.30 is not 5.8.3"), MantleEngineTag::Matches(TEXT("5.8.30"), TEXT("5.8.3")));
@@ -67,7 +82,8 @@ bool FMantleEngineTagTest::RunTest(const FString& Parameters)
 	// The manifest decides the download from the tags alone.
 	TestTrue(TEXT("a file the launcher baked is fetched by the builder's client"), FMantleNaniteSideFile::ShouldFetch(true, TEXT("5.8.3-58210709"), TEXT("5.8.3")));
 	TestFalse(TEXT("a machine that cannot run Nanite never fetches"), FMantleNaniteSideFile::ShouldFetch(false, TEXT("5.8.3-58210709"), TEXT("5.8.3")));
-	TestFalse(TEXT("another release is never fetched"), FMantleNaniteSideFile::ShouldFetch(true, TEXT("5.8.2-58210709"), TEXT("5.8.3")));
+	TestTrue(TEXT("another patch of the family is fetched"), FMantleNaniteSideFile::ShouldFetch(true, TEXT("5.8.4-58210709"), TEXT("5.8.3")));
+	TestFalse(TEXT("an unchecked release is never fetched"), FMantleNaniteSideFile::ShouldFetch(true, TEXT("5.8.5-58210709"), TEXT("5.8.3")));
 	TestFalse(TEXT("an entry with no engine is never fetched"), FMantleNaniteSideFile::ShouldFetch(true, FString(), TEXT("5.8.3")));
 	return true;
 }

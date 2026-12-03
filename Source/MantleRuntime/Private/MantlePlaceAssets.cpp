@@ -2127,7 +2127,7 @@ void FMantlePlaceAssets::AddNaniteRecordsFor(const TMap<FString, const FMantleAs
 		{
 			continue;
 		}
-		// Decided from the manifest, before any download: a file for another engine build is never fetched.
+		// Decided from the manifest, before any download: a file this engine cannot read (MantleEngineTag::Matches) is never fetched.
 		if (!FMantleNaniteSideFile::ShouldFetch(Settings.bLoadNanite, (*Nanite)->Engine, Engine))
 		{
 			++OtherEngine;

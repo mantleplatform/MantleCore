@@ -688,6 +688,12 @@ bool FMantleNaniteSideFileReadTest::RunTest(const FString& Parameters)
 	TArray<uint8> Engine = File;
 	Engine[12] ^= 0x01; // inside the engine tag's characters (after magic, version and the string's length)
 	TestFalse(TEXT("another engine's file is not present"), ReadHeadBytes(Engine, MeshTag, Read, Slots, &Reason));
+	// This engine is a 5.8 patch of the checked family (MantleEngineTag.cpp), so byte 16 is its patch digit.
+	Engine = File;
+	Engine[16] = FMantleNaniteSideFile::EngineTag().EndsWith(TEXT(".4")) ? '0' : '4';
+	TestTrue(TEXT("a file another patch of the family baked reads"), ReadHeadBytes(Engine, MeshTag, Read, Slots, &Reason));
+	Engine[16] = '9';
+	TestFalse(TEXT("an unchecked patch's file is not present"), ReadHeadBytes(Engine, MeshTag, Read, Slots, &Reason));
 	TestFalse(TEXT("an empty file is not present"), ReadHeadBytes(TArray<uint8>(), MeshTag, Read, Slots, &Reason));
 	TArray<uint8> Magic = File;
 	Magic[3] = '2';
@@ -1113,11 +1119,13 @@ bool FMantleNaniteContainerTest::RunTest(const FString& Parameters)
 	}
 
 
-	// The fetch decision: this machine runs Nanite, and the file was baked for exactly this engine build.
+	// The fetch decision: this machine runs Nanite, and the file was baked by an engine release this one reads.
 	const FString Engine = FMantleNaniteSideFile::EngineTag();
 	TestTrue(TEXT("same build on a Nanite machine: fetch"), FMantleNaniteSideFile::ShouldFetch(true, Engine, Engine));
 	TestFalse(TEXT("a machine that cannot run Nanite never fetches"), FMantleNaniteSideFile::ShouldFetch(false, Engine, Engine));
-	TestFalse(TEXT("another engine build is never fetched"), FMantleNaniteSideFile::ShouldFetch(true, Engine + TEXT("x"), Engine));
+	TestTrue(TEXT("another patch of the family is fetched"), FMantleNaniteSideFile::ShouldFetch(true, TEXT("5.8.4"), TEXT("5.8.0")));
+	TestFalse(TEXT("an unchecked patch is never fetched"), FMantleNaniteSideFile::ShouldFetch(true, TEXT("5.8.5"), Engine));
+	TestFalse(TEXT("a tag that is no release is never fetched"), FMantleNaniteSideFile::ShouldFetch(true, Engine + TEXT("x"), Engine));
 	TestFalse(TEXT("an entry with no engine is never fetched"), FMantleNaniteSideFile::ShouldFetch(true, FString(), Engine));
 	if (GUsingNullRHI)
 	{
