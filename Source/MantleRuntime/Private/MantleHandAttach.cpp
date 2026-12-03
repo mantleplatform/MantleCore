@@ -24,6 +24,21 @@ MantleHandAttach::FPalm MantleHandAttach::FindPalm(const USkeletalMesh& Body, co
 	return Out;
 }
 
+FQuat MantleHandAttach::RelaxedHandInBody(const bool bRightHand)
+{
+	// Mantle.UsableItem.UprightDefaultGrip holds these to the idle.
+	return (bRightHand ? FQuat(0.590967775, 0.285799062, 0.586783463, -0.474089815) : FQuat(0.448976976, 0.626815457, -0.174599909, 0.612402588)).GetNormalized();
+}
+
+FTransform MantleHandAttach::DefaultGripInMesh(const FBox& MeshBounds, const bool bRightHand)
+{
+	// The mesh's +X on the body's forward (+Y), its +Z on up.
+	const FQuat Upright(FVector::UpVector, UE_DOUBLE_HALF_PI);
+	const FVector Center = MeshBounds.GetCenter();
+	// The grip's frame in the mesh: whatever the hand bone's must be for the mesh to come out upright.
+	return FTransform(Upright.Inverse() * RelaxedHandInBody(bRightHand), FVector(Center.X, Center.Y, MeshBounds.Min.Z));
+}
+
 void MantleHandAttach::AttachToPalm(const TConstArrayView<USceneComponent*> Items, USkeletalMeshComponent& Body, const bool bRightHand,
 	const FTransform& GripInMesh)
 {
