@@ -336,6 +336,14 @@ bool FMantleAnimPackTest::RunTest(const FString& Parameters)
 	Many.Pop();
 	TestEqual(TEXT("exactly the limit is fine"), FMantleAnimPack::CheckPack(Many).Num(), 0);
 
+	// The largest pack the rules allow (64 clips, 64 character names, the longest ids and a skeleton hash) is far under the cook's 64 KiB document limit.
+	TArray<FMantleAnimPack::FEntry> Largest;
+	for (int32 Index = 0; Index < FMantleAnimPack::MaxClips; ++Index)
+	{
+		Largest.Add({ FString::ChrN(64, TEXT('n')), TEXT("ast_u") + FString::ChrN(32, TEXT('a')), TEXT("skel_") + FString::ChrN(16, TEXT('f')) });
+	}
+	TestTrue(TEXT("the largest pack's document fits"), FTCHARToUTF8(*FMantleAnimPack::WriteDocument(Largest)).Length() <= 64 * 1024);
+
 	// The document: format, then {name, asset, skeleton} in the order given.
 	const TArray<FMantleAnimPack::FEntry> Entries = { { TEXT("wave"), TEXT("ast_u1"), TEXT("uefn") }, { TEXT("spin"), TEXT("ast_u2"), Skeleton } };
 	const FString Text = FMantleAnimPack::WriteDocument(Entries);
