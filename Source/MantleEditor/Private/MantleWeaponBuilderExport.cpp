@@ -901,7 +901,9 @@ bool FMantleWeaponBuilderExport::Export(const UMantleWeaponSource& Source, TArra
 			if (const auto* Point = InMesh.Find(SocketRole(Socket))) MeshInput.Sockets.Add(SocketRole(Socket), *Point);
 		}
 	}
-	for (const auto& Section : Source.MagazineSections)
+	// A consumable and a usable item are the model alone: parts left over from a gun are not baked into it (they would move its default grip).
+	const bool bModelAlone = Source.Hold == EMantleWeaponHold::Consumable || Source.Hold == EMantleWeaponHold::Item;
+	for (const auto& Section : bModelAlone ? TArray<TSoftObjectPtr<UObject>>() : Source.MagazineSections)
 	{
 		UObject* Asset = Section.LoadSynchronous();
 		if (!CheckAsset(Asset, true, FString())) return false;
@@ -911,7 +913,7 @@ bool FMantleWeaponBuilderExport::Export(const UMantleWeaponSource& Source, TArra
 		if (!MeshInput.Magazine.IsSet()) MeshInput.Magazine = Part;
 		// Only the first magazine section is used; further sections are validated but not exported.
 	}
-	for (const auto& In : Source.Parts)
+	for (const auto& In : bModelAlone ? TArray<FMantleWeaponSourcePart>() : Source.Parts)
 	{
 		if (!In.InBody.IsValid() || In.InBody.GetScale3D().GetAbsMin() <= UE_SMALL_NUMBER)
 		{

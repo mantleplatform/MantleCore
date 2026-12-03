@@ -326,6 +326,11 @@ bool FMantleBuildAnItemDefaultGripTest::RunTest(const FString& Parameters)
 		Source->bScaleOverridden = true;
 		Source->FitScale = 0.2f;
 		Source->FlipRotation = FQuat(FVector::RightVector, UE_DOUBLE_HALF_PI / 3.0);
+		// Left over from a gun: not part of the item, so it must not move the mesh's bounds.
+		FMantleWeaponSourcePart& Leftover = Source->Parts.AddDefaulted_GetRef();
+		Leftover.Model = Cube;
+		Leftover.InBody = FTransform(FVector(300.0, 0.0, -200.0));
+		Source->MagazineSections.Add(Cube);
 
 		// The builder's own points, as it keeps them in the source: guesses.
 		FMantleWeaponBuilderKind Kind(MantleWeaponBuilderLogic::ToFitHold(Hold));
