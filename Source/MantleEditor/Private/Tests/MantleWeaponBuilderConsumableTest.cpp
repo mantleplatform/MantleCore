@@ -177,6 +177,57 @@ bool FMantleWeaponBuilderConsumableClipsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// mantle #333 G4: stamina, hunger and thirst each write their own effect and amount, no other's, and survive a write and a read.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleWeaponBuilderConsumableEffectsTest, "Mantle.Editor.WeaponBuilderConsumable.ExportsEachEffect", EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+bool FMantleWeaponBuilderConsumableEffectsTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleWeaponBuilderConsumableTestPrivate;
+	const TPair<EMantleWeaponSourceConsumableEffect, const TCHAR*> Effects[] = {
+		{ EMantleWeaponSourceConsumableEffect::Stamina, TEXT("stamina") },
+		{ EMantleWeaponSourceConsumableEffect::Hunger, TEXT("hunger") },
+		{ EMantleWeaponSourceConsumableEffect::Thirst, TEXT("thirst") },
+	};
+	for (const auto& Effect : Effects)
+	{
+		UMantleWeaponSource* Input = MakeConsumable(EMantleWeaponSourceUseStyle::EatDrink);
+		Input->Consumable.Effect = Effect.Key;
+		Input->Consumable.Amount = 250.f;
+		FMantleWeaponDesc Desc;
+		TArray<FText> Messages;
+		if (!TestTrue(FString::Printf(TEXT("%s builds"), Effect.Value), FMantleWeaponBuilderExport::BuildDocument(*Input, GripPoint(), TEXT("FixtureMesh"), Desc, Messages)))
+		{
+			for (const FText& Message : Messages) AddError(Message.ToString());
+			continue;
+		}
+		const FString Json = FMantleWeaponDocument::Write(Desc);
+		TestTrue(FString::Printf(TEXT("%s: the effect is named"), Effect.Value), Json.Contains(FString::Printf(TEXT("\"%s\""), Effect.Value)));
+		FMantleWeaponDesc Back;
+		FString Error;
+		if (TestTrue(FString::Printf(TEXT("%s reads back"), Effect.Value), FMantleWeaponDocument::Parse(Json, Back, Error)))
+		{
+			TestEqual(TEXT("and writes the same text"), FMantleWeaponDocument::Write(Back), Json);
+			const FMantleWeaponDocConsumable& C = Back.Consumable.Value;
+			const TMantleWeaponDocValue<double>* const Amounts[] = { &C.Stamina, &C.Hunger, &C.Thirst };
+			for (int32 Index = 0; Index < UE_ARRAY_COUNT(Amounts); ++Index)
+			{
+				const bool bOwn = Effects[Index].Key == Effect.Key;
+				TestEqual(FString::Printf(TEXT("%s: only its own amount is written (%s)"), Effect.Value, Effects[Index].Value), Amounts[Index]->bSet, bOwn);
+				if (bOwn) TestEqual(TEXT("with the number typed"), Amounts[Index]->Value, 250.0);
+			}
+			TestFalse(FString::Printf(TEXT("%s: no heal numbers"), Effect.Value), C.Heal.bSet || C.HealSeconds.bSet);
+		}
+		else
+		{
+			AddError(Error);
+		}
+		Input->Consumable.Amount = 0.f;
+		TestFalse(FString::Printf(TEXT("%s: an amount of 0 is refused"), Effect.Value), FMantleWeaponBuilderExport::BuildDocument(*Input, GripPoint(), TEXT("FixtureMesh"), Desc, Messages));
+		Input->Consumable.Amount = 10001.f;
+		TestFalse(FString::Printf(TEXT("%s: an amount above 10000 is refused"), Effect.Value), FMantleWeaponBuilderExport::BuildDocument(*Input, GripPoint(), TEXT("FixtureMesh"), Desc, Messages));
+	}
+	return true;
+}
+
 // mantle #333: the hidden effect moment is 0.6 x the Use clip's length, at least 0.1 s before its end, and is written only with a Use clip.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleWeaponBuilderConsumableEffectMomentTest, "Mantle.Editor.WeaponBuilderConsumable.WritesTheEffectMoment", EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
 bool FMantleWeaponBuilderConsumableEffectMomentTest::RunTest(const FString& Parameters)

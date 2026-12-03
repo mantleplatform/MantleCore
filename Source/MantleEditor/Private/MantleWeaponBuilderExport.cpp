@@ -419,6 +419,12 @@ bool FMantleWeaponBuilderExport::BuildDocument(const UMantleWeaponSource& Source
 				OutMessages.Add(LOCTEXT("BadHeal", "Set the health between 1 and 1000, and the time to spread it over between 0 and 60 seconds."));
 				return false;
 			}
+			const bool bAmount = !bHeals && C.Effect != EMantleWeaponSourceConsumableEffect::None;
+			if (bAmount && (!FMath::IsFinite(C.Amount) || C.Amount < 1.f || C.Amount > 10000.f))
+			{
+				OutMessages.Add(LOCTEXT("BadAmount", "Set the amount between 1 and 10000."));
+				return false;
+			}
 			if (C.Uses < 1 || C.Uses > 100)
 			{
 				OutMessages.Add(LOCTEXT("BadUses", "Set the uses between 1 and 100."));
@@ -436,15 +442,28 @@ bool FMantleWeaponBuilderExport::BuildDocument(const UMantleWeaponSource& Source
 			}
 			FMantleWeaponDocConsumable Consumable;
 			Consumable.Style = C.Style == EMantleWeaponSourceUseStyle::EatDrink ? EMantleWeaponDocUseStyle::EatDrink : EMantleWeaponDocUseStyle::Use;
-			if (bHeals)
+			switch (C.Effect)
 			{
+			case EMantleWeaponSourceConsumableEffect::Heal:
 				Consumable.Heal.Set(C.Heal);
 				Consumable.HealSeconds.Set(C.HealSeconds);
-			}
-			else
-			{
-				// The document refuses heal and healSeconds beside effect none.
+				break;
+			// The document takes each amount only beside its own effect.
+			case EMantleWeaponSourceConsumableEffect::Stamina:
+				Consumable.Effect.Set(EMantleWeaponDocConsumableEffect::Stamina);
+				Consumable.Stamina.Set(C.Amount);
+				break;
+			case EMantleWeaponSourceConsumableEffect::Hunger:
+				Consumable.Effect.Set(EMantleWeaponDocConsumableEffect::Hunger);
+				Consumable.Hunger.Set(C.Amount);
+				break;
+			case EMantleWeaponSourceConsumableEffect::Thirst:
+				Consumable.Effect.Set(EMantleWeaponDocConsumableEffect::Thirst);
+				Consumable.Thirst.Set(C.Amount);
+				break;
+			case EMantleWeaponSourceConsumableEffect::None:
 				Consumable.Effect.Set(EMantleWeaponDocConsumableEffect::None);
+				break;
 			}
 			Consumable.Uses.Set(C.Uses);
 			if (C.bOverrideUseSeconds) Consumable.UseSeconds.Set(C.UseSeconds);

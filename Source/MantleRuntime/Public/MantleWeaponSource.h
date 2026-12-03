@@ -55,9 +55,9 @@ enum class EMantleWeaponSourceAction : uint8
 /** Which of each hold's two potion clips a consumable plays (the document's consumable.style). */
 UENUM()
 enum class EMantleWeaponSourceUseStyle : uint8 { EatDrink, Use };
-/** What a consumable does by itself (the document's consumable.effect): heal, or nothing (the place's script does it). */
+/** What a consumable does by itself (the document's consumable.effect): heal, give stamina, fill hunger or thirst, or nothing (the place's script does it). */
 UENUM()
-enum class EMantleWeaponSourceConsumableEffect : uint8 { Heal, None };
+enum class EMantleWeaponSourceConsumableEffect : uint8 { Heal, None, Stamina, Hunger, Thirst };
 
 USTRUCT()
 struct MANTLERUNTIME_API FMantleWeaponSourceCharge
@@ -133,6 +133,8 @@ struct MANTLERUNTIME_API FMantleWeaponSourceConsumable
 	/** With effect Heal: health given (1..1000), and 0 for all at once or the seconds it is spread over. */
 	UPROPERTY(EditAnywhere, Category = "Mantle") float Heal = 50.f;
 	UPROPERTY(EditAnywhere, Category = "Mantle") float HealSeconds = 0.f;
+	/** With effect Stamina, Hunger or Thirst: how much one use gives (1..10000). */
+	UPROPERTY(EditAnywhere, Category = "Mantle") float Amount = 50.f;
 	UPROPERTY(EditAnywhere, Category = "Mantle") int32 Uses = 1;
 	/** False: one use takes the clip's own length (2.5 s) and useSeconds is not written. */
 	UPROPERTY(EditAnywhere, Category = "Mantle") bool bOverrideUseSeconds = false;
