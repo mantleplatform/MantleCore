@@ -52,6 +52,10 @@ namespace MantleWeaponBuilderLogicPrivate
 		for (const auto& Attachment : Source.Attachments) Add(Attachment.Model.ToSoftObjectPath());
 		Add(Source.FireSound.ToSoftObjectPath());
 		Add(Source.FireSuppressedSound.ToSoftObjectPath());
+		Add(Source.ClipHold.ToSoftObjectPath());
+		Add(Source.ClipUse.ToSoftObjectPath());
+		Add(Source.ClipEquip.ToSoftObjectPath());
+		Add(Source.ClipPutAway.ToSoftObjectPath());
 		Packages.Sort();
 		for (FString& Package : Packages)
 		{

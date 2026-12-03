@@ -3,6 +3,7 @@
 #include "MantleWeaponBuilderLogic.h"
 #include "MantleWeaponDocument.h"
 #include "MantleWeaponSource.h"
+#include "Animation/AnimSequence.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -111,4 +112,45 @@ bool FMantleWeaponBuilderConsumableNoEffectTest::RunTest(const FString& Paramete
 	TestTrue(TEXT("the document reads back"), FMantleWeaponDocument::Parse(Json, Back, Error));
 	return true;
 }
+// mantle #333: a consumable's clips block names the copies made in its folder; one animation in two slots is one copy, and a clip needs the consumable hold (the document check refuses it elsewhere).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleWeaponBuilderConsumableClipsTest, "Mantle.Editor.WeaponBuilderConsumable.ExportsTheClipsBlock", EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+bool FMantleWeaponBuilderConsumableClipsTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleWeaponBuilderConsumableTestPrivate;
+	UMantleWeaponSource* Input = MakeConsumable(EMantleWeaponSourceUseStyle::Use);
+	Input->ClipHold = TSoftObjectPtr<UAnimSequence>(FSoftObjectPath(TEXT("/Game/__MantleClipsTest/AS_Sip.AS_Sip")));
+	Input->ClipUse = Input->ClipHold;
+	Input->ClipPutAway = TSoftObjectPtr<UAnimSequence>(FSoftObjectPath(TEXT("/Game/__MantleClipsTest/AS_Away.AS_Away")));
+	FMantleWeaponDesc Desc;
+	TArray<FText> Messages;
+	if (!TestTrue(TEXT("a consumable with clips builds"), FMantleWeaponBuilderExport::BuildDocument(*Input, GripPoint(), TEXT("FixtureMesh"), Desc, Messages)))
+	{
+		for (const FText& Message : Messages) AddError(Message.ToString());
+		return true;
+	}
+	TestTrue(TEXT("it has a clips block"), Desc.bClips);
+	TestFalse(TEXT("hold names a copy"), Desc.ClipHold.IsEmpty());
+	TestEqual(TEXT("one animation in two slots is one copy"), Desc.ClipUse, Desc.ClipHold);
+	TestTrue(TEXT("equip is left out"), Desc.ClipEquip.IsEmpty());
+	TestTrue(TEXT("putAway is another copy"), !Desc.ClipPutAway.IsEmpty() && Desc.ClipPutAway != Desc.ClipHold);
+
+	const FString Json = FMantleWeaponDocument::Write(Desc);
+	TestTrue(TEXT("the document writes the block"), Json.Contains(TEXT("\"clips\"")) && Json.Contains(TEXT("\"putAway\"")) && !Json.Contains(TEXT("\"equip\"")));
+	FMantleWeaponDesc Back;
+	FString Error;
+	if (TestTrue(FString::Printf(TEXT("it reads back (%s)"), *Error), FMantleWeaponDocument::Parse(Json, Back, Error)))
+	{
+		TestEqual(TEXT("and writes the same text"), FMantleWeaponDocument::Write(Back), Json);
+	}
+
+	// No clips set: no block at all.
+	UMantleWeaponSource* Plain = MakeConsumable(EMantleWeaponSourceUseStyle::Use);
+	FMantleWeaponDesc PlainDesc;
+	TArray<FText> PlainMessages;
+	TestTrue(TEXT("a consumable without clips builds"), FMantleWeaponBuilderExport::BuildDocument(*Plain, GripPoint(), TEXT("FixtureMesh"), PlainDesc, PlainMessages));
+	TestFalse(TEXT("and has no clips block"), PlainDesc.bClips);
+
+	return true;
+}
+
 #endif

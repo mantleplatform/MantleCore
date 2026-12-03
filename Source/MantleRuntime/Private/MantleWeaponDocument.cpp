@@ -46,7 +46,7 @@ namespace MantleWeaponDocumentPrivate
 	const TCHAR* const GWeaponDocV2Fields[] = {
 		TEXT("hold"), TEXT("delivery"), TEXT("charge"), TEXT("block"), TEXT("resource"), TEXT("charges"), TEXT("projectile"), TEXT("sweep"),
 		TEXT("beam"), TEXT("effectsColor"), TEXT("consumable"), TEXT("equipStyle"), TEXT("dodgeStyle"), TEXT("comboSet"), TEXT("quiver"), TEXT("style"), TEXT("bash"),
-		TEXT("throw"), TEXT("tapLook"), TEXT("holdLook"), TEXT("stance"), TEXT("staffMelee"), TEXT("extra"), TEXT("gravity"), TEXT("suppressor"), TEXT("bipod"), TEXT("paintSlots")
+		TEXT("throw"), TEXT("tapLook"), TEXT("holdLook"), TEXT("stance"), TEXT("staffMelee"), TEXT("clips"), TEXT("useEffectSeconds"), TEXT("extra"), TEXT("gravity"), TEXT("suppressor"), TEXT("bipod"), TEXT("paintSlots")
 	};
 	// consumable.style, and what a consumable (delivery use) refuses: a weapon's numbers, and attachments (its mesh shows alone).
 	const TCHAR* const GWeaponDocUseStyleNames[] = { TEXT("eatDrink"), TEXT("use") };
@@ -518,7 +518,12 @@ namespace MantleWeaponDocumentPrivate
 		Table.Add(WeaponDocHold(false, { EAction::Equip, EAction::Holster, EAction::Idle, EAction::Throw }, { EDelivery::Projectile },
 			ECharge::None, { EResource::None }, EBlock::None, { ESocket::GripR }, { ESocket::Tip }));
 		// consumable: used on its holder, one hand; where the palm holds it is optional (grip).
-		Table.Add(WeaponDocHold(false, { EAction::Use }, { EDelivery::Use }, ECharge::None, { EResource::None }, EBlock::None, {}, { ESocket::Grip }));
+		{
+			FMantleWeaponDocHoldInfo Consumable = WeaponDocHold(false, { EAction::Use }, { EDelivery::Use }, ECharge::None, { EResource::None }, EBlock::None, {}, { ESocket::Grip });
+			// Creator clips and the effect moment (x-clips, #333).
+			Consumable.bHasClips = true;
+			Table.Add(Consumable);
+		}
 		check(Table.Num() == static_cast<int32>(EMantleWeaponDocHold::Count));
 		return Table;
 	}
@@ -1835,7 +1840,7 @@ namespace MantleWeaponDocumentPrivate
 			const FString Path;
 			Keys(Root, Path,
 				{ TEXT("schemaVersion"), TEXT("name"), TEXT("archetype"), TEXT("hold"), TEXT("delivery"), TEXT("twoHanded"), TEXT("effects"),
-				  TEXT("equipStyle"), TEXT("dodgeStyle"), TEXT("comboSet"), TEXT("quiver"), TEXT("style"), TEXT("suppressor"), TEXT("tapLook"), TEXT("holdLook"), TEXT("stance"), TEXT("staffMelee"), TEXT("color"), TEXT("effectsColor"), TEXT("mesh"), TEXT("materials"), TEXT("paintSlots"), TEXT("icon"), TEXT("sockets"), TEXT("parts"), TEXT("attachments"), TEXT("fire"),
+				  TEXT("equipStyle"), TEXT("dodgeStyle"), TEXT("comboSet"), TEXT("quiver"), TEXT("style"), TEXT("suppressor"), TEXT("tapLook"), TEXT("holdLook"), TEXT("stance"), TEXT("staffMelee"), TEXT("clips"), TEXT("useEffectSeconds"), TEXT("color"), TEXT("effectsColor"), TEXT("mesh"), TEXT("materials"), TEXT("paintSlots"), TEXT("icon"), TEXT("sockets"), TEXT("parts"), TEXT("attachments"), TEXT("fire"),
 				  TEXT("charge"), TEXT("magazine"), TEXT("reload"), TEXT("resource"), TEXT("charges"), TEXT("projectile"), TEXT("sweep"), TEXT("beam"),
 				  TEXT("consumable"), TEXT("block"), TEXT("bash"), TEXT("bipod"), TEXT("throw"), TEXT("extra"), TEXT("gravity"), TEXT("sounds"), TEXT("firstPerson"), TEXT("spread"), TEXT("sway"), TEXT("recoil") },
 				{ TEXT("schemaVersion"), TEXT("name") });
@@ -1926,6 +1931,25 @@ namespace MantleWeaponDocumentPrivate
 			{
 				Text(Icon, TEXT("icon"), EWeaponDocText::LocalName, Out.Icon);
 			}
+			if (const TSharedPtr<FJsonValue> Clips = Field(Root, TEXT("clips")))
+			{
+				TSharedPtr<FJsonObject> ClipsObj;
+				if (Object(Clips, TEXT("clips"), ClipsObj))
+				{
+					Out.bClips = true;
+					Keys(ClipsObj, TEXT("clips"), { TEXT("hold"), TEXT("use"), TEXT("equip"), TEXT("putAway") }, {});
+					FString* const Slots[] = { &Out.ClipHold, &Out.ClipUse, &Out.ClipEquip, &Out.ClipPutAway };
+					const TCHAR* const SlotKeys[] = { TEXT("hold"), TEXT("use"), TEXT("equip"), TEXT("putAway") };
+					for (int32 Slot = 0; Slot < 4; ++Slot)
+					{
+						if (const TSharedPtr<FJsonValue> Value = Field(ClipsObj, SlotKeys[Slot]))
+						{
+							Text(Value, At(TEXT("clips"), SlotKeys[Slot]), EWeaponDocText::LocalName, *Slots[Slot]);
+						}
+					}
+				}
+			}
+			OptNumber(Root, Path, TEXT("useEffectSeconds"), 0.0, 60.0, Out.UseEffectSeconds);
 			if (const TSharedPtr<FJsonValue> Sockets = Field(Root, TEXT("sockets")))
 			{
 				TSharedPtr<FJsonObject> SocketsObj;
@@ -2879,6 +2903,24 @@ namespace MantleWeaponDocumentPrivate
 			{
 				WeaponDocPut(Node, TEXT("icon"), WeaponDocStringNode(D.Icon));
 			}
+			if (D.bClips)
+			{
+				FWeaponDocNodePtr Clips = WeaponDocObjectNode();
+				const FString* const Slots[] = { &D.ClipHold, &D.ClipUse, &D.ClipEquip, &D.ClipPutAway };
+				const TCHAR* const SlotKeys[] = { TEXT("hold"), TEXT("use"), TEXT("equip"), TEXT("putAway") };
+				for (int32 Slot = 0; Slot < 4; ++Slot)
+				{
+					if (!Slots[Slot]->IsEmpty())
+					{
+						WeaponDocPut(Clips, SlotKeys[Slot], WeaponDocStringNode(*Slots[Slot]));
+					}
+				}
+				WeaponDocPut(Node, TEXT("clips"), Clips);
+			}
+			if (D.UseEffectSeconds.bSet)
+			{
+				WeaponDocPut(Node, TEXT("useEffectSeconds"), WeaponDocNumberNode(D.UseEffectSeconds.Value));
+			}
 			FWeaponDocNodePtr Sockets = WeaponDocObjectNode();
 			for (int32 Index = 0; Index < static_cast<int32>(EMantleWeaponDocSocket::Count); ++Index)
 			{
@@ -3819,6 +3861,15 @@ void FMantleWeaponDocument::CheckRules(const FMantleWeaponDesc& D, TArray<FMantl
 	if (D.bStaffMelee.bSet && !Info.bHasStaffMelee)
 	{
 		R.Add(TEXT("staffMelee"), TEXT("mantle"), FString::Printf(TEXT("a %s has no staff melee: drop staffMelee"), Hold));
+	}
+	// Creator clips (#333): only a hold that takes them (the consumable) has clips or an effect moment; a weapon keeps its own animations.
+	if (D.bClips && !Info.bHasClips)
+	{
+		R.Add(TEXT("clips"), TEXT("mantle"), FString::Printf(TEXT("a %s keeps its own animations: drop clips"), Hold));
+	}
+	if (D.UseEffectSeconds.bSet && !Info.bHasClips)
+	{
+		R.Add(TEXT("useEffectSeconds"), TEXT("mantle"), FString::Printf(TEXT("a %s keeps its own animations: drop useEffectSeconds"), Hold));
 	}
 	// The extra: only a hold with an extra on Q (the staff) takes one; maxMass only on the extra that lifts; maxHeight and
 	// durationSeconds only on levitate; range and look only on blink, heal only on heal. A Battle Mage takes any one.

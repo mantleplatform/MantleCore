@@ -321,6 +321,8 @@ struct FMantleWeaponDocHoldInfo
 	bool bHasShieldThrow = false;
 	/** The hold may fight with the Melee key in its own combo (x-staffMelee: the staff). */
 	bool bHasStaffMelee = false;
+	/** The hold takes creator clips and the effect moment (x-clips: the consumable; usable items join later). */
+	bool bHasClips = false;
 	/** The hold carries one extra on Q (x-extra: the staff). */
 	bool bHasExtra = false;
 	/** The hold may be a gravity gun (x-gravity: the firearm holds). */
@@ -952,6 +954,22 @@ struct MANTLERUNTIME_API FMantleWeaponDesc
 	 * library thumbnail. Empty: the hotbar shows no picture.
 	 */
 	FString Icon;
+	/**
+	 * Optional, consumables only (x-clips, #333): animclip assets (ast_u... ids) replacing the built-in animations. Each slot is optional and
+	 * empty keeps the built-in: Hold loops on the upper body while the item is held, Use plays on use, Equip when it is taken out, PutAway
+	 * when it is put away. A weapon keeps its own animations and refuses the block.
+	 */
+	FString ClipHold;
+	FString ClipUse;
+	FString ClipEquip;
+	FString ClipPutAway;
+	/** True when the document wrote a clips block, even an empty one. */
+	bool bClips = false;
+	/**
+	 * Optional, consumables only (#333): seconds after the Use clip starts when the effect lands. The plugin writes 0.6 x the Use clip's
+	 * length; the backend bounds it (at least 0, before the clip's end).
+	 */
+	TMantleWeaponDocValue<double> UseEffectSeconds;
 	/** The hold's sockets are required, its optional sockets allowed (x-holds); the sockets block is written when any is set. */
 	TMantleWeaponDocValue<FMantleWeaponDocSocket> Sockets[static_cast<int32>(EMantleWeaponDocSocket::Count)];
 	TMantleWeaponDocValue<FMantleWeaponDocParts> Parts;
