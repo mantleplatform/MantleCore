@@ -1189,6 +1189,14 @@ void SMantleWeaponBuilder::TurnFit(const FQuat& Turn)
 {
 	Working->FlipRotation = (Turn * Working->FlipRotation).GetNormalized();
 	Refit();
+	// A quarter turn swings a consumable or a usable item out of the close-up the screen opens with: frame it again, with the figure.
+	if (MantleWeaponBuilderLogic::ItemTypeOf(Working->Hold) != MantleWeaponBuilderLogic::EItemType::Weapon)
+	{
+		if (const TSharedPtr<SMantleBuilderViewport> Viewport = SizeViewport.Pin())
+		{
+			Viewport->SetMesh(LoadModel());
+		}
+	}
 }
 
 void SMantleWeaponBuilder::Refit()

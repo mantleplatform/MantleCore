@@ -10,7 +10,6 @@
 #include "MantleRuntime.h"
 #include "MantleWeaponBuilderLogic.h"
 #include "MantleWeaponSource.h"
-#include "SMantleBuilderViewport.h"
 #include "SMantleClipSlots.h"
 #include "SMantleWeaponBuilder.h"
 
@@ -48,16 +47,16 @@ struct FMantleItemBuilderShotAccess
 		bool bSkip = false;
 	};
 
-	/** The usable item's "Size and direction" screen: as it opens, after "Tip forward", and framed again; the pistol's as it opens, to compare. */
-	static void AddSizeShots(const TSharedRef<FRun>& Run, const FString& Prefix, const EMantleWeaponHold Hold, UObject* Model)
+	/** The usable item's "Size and direction" screen as it opens and after "Tip forward"; the pistol's as it opens, to compare. */
+	static void AddSizeShots(const TSharedRef<FRun>& Run, const FString& Prefix, const EMantleWeaponHold Hold)
 	{
 		using namespace MantleWeaponBuilderLogic;
 		const TWeakPtr<FRun> Weak = Run;
-		const int32 Count = Hold == EMantleWeaponHold::Item ? 3 : 1;
+		const int32 Count = Hold == EMantleWeaponHold::Item ? 2 : 1;
 		for (int32 Part = 0; Part < Count; ++Part)
 		{
-			const TCHAR* const Names[] = { TEXT("_size"), TEXT("_size_tipped"), TEXT("_size_framed") };
-			Run->Shots.Add({ Prefix + Names[Part], [Weak, Hold, Model, Part]
+			const TCHAR* const Names[] = { TEXT("_size"), TEXT("_size_tipped") };
+			Run->Shots.Add({ Prefix + Names[Part], [Weak, Part]
 			{
 				const TSharedPtr<FRun> Held = Weak.Pin();
 				SMantleWeaponBuilder& Panel = *Held->Panel;
@@ -72,13 +71,9 @@ struct FMantleItemBuilderShotAccess
 						}
 					}
 				}
-				else if (Part == 1)
+				else
 				{
 					Panel.TurnFit(QuarterTurn(EQuarterTurn::Forward));
-				}
-				else if (const TSharedPtr<SMantleBuilderViewport> Viewport = Panel.SizeViewport.Pin())
-				{
-					Viewport->SetMesh(Model);
 				}
 			} });
 		}
@@ -186,7 +181,7 @@ struct FMantleItemBuilderShotAccess
 		}
 		if (Hold != EMantleWeaponHold::Consumable)
 		{
-			AddSizeShots(Run, Prefix, Hold, Model);
+			AddSizeShots(Run, Prefix, Hold);
 		}
 	}
 
