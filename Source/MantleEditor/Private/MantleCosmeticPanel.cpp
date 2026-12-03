@@ -4096,9 +4096,9 @@ FString FMantleConvertSection::CustomGrayedWhy(const FMantleAvatarSight& Sight)
 	case FMantleAvatarSight::EKind::StaticMesh:
 		return TEXT("a static mesh has no skeleton to move");
 	case FMantleAvatarSight::EKind::CreatorCharacter:
-		return TEXT("it is a MetaHuman");
-	case FMantleAvatarSight::EKind::Blueprint:
 		return TEXT("it is a MetaHuman Creator character");
+	case FMantleAvatarSight::EKind::Blueprint:
+		return TEXT("it is a MetaHuman");
 	case FMantleAvatarSight::EKind::SkeletalMesh:
 		return Sight.bUnrigged ? FString(TEXT("its skeleton does not carry it: one bone, or no usable skin weights")) : FString();
 	default:
