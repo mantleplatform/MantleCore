@@ -49,7 +49,19 @@ namespace MantleCreatorClipsPrivate
 		}
 		if (Fixture)
 		{
+			TArray<FString> Dropped;
+			for (const FMantleAnimClipTrackData& Track : Clip.Tracks)
+			{
+				if (Fixture->Find(Track.Bone) == INDEX_NONE)
+				{
+					Dropped.Add(Track.Bone.ToString());
+				}
+			}
 			Clip.Tracks.RemoveAll([Fixture](const FMantleAnimClipTrackData& Track) { return Fixture->Find(Track.Bone) == INDEX_NONE; });
+			if (!Dropped.IsEmpty())
+			{
+				UE_LOG(LogTemp, Display, TEXT("MANTLE_CREATOR_CLIP dropped %d tracks: %s (%s)"), Dropped.Num(), *FString::Join(Dropped, TEXT(", ")), *Sequence->GetName());
+			}
 			if (Clip.Tracks.IsEmpty())
 			{
 				OutError = FString::Printf(TEXT("%s animates no bone of the UEFN skeleton."), *Sequence->GetName());
