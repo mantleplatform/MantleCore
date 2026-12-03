@@ -583,7 +583,12 @@ bool FMantleCreatorClipsHeldItemTest::RunTest(const FString& Parameters)
 	}
 	UAnimSequence* Clip = MakeClip(Mannequin, TEXT("AS_CreatorHeld"), TEXT("upperarm_r"));
 	FAssetCompilingManager::Get().FinishAllCompilation();
+	const FBox Framed = Stage->GetFrameBox();
+	TestTrue(TEXT("the camera holds the body"), Framed.IsValid && Framed == SMantleCosmeticPreviewViewport::BodyBox(Mannequin));
+	TestTrue(TEXT("the built-in mannequin is framed at a body's height, not at its one triangle's"),
+		SMantleCosmeticPreviewViewport::BodyBox(FMantleBuiltInMannequin::Get()).GetSize().Z > 150.0);
 	Control->Preview(Clip);
+	TestTrue(TEXT("playing a clip, with a prop in hand, leaves the camera's frame as it was"), Stage->GetFrameBox() == Framed);
 	const auto Follows = [&Stage, &Model, Hand]
 	{
 		const FVector Expected = (Model->HeldItem.Local * Stage->GetBodySocket(Hand)).GetLocation();

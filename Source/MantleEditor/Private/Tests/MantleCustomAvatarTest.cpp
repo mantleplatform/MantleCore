@@ -13,6 +13,7 @@
 #include "Dom/JsonObject.h"
 #include "Misc/AutomationTest.h"
 #include "SMantleClipSlots.h"
+#include "MantleBuiltInMannequin.h"
 #include "MantleCosmeticThumbnail.h"
 #include "MantleCosmeticPreviewViewport.h"
 #include "Animation/AnimSequence.h"
@@ -616,11 +617,14 @@ bool FMantleClipSlotsHelpTest::RunTest(const FString& Parameters)
 		Model.Slots[0].bRequired = true;
 		TestTrue(TEXT("a required slot: the line says what * means"), SMantleClipSlots::HelpText(Model).ToString().Contains(TEXT("Slots marked * need a clip.")));
 	}
+	TestTrue(TEXT("no body on the stage: no line under the preview"), SMantleClipSlots::BodyNote(nullptr).IsEmpty());
+	TestTrue(TEXT("a body with a mesh: no line"), SMantleClipSlots::BodyNote(LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"))).IsEmpty());
+	TestFalse(TEXT("the built-in mannequin has no mesh: the line says so"), SMantleClipSlots::BodyNote(FMantleBuiltInMannequin::Get()).IsEmpty());
 	return true;
 }
 
 
-// The preview holds the whole body in a view of any shape, and grows for a clip that reaches past the body at rest.
+// The preview holds the whole body in a view of any shape.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FMantleClipPreviewFramingTest,
 	"Mantle.Editor.CustomAvatar.ClipPreviewFraming",
@@ -658,12 +662,6 @@ bool FMantleClipPreviewFramingTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("a view not laid out yet keeps its field of view"), SMantleCosmeticPreviewViewport::FitFieldOfView(Fov, FIntPoint::ZeroValue, AspectRatio_MaintainXFOV, 1.0f), Fov);
 
-	const FBox Rest(FVector(-80.0, -5.0, 0.0), FVector(80.0, 5.0, 170.0));
-	const FBox Raised(FVector(-30.0, -5.0, 0.0), FVector(30.0, 5.0, 220.0));
-	const FBox Grown = SMantleCosmeticPreviewViewport::ClipFrameBox(Body, Rest, Raised);
-	TestEqual(TEXT("a hand raised overhead raises the top, with the skin's reach past the bones"), Grown.Max.Z, 235.0);
-	TestEqual(TEXT("the body at rest stays inside"), Grown.Min.X, Body.Min.X);
-	TestTrue(TEXT("a clip within the body changes nothing"), SMantleCosmeticPreviewViewport::ClipFrameBox(Body, Rest, Rest) == Body);
 	TestTrue(TEXT("the preview stands beside the slots only where there is width for both"), SMantleClipSlots::IsWideEnough(870.0f) && !SMantleClipSlots::IsWideEnough(400.0f));
 	return true;
 }
