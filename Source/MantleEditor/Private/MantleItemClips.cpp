@@ -199,11 +199,17 @@ FMantlePreviewHeldItem FMantleItemClips::HeldItem(const UMantleWeaponSource& Sou
 	Kind.SetScaleOverride(Source.bScaleOverridden ? Source.FitScale : 0.f);
 	const TArray<FMantleBuilderPoint> Guesses = Kind.GuessPoints(Model);
 	const FName GripRole(TEXT("Grip"));
-	const auto IsGrip = [GripRole](const FMantleBuilderPoint& Point) { return Point.Role == GripRole; };
-	const FMantleBuilderPoint* Grip = Source.Points.FindByPredicate(IsGrip);
-	if (!Grip)
+	const FMantleBuilderPoint* Grip = nullptr;
+	for (const TArray<FMantleBuilderPoint>* Points : { &Guesses, &Source.Points })
 	{
-		Grip = Guesses.FindByPredicate(IsGrip);
+		// As the export reads them: the creator's points over the guesses, the last of a name winning.
+		for (const FMantleBuilderPoint& Point : *Points)
+		{
+			if (Point.Role == GripRole)
+			{
+				Grip = &Point;
+			}
+		}
 	}
 	FTransform Parent = FTransform::Identity;
 	if (!Grip || (!Grip->Parent.IsNone() && !MantleBuilderViewportMath::ResolveParent(Model, Grip->Parent, Parent)))

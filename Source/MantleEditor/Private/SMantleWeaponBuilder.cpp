@@ -1582,7 +1582,7 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeAnimationsStep()
 	using namespace MantleWeaponBuilderPanelPrivate;
 	ClipsModel = FMantleItemClips::MakeModel();
 	FMantleItemClips::ReadSource(*ClipsModel, *Working);
-	// The item in the preview's hand, where the game holds it. Held on the built-in mannequin's hand bone, it stays in the palm on a clip's own body too.
+	// The item in the preview's hand, where the game holds it, placed anew for each body the preview shows.
 	PreviewedItem.Reset(LoadModel());
 	ClipsModel->HeldItem = FMantleItemClips::HeldItem(*Working, PreviewedItem.Get(), ClipsModel->PreviewMesh.Get());
 	ClipPreviewError.Reset();
@@ -1593,10 +1593,14 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeAnimationsStep()
 		FMantleItemClips::WriteSource(*ClipsModel, *Working);
 		ClipProblems = FMantleItemClips::Problems(*ClipsModel);
 		ClipPreviewError.Reset();
+		// The screen draws again on its own body.
+		ClipsModel->HeldItem = FMantleItemClips::HeldItem(*Working, PreviewedItem.Get(), ClipsModel->PreviewMesh.Get());
 	});
 	ClipsModel->PreviewAs = [this](UAnimSequence* Clip, USkeletalMesh*& InOutBody) -> UAnimationAsset*
 	{
-		return FMantleItemClips::MakePreview(Clip, InOutBody, PreviewedClip, ClipPreviewError);
+		UAnimationAsset* Shown = FMantleItemClips::MakePreview(Clip, InOutBody, PreviewedClip, ClipPreviewError);
+		ClipsModel->HeldItem = FMantleItemClips::HeldItem(*Working, PreviewedItem.Get(), InOutBody);
+		return Shown;
 	};
 	const TSharedRef<SMantleClipSlots> Slots = SNew(SMantleClipSlots).Model(ClipsModel);
 	ClipsView = Slots;
