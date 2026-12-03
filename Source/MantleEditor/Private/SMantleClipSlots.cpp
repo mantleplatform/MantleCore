@@ -4,6 +4,7 @@
 #include "MantleAnimPack.h"
 
 #include "MantleCosmeticPreviewViewport.h"
+#include "MantleBuiltInMannequin.h"
 
 #include "Animation/AnimSequence.h"
 #include "MantleAnimClipWriter.h"
@@ -245,12 +246,25 @@ FText SMantleClipSlots::HelpText(const FMantleClipSlotsModel& InModel)
 	return bAnyRequired ? FText::Format(LOCTEXT("WithRequired", "{0} Slots marked * need a clip."), Kept) : Kept;
 }
 
+FText SMantleClipSlots::BodyNote(const USkeletalMesh* Shown)
+{
+	return Shown && FMantleBuiltInMannequin::Is(Shown)
+		? LOCTEXT("NoBodyMesh", "This project has no UEFN Mannequin mesh, so the preview shows a figure of its bones.")
+		: FText::GetEmpty();
+}
+
 void SMantleClipSlots::Construct(const FArguments& InArgs)
 {
 	Model = InArgs._Model;
 	if (InArgs._ShowPreview)
 	{
 		SAssignNew(Viewport, SMantleCosmeticPreviewViewport);
+		const auto Line = [this] { return BodyNote(Viewport.IsValid() ? Viewport->GetShownBody() : nullptr); };
+		Note = SNew(STextBlock)
+			.AutoWrapText(true)
+			.ColorAndOpacity(FSlateColor::UseSubduedForeground())
+			.Visibility_Lambda([Line] { return Line().IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
+			.Text_Lambda(Line);
 	}
 	SAssignNew(Rows, SVerticalBox);
 	Help = SNew(STextBlock)
@@ -287,9 +301,20 @@ void SMantleClipSlots::Arrange(bool bInWide)
 			SNew(SHorizontalBox)
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Top).Padding(0, 0, 8, 0)
 			[
-				SNew(SBox).WidthOverride(SidePreviewWidth).HeightOverride(SidePreviewHeight)
+				SNew(SBox).WidthOverride(SidePreviewWidth)
 				[
-					Viewport.ToSharedRef()
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						SNew(SBox).HeightOverride(SidePreviewHeight)
+						[
+							Viewport.ToSharedRef()
+						]
+					]
+					+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
+					[
+						Note.ToSharedRef()
+					]
 				]
 			]
 			+ SHorizontalBox::Slot().FillWidth(1.0f)
@@ -309,6 +334,10 @@ void SMantleClipSlots::Arrange(bool bInWide)
 				[
 					Viewport.ToSharedRef()
 				]
+			]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
+			[
+				Note.ToSharedRef()
 			]
 			+ SVerticalBox::Slot().AutoHeight()
 			[

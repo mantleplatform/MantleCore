@@ -13,6 +13,7 @@
 #include "Dom/JsonObject.h"
 #include "Misc/AutomationTest.h"
 #include "SMantleClipSlots.h"
+#include "MantleBuiltInMannequin.h"
 #include "MantleCosmeticThumbnail.h"
 #include "MantleCosmeticPreviewViewport.h"
 #include "Animation/AnimSequence.h"
@@ -616,6 +617,9 @@ bool FMantleClipSlotsHelpTest::RunTest(const FString& Parameters)
 		Model.Slots[0].bRequired = true;
 		TestTrue(TEXT("a required slot: the line says what * means"), SMantleClipSlots::HelpText(Model).ToString().Contains(TEXT("Slots marked * need a clip.")));
 	}
+	TestTrue(TEXT("no body on the stage: no line under the preview"), SMantleClipSlots::BodyNote(nullptr).IsEmpty());
+	TestTrue(TEXT("a body with a mesh: no line"), SMantleClipSlots::BodyNote(LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"))).IsEmpty());
+	TestFalse(TEXT("the built-in mannequin has no mesh: the line says so"), SMantleClipSlots::BodyNote(FMantleBuiltInMannequin::Get()).IsEmpty());
 	return true;
 }
 

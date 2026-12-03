@@ -176,6 +176,9 @@ public:
 	/** The line over the rows: what happens to the clips; "Slots marked *" only when a slot is required. Pure (tested). */
 	static FText HelpText(const FMantleClipSlotsModel& InModel);
 
+	/** The line under the preview when the body shown has no mesh to draw (Mantle's built-in mannequin, drawn as a figure of its bones); empty otherwise. Pure (tested). */
+	static FText BodyNote(const USkeletalMesh* Shown);
+
 	/** The preview stands beside the rows from this width, else above them, low enough that the rows stay in sight. */
 	static constexpr float WideFromWidth = 640.0f;
 	static constexpr float SidePreviewWidth = 260.0f;
@@ -199,6 +202,7 @@ private:
 	TSharedPtr<FMantleClipSlotsModel> Model;
 	TSharedPtr<SVerticalBox> Rows;
 	TSharedPtr<SWidget> Help;
+	TSharedPtr<SWidget> Note;
 	bool bWide = false;
 	TSharedPtr<SMantleCosmeticPreviewViewport> Viewport;
 	bool bRebuildQueued = false;
