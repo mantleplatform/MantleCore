@@ -411,6 +411,8 @@ bool FMantleBuildAnItemBundleClipsTest::RunTest(const FString& Parameters)
 	const FString Name = TEXT("MantleBundleClipsTest");
 	const FString Folder = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / TEXT("MantleWeapons") / Name);
 	UAnimSequence* Sip = MakeItemClip(Mannequin, TEXT("AS_BundleSip"));
+	// The export saves a copy of the clip into the item's folder, and a copy of a transient clip cannot be saved.
+	Sip->ClearFlags(RF_Transient);
 	TArray<FString> Made = { TEXT("SKM_") + Name, TEXT("SK_") + Name };
 	ON_SCOPE_EXIT
 	{
