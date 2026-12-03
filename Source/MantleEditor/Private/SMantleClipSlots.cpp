@@ -390,8 +390,8 @@ void SMantleClipSlots::ShowClip(USkeletalMesh* Body, UAnimationAsset* Animation)
 		return;
 	}
 	Viewport->ShowOverlay(Body, nullptr, TMap<int32, UMaterialInterface*>(), TMap<int32, UMaterialInterface*>(), false, Body->GetPathName());
+	// The camera stays as it frames the body (ShowOverlay moves it only for another body): a playing clip never resizes the figure.
 	Viewport->SetAnimation(Animation);
-	Viewport->FrameClip();
 	ApplyHeldItem();
 }
 

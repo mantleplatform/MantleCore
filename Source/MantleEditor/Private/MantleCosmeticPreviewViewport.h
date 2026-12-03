@@ -93,20 +93,14 @@ public:
 	/** Where Socket of the shown body is now, in the stage's world (tests). */
 	FTransform GetBodySocket(FName Socket) const;
 
-	/** Poses the playing clip at Time, in seconds (the framing's samples; tests). */
+	/** Poses the playing clip at Time, in seconds (tests). */
 	void PoseAt(float Time);
-
-	/** Frames the shown body so the playing clip stays whole (a raised arm, a jump); without a clip, the body at rest. */
-	void FrameClip();
 
 	/**
 	 * The field of view to hand FMantleCosmeticThumbnail::FrameCamera (which assumes a square view) for a viewport of
 	 * Size: the narrower of its two directions. AxisConstraint is an EAspectRatioAxisConstraint. Pure (tested).
 	 */
 	static float FitFieldOfView(float ViewFOV, const FIntPoint& Size, int32 AxisConstraint, float CameraAspect);
-
-	/** The mesh's bounds grown to hold the posed bones, with the skin's reach past the resting ones. Pure (tested). */
-	static FBox ClipFrameBox(const FBox& Mesh, const FBox& RefBones, const FBox& PosedBones);
 
 	/** What the camera holds (tests). */
 	FBox GetFrameBox() const;

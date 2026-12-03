@@ -8,8 +8,6 @@
 #include "MantleCosmeticPreviewRetarget.h"
 #include "MantleCosmeticThumbnail.h"
 
-#include "AnimationRuntime.h"
-#include "Animation/AnimSequenceBase.h"
 #include "Animation/AnimSingleNodeInstance.h"
 #include "Settings/LevelEditorViewportSettings.h"
 #include "Animation/AnimationAsset.h"
@@ -507,58 +505,6 @@ float SMantleCosmeticPreviewViewport::FitFieldOfView(float ViewFOV, const FIntPo
 	const double Vertical = bMaintainX ? Base / Shape : (CameraAspect != 0.0f ? Base / CameraAspect : Base);
 	const double Horizontal = bMaintainX ? Base : Vertical * Shape;
 	return static_cast<float>(FMath::RadiansToDegrees(FMath::Atan(FMath::Min(Horizontal, Vertical)) * 2.0));
-}
-
-FBox SMantleCosmeticPreviewViewport::ClipFrameBox(const FBox& Mesh, const FBox& RefBones, const FBox& PosedBones)
-{
-	if (!Mesh.IsValid || !RefBones.IsValid || !PosedBones.IsValid)
-	{
-		return Mesh;
-	}
-	// The skin reaches past the bones (the crown above the head bone): as far past the posed bones as past the resting ones.
-	const FVector Below = (RefBones.Min - Mesh.Min).ComponentMax(FVector::ZeroVector);
-	const FVector Above = (Mesh.Max - RefBones.Max).ComponentMax(FVector::ZeroVector);
-	return Mesh + FBox(PosedBones.Min - Below, PosedBones.Max + Above);
-}
-
-void SMantleCosmeticPreviewViewport::FrameClip()
-{
-	USkeletalMesh* Body = GetShownBody();
-	if (!Client.IsValid() || !Body)
-	{
-		return;
-	}
-	FBox Box = Body->GetImportedBounds().GetBox();
-	UAnimSequenceBase* Clip = Cast<UAnimSequenceBase>(Animation);
-	UAnimSingleNodeInstance* Player = BodyComponent->GetSingleNodeInstance();
-	if (Clip && Clip->GetPlayLength() > 0.0f && Player && Player->GetAnimationAsset() == Clip)
-	{
-		FBox RefBones(ForceInit);
-		TArray<FTransform> Rest;
-		FAnimationRuntime::FillUpComponentSpaceTransforms(Body->GetRefSkeleton(), Body->GetRefSkeleton().GetRefBonePose(), Rest);
-		for (const FTransform& Bone : Rest)
-		{
-			RefBones += Bone.GetLocation();
-		}
-		FBox Posed(ForceInit);
-		constexpr int32 Samples = 16;
-		for (int32 Index = 0; Index <= Samples; ++Index)
-		{
-			PoseAt(Clip->GetPlayLength() * Index / Samples);
-			for (const FTransform& Bone : BodyComponent->GetComponentSpaceTransforms())
-			{
-				Posed += Bone.GetLocation();
-			}
-		}
-		PoseAt(0.0f);
-		Box = ClipFrameBox(Box, RefBones, Posed);
-	}
-	MantleCosmeticPreviewViewportPrivate::FPreviewViewportClient& Preview = static_cast<MantleCosmeticPreviewViewportPrivate::FPreviewViewportClient&>(*Client);
-	// The camera moves only when the clip needs another frame: the creator's own orbit is otherwise left alone.
-	if (!Preview.GetFrame().IsValid || !Preview.GetFrame().Min.Equals(Box.Min, 1.0) || !Preview.GetFrame().Max.Equals(Box.Max, 1.0))
-	{
-		Preview.SetFrame(Box);
-	}
 }
 
 void SMantleCosmeticPreviewViewport::PoseAt(float Time)
