@@ -1,10 +1,13 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleWeaponBuilderExport.h"
+#include "MantleConsumableEffect.h"
 #include "MantleWeaponBuilderLogic.h"
 #include "MantleWeaponDocument.h"
 #include "MantleWeaponSource.h"
+#include "Animation/AnimData/IAnimationDataController.h"
 #include "Animation/AnimSequence.h"
 #include "Misc/AutomationTest.h"
+#include "UObject/Package.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 namespace MantleWeaponBuilderConsumableTestPrivate
@@ -23,6 +26,21 @@ namespace MantleWeaponBuilderConsumableTestPrivate
 		TMap<FName, FTransform> Points;
 		Points.Add(FName(TEXT("Grip")), FTransform(FQuat::Identity, FVector(0.0, 0.0, -6.0)));
 		return Points;
+	}
+
+	/** A clip of Frames frames at 30 per second, made in memory; only its length matters here. */
+	UAnimSequence* MakeTimedClip(const TCHAR* Name, const int32 Frames)
+	{
+		UPackage* Package = CreatePackage(*FString::Printf(TEXT("/Game/__MantleEffectTest/%s"), Name));
+		UAnimSequence* Sequence = NewObject<UAnimSequence>(Package, Name, RF_Public | RF_Standalone | RF_Transient);
+		IAnimationDataController& Controller = Sequence->GetController();
+		Controller.InitializeModel();
+		Controller.OpenBracket(FText::FromString(TEXT("Consumable effect test")), false);
+		Controller.SetFrameRate(FFrameRate(30, 1), false);
+		Controller.SetNumberOfFrames(FFrameNumber(Frames), false);
+		Controller.NotifyPopulated();
+		Controller.CloseBracket(false);
+		return Sequence;
 	}
 }
 
@@ -150,6 +168,64 @@ bool FMantleWeaponBuilderConsumableClipsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("a consumable without clips builds"), FMantleWeaponBuilderExport::BuildDocument(*Plain, GripPoint(), TEXT("FixtureMesh"), PlainDesc, PlainMessages));
 	TestFalse(TEXT("and has no clips block"), PlainDesc.bClips);
 
+	return true;
+}
+
+// mantle #333: the hidden effect moment is 0.6 x the Use clip's length, at least 0.1 s before its end, and is written only with a Use clip.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleWeaponBuilderConsumableEffectMomentTest, "Mantle.Editor.WeaponBuilderConsumable.WritesTheEffectMoment", EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+bool FMantleWeaponBuilderConsumableEffectMomentTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleWeaponBuilderConsumableTestPrivate;
+	TestEqual(TEXT("a long clip: its share"), FMantleConsumableEffect::MomentIn(2.5).Get(-1.0), 1.5);
+	TestEqual(TEXT("a short clip: the margin before its end"), FMantleConsumableEffect::MomentIn(0.2).Get(-1.0), 0.1);
+	TestEqual(TEXT("shorter than the margin: the start"), FMantleConsumableEffect::MomentIn(0.05).Get(-1.0), 0.0);
+	TestFalse(TEXT("no length: no moment"), FMantleConsumableEffect::MomentIn(0.0).IsSet());
+
+	UAnimSequence* Clip = MakeTimedClip(TEXT("AS_EffectUse"), 60);
+	UMantleWeaponSource* Input = MakeConsumable(EMantleWeaponSourceUseStyle::Use);
+	const auto Build = [this](const UMantleWeaponSource& Source)
+	{
+		FMantleWeaponDesc Desc;
+		TArray<FText> Messages;
+		if (!TestTrue(TEXT("it builds"), FMantleWeaponBuilderExport::BuildDocument(Source, GripPoint(), TEXT("FixtureMesh"), Desc, Messages)))
+		{
+			for (const FText& Message : Messages) AddError(Message.ToString());
+		}
+		return Desc;
+	};
+
+	// Without a Use clip nothing is written, even with other clips.
+	Input->ClipHold = Clip;
+	TestFalse(TEXT("no Use clip, no moment"), Build(*Input).UseEffectSeconds.bSet);
+	TestTrue(TEXT("and no line"), FMantleConsumableEffect::Line(*Input).IsEmpty());
+
+	Input->ClipUse = Clip;
+	const FMantleWeaponDesc Desc = Build(*Input);
+	TestTrue(TEXT("a Use clip writes the moment"), Desc.UseEffectSeconds.bSet);
+	TestEqual(TEXT("0.6 of two seconds"), Desc.UseEffectSeconds.Value, 1.2);
+	TestEqual(TEXT("the line"), FMantleConsumableEffect::Line(*Input).ToString(), FString(TEXT("The effect happens at 1.2 s.")));
+	const FString Json = FMantleWeaponDocument::Write(Desc);
+	FMantleWeaponDesc Back;
+	FString Error;
+	if (TestTrue(TEXT("the document reads back"), FMantleWeaponDocument::Parse(Json, Back, Error)))
+	{
+		TestEqual(TEXT("with the moment"), Back.UseEffectSeconds.Value, 1.2);
+	}
+	else
+	{
+		AddError(Error);
+	}
+
+	// A chosen use time speeds the clip up: the document keeps the clip's own seconds, the line says when it happens as played.
+	Input->Consumable.bOverrideUseSeconds = true;
+	Input->Consumable.UseSeconds = 4.0f;
+	TestEqual(TEXT("the document keeps clip seconds"), Build(*Input).UseEffectSeconds.Value, 1.2);
+	TestEqual(TEXT("the line scales"), FMantleConsumableEffect::Line(*Input).ToString(), FString(TEXT("The effect happens at 2.4 s.")));
+
+	Input->ClipHold.Reset();
+	Input->ClipUse.Reset();
+	Clip->ClearFlags(RF_Public | RF_Standalone);
+	Clip->MarkAsGarbage();
 	return true;
 }
 

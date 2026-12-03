@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleWeaponBuilderExport.h"
+#include "MantleConsumableEffect.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Animation/AnimSequence.h"
@@ -450,6 +451,11 @@ bool FMantleWeaponBuilderExport::BuildDocument(const UMantleWeaponSource& Source
 			Consumable.CooldownSeconds.Set(C.CooldownSeconds);
 			Consumable.bMoveWhileUsing.Set(C.bMoveWhileUsing);
 			Desc.Consumable.Set(Consumable);
+			// #333: with the creator's own Use clip, the hidden effect moment goes with it.
+			if (const TOptional<double> Moment = FMantleConsumableEffect::DocumentSeconds(Source))
+			{
+				Desc.UseEffectSeconds.Set(Moment.GetValue());
+			}
 		}
 		SetClips(Source, Desc);
 		TArray<FMantleWeaponDocError> UseErrors;
