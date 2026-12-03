@@ -103,6 +103,7 @@ namespace MantleWeaponBuilderPanelPrivate
 			? LOCTEXT("DeliveryBeamGun", "Beam (laser, flamethrower)")
 			: LOCTEXT("DeliveryBeam", "Held beam");
 		case EMantleWeaponSourceDelivery::Use: return LOCTEXT("DeliveryUse", "Use it up");
+		case EMantleWeaponSourceDelivery::Signal: return LOCTEXT("DeliverySignal", "Your script decides");
 		}
 		return FText::GetEmpty();
 	}
@@ -252,6 +253,7 @@ namespace MantleWeaponBuilderPanelPrivate
 		case EMantleWeaponHold::Shield: return LOCTEXT("BlurbShield", "A left-hand shield for blocking and bashing.");
 		case EMantleWeaponHold::Throwable: return LOCTEXT("BlurbThrowable", "A one-handed item thrown at a target.");
 		case EMantleWeaponHold::Consumable: return LOCTEXT("BlurbConsumable", "A potion, medkit or snack the character drinks, eats or uses up to heal.");
+		case EMantleWeaponHold::Item: return LOCTEXT("BlurbItem", "Anything the character holds and uses; your place's script decides what using it does.");
 		case EMantleWeaponHold::Count: break;
 		}
 		return FText::GetEmpty();
