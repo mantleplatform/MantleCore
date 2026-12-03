@@ -86,7 +86,7 @@ bool FMantleNPCClipSets::ReadSet(const FString& Directory, FMantleLoadedCustomAv
 		OutError = TEXT("clipset.json has no clips");
 		return false;
 	}
-	for (const TPair<FString, TSharedPtr<FJsonValue>>& Slot : (*Clips)->Values)
+	for (const auto& Slot : (*Clips)->Values)
 	{
 		const TArray<TSharedPtr<FJsonValue>>* Files = nullptr;
 		if (!Slot.Value.IsValid() || !Slot.Value->TryGetArray(Files) || !Files)
@@ -119,7 +119,7 @@ bool FMantleNPCClipSets::ReadSet(const FString& Directory, FMantleLoadedCustomAv
 	const TSharedPtr<FJsonObject>* Speeds = nullptr;
 	if (Root->TryGetObjectField(TEXT("speeds"), Speeds) && Speeds)
 	{
-		for (const TPair<FString, TSharedPtr<FJsonValue>>& Speed : (*Speeds)->Values)
+		for (const auto& Speed : (*Speeds)->Values)
 		{
 			double Value = 0.0;
 			if (Speed.Value.IsValid() && Speed.Value->TryGetNumber(Value) && Value > 0.0)

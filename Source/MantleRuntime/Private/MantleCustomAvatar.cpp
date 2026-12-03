@@ -82,7 +82,7 @@ namespace MantleCustomAvatarPrivate
 		{
 			return;
 		}
-		for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : (*Speeds)->Values)
+		for (const auto& Pair : (*Speeds)->Values)
 		{
 			double Speed = 0.0;
 			if (Pair.Value.IsValid() && Pair.Value->TryGetNumber(Speed) && FMath::IsFinite(Speed) && Speed > 0.0)
@@ -208,7 +208,7 @@ bool FMantleCustomAvatarDoc::FromJson(const FJsonObject& Root, FMantleCustomAvat
 		OutError = TEXT("the document has no clips");
 		return false;
 	}
-	for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : (*Clips)->Values)
+	for (const auto& Pair : (*Clips)->Values)
 	{
 		TArray<FString> Ids;
 		const TArray<TSharedPtr<FJsonValue>>* Array = nullptr;
@@ -241,7 +241,7 @@ bool FMantleCustomAvatarDoc::FromJson(const FJsonObject& Root, FMantleCustomAvat
 	const TSharedPtr<FJsonObject>* Extras = nullptr;
 	if (Root.TryGetObjectField(TEXT("extras"), Extras) && Extras)
 	{
-		for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : (*Extras)->Values)
+		for (const auto& Pair : (*Extras)->Values)
 		{
 			FString Id;
 			if (!Pair.Value.IsValid() || !Pair.Value->TryGetString(Id) || Id.IsEmpty())
@@ -347,7 +347,7 @@ bool FMantleCustomAvatarFacts::FromJson(const FJsonObject& Facts, FMantleCustomA
 		OutError = TEXT("the custom avatar facts have no slots");
 		return false;
 	}
-	for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : (*Slots)->Values)
+	for (const auto& Pair : (*Slots)->Values)
 	{
 		const TArray<TSharedPtr<FJsonValue>>* Array = nullptr;
 		if (!Pair.Value.IsValid() || !Pair.Value->TryGetArray(Array))
@@ -372,7 +372,7 @@ bool FMantleCustomAvatarFacts::FromJson(const FJsonObject& Facts, FMantleCustomA
 	const TSharedPtr<FJsonObject>* Extras = nullptr;
 	if (Facts.TryGetObjectField(TEXT("extras"), Extras) && Extras)
 	{
-		for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : (*Extras)->Values)
+		for (const auto& Pair : (*Extras)->Values)
 		{
 			const TSharedPtr<FJsonObject>* Object = nullptr;
 			FMantleCustomClipFact Fact;
