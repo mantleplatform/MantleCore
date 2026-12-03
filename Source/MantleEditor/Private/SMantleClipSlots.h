@@ -147,7 +147,7 @@ struct FMantleClipSlotsModel
 
 /**
  * The shared Clips control: a preview of the body, then each slot as a labeled row of pickers (the same browse box and "use selected" arrow
- * Build a weapon's picker has, SMantleWeaponBuilder.cpp MakeMeshOrSoundPicker), a play button that shows the clip on the preview, and a speed box
+ * Build an item's picker has, SMantleWeaponBuilder.cpp MakeMeshOrSoundPicker), a play button that shows the clip on the preview, and a speed box
  * for a moving slot. A slot with room shows one empty picker more. It edits the model and tells it OnChanged; it publishes nothing.
  */
 class SMantleClipSlots : public SCompoundWidget
