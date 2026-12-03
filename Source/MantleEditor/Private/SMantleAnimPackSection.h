@@ -19,6 +19,9 @@ class SWidget;
  */
 class SMantleAnimPackSection : public SCompoundWidget
 {
+	/** Mantle.Dev.ClipSlotShots sets the section up and scrolls to its clips. */
+	friend struct FMantleClipSlotShotAccess;
+
 public:
 	SLATE_BEGIN_ARGS(SMantleAnimPackSection) {}
 	SLATE_END_ARGS()

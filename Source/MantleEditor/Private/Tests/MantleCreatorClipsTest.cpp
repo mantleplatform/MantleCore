@@ -1,4 +1,10 @@
 // Copyright Joshua Eger. All Rights Reserved.
+#include "Components/SceneComponent.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Engine/StaticMesh.h"
+#include "AssetCompilingManager.h"
+#include "MantleCosmeticPreviewViewport.h"
+#include "SMantleClipSlots.h"
 #include "MantleAnimClipWriter.h"
 #include "MantleAnimPack.h"
 #include "MantleAnimPackPublish.h"
@@ -530,6 +536,67 @@ bool FMantleCreatorClipsPropBoneTest::RunTest(const FString& Parameters)
 	{
 		TestEqual(TEXT("with its track"), Clip.Tracks, 1);
 	}
+	return true;
+}
+
+// The shared clip preview can hold a prop: it hangs from the named bone and follows the clip; none given, none shown.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleCreatorClipsHeldItemTest, "Mantle.CreatorClips.ThePreviewsHeldItemFollowsTheHand",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMantleCreatorClipsHeldItemTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCreatorClipsTestPrivate;
+	if (!FSlateApplication::IsInitialized())
+	{
+		AddInfo(TEXT("Slate is not running here; the preview was not built."));
+		return true;
+	}
+	FString Error;
+	const FMantleAvatarContract* Contract = FMantleAvatarContract::Get(&Error);
+	USkeletalMesh* Mannequin = Contract ? FMantleBuiltInMannequin::UEFNMannequin(*Contract, &Error) : nullptr;
+	UStaticMesh* Prop = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	if (!TestNotNull(FString::Printf(TEXT("the UEFN mannequin (%s)"), *Error), Mannequin) || !TestNotNull(TEXT("a prop"), Prop))
+	{
+		return false;
+	}
+	TSharedRef<FMantleClipSlotsModel> Model = MakeShared<FMantleClipSlotsModel>();
+	Model->PreviewMesh = Mannequin;
+	TSharedRef<SMantleClipSlots> Control = SNew(SMantleClipSlots).Model(Model);
+	const TSharedPtr<SMantleCosmeticPreviewViewport> Stage = Control->GetPreviewViewport();
+	if (!TestTrue(TEXT("the control has a preview stage"), Stage.IsValid()))
+	{
+		return false;
+	}
+	TestNull(TEXT("none given: nothing held"), Stage->GetHeldItem());
+
+	const FName Hand(TEXT("hand_r"));
+	Model->HeldItem.Mesh = Prop;
+	Model->HeldItem.Socket = Hand;
+	Model->HeldItem.Local = FTransform(FVector(5.0, 0.0, 0.0));
+	Control->ShowPreviewBody();
+	if (!TestNotNull(TEXT("the prop is held"), Stage->GetHeldItem()))
+	{
+		return false;
+	}
+	UAnimSequence* Clip = MakeClip(Mannequin, TEXT("AS_CreatorHeld"), TEXT("upperarm_r"));
+	FAssetCompilingManager::Get().FinishAllCompilation();
+	Control->Preview(Clip);
+	const auto Follows = [&Stage, &Model, Hand]
+	{
+		const FVector Expected = (Model->HeldItem.Local * Stage->GetBodySocket(Hand)).GetLocation();
+		return Stage->GetHeldItem() && Stage->GetHeldItem()->GetComponentLocation().Equals(Expected, 0.1);
+	};
+	Stage->PoseAt(0.0f);
+	const FVector Start = Stage->GetBodySocket(Hand).GetLocation();
+	TestTrue(TEXT("at the clip's start the prop is at the hand"), Follows());
+	Stage->PoseAt(0.9f);
+	TestFalse(TEXT("the clip moves the hand"), Stage->GetBodySocket(Hand).GetLocation().Equals(Start, 1.0));
+	TestTrue(TEXT("and the prop with it"), Follows());
+
+	Model->HeldItem.Socket = TEXT("no_such_bone");
+	Control->ShowPreviewBody();
+	TestNull(TEXT("a bone the body lacks holds nothing"), Stage->GetHeldItem());
+	Discard(Clip);
 	return true;
 }
 

@@ -10,11 +10,13 @@
 #include "MantleCustomAvatar.h"
 #include "AssetRegistry/AssetData.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/StreamableRenderAsset.h"
 #include "PropertyCustomizationHelpers.h"
 #include "Styling/AppStyle.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/SBoxPanel.h"
 #include "Widgets/SNullWidget.h"
 #include "Widgets/Text/STextBlock.h"
 
@@ -230,42 +232,100 @@ void FMantleClipSlotsModel::RemoveFreeSlot(const FName Slot)
 
 // ---- the widget ----
 
+FText SMantleClipSlots::HelpText(const FMantleClipSlotsModel& InModel)
+{
+	if (InModel.bFreeNamed)
+	{
+		return LOCTEXT("FreeNamedHelp", "Give each clip a name and pick its animation. Scripts play a clip by its name.");
+	}
+	const FText Kept = InModel.Conversion == EMantleClipConversion::SampleOnOwnMesh
+		? LOCTEXT("ConvertOwn", "Each clip is kept on this model's own skeleton. Only animations made for it are listed.")
+		: LOCTEXT("ConvertRetarget", "Each clip is retargeted to Mantle's character.");
+	const bool bAnyRequired = InModel.Slots.ContainsByPredicate([](const FMantleClipSlotDef& Def) { return Def.bRequired; });
+	return bAnyRequired ? FText::Format(LOCTEXT("WithRequired", "{0} Slots marked * need a clip."), Kept) : Kept;
+}
+
 void SMantleClipSlots::Construct(const FArguments& InArgs)
 {
 	Model = InArgs._Model;
-	TSharedRef<SVerticalBox> Box = SNew(SVerticalBox);
 	if (InArgs._ShowPreview)
 	{
-		Box->AddSlot().AutoHeight().Padding(0, 0, 0, 6)
+		SAssignNew(Viewport, SMantleCosmeticPreviewViewport);
+	}
+	SAssignNew(Rows, SVerticalBox);
+	Help = SNew(STextBlock)
+		.AutoWrapText(true)
+		.ColorAndOpacity(FSlateColor::UseSubduedForeground())
+		.Text_Lambda([this] { return Model.IsValid() ? HelpText(*Model) : FText::GetEmpty(); });
+	Arrange(false);
+	RebuildNow();
+}
+
+void SMantleClipSlots::Arrange(bool bInWide)
+{
+	bWide = bInWide;
+	// The widgets stay; only where they sit changes. Detached first: a widget has one parent.
+	ChildSlot[SNullWidget::NullWidget];
+	TSharedRef<SVerticalBox> List = SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
 		[
-			SNew(SBox).HeightOverride(260.0f)
+			Help.ToSharedRef()
+		]
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			Rows.ToSharedRef()
+		];
+	if (!Viewport.IsValid())
+	{
+		ChildSlot[List];
+	}
+	else if (bWide)
+	{
+		// Beside the slots, so the preview takes none of the list's height.
+		ChildSlot
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Top).Padding(0, 0, 8, 0)
 			[
-				SAssignNew(Viewport, SMantleCosmeticPreviewViewport)
+				SNew(SBox).WidthOverride(SidePreviewWidth).HeightOverride(SidePreviewHeight)
+				[
+					Viewport.ToSharedRef()
+				]
+			]
+			+ SHorizontalBox::Slot().FillWidth(1.0f)
+			[
+				List
 			]
 		];
 	}
-	Box->AddSlot().AutoHeight().Padding(0, 0, 0, 6)
-	[
-		SNew(STextBlock)
-		.AutoWrapText(true)
-		.ColorAndOpacity(FSlateColor::UseSubduedForeground())
-		.Text_Lambda([this]
-		{
-			if (Model.IsValid() && Model->bFreeNamed)
-			{
-				return LOCTEXT("FreeNamedHelp", "Give each clip a name and pick its animation. Scripts play a clip by its name.");
-			}
-			return Model.IsValid() && Model->Conversion == EMantleClipConversion::SampleOnOwnMesh
-				? LOCTEXT("ConvertOwn", "Each clip is kept on this model's own skeleton. Only animations made for it are listed. Slots marked * need a clip.")
-				: LOCTEXT("ConvertRetarget", "Each clip is retargeted to Mantle's character. Slots marked * need a clip.");
-		})
-	];
-	Box->AddSlot().AutoHeight()
-	[
-		SAssignNew(Rows, SVerticalBox)
-	];
-	ChildSlot[Box];
-	RebuildNow();
+	else
+	{
+		ChildSlot
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
+			[
+				SNew(SBox).HeightOverride(StackedPreviewHeight)
+				[
+					Viewport.ToSharedRef()
+				]
+			]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				List
+			]
+		];
+	}
+}
+
+void SMantleClipSlots::Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime)
+{
+	SCompoundWidget::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
+	const float Width = AllottedGeometry.GetLocalSize().X;
+	if (Viewport.IsValid() && Width > 0.0f && IsWideEnough(Width) != bWide)
+	{
+		Arrange(!bWide);
+	}
 }
 
 void SMantleClipSlots::Refresh()
@@ -296,6 +356,7 @@ void SMantleClipSlots::ShowPreviewBody()
 	{
 		Viewport->ShowOverlay(Body, nullptr, TMap<int32, UMaterialInterface*>(), TMap<int32, UMaterialInterface*>(), false, Body->GetPathName());
 	}
+	ApplyHeldItem();
 }
 
 void SMantleClipSlots::Preview(UAnimationAsset* Animation)
@@ -308,6 +369,16 @@ void SMantleClipSlots::Preview(UAnimationAsset* Animation)
 	{
 		Viewport->ShowOverlay(Body, nullptr, TMap<int32, UMaterialInterface*>(), TMap<int32, UMaterialInterface*>(), false, Body->GetPathName());
 		Viewport->SetAnimation(Animation);
+		Viewport->FrameClip();
+		ApplyHeldItem();
+	}
+}
+
+void SMantleClipSlots::ApplyHeldItem()
+{
+	if (Viewport.IsValid() && Model.IsValid())
+	{
+		Viewport->SetHeldItem(Model->HeldItem.Mesh.Get(), Model->HeldItem.Socket, Model->HeldItem.Local);
 	}
 }
 
