@@ -842,7 +842,7 @@ namespace
 					EMantleIssueSeverity::Error,
 					LabelOf(Actor),
 					FString::Printf(TEXT("uses the weapon '%s', whose files are not in your project's MantleWeapons folder."), *Spawn->Weapon),
-					TEXT("Pick a weapon from its Weapon list, or make the weapon again with Tools > Mantle > Build a weapon.") });
+					TEXT("Pick a weapon from its Weapon list, or make the weapon again with Tools > Mantle > Build an item.") });
 			}
 		}
 		else if (!FMantleVehicleConverter::IsUploadedId(Props.Weapon))
@@ -851,7 +851,7 @@ namespace
 				EMantleIssueSeverity::Error,
 				LabelOf(Actor),
 				TEXT("has no weapon to leave."),
-				TEXT("Pick one in its Weapon list in the Details panel. Make a weapon first with Tools > Mantle > Build a weapon.") });
+				TEXT("Pick one in its Weapon list in the Details panel. Make a weapon first with Tools > Mantle > Build an item.") });
 		}
 	}
 

@@ -12,6 +12,18 @@
  */
 namespace MantleWeaponBuilderLogic
 {
+	/** Build an item's first choice (mantle #333): which kind of thing is being made. Which screens follow depends on it. */
+	enum class EItemType : uint8
+	{
+		Weapon,
+		Consumable,
+	};
+
+	MANTLEEDITOR_API EItemType ItemTypeOf(EMantleWeaponHold Hold);
+
+	/** Whether an item with this hold brings its own clips (the document's x-clips). A weapon keeps Mantle's animations. */
+	MANTLEEDITOR_API bool TakesClips(EMantleWeaponHold Hold);
+
 	struct FRange
 	{
 		float Min = 0.f;

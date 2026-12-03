@@ -6485,7 +6485,7 @@ void FMantlePlaceAssets::CheckLevel(UWorld* World, TArray<FMantleValidationIssue
 		{
 			OutIssues.Add(FMantleValidationIssue{ EMantleIssueSeverity::Error, FString(),
 				FString::Printf(TEXT("The weapon '%s' %s (%s)."), *Weapon.Name, *Problem, *DescribeUsers(Weapon.UsedBy)),
-				TEXT("Open Tools > Mantle > Build a weapon, press Create weapon again to remake it, then check the place again.") });
+				TEXT("Open Tools > Mantle > Build an item, press Create item again to remake it, then check the place again.") });
 		}
 	}
 }

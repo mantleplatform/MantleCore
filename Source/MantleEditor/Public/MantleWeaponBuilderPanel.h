@@ -3,7 +3,7 @@
 
 #include "CoreMinimal.h"
 
-/** The "Build a weapon" window's tab (#729): registered at module startup, opened from Tools > Mantle. */
+/** The "Build an item" window's tab (#729): registered at module startup, opened from Tools > Mantle. */
 struct MANTLEEDITOR_API FMantleWeaponBuilderPanel
 {
 	static const FName TabName;

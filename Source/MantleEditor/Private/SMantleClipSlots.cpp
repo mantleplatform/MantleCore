@@ -309,6 +309,26 @@ void SMantleClipSlots::Preview(UAnimationAsset* Animation)
 	}
 }
 
+void SMantleClipSlots::PlayClip(UAnimSequence* Clip)
+{
+	if (!Model.IsValid() || !Model->PreviewAs)
+	{
+		Preview(Clip);
+		return;
+	}
+	if (!Viewport.IsValid() || !Clip)
+	{
+		return;
+	}
+	USkeletalMesh* Body = Model->PreviewMesh.Get();
+	UAnimationAsset* Shown = Model->PreviewAs(Clip, Body);
+	if (Body)
+	{
+		Viewport->ShowOverlay(Body, nullptr, TMap<int32, UMaterialInterface*>(), TMap<int32, UMaterialInterface*>(), false, Body->GetPathName());
+		Viewport->SetAnimation(Shown);
+	}
+}
+
 void SMantleClipSlots::RebuildNow()
 {
 	if (!Rows.IsValid() || !Model.IsValid())
@@ -402,7 +422,7 @@ TSharedRef<SWidget> SMantleClipSlots::MakeSlotRow(const FMantleClipSlotDef& Def)
 				.Text(LOCTEXT("Play", "Play"))
 				.OnClicked_Lambda([this, Held, Slot, Index]
 				{
-					Preview(Held->Load(Slot, Index));
+					PlayClip(Held->Load(Slot, Index));
 					return FReply::Handled();
 				})
 			]

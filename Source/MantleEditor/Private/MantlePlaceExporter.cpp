@@ -1554,7 +1554,7 @@ namespace
 			{
 				Errors.Add(FMantleParseError{
 					Path + TEXT("/properties/weapon"),
-					FString::Printf(TEXT("'%s' has no weapon; pick one in its Weapon list (make one first with Tools > Mantle > Build a weapon)"), *Entity.Name) });
+					FString::Printf(TEXT("'%s' has no weapon; pick one in its Weapon list (make one first with Tools > Mantle > Build an item)"), *Entity.Name) });
 			}
 			Entity.Props.Set<FMantleWeaponSpawnProps>(MoveTemp(Props));
 			break;

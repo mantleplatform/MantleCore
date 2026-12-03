@@ -3,6 +3,7 @@
 
 #include "CoreMinimal.h"
 #include "MantleThumbnailChoice.h"
+#include "MantleWeaponBuilderLogic.h"
 #include "MantleBuilderKind.h"
 #include "MantleLibraryPublish.h"
 #include "MantleWeaponBuilderKind.h"
@@ -13,6 +14,9 @@
 #include "Widgets/SCompoundWidget.h"
 
 class SMantleBuilderViewport;
+class SMantleClipSlots;
+class UAnimSequence;
+struct FMantleClipSlotsModel;
 struct FPropertyChangedEvent;
 
 namespace MantleWeaponBuilderPanelPrivate
@@ -22,8 +26,8 @@ namespace MantleWeaponBuilderPanelPrivate
 }
 
 /**
- * The "Build a weapon" window (#729): a guided flow, one decision per screen, that turns a creator's 3D model into a
- * saved weapon source. The rules that need no window live in MantleWeaponBuilderLogic.
+ * The "Build an item" window (#729, mantle #333): a guided flow, one decision per screen, that turns a creator's 3D model into a
+ * saved item: a weapon or a consumable. The rules that need no window live in MantleWeaponBuilderLogic.
  */
 class SMantleWeaponBuilder : public SCompoundWidget
 {
@@ -37,10 +41,14 @@ public:
 private:
 	friend class FMantleWeaponBuilderPanelSaveReopenTest;
 	friend class FMantleWeaponBuilderPanelAssetInvalidationTest;
+	friend class FMantleBuildAnItemScreensTest;
 
 	TArray<FMantleBuilderStep> MakeSteps();
 
+	TSharedRef<SWidget> MakeTypeStep();
 	TSharedRef<SWidget> MakeKindStep();
+	/** The Animations screen of an item that brings its own clips: the shared Clips control bound to the source. */
+	TSharedRef<SWidget> MakeAnimationsStep();
 	TSharedRef<SWidget> MakeModelStep();
 	TSharedRef<SWidget> MakeSizeStep();
 	TSharedRef<SWidget> MakePointsStep();
@@ -54,6 +62,11 @@ private:
 	void SaveThumbnailChoice(const FString& SafeName);
 
 	TSharedRef<SWidget> MakeHoldCard(EMantleWeaponHold Hold);
+	TSharedRef<SWidget> MakeTypeCard(MantleWeaponBuilderLogic::EItemType Type);
+	/** The first screen's pick: Weapon goes back to the weapon hold last chosen. */
+	void SetItemType(MantleWeaponBuilderLogic::EItemType Type);
+	/** Draws the screens again when the item type changed (each type has its own). */
+	void RefreshStepsForType();
 
 	void SetHold(EMantleWeaponHold Hold);
 	void LoadSourceAsset(UMantleWeaponSource* Source);
@@ -96,6 +109,15 @@ private:
 	TWeakPtr<SMantleBuilderViewport> SizeViewport;
 	TWeakPtr<SMantleBuilderViewport> PointViewport;
 	TSharedPtr<SMantleBuilderFlow> Flow;
+	/** The type the flow's screens are for. */
+	MantleWeaponBuilderLogic::EItemType StepsType = MantleWeaponBuilderLogic::EItemType::Weapon;
+	EMantleWeaponHold LastWeaponHold = EMantleWeaponHold::Rifle;
+	/** The Animations screen's data, and the clip its preview is playing (kept alive while it plays). */
+	TSharedPtr<FMantleClipSlotsModel> ClipsModel;
+	TStrongObjectPtr<UAnimSequence> PreviewedClip;
+	FString ClipPreviewError;
+	/** FMantleItemClips::Problems of the picked clips; the Animations screen does not go on while it says something. */
+	FString ClipProblems;
 	bool bNameEdited = false;
 	/** The safe name of the weapon this window already created, so pressing Create again updates it instead of picking a new name. */
 	FString CreatedSafeName;

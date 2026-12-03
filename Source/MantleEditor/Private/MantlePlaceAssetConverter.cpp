@@ -3754,7 +3754,7 @@ bool FMantlePlaceAssetConverter::ConvertWeapon(const FMantleGatheredWeapon& Weap
 	if (!Mesh || !FFileHelper::LoadFileToString(Text, *AMantleWeaponSpawnPoint::BuiltDocumentFile(Weapon.Name)))
 	{
 		Out.Issues.Add(ErrorIssue(FString::Printf(TEXT("The weapon '%s' could not be loaded."), *Weapon.Name),
-			TEXT("Open Tools > Mantle > Build a weapon and press Create weapon again, then publish again.")));
+			TEXT("Open Tools > Mantle > Build an item and press Create item again, then publish again.")));
 		return false;
 	}
 	FMantleBuiltWeaponParts Parts;
@@ -3762,7 +3762,7 @@ bool FMantlePlaceAssetConverter::ConvertWeapon(const FMantleGatheredWeapon& Weap
 	if (!Problem.IsEmpty())
 	{
 		Out.Issues.Add(ErrorIssue(FString::Printf(TEXT("The weapon '%s' %s."), *Weapon.Name, *Problem),
-			TEXT("Open Tools > Mantle > Build a weapon and press Create weapon again, then publish again.")));
+			TEXT("Open Tools > Mantle > Build an item and press Create item again, then publish again.")));
 		return false;
 	}
 	FMantleConvertedWeapon Converted;
@@ -3896,7 +3896,7 @@ bool FMantlePlaceAssetConverter::ConvertWeapon(const FMantleGatheredWeapon& Weap
 			Out.Clips.Add(MoveTemp(Upload));
 		}
 	}
-	// #124: its library picture, from the creator's choice (the weapon builder's Thumbnail step) or Automatic: the model in the catalog's thumbnail scene. A texture
+	// #124: its library picture, from the creator's choice (the item builder's Thumbnail step) or Automatic: the model in the catalog's thumbnail scene. A texture
 	// upload beside the weapon's, like a vehicle's, named on its library item. A weapon that cannot get one (no renderer) publishes without, as before.
 	{
 		FMantleThumbnailChoice Choice;
@@ -3917,19 +3917,19 @@ bool FMantlePlaceAssetConverter::ConvertWeapon(const FMantleGatheredWeapon& Weap
 			Converted.ThumbnailKey = Out.AddTexture(MoveTemp(Texture));
 			if (!Picture.Warning.IsEmpty())
 			{
-				Out.Issues.Add(WarningIssue(FString::Printf(TEXT("The weapon '%s' thumbnail: %s"), *Weapon.Name, *Picture.Warning), TEXT("Use a bigger picture in the weapon builder's Thumbnail step.")));
+				Out.Issues.Add(WarningIssue(FString::Printf(TEXT("The weapon '%s' thumbnail: %s"), *Weapon.Name, *Picture.Warning), TEXT("Use a bigger picture in the item builder's Thumbnail step.")));
 			}
 		}
 		else if (Choice.Mode == EMantleThumbnailMode::Custom)
 		{
 			Out.Issues.Add(ErrorIssue(FString::Printf(TEXT("The weapon '%s' thumbnail's custom image could not be used: %s"), *Weapon.Name, *Picture.Error),
-				TEXT("Open Tools > Mantle > Build a weapon, choose another picture in the Thumbnail step, press Create weapon, then publish again.")));
+				TEXT("Open Tools > Mantle > Build an item, choose another picture in the Thumbnail step, press Create item, then publish again.")));
 			return false;
 		}
 		else if (FMantleCosmeticThumbnail::CanCapture())
 		{
 			Out.Issues.Add(WarningIssue(FString::Printf(TEXT("The weapon '%s' thumbnail could not be taken (%s), so its library card has no picture."), *Weapon.Name, *Picture.Error),
-				TEXT("Publish again; if it keeps happening, choose a Custom image in the weapon builder's Thumbnail step.")));
+				TEXT("Publish again; if it keeps happening, choose a Custom image in the item builder's Thumbnail step.")));
 		}
 	}
 	Out.Weapons.Add(MoveTemp(Converted));

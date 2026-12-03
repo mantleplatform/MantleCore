@@ -999,18 +999,18 @@ namespace MantlePreviewExportPrivate
 				Loaded.Mesh = LoadObject<USkeletalMesh>(nullptr, *Weapon.MeshObjectPath);
 				if (!Loaded.Mesh)
 				{
-					Result.Errors.Add(FString::Printf(TEXT("The 3D model of your weapon %s was not found. Press Create weapon again, then try Test locally."), *Weapon.Name));
+					Result.Errors.Add(FString::Printf(TEXT("The 3D model of your weapon %s was not found. Press Create item again, then try Test locally."), *Weapon.Name));
 					return false;
 				}
 				if (!FFileHelper::LoadFileToString(Loaded.DocumentText, *Weapon.DocumentFile))
 				{
-					Result.Errors.Add(FString::Printf(TEXT("The settings file of your weapon %s was not found. Press Create weapon again, then try Test locally."), *Weapon.Name));
+					Result.Errors.Add(FString::Printf(TEXT("The settings file of your weapon %s was not found. Press Create item again, then try Test locally."), *Weapon.Name));
 					return false;
 				}
 				Loaded.MeshName = FMantlePreviewExport::ReadWeaponMeshName(Loaded.DocumentText);
 				if (Loaded.MeshName.IsEmpty() || !MantlePreviewLaunch::IsBundleRelativePath(Weapon.BundleFile()))
 				{
-					Result.Errors.Add(FString::Printf(TEXT("The settings file of your weapon %s does not name its 3D model. Press Create weapon again, then try Test locally."), *Weapon.Name));
+					Result.Errors.Add(FString::Printf(TEXT("The settings file of your weapon %s does not name its 3D model. Press Create item again, then try Test locally."), *Weapon.Name));
 					return false;
 				}
 			}

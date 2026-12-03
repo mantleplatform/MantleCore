@@ -31,7 +31,7 @@ FString FMantleWeaponPublishSource::ProblemWith(const FString& WeaponName)
 	FString Text;
 	if (!FFileHelper::LoadFileToString(Text, *AMantleWeaponSpawnPoint::BuiltDocumentFile(WeaponName)))
 	{
-		return FString::Printf(TEXT("The weapon '%s' has no settings file. Press Create weapon, then Publish."), *WeaponName);
+		return FString::Printf(TEXT("The weapon '%s' has no settings file. Press Create item, then Publish."), *WeaponName);
 	}
 	const FString Problem = FMantlePlaceAssets::WeaponDocumentProblem(WeaponName, Text);
 	if (!Problem.IsEmpty())
@@ -40,7 +40,7 @@ FString FMantleWeaponPublishSource::ProblemWith(const FString& WeaponName)
 	}
 	if (!IFileManager::Get().FileExists(*(FPaths::ProjectContentDir() / TEXT("MantleWeapons") / WeaponName / (TEXT("SKM_") + WeaponName + TEXT(".uasset")))))
 	{
-		return FString::Printf(TEXT("The weapon '%s' has no 3D model. Press Create weapon, then Publish."), *WeaponName);
+		return FString::Printf(TEXT("The weapon '%s' has no 3D model. Press Create item, then Publish."), *WeaponName);
 	}
 	return FString();
 }
@@ -65,7 +65,7 @@ bool FMantleWeaponPublishSource::Prepare(FMantleValidationResult& OutValidation,
 	Dependencies = FMantlePlaceDependencies();
 	if (!Dependencies.AddBuiltWeapon(WeaponName, WeaponName))
 	{
-		OutMessage = FString::Printf(TEXT("The weapon '%s' could not be loaded. Press Create weapon again, then Publish."), *WeaponName);
+		OutMessage = FString::Printf(TEXT("The weapon '%s' could not be loaded. Press Create item again, then Publish."), *WeaponName);
 		return false;
 	}
 	// The gathered model and materials are held only weakly; keep them until the conversion is done.

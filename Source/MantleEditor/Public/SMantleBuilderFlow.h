@@ -51,6 +51,11 @@ public:
 	/** Builds the current step's content again, e.g. after something it shows has changed. */
 	void Refresh();
 
+	/** Replaces the steps (a builder whose screens depend on an earlier choice) and stays on the current one, drawing the bar and content again. */
+	void SetSteps(const TArray<FMantleBuilderStep>& InSteps);
+
+	const TArray<FMantleBuilderStep>& GetSteps() const { return Steps; }
+
 private:
 	TSharedRef<SWidget> MakeStepBar();
 	TSharedRef<SWidget> MakeStepButton(int32 Index);
@@ -59,6 +64,7 @@ private:
 	FReply OnNext();
 
 	TArray<FMantleBuilderStep> Steps;
+	TSharedPtr<SBox> BarBox;
 	FText FinishLabel;
 	FSimpleDelegate OnFinish;
 	int32 Current = 0;

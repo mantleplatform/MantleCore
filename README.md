@@ -83,7 +83,7 @@ These are all in the **Mantle** dropdown:
 | Tool | What it does | Docs |
 |---|---|---|
 | **Build a vehicle...** | Makes a drivable vehicle from your own 3D model. | [Vehicles](https://mantleplatform.com/docs/creators/vehicles/) |
-| **Build a weapon...** | Turns a 3D model into a gun, bow, blade or other weapon. | [Weapons](https://mantleplatform.com/docs/creators/weapons/) |
+| **Build an item...** | Turns a 3D model into an item: a gun, bow, blade or other weapon, or a consumable with its own animations. | [Weapons](https://mantleplatform.com/docs/creators/weapons/) |
 | **Cosmetics...** | Publishes avatars, hair, clothing, accessories and emotes. | [Avatars and emotes](https://mantleplatform.com/docs/creators/avatars-emotes/), [Clothing](https://mantleplatform.com/docs/creators/clothing/) |
 | **Library...** | Finds vehicles, weapons and script packages, yours or other creators' public ones, and adds them to your place. | [Script packages](https://mantleplatform.com/docs/creators/script-packages/) |
 | **Voxelize selected meshes** | Turns meshes into a block world, or smooth ground, that players can dig and build in. | [Block worlds](https://mantleplatform.com/docs/creators/block-worlds/) |

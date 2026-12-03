@@ -150,6 +150,16 @@ EMantleWeaponHold MantleWeaponBuilderLogic::FromFitHold(EMantleWeaponFitHold Hol
 	return static_cast<EMantleWeaponHold>(static_cast<uint8>(Hold));
 }
 
+MantleWeaponBuilderLogic::EItemType MantleWeaponBuilderLogic::ItemTypeOf(EMantleWeaponHold Hold)
+{
+	return Hold == EMantleWeaponHold::Consumable ? EItemType::Consumable : EItemType::Weapon;
+}
+
+bool MantleWeaponBuilderLogic::TakesClips(EMantleWeaponHold Hold)
+{
+	return FMantleWeaponDocument::GetHoldInfo(ToDocHold(Hold)).bHasClips;
+}
+
 bool MantleWeaponBuilderLogic::IsHoldAvailable(EMantleWeaponHold Hold)
 {
 	// Every hold is available.
@@ -363,7 +373,7 @@ FText MantleWeaponBuilderLogic::MissingModelMessage(EMantleWeaponHold Hold)
 {
 	return Hold == EMantleWeaponHold::Unarmed
 		? LOCTEXT("FistWeaponNeedsModel", "Fist weapons need a 3D model: pick the model of the knuckles, claws or gauntlet the hand wears.")
-		: LOCTEXT("WeaponNeedsModel", "Pick the 3D model of your weapon.");
+		: LOCTEXT("ItemNeedsModel", "Pick the 3D model of your item.");
 }
 
 FMantleWeaponTuning MantleWeaponBuilderLogic::DefaultTuning(EMantleWeaponHold Hold)
