@@ -2655,6 +2655,11 @@ void FMantlePlaceAssets::QueueWeaponPartsOf(const FString& WeaponId, const FMant
 			}
 		}
 	}
+	// A consumable's or an item's own clips (#333): played on its holder, and their lengths timed by the server (which reads only their headers).
+	for (const FString& Clip : Named.Clips)
+	{
+		QueuePart(Clip, EAssetKind::AnimClip, false);
+	}
 	QueueMaterialsOf(WeaponId, MaterialIds);
 	QueueSoundsOf(WeaponId, Named.Sounds);
 	// The hotbar icon is a color texture, as a livery is; a dedicated server draws no hotbar and fetches none.
