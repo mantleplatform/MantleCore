@@ -27,6 +27,18 @@ namespace MantleHandAttach
 	 */
 	MANTLERUNTIME_API FPalm FindPalm(const USkeletalMesh& Body, bool bRightHand);
 
+	/**
+	 * A hand bone's rotation in the body's mesh space (forward +Y, up +Z) with the arm in the relaxed carry: the first frame of
+	 * M_Relaxed_Stand_Idle_Loop.
+	 */
+	MANTLERUNTIME_API FQuat RelaxedHandInBody(bool bRightHand);
+
+	/**
+	 * The grip of an item whose creator placed none, as a GripInMesh for AttachToPalm: the bottom center of MeshBounds (the item mesh's, in its
+	 * own space) sits in the palm, and with the arm in the relaxed carry the mesh stands upright, its +Z up and its +X forward.
+	 */
+	MANTLERUNTIME_API FTransform DefaultGripInMesh(const FBox& MeshBounds, bool bRightHand);
+
 	/** Attaches each of Items to Body with the grip point (GripInMesh, in the item mesh's space) in the palm. */
 	MANTLERUNTIME_API void AttachToPalm(TConstArrayView<USceneComponent*> Items, USkeletalMeshComponent& Body, bool bRightHand,
 		const FTransform& GripInMesh);
