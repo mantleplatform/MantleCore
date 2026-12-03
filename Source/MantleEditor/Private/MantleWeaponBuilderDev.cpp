@@ -4,11 +4,12 @@
 #include "MantleWeaponBuilderLogic.h"
 #include "MantleWeaponSource.h"
 #include "MantleRuntime.h"
+#include "Animation/AnimSequence.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "HAL/IConsoleManager.h"
 
-// Dev command (#840): `Mantle.Dev.BuildWeapon <Name> <Hold> [MeshPath] [flip] [full] [stick] [pickup] [blast=<cm>] [fuse=<s>] [speed=<cm/s>] [linger=<s>] [lingerdps=<n>] [lingerradius=<cm>] [charges=<n>] [refill=<s>] [beamdps=<n>] [beamseconds=<s>]` makes a builder weapon without the panel, the way
+// Dev command (#840): `Mantle.Dev.BuildWeapon <Name> <Hold> [MeshPath] [flip] [full] [stick] [pickup] [blast=<cm>] [fuse=<s>] [speed=<cm/s>] [linger=<s>] [lingerdps=<n>] [lingerradius=<cm>] [charges=<n>] [refill=<s>] [beamdps=<n>] [beamseconds=<s>] [holdclip= useclip= equipclip= putawayclip=<animation>]` makes a builder weapon without the panel, the way
 // its Create does: a source with the hold's default tuning and the model, exported to
 // /Game/MantleWeapons/<Name>. flip is the panel's Flip (front and back swapped); full turns on a melee weapon's whole
 // kit (four-stage combo, charged heavy, block). A staff's choices: charges (how many casts), refill (seconds to get one back), beamdps and beamseconds
@@ -155,6 +156,23 @@ namespace MantleWeaponBuilderDev
 			{
 				Source->Projectile.Model = TSoftObjectPtr<UObject>(FSoftObjectPath(Value));
 			}
+			// A consumable's or a usable item's own clips (mantle #333): the Animations screen's four slots.
+			else if (Key == TEXT("holdclip"))
+			{
+				Source->ClipHold = TSoftObjectPtr<UAnimSequence>(FSoftObjectPath(Value));
+			}
+			else if (Key == TEXT("useclip"))
+			{
+				Source->ClipUse = TSoftObjectPtr<UAnimSequence>(FSoftObjectPath(Value));
+			}
+			else if (Key == TEXT("equipclip"))
+			{
+				Source->ClipEquip = TSoftObjectPtr<UAnimSequence>(FSoftObjectPath(Value));
+			}
+			else if (Key == TEXT("putawayclip"))
+			{
+				Source->ClipPutAway = TSoftObjectPtr<UAnimSequence>(FSoftObjectPath(Value));
+			}
 			else if (Key == TEXT("element"))
 			{
 				const int64 Style = StaticEnum<EMantleWeaponSourceStyle>()->GetValueByNameString(Value);
@@ -191,7 +209,7 @@ namespace MantleWeaponBuilderDev
 	static FAutoConsoleCommand GBuildWeaponCommand(
 		TEXT("Mantle.Dev.BuildWeapon"),
 		TEXT("Mantle.Dev.BuildWeapon <Name> <Hold> [MeshPath] [flip] [full] [stick] [pickup] [packframe] -- the weapon builder's Create without the panel (default tuning, auto fit; flip: the panel's Flip; full: combo, charge and block; stick, pickup: a bow's arrows; charges=, refill=, beamdps=, beamseconds=: a staff's casts and beam; packframe: a pack gun mesh turned bore-forward on its own hand and sight sockets; ")
-		TEXT("#905: delivery=projectile|beam on a gun, speed=, gravity=, blast=, round=<mesh path>, beamradius=, beamrange=, element=<Laser|Fire|...>), ")
+		TEXT("#905: delivery=projectile|beam on a gun, speed=, gravity=, blast=, round=<mesh path>, beamradius=, beamrange=, element=<Laser|Fire|...>; #333: holdclip=, useclip=, equipclip=, putawayclip=<animation path> on a consumable or a usable item), ")
 		TEXT("exported to /Game/MantleWeapons/<Name>. Logs MANTLE_BUILD_WEAPON_OK or MANTLE_BUILD_WEAPON_FAILED."),
 		FConsoleCommandWithArgsDelegate::CreateStatic(&BuildWeapon));
 }
