@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleAnimClipWriter.h"
+#include "MantleAnimPack.h"
 #include "MantleAvatarContract.h"
 #include "MantleBuiltInMannequin.h"
 #include "MantleCreatorClips.h"
@@ -279,6 +280,73 @@ bool FMantleCreatorClipsDocumentTest::RunTest(const FString& Parameters)
 	FString Why;
 	TestFalse(TEXT("a clip without an id stops the upload"), Set.WeaponBytes(Converted, Bytes, Why));
 	TestTrue(TEXT("and says which"), Why.Contains(TEXT("hold")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleAnimPackTest, "Mantle.CreatorClips.AnAnimPackConvertsOnAnyRigAndWritesItsDocument",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMantleAnimPackTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCreatorClipsTestPrivate;
+	FString Error;
+	USkeletalMesh* Foreign = MakeForeignMesh(Error);
+	if (!TestNotNull(FString::Printf(TEXT("a mesh on a rig of its own (%s)"), *Error), Foreign))
+	{
+		return false;
+	}
+	UAnimSequence* Sequence = MakeClip(Foreign, TEXT("AS_PackForeign"), TEXT("foo_a"));
+	ON_SCOPE_EXIT
+	{
+		Discard(Sequence);
+		Discard(Foreign);
+	};
+
+	// Any rig: sampled over its own mesh, the document's skeleton is the mesh's hash; without a mesh a rig that is none of Mantle's is refused.
+	FMantleCreatorClip Own;
+	FString Skeleton;
+	if (!TestTrue(FString::Printf(TEXT("a clip on its own rig converts (%s)"), *Error), FMantleAnimPack::ConvertClip(Sequence, Foreign, Own, Skeleton, Error)))
+	{
+		return false;
+	}
+	TestEqual(TEXT("its skeleton field is the rig's hash"), Skeleton, FMantleSkeletonHash::Compute(Foreign->GetRefSkeleton()));
+	FMantleCreatorClip Refused;
+	FString RefusedSkeleton;
+	FString Why;
+	TestFalse(TEXT("with no mesh it must be a Mantle body"), FMantleAnimPack::ConvertClip(Sequence, nullptr, Refused, RefusedSkeleton, Why));
+	TestTrue(TEXT("and the skeleton field stays empty"), RefusedSkeleton.IsEmpty());
+
+	// The pack's checks.
+	TestEqual(TEXT("a pack with clips and names is fine"), FMantleAnimPack::CheckPack(TArray<FString>{ TEXT("wave"), TEXT("Sit") }).Num(), 0);
+	TestEqual(TEXT("no clips is refused"), FMantleAnimPack::CheckPack(TArray<FString>()).Num(), 1);
+	TestEqual(TEXT("a repeated name (any case) is refused"), FMantleAnimPack::CheckPack(TArray<FString>{ TEXT("wave"), TEXT("Wave") }).Num(), 1);
+	TestEqual(TEXT("an empty name is refused"), FMantleAnimPack::CheckPack(TArray<FString>{ TEXT("") , TEXT("x") }).Num(), 1);
+	TArray<FString> Many;
+	for (int32 Index = 0; Index <= FMantleAnimPack::MaxClips; ++Index)
+	{
+		Many.Add(FString::Printf(TEXT("c%d"), Index));
+	}
+	TestEqual(TEXT("one over the dependency limit is refused"), FMantleAnimPack::CheckPack(Many).Num(), 1);
+	Many.Pop();
+	TestEqual(TEXT("exactly the limit is fine"), FMantleAnimPack::CheckPack(Many).Num(), 0);
+
+	// The document: format, then {name, asset, skeleton} in the order given.
+	const TArray<FMantleAnimPack::FEntry> Entries = { { TEXT("wave"), TEXT("ast_u1"), TEXT("uefn") }, { TEXT("spin"), TEXT("ast_u2"), Skeleton } };
+	const FString Text = FMantleAnimPack::WriteDocument(Entries);
+	TSharedPtr<FJsonObject> Root;
+	if (!TestTrue(TEXT("the document is JSON"), FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Root) && Root.IsValid()))
+	{
+		return false;
+	}
+	TestEqual(TEXT("its format"), Root->GetStringField(TEXT("format")), FString(FMantleAnimPack::DocumentFormat()));
+	const TArray<TSharedPtr<FJsonValue>>* Clips = nullptr;
+	if (TestTrue(TEXT("it lists its clips"), Root->TryGetArrayField(TEXT("clips"), Clips) && Clips && Clips->Num() == 2))
+	{
+		const TSharedPtr<FJsonObject> Second = (*Clips)[1]->AsObject();
+		TestEqual(TEXT("second name"), Second->GetStringField(TEXT("name")), FString(TEXT("spin")));
+		TestEqual(TEXT("second asset"), Second->GetStringField(TEXT("asset")), FString(TEXT("ast_u2")));
+		TestEqual(TEXT("second skeleton"), Second->GetStringField(TEXT("skeleton")), Skeleton);
+	}
 	return true;
 }
 
