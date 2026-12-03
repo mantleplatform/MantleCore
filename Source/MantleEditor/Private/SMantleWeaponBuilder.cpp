@@ -106,6 +106,7 @@ namespace MantleWeaponBuilderPanelPrivate
 			? LOCTEXT("DeliveryBeamGun", "Beam (laser, flamethrower)")
 			: LOCTEXT("DeliveryBeam", "Held beam");
 		case EMantleWeaponSourceDelivery::Use: return LOCTEXT("DeliveryUse", "Use it up");
+		case EMantleWeaponSourceDelivery::Signal: return LOCTEXT("DeliverySignal", "Your script decides");
 		}
 		return FText::GetEmpty();
 	}
@@ -815,7 +816,7 @@ void FMantleWeaponBuilderPanel::RegisterTab()
 {
 	FGlobalTabmanager::Get()->RegisterNomadTabSpawner(TabName, FOnSpawnTab::CreateStatic(&MantleWeaponBuilderPanelPrivate::SpawnWeaponBuilderTab))
 		.SetDisplayName(LOCTEXT("TabTitle", "Build an item"))
-		.SetTooltipText(LOCTEXT("TabTooltip", "Turn a 3D model into an item players can use: a weapon or a consumable."))
+		.SetTooltipText(LOCTEXT("TabTooltip", "Turn a 3D model into an item players can use: a weapon, a consumable or a usable item."))
 		.SetMenuType(ETabSpawnerMenuType::Hidden);
 }
 

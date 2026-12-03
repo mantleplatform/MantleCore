@@ -850,7 +850,7 @@ void FillMantleSection(FToolMenuSection& Section)
 	Section.AddMenuEntry(
 		TEXT("MantleBuildWeapon"),
 		LOCTEXT("BuildItemLabel", "Build an item..."),
-		LOCTEXT("BuildItemTooltip", "Turn a 3D model into an item players can use: a gun, a bow, a blade or another weapon, or a consumable."),
+		LOCTEXT("BuildItemTooltip", "Turn a 3D model into an item players can use: a weapon such as a gun, bow or blade, a consumable, or a usable item."),
 		FSlateIcon(),
 		FUIAction(FExecuteAction::CreateStatic(&FMantleWeaponBuilderPanel::TryInvokeTab)));
 
