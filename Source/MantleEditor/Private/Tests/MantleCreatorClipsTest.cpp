@@ -109,9 +109,15 @@ bool FMantleCreatorClipsUefnTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	TestEqual(TEXT("it is sampled over the UEFN mannequin's bones: its skeleton hash"), Clip.SkeletonHash, FMantleSkeletonHash::Compute(Mannequin->GetRefSkeleton()));
+	// The clip's bone table is the contract's uefn skeleton in its order (the backend hashes the same table), whatever mesh it was sampled over.
+	const FMantleContractSkeleton* Fixture = Contract->FindSkeleton(Contract->EmoteSkeleton);
+	if (!TestNotNull(TEXT("the contract's uefn skeleton"), Fixture))
+	{
+		return false;
+	}
+	TestEqual(TEXT("its skeleton hash is the uefn fixture's"), Clip.SkeletonHash, FMantleSkeletonHash::Compute(Fixture->Bones, Fixture->Parents));
 	TestEqual(TEXT("one frame per 30th of a second, and the first"), Clip.Frames, 31);
-	TestEqual(TEXT("the bone table is the mannequin's"), Clip.Bones, Mannequin->GetRefSkeleton().GetRawBoneNum());
+	TestEqual(TEXT("the bone table is the fixture's"), Clip.Bones, Fixture->Bones.Num());
 	TestTrue(TEXT("the pelvis has a track"), Clip.Tracks >= 1);
 	TestTrue(TEXT("it has bytes and a hash"), Clip.Bytes.Num() > 8 && Clip.Hash.StartsWith(TEXT("sha256:")));
 	TestTrue(TEXT("the file starts as MAN1"), Clip.Bytes.Num() >= 4 && FMemory::Memcmp(Clip.Bytes.GetData(), "MAN1", 4) == 0);

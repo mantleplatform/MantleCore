@@ -17,6 +17,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/FileHelper.h"
+#include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 #include "Dom/JsonObject.h"
@@ -33,13 +34,31 @@ namespace MantleCreatorClipsPrivate
 		return FMantleValidationIssue{ Severity, FString(), Problem, Remedy };
 	}
 
-	/** Samples Sequence over Mesh's bones and encodes it as a place clip. */
-	bool SampleAndEncode(const UAnimSequence* Sequence, const USkeletalMesh* Mesh, FMantleCreatorClip& Out, FString& OutError)
+	/**
+	 * Samples Sequence over Mesh's bones and encodes it as a place clip. Fixture, when given (the contract's uefn skeleton): the clip's bone
+	 * table is the fixture's, in the fixture's order, whatever Mesh has (the plugin's built-in mannequin lacks the prop and virtual bones
+	 * that the backend's uefn skeleton carries, and a project's own mannequin may have more), so every UEFN clip hashes the same. Tracks
+	 * bind by bone name, a bone with no track keeps its rest pose, and a track on a bone the fixture does not have is dropped.
+	 */
+	bool SampleAndEncode(const UAnimSequence* Sequence, const USkeletalMesh* Mesh, FMantleCreatorClip& Out, FString& OutError, const FMantleContractSkeleton* Fixture = nullptr)
 	{
 		FMantleAnimClipData Clip;
 		if (!FMantleAnimClipWriter::SampleOnMesh(Sequence, Mesh, FMantlePlaceAssetLimits::ClipFrameRate, Clip, OutError))
 		{
 			return false;
+		}
+		if (Fixture)
+		{
+			Clip.Tracks.RemoveAll([Fixture](const FMantleAnimClipTrackData& Track) { return Fixture->Find(Track.Bone) == INDEX_NONE; });
+			if (Clip.Tracks.IsEmpty())
+			{
+				OutError = FString::Printf(TEXT("%s animates no bone of the UEFN skeleton."), *Sequence->GetName());
+				return false;
+			}
+			Clip.SkeletonBones = Fixture->Bones;
+			Clip.SkeletonParents = Fixture->Parents;
+			Clip.SkeletonHash = FMantleSkeletonHash::Compute(Clip.SkeletonBones, Clip.SkeletonParents);
+			FMantleAnimClipWriter::Canonicalize(Clip);
 		}
 		Out.Bytes = FMantleAnimClipWriter::Encode(Clip);
 		Out.Hash = FMantleSha256::AssetHash(Out.Bytes);
@@ -83,7 +102,7 @@ bool FMantleCreatorClips::ConvertToUefn(UAnimSequence* Sequence, FMantleCreatorC
 	}
 	if (SkeletonId == Contract->EmoteSkeleton)
 	{
-		if (!SampleAndEncode(Sequence, Target, Out, OutError))
+		if (!SampleAndEncode(Sequence, Target, Out, OutError, Contract->FindSkeleton(Contract->EmoteSkeleton)))
 		{
 			return false;
 		}
@@ -95,10 +114,10 @@ bool FMantleCreatorClips::ConvertToUefn(UAnimSequence* Sequence, FMantleCreatorC
 	FString HandsNote;
 	FMantleCreatorClip Made;
 	const bool bOk = FMantleEmoteRetarget::RetargetAndUse(Sequence, SkeletonId, Source, Target, *Contract,
-		[&Made, Sequence, Target](UAnimSequence& Retargeted, FString& OutUseError)
+		[&Made, Sequence, Target, Fixture = Contract->FindSkeleton(Contract->EmoteSkeleton)](UAnimSequence& Retargeted, FString& OutUseError)
 		{
 			FString SampleError;
-			if (!SampleAndEncode(&Retargeted, Target, Made, SampleError))
+			if (!SampleAndEncode(&Retargeted, Target, Made, SampleError, Fixture))
 			{
 				OutUseError = FString::Printf(TEXT("the retargeted %s could not be read: %s"), *Sequence->GetName(), *SampleError);
 				return false;
@@ -110,6 +129,8 @@ bool FMantleCreatorClips::ConvertToUefn(UAnimSequence* Sequence, FMantleCreatorC
 		return false;
 	}
 	Out = MoveTemp(Made);
+	UE_LOG(LogMantleCreatorClips, Log, TEXT("MANTLE_CREATOR_CLIP_RETARGETED %s skeleton=%s retargeter=%s"), *Sequence->GetPathName(), *SkeletonId,
+		*FPackageName::ObjectPathToObjectName(FString(FMantleEmoteRetarget::RetargeterPathFor(SkeletonId))));
 	Out.Note = FString::Printf(TEXT("%s retargeted from the %s skeleton (played on %s, %s) onto %s."), *Sequence->GetName(), *SkeletonId,
 		Source ? *Source->GetName() : TEXT("none"), *SourceFrom, *Target->GetName());
 	if (!HandsNote.IsEmpty())
