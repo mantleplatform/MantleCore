@@ -651,7 +651,10 @@ bool FMantleEmoteRetarget::IsBodyBone(const FName Bone)
 {
 	const FString Name = Bone.ToString();
 	static const TSet<FString> NotBody = { TEXT("interaction"), TEXT("center_of_mass"), TEXT("attach"), TEXT("props_root"), TEXT("prop_01"), TEXT("poi") };
+	// The contract's UE4 and UE5 Mannequin fixtures also list a jaw and the dyn_ secondary-motion bones (hair, chest, back, cloth, tail),
+	// which Epic's own mannequin skeletons do not have: a clip made on one of those must still read as it.
 	return !Name.StartsWith(TEXT("ik_"), ESearchCase::IgnoreCase) && !Name.StartsWith(TEXT("VB "), ESearchCase::CaseSensitive)
+		&& !Name.StartsWith(TEXT("dyn_"), ESearchCase::IgnoreCase) && Name != TEXT("jaw")
 		&& !Name.Contains(TEXT("corrective"), ESearchCase::IgnoreCase) && !NotBody.Contains(Name);
 }
 
