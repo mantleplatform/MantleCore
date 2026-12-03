@@ -2,6 +2,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Animation/AnimSequence.h"
 #include "MantleThumbnailChoice.h"
 #include "MantleWeaponBuilderLogic.h"
 #include "MantleBuilderKind.h"
@@ -15,7 +16,6 @@
 
 class SMantleBuilderViewport;
 class SMantleClipSlots;
-class UAnimSequence;
 struct FMantleClipSlotsModel;
 struct FPropertyChangedEvent;
 

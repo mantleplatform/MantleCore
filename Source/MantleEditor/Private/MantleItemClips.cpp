@@ -10,6 +10,7 @@
 #include "MantleWeaponSource.h"
 
 #include "Animation/AnimSequence.h"
+#include "Animation/IAnimationSequenceCompiler.h"
 #include "Animation/Skeleton.h"
 #include "Engine/SkeletalMesh.h"
 
@@ -94,6 +95,14 @@ FString FMantleItemClips::Problems(const FMantleClipSlotsModel& Model)
 				*Def.Label.ToString(), *Sequence->GetName()));
 			continue;
 		}
+		// Another mannequin's clip is retargeted from a body of its own skeleton, so the project needs one.
+		if (Contract && FMantleEmoteRetarget::IdentifySkeleton(Skeleton, *Contract) != Contract->EmoteSkeleton
+			&& !FMantleEmoteRetarget::ChooseSourceMesh(const_cast<UAnimSequence*>(Sequence), nullptr))
+		{
+			Lines.Add(FString::Printf(TEXT("%s: no skeletal mesh in this project uses %s's skeleton, so it cannot be retargeted. Give the skeleton a preview mesh."),
+				*Def.Label.ToString(), *Sequence->GetName()));
+			continue;
+		}
 		TArray<FMantleValidationIssue> Issues;
 		FMantleCreatorClips::CheckClip(Sequence->GetName(), Sequence, nullptr, Limits, Issues);
 		for (const FMantleValidationIssue& Issue : Issues)
@@ -147,7 +156,10 @@ UAnimSequence* FMantleItemClips::MakePreview(UAnimSequence* Clip, USkeletalMesh*
 	const bool bOk = FMantleEmoteRetarget::RetargetAndUse(Clip, SkeletonId, FMantleEmoteRetarget::ChooseSourceMesh(Clip, nullptr), Target, *Contract,
 		[&Made, Target](UAnimSequence& Retargeted, FString& OutUseError)
 		{
-			// The retargeted copy is deleted as soon as this returns: a duplicate stays for the preview.
+			// The retargeted copy is deleted as soon as this returns: a duplicate stays for the preview. Its compression runs
+			// asynchronously, so let it land first.
+			UAnimSequence* const Compiling[] = { &Retargeted };
+			UE::Anim::IAnimSequenceCompilingManager::FinishCompilation(MakeArrayView(Compiling));
 			Made.Reset(DuplicateObject<UAnimSequence>(&Retargeted, GetTransientPackage()));
 			if (!Made.IsValid())
 			{

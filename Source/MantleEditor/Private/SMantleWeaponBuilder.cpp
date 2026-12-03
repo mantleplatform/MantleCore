@@ -3529,6 +3529,8 @@ bool SMantleWeaponBuilder::IsSelectedAssetPackage(const UObject* Object) const
 	};
 	if (Matches(Working->Model.ToSoftObjectPath()) || Matches(Working->Projectile.Model.ToSoftObjectPath())
 		|| Matches(Working->FireSound.ToSoftObjectPath()) || Matches(Working->FireSuppressedSound.ToSoftObjectPath())
+		|| Matches(Working->ClipHold.ToSoftObjectPath()) || Matches(Working->ClipUse.ToSoftObjectPath())
+		|| Matches(Working->ClipEquip.ToSoftObjectPath()) || Matches(Working->ClipPutAway.ToSoftObjectPath())
 		|| Matches(SourceAssetPath))
 	{
 		return true;
