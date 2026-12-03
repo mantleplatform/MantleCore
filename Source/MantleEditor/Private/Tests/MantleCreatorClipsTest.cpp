@@ -1,0 +1,278 @@
+// Copyright Joshua Eger. All Rights Reserved.
+#include "MantleAnimClipWriter.h"
+#include "MantleAvatarContract.h"
+#include "MantleBuiltInMannequin.h"
+#include "MantleCreatorClips.h"
+#include "MantlePlaceAssetConverter.h"
+#include "MantlePlaceAssets.h"
+#include "MantlePlaceValidator.h"
+#include "MantleRuntimeSkeletalMeshBuilder.h"
+#include "MantleSkeletonHash.h"
+#include "MantleSkinnedMesh.h"
+
+#include "Animation/AnimData/IAnimationDataController.h"
+#include "Animation/AnimSequence.h"
+#include "Dom/JsonObject.h"
+#include "Engine/SkeletalMesh.h"
+#include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+#include "UObject/Package.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+// mantle #333 P1: the shared conversion for a creator's own clips (UEFN, retarget refusal, own mesh), its checks, and how the item's
+// `clips` block is read and written by uploaded id. Everything is in memory; no network.
+
+// Named, not anonymous: MantleEditor builds as a unity build.
+namespace MantleCreatorClipsTestPrivate
+{
+	/** A one-second clip made in memory on Mesh's skeleton: Bone turns 40 degrees about Z. */
+	UAnimSequence* MakeClip(USkeletalMesh* Mesh, const TCHAR* Name, const FName Bone)
+	{
+		UPackage* Package = CreatePackage(*FString::Printf(TEXT("/Game/__MantleCreatorClipsTest/%s"), Name));
+		UAnimSequence* Sequence = NewObject<UAnimSequence>(Package, Name, RF_Public | RF_Standalone | RF_Transient);
+		Sequence->SetSkeleton(Mesh->GetSkeleton());
+		Sequence->SetPreviewMesh(Mesh);
+		const FReferenceSkeleton& Reference = Mesh->GetRefSkeleton();
+		const int32 Index = Reference.FindRawBoneIndex(Bone);
+		const int32 Frames = 30;
+		IAnimationDataController& Controller = Sequence->GetController();
+		Controller.InitializeModel();
+		Controller.OpenBracket(FText::FromString(TEXT("Creator clips test")), false);
+		Controller.SetFrameRate(FFrameRate(30, 1), false);
+		Controller.SetNumberOfFrames(FFrameNumber(Frames), false);
+		if (Index != INDEX_NONE)
+		{
+			const FTransform Ref = Reference.GetRawRefBonePose()[Index];
+			TArray<FVector> Positions;
+			TArray<FQuat> Rotations;
+			TArray<FVector> Scales;
+			for (int32 Key = 0; Key <= Frames; ++Key)
+			{
+				Positions.Add(Ref.GetTranslation());
+				Rotations.Add(FQuat(FVector::UpVector, FMath::DegreesToRadians(40.0 * Key / Frames)) * Ref.GetRotation());
+				Scales.Add(FVector::OneVector);
+			}
+			Controller.AddBoneCurve(Bone, false);
+			Controller.SetBoneTrackKeys(Bone, Positions, Rotations, Scales, false);
+		}
+		Controller.NotifyPopulated();
+		Controller.CloseBracket(false);
+		return Sequence;
+	}
+
+	void Discard(UObject* Object)
+	{
+		Object->ClearFlags(RF_Public | RF_Standalone);
+		Object->MarkAsGarbage();
+	}
+
+	/** A mesh on a skeleton that is none of Mantle's: root, foo_a, foo_b. */
+	USkeletalMesh* MakeForeignMesh(FString& OutError)
+	{
+		const TArray<FName> Bones = { TEXT("root"), TEXT("foo_a"), TEXT("foo_b") };
+		const TArray<int32> Parents = { INDEX_NONE, 0, 1 };
+		const TArray<FTransform> Global = { FTransform::Identity, FTransform(FVector(0.0, 0.0, 50.0)), FTransform(FVector(0.0, 0.0, 70.0)) };
+		FMantleSkinnedMesh Mesh;
+		if (!FMantleBuiltInMannequin::MakeMesh(Bones, Parents, Global, Mesh, OutError))
+		{
+			return nullptr;
+		}
+		FMantleSkinnedMeshBuildParams Params;
+		Params.bOwnSkeleton = true;
+		Params.MaxLODs = 1;
+		Params.Name = TEXT("SKM_CreatorClipsTest_Foreign");
+		return FMantleRuntimeSkeletalMeshBuilder::Build(Mesh, Params, &OutError);
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleCreatorClipsUefnTest, "Mantle.CreatorClips.ConvertsAUefnClipOverTheUefnMannequin",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMantleCreatorClipsUefnTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCreatorClipsTestPrivate;
+	FString Error;
+	const FMantleAvatarContract* Contract = FMantleAvatarContract::Get(&Error);
+	USkeletalMesh* Mannequin = Contract ? FMantleBuiltInMannequin::UEFNMannequin(*Contract, &Error) : nullptr;
+	if (!TestNotNull(FString::Printf(TEXT("the UEFN mannequin (%s)"), *Error), Mannequin))
+	{
+		return false;
+	}
+	UAnimSequence* Sequence = MakeClip(Mannequin, TEXT("AS_CreatorUefn"), TEXT("pelvis"));
+	FMantleCreatorClip Clip;
+	const bool bConverted = FMantleCreatorClips::ConvertToUefn(Sequence, Clip, Error);
+	Discard(Sequence);
+	if (!TestTrue(FString::Printf(TEXT("a clip on the UEFN skeleton converts (%s)"), *Error), bConverted))
+	{
+		return false;
+	}
+	TestEqual(TEXT("it is sampled over the UEFN mannequin's bones: its skeleton hash"), Clip.SkeletonHash, FMantleSkeletonHash::Compute(Mannequin->GetRefSkeleton()));
+	TestEqual(TEXT("one frame per 30th of a second, and the first"), Clip.Frames, 31);
+	TestEqual(TEXT("the bone table is the mannequin's"), Clip.Bones, Mannequin->GetRefSkeleton().GetRawBoneNum());
+	TestTrue(TEXT("the pelvis has a track"), Clip.Tracks >= 1);
+	TestTrue(TEXT("it has bytes and a hash"), Clip.Bytes.Num() > 8 && Clip.Hash.StartsWith(TEXT("sha256:")));
+	TestTrue(TEXT("the file starts as MAN1"), Clip.Bytes.Num() >= 4 && FMemory::Memcmp(Clip.Bytes.GetData(), "MAN1", 4) == 0);
+
+	TArray<FMantleValidationIssue> Issues;
+	TestTrue(TEXT("it is within the place clip limits"), FMantleCreatorClips::CheckClip(TEXT("AS_CreatorUefn"), nullptr, &Clip, FMantlePlaceAssetLimits(), Issues));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleCreatorClipsOtherSkeletonTest, "Mantle.CreatorClips.RefusesAnotherSkeletonAndSamplesOnAnOwnMesh",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMantleCreatorClipsOtherSkeletonTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCreatorClipsTestPrivate;
+	FString Error;
+	USkeletalMesh* Foreign = MakeForeignMesh(Error);
+	if (!TestNotNull(FString::Printf(TEXT("a mesh on another skeleton (%s)"), *Error), Foreign))
+	{
+		return false;
+	}
+	UAnimSequence* Sequence = MakeClip(Foreign, TEXT("AS_CreatorForeign"), TEXT("foo_a"));
+	ON_SCOPE_EXIT
+	{
+		Discard(Sequence);
+	};
+
+	FMantleCreatorClip Refused;
+	FString Why;
+	TestFalse(TEXT("a clip on a skeleton that is none of the four is refused"), FMantleCreatorClips::ConvertToUefn(Sequence, Refused, Why));
+	TestTrue(FString::Printf(TEXT("with a plain sentence that names the clip (%s)"), *Why), Why.Contains(TEXT("AS_CreatorForeign")) && Why.Contains(TEXT("UEFN Mannequin")));
+	TestEqual(TEXT("and nothing is made"), Refused.Bytes.Num(), 0);
+
+	// The own-skeleton route (Custom avatars) keeps it on the mesh's own bones.
+	FMantleCreatorClip Own;
+	if (!TestTrue(FString::Printf(TEXT("sampled over its own mesh (%s)"), *Error), FMantleCreatorClips::ConvertOnOwnMesh(Sequence, Foreign, Own, Error)))
+	{
+		return false;
+	}
+	TestEqual(TEXT("its skeleton hash is the mesh's"), Own.SkeletonHash, FMantleSkeletonHash::Compute(Foreign->GetRefSkeleton()));
+	TestEqual(TEXT("three bones"), Own.Bones, 3);
+	TestEqual(TEXT("one animated bone"), Own.Tracks, 1);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleCreatorClipsChecksTest, "Mantle.CreatorClips.ChecksEachClipAndTheWholeItem",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMantleCreatorClipsChecksTest::RunTest(const FString& Parameters)
+{
+	const FMantlePlaceAssetLimits Limits;
+	auto Clip = [](const int32 Bytes, const int32 Bones, const double Seconds)
+	{
+		FMantleCreatorClip Made;
+		Made.Bytes.SetNumZeroed(Bytes);
+		Made.Bones = Bones;
+		Made.Seconds = Seconds;
+		return Made;
+	};
+	auto Check = [&Limits, &Clip](const TCHAR* Name, const int32 Bytes, const int32 Bones, const double Seconds, TArray<FMantleValidationIssue>& Into)
+	{
+		const FMantleCreatorClip Made = Clip(Bytes, Bones, Seconds);
+		return FMantleCreatorClips::CheckClip(Name, nullptr, &Made, Limits, Into);
+	};
+	TArray<FMantleValidationIssue> Issues;
+	TestTrue(TEXT("a small clip passes"), Check(TEXT("A"), 50000, 88, 2.5, Issues));
+	TestEqual(TEXT("with no issue"), Issues.Num(), 0);
+
+	Issues.Reset();
+	TestFalse(TEXT("a clip over 8 MiB cooked is refused"), Check(TEXT("Big"), (8 << 20) + 1, 88, 2.5, Issues));
+	TestTrue(TEXT("naming the clip"), Issues.Num() == 1 && Issues[0].Problem.Contains(TEXT("Big")));
+
+	Issues.Reset();
+	TestFalse(TEXT("a skeleton with more than 256 bones is refused"), Check(TEXT("Bones"), 1000, 257, 2.5, Issues));
+	Issues.Reset();
+	TestFalse(TEXT("a clip over 60 seconds is refused"), Check(TEXT("Long"), 1000, 88, 60.5, Issues));
+	Issues.Reset();
+	TestTrue(TEXT("exactly 256 bones and 60 seconds pass"), Check(TEXT("Edge"), 1000, 256, 60.0, Issues));
+
+	// All of one item's clips together: at most 8 MiB.
+	const FMantleCreatorClip A = Clip(4 << 20, 88, 1.0);
+	const FMantleCreatorClip B = Clip(4 << 20, 88, 1.0);
+	const FMantleCreatorClip C = Clip(1, 88, 1.0);
+	Issues.Reset();
+	TestTrue(TEXT("two 4 MiB clips are exactly the item's room"), FMantleCreatorClips::CheckItemTotal(TArray<const FMantleCreatorClip*>{ &A, &B }, Issues));
+	TestFalse(TEXT("one byte more is refused"), FMantleCreatorClips::CheckItemTotal(TArray<const FMantleCreatorClip*>{ &A, &B, &C }, Issues));
+	TestTrue(TEXT("with a sentence about the item's clips together"), Issues.Num() == 1 && Issues[0].Problem.Contains(TEXT("together")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleCreatorClipsDocumentTest, "Mantle.CreatorClips.TheClipsBlockIsReadAndWrittenByUploadedId",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMantleCreatorClipsDocumentTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCreatorClipsTestPrivate;
+	FString Error;
+	const FMantleAvatarContract* Contract = FMantleAvatarContract::Get(&Error);
+	USkeletalMesh* Mannequin = Contract ? FMantleBuiltInMannequin::UEFNMannequin(*Contract, &Error) : nullptr;
+	if (!TestNotNull(FString::Printf(TEXT("the UEFN mannequin (%s)"), *Error), Mannequin))
+	{
+		return false;
+	}
+	// The builder copies each clip into the weapon's folder under the local name the file writes; here the folder is made in memory.
+	const FString Weapon = TEXT("CreatorClipsTestItem");
+	UPackage* Package = CreatePackage(*FString::Printf(TEXT("/Game/MantleWeapons/%s/Hold_A"), *Weapon));
+	UAnimSequence* Hold = NewObject<UAnimSequence>(Package, TEXT("Hold_A"), RF_Public | RF_Standalone | RF_Transient);
+	Hold->SetSkeleton(Mannequin->GetSkeleton());
+	ON_SCOPE_EXIT
+	{
+		Discard(Hold);
+	};
+	const FString OwnedId = TEXT("ast_u00000000000000000000000000000abc");
+	const FString Text = FString::Printf(TEXT("{\"name\":\"%s\",\"clips\":{\"hold\":\"Hold_A\",\"use\":\"%s\"}}"), *Weapon, *OwnedId);
+
+	// Read: a local name loads from the folder; an uploaded id (a clip from a pack the creator owns) needs nothing.
+	FMantleBuiltWeaponParts Parts;
+	TestEqual(TEXT("the file is accepted"), FMantlePlaceAssets::WeaponDocumentProblem(Weapon, Text, &Parts), FString());
+	UAnimSequence* const* FoundHold = Parts.Clips.Find(FName(TEXT("hold")));
+	TestTrue(TEXT("the hold clip is the folder's copy"), FoundHold && *FoundHold == Hold);
+	TestFalse(TEXT("a slot that already names an uploaded id is not loaded"), Parts.Clips.Contains(FName(TEXT("use"))));
+	TestFalse(TEXT("a slot the file leaves out is not there"), Parts.Clips.Contains(FName(TEXT("equip"))));
+	const FString Missing = FMantlePlaceAssets::WeaponDocumentProblem(Weapon, Text.Replace(TEXT("Hold_A"), TEXT("NoSuchClip")), nullptr);
+	TestTrue(TEXT("a clip missing from the folder is named in plain words"), Missing.Contains(TEXT("NoSuchClip")) && Missing.Contains(TEXT("hold")));
+
+	// Write: the converted clip's key becomes its uploaded id; the id the creator copied in stays.
+	FMantlePlaceAssetSet Set;
+	FMantleConvertedWeapon Converted;
+	Converted.Name = Weapon;
+	Converted.DocumentText = Text;
+	Converted.MeshKey = TEXT("skeletalmesh:/Game/Test");
+	Converted.ClipKeys.Emplace(TEXT("hold"), TEXT("itemclip:/Game/Test/Hold_A"));
+	Set.Uploaded.FindOrAdd(Converted.MeshKey).Id = TEXT("ast_u00000000000000000000000000000001");
+	const FString HoldId = TEXT("ast_u00000000000000000000000000000002");
+	Set.Uploaded.FindOrAdd(Converted.ClipKeys[0].Value).Id = HoldId;
+	TArray<uint8> Bytes;
+	if (!TestTrue(FString::Printf(TEXT("with every id the upload is written (%s)"), *Error), Set.WeaponBytes(Converted, Bytes, Error)))
+	{
+		return false;
+	}
+	const FUTF8ToTCHAR Utf8(reinterpret_cast<const ANSICHAR*>(Bytes.GetData()), Bytes.Num());
+	const FString Json(Utf8.Length(), Utf8.Get());
+	TSharedPtr<FJsonObject> Root;
+	if (!TestTrue(TEXT("it is JSON"), FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Root) && Root.IsValid()))
+	{
+		return false;
+	}
+	const TSharedPtr<FJsonObject>* ClipsBlock = nullptr;
+	if (TestTrue(TEXT("it keeps its clips block"), Root->TryGetObjectField(TEXT("clips"), ClipsBlock) && ClipsBlock))
+	{
+		TestEqual(TEXT("hold names its uploaded id"), (*ClipsBlock)->GetStringField(TEXT("hold")), HoldId);
+		TestEqual(TEXT("use keeps the id the creator copied in"), (*ClipsBlock)->GetStringField(TEXT("use")), OwnedId);
+	}
+	TestFalse(TEXT("no local name is left"), Json.Contains(TEXT("Hold_A")));
+
+	// A clip that did not upload stops the item's upload, naming the slot.
+	Set.Uploaded.Remove(Converted.ClipKeys[0].Value);
+	FString Why;
+	TestFalse(TEXT("a clip without an id stops the upload"), Set.WeaponBytes(Converted, Bytes, Why));
+	TestTrue(TEXT("and says which"), Why.Contains(TEXT("hold")));
+	return true;
+}
+
+#endif // WITH_DEV_AUTOMATION_TESTS

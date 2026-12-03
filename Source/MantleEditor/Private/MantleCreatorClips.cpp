@@ -169,6 +169,12 @@ bool FMantleCreatorClips::CheckClip(const FString& Name, const UAnimSequence* Se
 	return true;
 }
 
+TConstArrayView<const TCHAR*> FMantleCreatorClips::ItemSlotNames()
+{
+	static const TCHAR* const Names[] = { TEXT("hold"), TEXT("use"), TEXT("equip"), TEXT("putAway") };
+	return TConstArrayView<const TCHAR*>(Names);
+}
+
 bool FMantleCreatorClips::CheckItemTotal(const TConstArrayView<const FMantleCreatorClip*> Clips, TArray<FMantleValidationIssue>& OutIssues)
 {
 	int64 Total = 0;

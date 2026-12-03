@@ -56,6 +56,9 @@ struct FMantleCreatorClips
 	/** All of one item's clips together: at most MaxItemClipBytes cooked. Appends an error to OutIssues when over; true when it fits. */
 	static bool CheckItemTotal(TConstArrayView<const FMantleCreatorClip*> Clips, TArray<FMantleValidationIssue>& OutIssues);
 
+	/** The slots of an item's `clips` block, in the order the Clips control shows them: hold, use, equip, putAway. */
+	static TConstArrayView<const TCHAR*> ItemSlotNames();
+
 	/** mantle #333: all of one item's clips together, cooked. */
 	static constexpr int64 MaxItemClipBytes = 8 << 20;
 };

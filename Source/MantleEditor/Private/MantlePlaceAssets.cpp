@@ -1,5 +1,6 @@
 ﻿// Copyright Joshua Eger. All Rights Reserved.
 #include "MantlePlaceAssets.h"
+#include "MantleCreatorClips.h"
 #include "MantlePlacePrefabs.h"
 #include "MantleWaterBodyExport.h"
 #include "MantleActorDecompose.h"
@@ -3511,6 +3512,26 @@ FString FMantlePlaceAssets::WeaponDocumentProblem(const FString& WeaponName, con
 				return FString::Printf(TEXT("has an attack sound '%s', which %s"), *Wave->GetName(), *Why);
 			}
 			*Into = Wave;
+		}
+	}
+	// mantle #333: an item's own clips, each copied beside the weapon under the local name the file writes; a slot that already names an
+	// uploaded id (a clip from a pack the creator owns) has nothing to load.
+	const TSharedPtr<FJsonObject>* ClipsBlock = nullptr;
+	if (Root->TryGetObjectField(TEXT("clips"), ClipsBlock) && ClipsBlock)
+	{
+		for (const TCHAR* SlotName : FMantleCreatorClips::ItemSlotNames())
+		{
+			FString LocalName;
+			if (!(*ClipsBlock)->TryGetStringField(SlotName, LocalName) || LocalName.StartsWith(TEXT("ast_")))
+			{
+				continue;
+			}
+			UAnimSequence* Sequence = Cast<UAnimSequence>(Load(LocalName));
+			if (!Sequence)
+			{
+				return FString::Printf(TEXT("has a %s clip '%s' that is missing from its folder"), SlotName, *LocalName);
+			}
+			Parts.Clips.Add(FName(SlotName), Sequence);
 		}
 	}
 	if (OutParts)

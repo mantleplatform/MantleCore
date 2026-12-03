@@ -576,6 +576,9 @@ struct MANTLEEDITOR_API FMantleConvertedWeapon
 	/** #898: FMantlePlaceAssets::SoundKey of the attack sounds (sounds.fire, sounds.fireSuppressed), empty for one the file leaves. */
 	FString FireSoundKey;
 	FString FireSuppressedSoundKey;
+
+	/** mantle #333: slot name (hold, use, equip, putAway) and the key of the animclip upload (FMantlePlaceAssetSet::Clips) that clips.<slot> names. */
+	TArray<TPair<FString, FString>> ClipKeys;
 };
 
 /**

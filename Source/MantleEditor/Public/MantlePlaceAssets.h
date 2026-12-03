@@ -670,6 +670,12 @@ struct MANTLEEDITOR_API FMantleBuiltWeaponParts
 	/** sounds.fire and sounds.fireSuppressed; null when the file names none. */
 	USoundWave* Fire = nullptr;
 	USoundWave* FireSuppressed = nullptr;
+
+	/**
+	 * mantle #333: clips.hold, clips.use, clips.equip and clips.putAway (FMantleCreatorClips::ItemSlotNames) that name an animation
+	 * in the weapon's folder, by slot name. A slot that names an uploaded id (ast_...) or none is not here.
+	 */
+	TMap<FName, UAnimSequence*> Clips;
 };
 
 /**
