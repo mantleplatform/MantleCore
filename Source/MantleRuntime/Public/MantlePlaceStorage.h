@@ -107,7 +107,7 @@ public:
 	/**
 	 * The schema's rules for an avatarStorage array (#296), shared by the parser and the editor validator: at most
 	 * FMantlePlaceLimits::MaxAvatarStorageEntries entries, names matching StorageNamePattern and unique (case-sensitively,
-	 * and in a namespace of their own, apart from storage's), kind "avatarItem" or "customAvatar", items itm_u plus 32
+	 * and in a namespace of their own, apart from storage's), kind "avatarItem", "customAvatar" or "animPack", items itm_u plus 32
 	 * lowercase hex digits and each stored once, versions of at least 1. Paths are "/avatarStorage" or
 	 * "/avatarStorage/<index>/<field>".
 	 */

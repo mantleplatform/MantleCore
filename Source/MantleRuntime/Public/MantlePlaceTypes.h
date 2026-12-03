@@ -849,7 +849,7 @@ struct FMantleUIDocument
 };
 
 /**
- * One avatar item or custom avatar a place stores (#296), the avatarStorage array's entry: a creator-chosen
+ * One avatar item, custom avatar or animation pack a place stores (#296), the avatarStorage array's entry: a creator-chosen
  * name for an immutable item version. Names are a namespace of their own, apart from Storage's.
  */
 struct FMantleAvatarStorageEntry
@@ -857,7 +857,7 @@ struct FMantleAvatarStorageEntry
 	/** An ASCII letter then up to 63 letters, digits or '_'; unique in avatarStorage (case-sensitive). */
 	FString Name;
 
-	/** "avatarItem" (a body, hair, clothing or emote) or "customAvatar" (#326's library kind). */
+	/** "avatarItem" (a body, hair, clothing or emote), "customAvatar" (#326's library kind) or "animPack" (#333's named clips). */
 	FString Kind;
 
 	/** itm_u and 32 lowercase hex digits. */
