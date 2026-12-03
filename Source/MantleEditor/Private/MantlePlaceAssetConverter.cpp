@@ -2,6 +2,7 @@
 #include "MantlePlaceAssetConverter.h"
 #include "MantleAnimClipWriter.h"
 #include "MantleCreatorClips.h"
+#include "MantleAnimPack.h"
 #include "MantleCustomAvatar.h"
 #include "MantleCosmeticExport.h"
 #include "MantleHeightfieldReader.h"
@@ -1333,6 +1334,11 @@ const FMantleConvertedCustomAvatar* FMantlePlaceAssetSet::FindCustomAvatar(const
 	return CustomAvatars.FindByPredicate([&Key](const FMantleConvertedCustomAvatar& Avatar) { return Avatar.Key == Key; });
 }
 
+const FMantleConvertedAnimPack* FMantlePlaceAssetSet::FindAnimPack(const FString& Key) const
+{
+	return AnimPacks.FindByPredicate([&Key](const FMantleConvertedAnimPack& Pack) { return Pack.Key == Key; });
+}
+
 void FMantlePlaceAssetSet::RecordUpload(const FString& Key, const FString& Id, const FString& Hash, int64 Bytes)
 {
 	FMantlePlaceUploadedRef& Ref = Uploaded.FindOrAdd(Key);
@@ -1534,6 +1540,28 @@ bool FMantlePlaceAssetSet::CustomAvatarBytes(const FMantleConvertedCustomAvatar&
 	Document.JawBone = Avatar.JawBone;
 	Document.UpperBodyBone = Avatar.UpperBodyBone;
 	const FTCHARToUTF8 Utf8(*FMantleCustomAvatar::WriteDocument(Document));
+	OutBytes.SetNumUninitialized(Utf8.Length());
+	FMemory::Memcpy(OutBytes.GetData(), Utf8.Get(), Utf8.Length());
+	return true;
+}
+
+bool FMantlePlaceAssetSet::AnimPackBytes(const FMantleConvertedAnimPack& Pack, TArray<uint8>& OutBytes, FString& OutError) const
+{
+	TArray<FMantleAnimPack::FEntry> Entries;
+	for (const FMantleConvertedAnimPack::FEntry& Source : Pack.Entries)
+	{
+		const FMantlePlaceUploadedRef* Ref = Uploaded.Find(Source.ClipKey);
+		if (!Ref || Ref->Id.IsEmpty())
+		{
+			OutError = FString::Printf(TEXT("Animation pack '%s' was not uploaded because its clip '%s' could not be."), *Pack.Name, *Source.Name);
+			return false;
+		}
+		FMantleAnimPack::FEntry& Out = Entries.AddDefaulted_GetRef();
+		Out.Name = Source.Name;
+		Out.AssetId = Ref->Id;
+		Out.Skeleton = Source.Skeleton;
+	}
+	const FTCHARToUTF8 Utf8(*FMantleAnimPack::WriteDocument(Entries));
 	OutBytes.SetNumUninitialized(Utf8.Length());
 	FMemory::Memcpy(OutBytes.GetData(), Utf8.Get(), Utf8.Length());
 	return true;
@@ -1877,6 +1905,23 @@ bool FMantlePlaceAssetSet::TakeUploads(EMantlePlaceUploadStage Stage, TArray<FMa
 			}
 			Upload.Hash = FMantleSha256::AssetHash(Upload.Bytes);
 			Upload.SourceName = Avatar.Name;
+			OutUploads.Add(MoveTemp(Upload));
+		}
+		return true;
+	case EMantlePlaceUploadStage::AnimPack:
+		for (const FMantleConvertedAnimPack& Pack : AnimPacks)
+		{
+			FMantlePlaceUpload Upload;
+			Upload.Key = Pack.Key;
+			Upload.Stage = Stage;
+			Upload.Options.Kind = FMantleAnimPack::DocumentKind();
+			if (!AnimPackBytes(Pack, Upload.Bytes, OutError))
+			{
+				OutUploads.Reset();
+				return false;
+			}
+			Upload.Hash = FMantleSha256::AssetHash(Upload.Bytes);
+			Upload.SourceName = Pack.Name;
 			OutUploads.Add(MoveTemp(Upload));
 		}
 		return true;

@@ -1,6 +1,7 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleAnimClipWriter.h"
 #include "MantleAnimPack.h"
+#include "MantleAnimPackPublish.h"
 #include "MantleAvatarContract.h"
 #include "MantleBuiltInMannequin.h"
 #include "MantleCreatorClips.h"
@@ -346,6 +347,102 @@ bool FMantleAnimPackTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("second name"), Second->GetStringField(TEXT("name")), FString(TEXT("spin")));
 		TestEqual(TEXT("second asset"), Second->GetStringField(TEXT("asset")), FString(TEXT("ast_u2")));
 		TestEqual(TEXT("second skeleton"), Second->GetStringField(TEXT("skeleton")), Skeleton);
+	}
+	return true;
+}
+
+// mantle #333 G10: the pack's publish source converts every clip into the set (no network), and once the clips have ids the document names
+// them with the right skeleton field; a clip without an id is refused by name; the upload stage is the animpack kind.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleAnimPackPublishTest, "Mantle.CreatorClips.AnAnimPackPublishConvertsItsClipsAndItsDocumentNamesTheirUploadedIds",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMantleAnimPackPublishTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCreatorClipsTestPrivate;
+	FString Error;
+	USkeletalMesh* Foreign = MakeForeignMesh(Error);
+	if (!TestNotNull(FString::Printf(TEXT("a mesh on a rig of its own (%s)"), *Error), Foreign))
+	{
+		return false;
+	}
+	UAnimSequence* Sequence = MakeClip(Foreign, TEXT("AS_PackPublishForeign"), TEXT("foo_a"));
+	ON_SCOPE_EXIT
+	{
+		Discard(Sequence);
+		Discard(Foreign);
+	};
+
+	FMantleAnimPackInput Input;
+	Input.Name = TEXT("Tricks");
+	FMantleAnimPackInput::FClip& Clip = Input.Clips.AddDefaulted_GetRef();
+	Clip.Name = TEXT("spin");
+	Clip.Sequence = Sequence;
+	Clip.OwnMesh = Foreign;
+	TestTrue(TEXT("a named pack with a clip can be published"), Input.Problem().IsEmpty());
+	FMantleAnimPackInput Twice = Input;
+	Twice.Clips.Add(Twice.Clips[0]);
+	Twice.Clips.Last().Name = TEXT("SPIN");
+	TestFalse(TEXT("a repeated name (any case) cannot"), Twice.Problem().IsEmpty());
+	FMantleAnimPackInput Unnamed = Input;
+	Unnamed.Name.Reset();
+	TestFalse(TEXT("a pack with no name cannot"), Unnamed.Problem().IsEmpty());
+
+	// Conversion: the clip goes into the set as an animclip, and the pack records its key and skeleton field.
+	FMantleAnimPackPublishSource Source(Input);
+	FMantlePlaceAssetSet Set;
+	Source.Convert(0, Set);
+	if (!TestEqual(TEXT("one clip converted"), Set.Clips.Num(), 1) || !TestEqual(TEXT("one pack"), Set.AnimPacks.Num(), 1))
+	{
+		return false;
+	}
+	TestEqual(TEXT("the clip's key"), Set.Clips[0].Key, FMantleAnimPackPublishSource::ClipKeyFor(TEXT("Tricks"), TEXT("spin")));
+	TestTrue(TEXT("the clip has bytes"), Set.Clips[0].Bytes.Num() > 0);
+	const FString Hash = FMantleSkeletonHash::Compute(Foreign->GetRefSkeleton());
+	TestEqual(TEXT("its skeleton field is the rig's hash"), Set.AnimPacks[0].Entries[0].Skeleton, Hash);
+
+	// A UEFN entry beside it (written by hand: no second rig needed to test the document).
+	FMantleConvertedAnimPack::FEntry& Uefn = Set.AnimPacks[0].Entries.AddDefaulted_GetRef();
+	Uefn.Name = TEXT("wave");
+	Uefn.ClipKey = TEXT("animpackclip:/Game/MantleAnimPacks/Tricks:wave");
+	Uefn.Skeleton = TEXT("uefn");
+
+	// Without ids nothing is written, and the first clip without one is named.
+	TArray<uint8> Bytes;
+	TestFalse(TEXT("no ids yet"), Set.AnimPackBytes(Set.AnimPacks[0], Bytes, Error));
+	TestTrue(TEXT("it names the pack and the clip"), Error.Contains(TEXT("Tricks")) && Error.Contains(TEXT("spin")));
+	Set.RecordUpload(Set.Clips[0].Key, TEXT("ast_u_spin"), TEXT("h"), 1);
+	Error.Reset();
+	TestFalse(TEXT("one clip still missing"), Set.AnimPackBytes(Set.AnimPacks[0], Bytes, Error));
+	TestTrue(TEXT("it names the missing clip"), Error.Contains(TEXT("wave")));
+	Set.RecordUpload(Uefn.ClipKey, TEXT("ast_u_wave"), TEXT("h"), 1);
+
+	// The upload stage: the animpack kind, with the document's entries in order, each with its uploaded id and skeleton.
+	TArray<FMantlePlaceUpload> Uploads;
+	TestTrue(TEXT("the stage is taken"), Set.TakeUploads(EMantlePlaceUploadStage::AnimPack, Uploads, Error));
+	if (!TestEqual(TEXT("one document upload"), Uploads.Num(), 1))
+	{
+		return false;
+	}
+	TestEqual(TEXT("its cook kind"), FString(Uploads[0].Options.Kind), FString(TEXT("animpack")));
+	TestFalse(TEXT("with a hash"), Uploads[0].Hash.IsEmpty());
+	const FUTF8ToTCHAR Converted(reinterpret_cast<const ANSICHAR*>(Uploads[0].Bytes.GetData()), Uploads[0].Bytes.Num());
+	const FString Text(Converted.Length(), Converted.Get());
+	TSharedPtr<FJsonObject> Root;
+	if (!TestTrue(TEXT("the document is JSON"), FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Root) && Root.IsValid()))
+	{
+		return false;
+	}
+	TestEqual(TEXT("its format"), Root->GetStringField(TEXT("format")), FString(FMantleAnimPack::DocumentFormat()));
+	const TArray<TSharedPtr<FJsonValue>>* Entries = nullptr;
+	if (TestTrue(TEXT("it lists two clips"), Root->TryGetArrayField(TEXT("clips"), Entries) && Entries && Entries->Num() == 2))
+	{
+		const TSharedPtr<FJsonObject> First = (*Entries)[0]->AsObject();
+		TestEqual(TEXT("first name"), First->GetStringField(TEXT("name")), FString(TEXT("spin")));
+		TestEqual(TEXT("first asset is the uploaded id"), First->GetStringField(TEXT("asset")), FString(TEXT("ast_u_spin")));
+		TestEqual(TEXT("first skeleton is the hash"), First->GetStringField(TEXT("skeleton")), Hash);
+		const TSharedPtr<FJsonObject> Second = (*Entries)[1]->AsObject();
+		TestEqual(TEXT("second asset is the uploaded id"), Second->GetStringField(TEXT("asset")), FString(TEXT("ast_u_wave")));
+		TestEqual(TEXT("second skeleton is uefn"), Second->GetStringField(TEXT("skeleton")), FString(TEXT("uefn")));
 	}
 	return true;
 }

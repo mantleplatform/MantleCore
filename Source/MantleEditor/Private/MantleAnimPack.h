@@ -17,6 +17,8 @@ struct FMantleAnimPack
 {
 	static const TCHAR* DocumentFormat() { return TEXT("mantle.animpack/1"); }
 	static const TCHAR* LibraryKind() { return TEXT("animPack"); }
+	/** The asset kind the document is uploaded as (like a Custom avatar's "customavatar"). */
+	static const TCHAR* DocumentKind() { return TEXT("animpack"); }
 
 	/** The most clips a pack holds: an item's dependency limit (MaxDependencies). */
 	static constexpr int32 MaxClips = 64;
