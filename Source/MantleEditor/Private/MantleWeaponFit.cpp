@@ -412,7 +412,7 @@ FMantleWeaponFitResult FMantleWeaponFit::Fit(const FMantleWeaponFitInput& In)
 		X = StableSign(X);
 		Z = StableSign(Z);
 		// Held whole: the model stands as it was made, its own up and its own front. Only one clearly lying along its Y (a flashlight
-		// made sideways, which the builder's two turn buttons could not bring round) is turned a quarter, to point forward.
+		// made sideways) is turned a quarter, to point forward. The builder's quarter turns reach any other way round.
 		if (bWhole)
 		{
 			const FVector Size = Bounds.GetSize();
