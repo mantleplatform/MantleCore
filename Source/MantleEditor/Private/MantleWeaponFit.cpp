@@ -398,6 +398,8 @@ FMantleWeaponFitResult FMantleWeaponFit::Fit(const FMantleWeaponFitInput& In)
 		const bool bBow = In.Hold == EMantleWeaponFitHold::Bow;
 		const bool bShield = In.Hold == EMantleWeaponFitHold::Shield;
 		const bool bStaff = In.Hold == EMantleWeaponFitHold::Staff;
+		// A consumable and a usable item have no shaft to find: a bottle's longest side is its height.
+		const bool bWhole = In.Hold == EMantleWeaponFitHold::Consumable || In.Hold == EMantleWeaponFitHold::Item;
 		FVector X = bBow ? Axes[1] : bShield ? Axes[2] : Axes[0];
 		FVector Z = (bBow || bShield) ? Axes[0] : Axes[1];
 		// Stable sign on symmetric models; the creator confirms the front and handle with Flip/Turn and the points.
@@ -409,6 +411,14 @@ FMantleWeaponFitResult FMantleWeaponFit::Fit(const FMantleWeaponFitInput& In)
 		};
 		X = StableSign(X);
 		Z = StableSign(Z);
+		// Held whole: the model stands as it was made, its own up and its own front. Only one clearly lying along its Y (a flashlight
+		// made sideways, which the builder's two turn buttons could not bring round) is turned a quarter, to point forward.
+		if (bWhole)
+		{
+			const FVector Size = Bounds.GetSize();
+			X = Size.Y > FMantleWeaponFit::ItemLyingAlongYRatio * FMath::Max(Size.X, Size.Z) ? FVector::YAxisVector : FVector::XAxisVector;
+			Z = FVector::UpVector;
+		}
 		// A blade runs handle to tip along +X. The handle is the end with the crossguard: the widest cross-section in the
 		// outer third at either end (a tip tapers to nothing), whatever way the model happened to face in its file. The
 		// creator's Flip (bReverseLength) puts the handle at the other end.
@@ -504,7 +514,7 @@ FMantleWeaponFitResult FMantleWeaponFit::Fit(const FMantleWeaponFitInput& In)
 		const FMatrix Frame(FVector(X.X, Y.X, Z.X), FVector(X.Y, Y.Y, Z.Y), FVector(X.Z, Y.Z, Z.Z), FVector::ZeroVector);
 		FBox Box(ForceInit);
 		for (const auto& P : Pts) Box += FVector((P - Centroid) | X, (P - Centroid) | Y, (P - Centroid) | Z);
-		const double Length = (bBow || bShield) ? Box.GetSize().Z : Box.GetSize().X;
+		const double Length = bWhole ? Box.GetSize().GetMax() : (bBow || bShield) ? Box.GetSize().Z : Box.GetSize().X;
 		const FScaleDecision Decision = DecideScale(In.Hold, Length);
 		const double Scale = Decision.Scale;
 		Result.Scale = static_cast<float>(Scale);

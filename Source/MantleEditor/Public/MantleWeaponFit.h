@@ -104,6 +104,10 @@ struct MANTLEEDITOR_API FMantleWeaponFit
 	 *  the larger of the other two; a grenade or a ball is compact and is held at its middle (#840). */
 	static constexpr double ElongatedThrowableRatio = 2.5;
 
+	/** A consumable and a usable item keep the model's own up and front; one whose Y side is more than this many times its other sides lies
+	 *  along Y, and is turned a quarter to point forward. */
+	static constexpr double ItemLyingAlongYRatio = 1.25;
+
 	/** A shield's Grip guess (the middle of the left palm) sits this far behind the back of the shield, at its middle: the
 	 *  SwordShield pack's palm is 0.5 to 2.4 cm behind its shield's back in the idle and the guard (#840 step 2). */
 	static constexpr double ShieldPalmBehindCm = 1.5;
