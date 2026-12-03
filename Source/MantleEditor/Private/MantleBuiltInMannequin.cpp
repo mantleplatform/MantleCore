@@ -105,7 +105,8 @@ USkeletalMesh* FMantleBuiltInMannequin::Get(FString* OutError)
 				}
 				BoneNames.Add(Fixture->Bones[Index]);
 				ParentIndices.Add(Parent);
-				RefPoseGlobal.Add(RefPoseGlobal[Parent]);
+				const FTransform ParentPose = RefPoseGlobal[Parent];
+				RefPoseGlobal.Add(ParentPose);
 			}
 		}
 	}

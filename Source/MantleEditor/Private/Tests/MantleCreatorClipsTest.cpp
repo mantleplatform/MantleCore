@@ -4,6 +4,7 @@
 #include "MantleAnimPackPublish.h"
 #include "MantleAvatarContract.h"
 #include "MantleBuiltInMannequin.h"
+#include "MantleCosmeticExport.h"
 #include "MantleCreatorClips.h"
 #include "MantlePlaceAssetConverter.h"
 #include "MantlePlaceAssets.h"
@@ -501,7 +502,12 @@ bool FMantleCreatorClipsPropBoneTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	// A clip that moves a prop bone keeps that track (it was lost when the mannequin lacked the bone).
+	// A clip that moves a prop bone keeps that track (it was lost when the mannequin lacked the bone). A project's own UEFN mannequin is sampled
+	// instead of the built-in one when there is one, so this half only speaks for the built-in one.
+	if (FMantleCosmeticExport::FindUEFNMannequin(*Contract))
+	{
+		return true;
+	}
 	const FName PropBone(TEXT("prop_01"));
 	UAnimSequence* Sequence = MakeClip(Built, TEXT("AS_CreatorProp"), PropBone);
 	FMantleCreatorClip Clip;

@@ -163,7 +163,7 @@ const SMantleAnimPackSection::FRigInfo* SMantleAnimPackSection::RigInfoFor(const
 	Info.SkeletonName = Skeleton ? Skeleton->GetName() : FString(TEXT("unknown"));
 	const FMantleAvatarContract* Contract = FMantleAvatarContract::Get();
 	Info.bUefn = Contract && Skeleton && !FMantleEmoteRetarget::IdentifySkeleton(Skeleton, *Contract).IsEmpty();
-	if (const USkeletalMesh* Preview = Sequence->GetPreviewMesh(/*bFindIfNotSet*/ false))
+	if (const USkeletalMesh* Preview = Sequence->GetPreviewMesh())
 	{
 		Info.DefaultMeshPath = Preview->GetPathName();
 	}
@@ -288,6 +288,7 @@ FMantleAnimPackInput SMantleAnimPackSection::MakeInput() const
 
 void SMantleAnimPackSection::Recompute()
 {
+	PublishRefusal = FText::GetEmpty();
 	CachedProblem.Reset();
 	for (const FMantleClipSlotDef& Def : Clips->Slots)
 	{
