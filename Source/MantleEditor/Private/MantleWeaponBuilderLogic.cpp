@@ -162,6 +162,12 @@ MantleWeaponBuilderLogic::EItemType MantleWeaponBuilderLogic::ItemTypeOf(EMantle
 	}
 }
 
+FQuat MantleWeaponBuilderLogic::QuarterTurn(const EQuarterTurn Turn)
+{
+	const FVector Axis = Turn == EQuarterTurn::Around ? FVector::UpVector : Turn == EQuarterTurn::Forward ? FVector::RightVector : FVector::ForwardVector;
+	return FQuat(Axis, UE_DOUBLE_HALF_PI);
+}
+
 bool MantleWeaponBuilderLogic::TakesClips(EMantleWeaponHold Hold)
 {
 	return FMantleWeaponDocument::GetHoldInfo(ToDocHold(Hold)).bHasClips;

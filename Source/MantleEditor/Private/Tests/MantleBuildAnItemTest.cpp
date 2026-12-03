@@ -19,12 +19,14 @@
 #include "Dom/JsonObject.h"
 #include "Engine/StaticMesh.h"
 #include "HAL/FileManager.h"
+#include "MeshDescription.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
+#include "StaticMeshAttributes.h"
 #include "UObject/Package.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -387,6 +389,97 @@ bool FMantleBuildAnItemDefaultGripTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("a moved grip is written"), ExportsAGrip().Get(false));
 		Grip->ResetToGuess();
 		TestFalse(TEXT("and not once reset"), ExportsAGrip().Get(true));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleBuildAnItemTurnTest, "Mantle.Editor.BuildAnItem.AnUprightTorchCanBeTurnedForward",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+bool FMantleBuildAnItemTurnTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleWeaponBuilderLogic;
+
+	// The three turns together reach all 24 ways of standing a model.
+	TArray<FQuat> Reached = { FQuat::Identity };
+	for (int32 Index = 0; Index < Reached.Num() && Reached.Num() <= 24; ++Index)
+	{
+		for (const EQuarterTurn Turn : { EQuarterTurn::Around, EQuarterTurn::Forward, EQuarterTurn::Sideways })
+		{
+			const FQuat Next = (QuarterTurn(Turn) * Reached[Index]).GetNormalized();
+			const bool bKnown = Reached.ContainsByPredicate([&Next](const FQuat& Each)
+			{
+				return Each.RotateVector(FVector::ForwardVector).Equals(Next.RotateVector(FVector::ForwardVector), 0.01)
+					&& Each.RotateVector(FVector::UpVector).Equals(Next.RotateVector(FVector::UpVector), 0.01);
+			});
+			if (!bKnown)
+			{
+				Reached.Add(Next);
+			}
+		}
+	}
+	TestEqual(TEXT("every way round"), Reached.Num(), 24);
+
+	// A torch standing upright: a cube drawn out along Z.
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	if (!TestNotNull(TEXT("the engine cube"), Cube))
+	{
+		return false;
+	}
+	UStaticMesh* Torch = DuplicateObject<UStaticMesh>(Cube, GetTransientPackage());
+	FMeshDescription* Description = Torch->GetMeshDescription(0);
+	if (!TestNotNull(TEXT("its shape"), Description))
+	{
+		return false;
+	}
+	{
+		TVertexAttributesRef<FVector3f> Positions = FStaticMeshAttributes(*Description).GetVertexPositions();
+		for (const FVertexID Vertex : Description->Vertices().GetElementIDs())
+		{
+			Positions[Vertex] *= FVector3f(0.05f, 0.05f, 0.3f);
+		}
+		Torch->CommitMeshDescription(0);
+		Torch->Build(true);
+	}
+
+	const FString Name = TEXT("MantleTorchTurnTest");
+	const FString Folder = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / TEXT("MantleWeapons") / Name);
+	ON_SCOPE_EXIT
+	{
+		for (const TCHAR* Prefix : { TEXT("SKM_"), TEXT("SK_") })
+		{
+			const FString Asset = Prefix + Name;
+			if (UPackage* Package = FindPackage(nullptr, *(FString(TEXT("/Game/MantleWeapons/")) / Name / Asset)))
+			{
+				if (UObject* Found = FindObject<UObject>(Package, *Asset))
+				{
+					FMantleAssetCleanup::MoveAside({ Found });
+				}
+			}
+		}
+		IFileManager::Get().DeleteDirectory(*Folder, false, true);
+	};
+
+	const TSharedRef<SMantleWeaponBuilder> Builder = SNew(SMantleWeaponBuilder);
+	Builder->SetItemType(EItemType::Item);
+	Builder->Working->DisplayName = Name;
+	Builder->SetModel(Torch);
+	const FVector Top = FVector::UpVector;
+	TestTrue(TEXT("it starts upright"), Builder->Kind->GetLastFit().MeshToWeapon.GetRotation().RotateVector(Top).Equals(FVector::UpVector, 0.001));
+	Builder->TurnFit(QuarterTurn(EQuarterTurn::Forward));
+	TestTrue(TEXT("turned, its top points forward"), Builder->Kind->GetLastFit().MeshToWeapon.GetRotation().RotateVector(Top).Equals(FVector::ForwardVector, 0.001));
+	TestTrue(TEXT("the source keeps the turn"), Builder->Working->FlipRotation.RotateVector(Top).Equals(FVector::ForwardVector, 0.001));
+
+	TArray<FText> Messages;
+	if (!TestTrue(TEXT("it exports"), FMantleWeaponBuilderExport::Export(*Builder->Working, Messages)))
+	{
+		for (const FText& Message : Messages) AddError(Message.ToString());
+		return true;
+	}
+	const USkeletalMesh* Item = LoadObject<USkeletalMesh>(nullptr, *FString::Printf(TEXT("/Game/MantleWeapons/%s/SKM_%s.SKM_%s"), *Name, *Name, *Name));
+	if (TestNotNull(TEXT("the exported mesh"), Item))
+	{
+		const FVector Size = Item->GetImportedBounds().GetBox().GetSize();
+		TestTrue(FString::Printf(TEXT("saved pointing forward (%s)"), *Size.ToString()), Size.X > 4.0 * Size.Y && Size.X > 4.0 * Size.Z);
 	}
 	return true;
 }

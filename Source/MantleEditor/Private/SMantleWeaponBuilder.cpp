@@ -1757,9 +1757,19 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeSizeStep()
 							return FReply::Handled();
 						})
 					]
+					+ SHorizontalBox::Slot().AutoWidth()
+					[
+						// A consumable and a usable item may stand any way round; a weapon's fit only ever gets front or top wrong.
+						SNew(SBox)
+						.Visibility_Lambda([this] { return MantleWeaponBuilderLogic::ItemTypeOf(Working->Hold) != MantleWeaponBuilderLogic::EItemType::Weapon ? EVisibility::Visible : EVisibility::Collapsed; })
+						[
+							MakeQuarterTurnButtons()
+						]
+					]
 					+ SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 8.f, 0.f)
 					[
 						SNew(SButton)
+						.Visibility_Lambda([this] { return MantleWeaponBuilderLogic::ItemTypeOf(Working->Hold) == MantleWeaponBuilderLogic::EItemType::Weapon ? EVisibility::Visible : EVisibility::Collapsed; })
 						.Text(LOCTEXT("FlipFrontBack", "Flip front and back"))
 						.ToolTipText(LOCTEXT("FlipFrontBackTip", "Turn the model around if its front and back face the wrong way for this hold."))
 						.OnClicked_Lambda([this]
@@ -1772,6 +1782,7 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeSizeStep()
 					+ SHorizontalBox::Slot().AutoWidth()
 					[
 						SNew(SButton)
+						.Visibility_Lambda([this] { return MantleWeaponBuilderLogic::ItemTypeOf(Working->Hold) == MantleWeaponBuilderLogic::EItemType::Weapon ? EVisibility::Visible : EVisibility::Collapsed; })
 						.Text(LOCTEXT("TurnUpsideDown", "Turn upside down"))
 						.ToolTipText(LOCTEXT("TurnUpsideDownTip", "Turn the model over if its grip points away from the hand."))
 						.OnClicked_Lambda([this]
@@ -1833,6 +1844,35 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeSizeStep()
 					})
 				]
 			]
+		];
+}
+
+TSharedRef<SWidget> SMantleWeaponBuilder::MakeQuarterTurnButtons()
+{
+	using namespace MantleWeaponBuilderLogic;
+	auto Button = [this](const FText& Label, const FText& Tip, const EQuarterTurn Turn) -> TSharedRef<SWidget>
+	{
+		return SNew(SButton)
+			.Text(Label)
+			.ToolTipText(Tip)
+			.OnClicked_Lambda([this, Turn]
+			{
+				TurnFit(QuarterTurn(Turn));
+				return FReply::Handled();
+			});
+	};
+	return SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 8.f, 0.f)
+		[
+			Button(LOCTEXT("TurnAround", "Turn around"), LOCTEXT("TurnAroundTip", "Turn the model a quarter turn about its up direction."), EQuarterTurn::Around)
+		]
+		+ SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 8.f, 0.f)
+		[
+			Button(LOCTEXT("TipForward", "Tip forward"), LOCTEXT("TipForwardTip", "Tip the model a quarter turn, its top toward the front."), EQuarterTurn::Forward)
+		]
+		+ SHorizontalBox::Slot().AutoWidth()
+		[
+			Button(LOCTEXT("TipSideways", "Tip sideways"), LOCTEXT("TipSidewaysTip", "Tip the model a quarter turn to the side."), EQuarterTurn::Sideways)
 		];
 }
 

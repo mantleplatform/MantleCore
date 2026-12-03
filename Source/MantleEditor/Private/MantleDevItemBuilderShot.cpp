@@ -2,7 +2,7 @@
 //
 // Maintainer command: Mantle.Dev.ItemBuilderShots <Item model> <Gun model> <UEFN clip> <Directory> [Exit]
 // Opens Build an item in a window and goes through it three times: a consumable (hunger) with the clip as Use, a usable item with the clip as Hold,
-// and a pistol (mantle #333 P2). The type picker and each Animations screen are photographed into <Directory> after 30 frames, and the usable item's Animations
+// and a pistol (mantle #333 P2). The type picker, each Animations screen and the usable item's size screen (tipped forward) are photographed into <Directory> after 30 frames, and the usable item's Animations
 // screen once more with its Hold clip playing and the item in the hand; each item is created (so its document is written under
 // /Game/MantleWeapons/P2Shot*/), and its clip is played on the Animations screen. Nothing uploads. The editor needs to draw
 // (no -nullrhi). Logs MANTLE_ITEM_SHOT lines.
@@ -98,8 +98,10 @@ struct FMantleItemBuilderShotAccess
 					return;
 				}
 				const FString Title = Panel.Flow->GetSteps()[Step].Title.ToString();
-				// Pictures are of the builder's new screens only: the type picker and the Animations screen. The other screens are gone through unphotographed.
-				Held->bSkip = Title != TEXT("Animations");
+				// Pictures are of the builder's new screens only: the type picker, the Animations screen and the usable item's size screen with
+				// its turn buttons, the model tipped forward. The other screens are gone through unphotographed.
+				const bool bTurn = Hold == EMantleWeaponHold::Item && Title == TEXT("Size and direction");
+				Held->bSkip = Title != TEXT("Animations") && !bTurn;
 				if (Panel.Working->Model.IsNull())
 				{
 					Panel.SetModel(Model);
@@ -110,6 +112,10 @@ struct FMantleItemBuilderShotAccess
 					Field = Clip;
 				}
 				Panel.Flow->GoTo(Step);
+				if (bTurn)
+				{
+					Panel.TurnFit(QuarterTurn(EQuarterTurn::Forward));
+				}
 				UE_LOG(LogMantle, Display, TEXT("MANTLE_ITEM_SHOT screen %d %s"), Step, *Title);
 				if (Step == Panel.Flow->GetSteps().Num() - 1)
 				{

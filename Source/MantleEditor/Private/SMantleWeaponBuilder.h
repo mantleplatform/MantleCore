@@ -42,6 +42,7 @@ private:
 	friend class FMantleWeaponBuilderPanelSaveReopenTest;
 	friend class FMantleWeaponBuilderPanelAssetInvalidationTest;
 	friend class FMantleBuildAnItemScreensTest;
+	friend class FMantleBuildAnItemTurnTest;
 	friend struct FMantleItemBuilderShotAccess;
 
 	TArray<FMantleBuilderStep> MakeSteps();
@@ -52,6 +53,8 @@ private:
 	TSharedRef<SWidget> MakeAnimationsStep();
 	TSharedRef<SWidget> MakeModelStep();
 	TSharedRef<SWidget> MakeSizeStep();
+	/** The size screen's turn buttons for a consumable and a usable item. */
+	TSharedRef<SWidget> MakeQuarterTurnButtons();
 	TSharedRef<SWidget> MakePointsStep();
 	TSharedRef<SWidget> MakeTuningStep();
 	TSharedRef<SWidget> MakePartsAndSoundStep();
