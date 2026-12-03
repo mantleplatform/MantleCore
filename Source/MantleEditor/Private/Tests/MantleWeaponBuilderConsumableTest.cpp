@@ -1,4 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
+#include "MantleAvatarContract.h"
+#include "MantleBuiltInMannequin.h"
 #include "MantleWeaponBuilderExport.h"
 #include "MantleConsumableEffect.h"
 #include "MantleWeaponBuilderLogic.h"
@@ -6,6 +8,8 @@
 #include "MantleWeaponSource.h"
 #include "Animation/AnimData/IAnimationDataController.h"
 #include "Animation/AnimSequence.h"
+#include "AssetCompilingManager.h"
+#include "Engine/SkeletalMesh.h"
 #include "Misc/AutomationTest.h"
 #include "UObject/Package.h"
 
@@ -28,11 +32,13 @@ namespace MantleWeaponBuilderConsumableTestPrivate
 		return Points;
 	}
 
-	/** A clip of Frames frames at 30 per second, made in memory; only its length matters here. */
-	UAnimSequence* MakeTimedClip(const TCHAR* Name, const int32 Frames)
+	/** A clip of Frames frames at 30 per second, made in memory on Mesh's skeleton; only its length matters here. */
+	UAnimSequence* MakeTimedClip(USkeletalMesh* Mesh, const TCHAR* Name, const int32 Frames)
 	{
 		UPackage* Package = CreatePackage(*FString::Printf(TEXT("/Game/__MantleEffectTest/%s"), Name));
 		UAnimSequence* Sequence = NewObject<UAnimSequence>(Package, Name, RF_Public | RF_Standalone | RF_Transient);
+		Sequence->SetSkeleton(Mesh->GetSkeleton());
+		Sequence->SetPreviewMesh(Mesh);
 		IAnimationDataController& Controller = Sequence->GetController();
 		Controller.InitializeModel();
 		Controller.OpenBracket(FText::FromString(TEXT("Consumable effect test")), false);
@@ -181,7 +187,14 @@ bool FMantleWeaponBuilderConsumableEffectMomentTest::RunTest(const FString& Para
 	TestEqual(TEXT("shorter than the margin: the start"), FMantleConsumableEffect::MomentIn(0.05).Get(-1.0), 0.0);
 	TestFalse(TEXT("no length: no moment"), FMantleConsumableEffect::MomentIn(0.0).IsSet());
 
-	UAnimSequence* Clip = MakeTimedClip(TEXT("AS_EffectUse"), 60);
+	FString MeshError;
+	const FMantleAvatarContract* Contract = FMantleAvatarContract::Get(&MeshError);
+	USkeletalMesh* Mannequin = Contract ? FMantleBuiltInMannequin::UEFNMannequin(*Contract, &MeshError) : nullptr;
+	if (!TestNotNull(FString::Printf(TEXT("the UEFN mannequin (%s)"), *MeshError), Mannequin))
+	{
+		return false;
+	}
+	UAnimSequence* Clip = MakeTimedClip(Mannequin, TEXT("AS_EffectUse"), 60);
 	UMantleWeaponSource* Input = MakeConsumable(EMantleWeaponSourceUseStyle::Use);
 	const auto Build = [this](const UMantleWeaponSource& Source)
 	{
@@ -224,6 +237,8 @@ bool FMantleWeaponBuilderConsumableEffectMomentTest::RunTest(const FString& Para
 
 	Input->ClipHold.Reset();
 	Input->ClipUse.Reset();
+	// A made clip compresses in the background; thrown away before that lands, the engine warns.
+	FAssetCompilingManager::Get().FinishAllCompilation();
 	Clip->ClearFlags(RF_Public | RF_Standalone);
 	Clip->MarkAsGarbage();
 	return true;
