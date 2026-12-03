@@ -97,6 +97,29 @@ struct MANTLERUNTIME_API FMantleCustomClipFact
 	float MarkerTime(FName Name) const;
 };
 
+/** One clip of an animation pack (#333): the name scripts play it by ("<pack>/<name>"), its asset, the skeleton it was made on, length and markers. */
+struct MANTLERUNTIME_API FMantleAnimPackClipFact : public FMantleCustomClipFact
+{
+	FString Name;
+	FString Skeleton;
+};
+
+/**
+ * What the backend's check route and owner resolve answer for an animation pack version (#333 G10, cook.AnimPackFacts): its clips in the
+ * document's order. A dedicated server times a pack clip from these and loads none.
+ */
+struct MANTLERUNTIME_API FMantleAnimPackFacts
+{
+	FString Document;
+	TArray<FMantleAnimPackClipFact> Clips;
+
+	/** {document, clips: [{name, asset, skeleton, durationSeconds, markers?}]}; false with a reason when a clip lacks any of them. */
+	static bool FromJson(const FJsonObject& Facts, FMantleAnimPackFacts& OutFacts, FString& OutError);
+
+	/** The clip named Name (names are unique ignoring case), or null. */
+	const FMantleAnimPackClipFact* Find(const FString& Name) const;
+};
+
 /**
  * What the backend's check route and owner resolve answer for a Custom avatar version (cook.CustomAvatarFacts): enough for a
  * dedicated server to size the capsule and time ClipEnded and impact without loading a clip.

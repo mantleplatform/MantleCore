@@ -1314,6 +1314,38 @@ void FMantleStorage::ResolveLocalAvatarStorageAsync(const FString& PlaceId, cons
 					}
 				}
 			}
+			// And its animation packs (#333): {animPacks: [{item, version, facts}]}, recorded by storage name as the check route would answer them.
+			const TArray<TSharedPtr<FJsonValue>>* Packs = nullptr;
+			if (Root.IsValid() && Root->TryGetArrayField(TEXT("animPacks"), Packs))
+			{
+				for (const TSharedPtr<FJsonValue>& Value : *Packs)
+				{
+					const TSharedPtr<FJsonObject>* Object = nullptr;
+					const TSharedPtr<FJsonObject>* FactsObject = nullptr;
+					FString Item;
+					double Version = 0.0;
+					if (!Value.IsValid() || !Value->TryGetObject(Object) || !(*Object)->TryGetStringField(TEXT("item"), Item)
+						|| !(*Object)->TryGetObjectField(TEXT("facts"), FactsObject) || !FactsObject)
+					{
+						continue;
+					}
+					(*Object)->TryGetNumberField(TEXT("version"), Version);
+					const TSharedRef<FMantleAnimPackFacts> Facts = MakeShared<FMantleAnimPackFacts>();
+					FString FactsError;
+					if (!FMantleAnimPackFacts::FromJson(**FactsObject, *Facts, FactsError))
+					{
+						UE_LOG(LogMantle, Warning, TEXT("MANTLE_AVATAR_STORAGE place %s: animation pack %s facts unusable: %s"), *PlaceId, *Item, *FactsError);
+						continue;
+					}
+					for (const FMantleAvatarStorageEntry& Stored : PlaceEntries)
+					{
+						if (Stored.Kind == TEXT("animPack") && Stored.Item == Item)
+						{
+							FMantleAvatarCheck::Get().RecordAnimPack(Stored.Name, Item, static_cast<int32>(Version), Facts);
+						}
+					}
+				}
+			}
 			for (const FString& Item : Missing)
 			{
 				UE_LOG(LogMantle, Warning, TEXT("MANTLE_AVATAR_STORAGE place %s: item %s did not resolve (unknown, not usable by the owner, or a custom avatar)"),

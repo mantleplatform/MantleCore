@@ -16,7 +16,7 @@ struct MANTLERUNTIME_API FMantleAvatarCheckEntry
 	FString Item;
 	/** The stored version, 0 when refused. */
 	int32 Version = 0;
-	/** "avatarItem" for every entry today (custom avatars come with #326). */
+	/** "avatarItem", "customAvatar" (#326) or "animPack" (#333). */
 	FString Kind;
 	/** The item's slot ("avatar", "top", "emote", ...), as the backend names it. */
 	FString Slot;
@@ -30,6 +30,9 @@ struct MANTLERUNTIME_API FMantleAvatarCheckEntry
 
 	/** A Custom avatar's facts (#326), when Kind is "customAvatar": the capsule's bounds, clip lengths and marker times. */
 	TSharedPtr<const FMantleCustomAvatarFacts> Custom;
+
+	/** An animation pack's facts (#333), when Kind is "animPack": each clip's name, asset, skeleton, length and markers. */
+	TSharedPtr<const FMantleAnimPackFacts> AnimPack;
 };
 
 /**
@@ -53,6 +56,9 @@ public:
 
 	/** A local run's (or a preview's) Custom avatar: Name answers as an allowed customAvatar with Facts, as the check route would (#326). */
 	void RecordCustom(const FString& Name, const FString& Item, int32 Version, TSharedRef<const FMantleCustomAvatarFacts> Facts);
+
+	/** A local run's animation pack (#333): Name answers as an allowed animPack with Facts, as the check route would. */
+	void RecordAnimPack(const FString& Name, const FString& Item, int32 Version, TSharedRef<const FMantleAnimPackFacts> Facts);
 
 	/** True when every one of Keys has an answer (allowed or refused). */
 	bool AreKnown(const TArray<FString>& Keys) const;

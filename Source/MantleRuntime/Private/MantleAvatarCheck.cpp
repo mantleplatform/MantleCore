@@ -86,6 +86,21 @@ bool FMantleAvatarCheck::ParseResponse(const FString& Json, const TArray<FString
 					Entry.bAllowed = false;
 				}
 			}
+			const TSharedPtr<FJsonObject>* PackFacts = nullptr;
+			if (Entry.Kind == TEXT("animPack") && (*Object)->TryGetObjectField(TEXT("animPack"), PackFacts) && PackFacts)
+			{
+				TSharedRef<FMantleAnimPackFacts> Facts = MakeShared<FMantleAnimPackFacts>();
+				FString FactsError;
+				if (FMantleAnimPackFacts::FromJson(**PackFacts, *Facts, FactsError))
+				{
+					Entry.AnimPack = Facts;
+				}
+				else
+				{
+					UE_LOG(LogMantle, Warning, TEXT("MANTLE_AVATAR_CHECK %s: the animation pack facts are unusable: %s"), *Entry.Key, *FactsError);
+					Entry.bAllowed = false;
+				}
+			}
 			if (Entry.Item.IsEmpty() || Entry.Version < 1)
 			{
 				// An allowed answer that names no item or version cannot be drawn: refused.
@@ -155,6 +170,18 @@ void FMantleAvatarCheck::RecordCustom(const FString& Name, const FString& Item, 
 	Entry.Version = Version;
 	Entry.Kind = TEXT("customAvatar");
 	Entry.Custom = Facts;
+	Known.Add(MantleAvatarCheckPrivate::ExactKey(Name), MoveTemp(Entry));
+}
+
+void FMantleAvatarCheck::RecordAnimPack(const FString& Name, const FString& Item, const int32 Version, TSharedRef<const FMantleAnimPackFacts> Facts)
+{
+	FMantleAvatarCheckEntry Entry;
+	Entry.Key = Name;
+	Entry.bAllowed = true;
+	Entry.Item = Item;
+	Entry.Version = Version;
+	Entry.Kind = TEXT("animPack");
+	Entry.AnimPack = Facts;
 	Known.Add(MantleAvatarCheckPrivate::ExactKey(Name), MoveTemp(Entry));
 }
 
