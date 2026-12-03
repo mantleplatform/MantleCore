@@ -79,6 +79,21 @@ public:
 	/** Loops Animation on the body; null holds the reference pose. Kept but not applied while an avatar shows (its driver plays the idle). */
 	void SetAnimation(UAnimationAsset* Animation);
 
+	/** Frames the shown body so the playing clip stays whole (a raised arm, a jump); without a clip, the body at rest. */
+	void FrameClip();
+
+	/**
+	 * The field of view to hand FMantleCosmeticThumbnail::FrameCamera (which assumes a square view) for a viewport of
+	 * Size: the narrower of its two directions. AxisConstraint is an EAspectRatioAxisConstraint. Pure (tested).
+	 */
+	static float FitFieldOfView(float ViewFOV, const FIntPoint& Size, int32 AxisConstraint, float CameraAspect);
+
+	/** The mesh's bounds grown to hold the posed bones, with the skin's reach past the resting ones. Pure (tested). */
+	static FBox ClipFrameBox(const FBox& Mesh, const FBox& RefBones, const FBox& PosedBones);
+
+	/** What the camera holds (tests). */
+	FBox GetFrameBox() const;
+
 	/** The body shown, for filtering animations by skeleton; null when nothing is shown. */
 	USkeletalMesh* GetShownBody() const;
 

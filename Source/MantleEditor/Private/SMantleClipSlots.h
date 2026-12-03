@@ -149,16 +149,31 @@ public:
 	/** Puts the model's preview body on the stage (reference pose, camera framed on it) when it is not there already. */
 	void ShowPreviewBody();
 
+	/** The line over the rows: what happens to the clips; "Slots marked *" only when a slot is required. Pure (tested). */
+	static FText HelpText(const FMantleClipSlotsModel& InModel);
+
+	/** The preview stands beside the rows from this width, else above them, low enough that the rows stay in sight. */
+	static constexpr float WideFromWidth = 640.0f;
+	static constexpr float SidePreviewWidth = 260.0f;
+	static constexpr float SidePreviewHeight = 300.0f;
+	static constexpr float StackedPreviewHeight = 180.0f;
+	static bool IsWideEnough(float Width) { return Width >= WideFromWidth; }
+
+	virtual void Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime) override;
+
 	/** The stage, for tests. */
 	TSharedPtr<SMantleCosmeticPreviewViewport> GetPreviewViewport() const { return Viewport; }
 
 private:
 	void RebuildNow();
+	void Arrange(bool bInWide);
 	TSharedRef<SWidget> MakePicker(FName Slot, int32 Index);
 	TSharedRef<SWidget> MakeSlotRow(const FMantleClipSlotDef& Def);
 
 	TSharedPtr<FMantleClipSlotsModel> Model;
 	TSharedPtr<SVerticalBox> Rows;
+	TSharedPtr<SWidget> Help;
+	bool bWide = false;
 	TSharedPtr<SMantleCosmeticPreviewViewport> Viewport;
 	bool bRebuildQueued = false;
 };

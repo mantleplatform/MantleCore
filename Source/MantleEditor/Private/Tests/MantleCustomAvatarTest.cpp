@@ -13,6 +13,7 @@
 #include "Dom/JsonObject.h"
 #include "Misc/AutomationTest.h"
 #include "SMantleClipSlots.h"
+#include "MantleCosmeticThumbnail.h"
 #include "MantleCosmeticPreviewViewport.h"
 #include "Animation/AnimSequence.h"
 #include "ReferenceSkeleton.h"
@@ -593,6 +594,77 @@ bool FMantleClipPreviewTest::RunTest(const FString& Parameters)
 	Clip->SetSkeleton(Body->GetSkeleton());
 	Control->Preview(Clip);
 	TestTrue(TEXT("the selected clip is on the stage"), Stage->GetAnimation() == Clip);
+	return true;
+}
+
+
+// The line over the slots mentions "Slots marked *" only when the table has a slot that needs a clip.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleClipSlotsHelpTest,
+	"Mantle.Editor.CustomAvatar.ClipSlotsHelp",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleClipSlotsHelpTest::RunTest(const FString& Parameters)
+{
+	for (const EMantleClipConversion Conversion : { EMantleClipConversion::RetargetToUefn, EMantleClipConversion::SampleOnOwnMesh })
+	{
+		FMantleClipSlotsModel Model;
+		Model.Conversion = Conversion;
+		FMantleClipSlotDef& Slot = Model.Slots.AddDefaulted_GetRef();
+		Slot.Name = TEXT("hold");
+		TestFalse(TEXT("no slot required: the line does not speak of marked slots"), SMantleClipSlots::HelpText(Model).ToString().Contains(TEXT("marked *")));
+		Model.Slots[0].bRequired = true;
+		TestTrue(TEXT("a required slot: the line says what * means"), SMantleClipSlots::HelpText(Model).ToString().Contains(TEXT("Slots marked * need a clip.")));
+	}
+	return true;
+}
+
+
+// The preview holds the whole body in a view of any shape, and grows for a clip that reaches past the body at rest.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleClipPreviewFramingTest,
+	"Mantle.Editor.CustomAvatar.ClipPreviewFraming",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleClipPreviewFramingTest::RunTest(const FString& Parameters)
+{
+	const FBox Body(FVector(-90.0, -20.0, 0.0), FVector(90.0, 20.0, 185.0));
+	const FRotator View(-4.0f, -70.0f, 0.0f);
+	constexpr float Fov = 45.0f;
+	for (const FIntPoint Size : { FIntPoint(870, 180), FIntPoint(260, 300), FIntPoint(300, 300) })
+	{
+		for (const int32 Constraint : { int32(AspectRatio_MaintainXFOV), int32(AspectRatio_MajorAxisFOV) })
+		{
+			const float Fit = SMantleCosmeticPreviewViewport::FitFieldOfView(Fov, Size, Constraint, 1.777777f);
+			const FVector Camera = FMantleCosmeticThumbnail::FrameCamera(Body, View, Fit, 1.0f);
+			// The tangents the engine draws with (FEditorViewportClient::CalcSceneView).
+			const double Base = FMath::Tan(FMath::DegreesToRadians(static_cast<double>(Fov)) * 0.5);
+			const double Shape = static_cast<double>(Size.X) / Size.Y;
+			const bool bMaintainX = Constraint == AspectRatio_MaintainXFOV || Size.X > Size.Y;
+			const double Vertical = bMaintainX ? Base / Shape : Base / 1.777777;
+			const double Horizontal = bMaintainX ? Base : Vertical * Shape;
+			const FRotationMatrix Axes(View);
+			bool bInside = true;
+			for (int32 Corner = 0; Corner < 8; ++Corner)
+			{
+				const FVector Point((Corner & 1) ? Body.Max.X : Body.Min.X, (Corner & 2) ? Body.Max.Y : Body.Min.Y, (Corner & 4) ? Body.Max.Z : Body.Min.Z);
+				const FVector Offset = Point - Camera;
+				const double Depth = Offset | Axes.GetUnitAxis(EAxis::X);
+				bInside &= Depth > 0.0 && FMath::Abs(Offset | Axes.GetUnitAxis(EAxis::Y)) <= Depth * Horizontal + 0.1
+					&& FMath::Abs(Offset | Axes.GetUnitAxis(EAxis::Z)) <= Depth * Vertical + 0.1;
+			}
+			TestTrue(FString::Printf(TEXT("head to feet is in view at %dx%d (constraint %d)"), Size.X, Size.Y, Constraint), bInside);
+		}
+	}
+	TestEqual(TEXT("a view not laid out yet keeps its field of view"), SMantleCosmeticPreviewViewport::FitFieldOfView(Fov, FIntPoint::ZeroValue, AspectRatio_MaintainXFOV, 1.0f), Fov);
+
+	const FBox Rest(FVector(-80.0, -5.0, 0.0), FVector(80.0, 5.0, 170.0));
+	const FBox Raised(FVector(-30.0, -5.0, 0.0), FVector(30.0, 5.0, 220.0));
+	const FBox Grown = SMantleCosmeticPreviewViewport::ClipFrameBox(Body, Rest, Raised);
+	TestEqual(TEXT("a hand raised overhead raises the top, with the skin's reach past the bones"), Grown.Max.Z, 235.0);
+	TestEqual(TEXT("the body at rest stays inside"), Grown.Min.X, Body.Min.X);
+	TestTrue(TEXT("a clip within the body changes nothing"), SMantleCosmeticPreviewViewport::ClipFrameBox(Body, Rest, Rest) == Body);
+	TestTrue(TEXT("the preview stands beside the slots only where there is width for both"), SMantleClipSlots::IsWideEnough(870.0f) && !SMantleClipSlots::IsWideEnough(400.0f));
 	return true;
 }
 
