@@ -323,6 +323,10 @@ bool FMantleAnimPackTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("no clips is refused"), FMantleAnimPack::CheckPack(TArray<FString>()).Num(), 1);
 	TestEqual(TEXT("a repeated name (any case) is refused"), FMantleAnimPack::CheckPack(TArray<FString>{ TEXT("wave"), TEXT("Wave") }).Num(), 1);
 	TestEqual(TEXT("an empty name is refused"), FMantleAnimPack::CheckPack(TArray<FString>{ TEXT("") , TEXT("x") }).Num(), 1);
+	TestEqual(TEXT("a name with a space, a dash, a slash or a leading digit is refused"),
+		FMantleAnimPack::CheckPack(TArray<FString>{ TEXT("a b"), TEXT("a-b"), TEXT("a/b"), TEXT("1a") }).Num(), 4);
+	TestEqual(TEXT("a name made from an asset name is usable"), FMantleAnimPack::NameFrom(TEXT("AS_Wave-01")), FString(TEXT("as_wave_01")));
+	TestTrue(TEXT("even one that starts with a digit"), FMantleAnimPack::IsNameValid(FMantleAnimPack::NameFrom(TEXT("01_Sit"))));
 	TArray<FString> Many;
 	for (int32 Index = 0; Index <= FMantleAnimPack::MaxClips; ++Index)
 	{
@@ -331,6 +335,14 @@ bool FMantleAnimPackTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("one over the dependency limit is refused"), FMantleAnimPack::CheckPack(Many).Num(), 1);
 	Many.Pop();
 	TestEqual(TEXT("exactly the limit is fine"), FMantleAnimPack::CheckPack(Many).Num(), 0);
+
+	// The largest pack the rules allow (64 clips, 64 character names, the longest ids and a skeleton hash) is far under the cook's 64 KiB document limit.
+	TArray<FMantleAnimPack::FEntry> Largest;
+	for (int32 Index = 0; Index < FMantleAnimPack::MaxClips; ++Index)
+	{
+		Largest.Add({ FString::ChrN(64, TEXT('n')), TEXT("ast_u") + FString::ChrN(32, TEXT('a')), TEXT("skel_") + FString::ChrN(16, TEXT('f')) });
+	}
+	TestTrue(TEXT("the largest pack's document fits"), FTCHARToUTF8(*FMantleAnimPack::WriteDocument(Largest)).Length() <= 64 * 1024);
 
 	// The document: format, then {name, asset, skeleton} in the order given.
 	const TArray<FMantleAnimPack::FEntry> Entries = { { TEXT("wave"), TEXT("ast_u1"), TEXT("uefn") }, { TEXT("spin"), TEXT("ast_u2"), Skeleton } };
