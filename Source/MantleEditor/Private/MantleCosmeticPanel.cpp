@@ -138,7 +138,7 @@ namespace MantleCosmeticPanelPrivate
 		case EMantleCosmeticClass::Accessory:
 			return LOCTEXT("AccessoryHelp", "A static mesh with one material. Its pivot is where it attaches to the socket.");
 		case EMantleCosmeticClass::Avatar:
-			return LOCTEXT("AvatarHelp", "Pick your character below: a skeletal mesh, a static mesh, a MetaHuman Creator character or a MetaHuman Blueprint, and choose Convert. Mantle builds it as a MetaHuman at Mantle's default height and checks whether the body and face are ready. Choose Use, then Upload to Mantle to add it to the catalog. The upload carries supported body and face geometry, required rig data, and a presentation thumbnail; the game supplies appearance materials and textures.");
+			return LOCTEXT("AvatarHelp", "Pick your character below: a skeletal mesh, a static mesh, a MetaHuman Creator character or a MetaHuman Blueprint, and choose Convert. Mantle builds it as a MetaHuman at Mantle's default height and checks whether the body and face are ready. Tick what you want in the What to publish list, then choose Publish the ticked items to add it to the catalog. The upload carries supported body and face geometry, required rig data, and a presentation thumbnail; the game supplies appearance materials and textures.");
 		case EMantleCosmeticClass::Emote:
 			return LOCTEXT("EmoteHelp", "An animation on the UEFN mannequin, MetaHuman, UE5 Mannequin or UE4 Mannequin skeleton, at most 10 seconds. MetaHuman, UE5 Mannequin and UE4 Mannequin clips are retargeted onto the UEFN mannequin when they upload.");
 		case EMantleCosmeticClass::Overlay:
@@ -5193,7 +5193,7 @@ void SMantleCosmeticPanel::AddPackReviewRows()
 		SNew(SHorizontalBox)
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 8, 0)
 		[
-			SNew(STextBlock).Text(LOCTEXT("PackBody", "Body:"))
+			SNew(STextBlock).Text(LOCTEXT("PackBody", "Use body:"))
 		]
 		+ SHorizontalBox::Slot().FillWidth(1.0f)
 		[
