@@ -143,7 +143,7 @@ public:
 	 *   picture on the body are set in the panel;
 	 * - an animation sequence: an emote (slot emote; one on the MetaHuman, UE5 or UE4 Mannequin skeleton is retargeted onto
 	 *   the UEFN mannequin first, at most 10 s).
-	 * An avatar uploads the body ConvertCosmetic made, as the panel's Use picks it: its converted face is found with it, and it
+	 * An avatar uploads the body ConvertCosmetic made, as the panel's What to publish list picks it: its converted face is found with it, and it
 	 * is checked as the route it was converted on (Convert: a converted MetaHuman; As is). A character that has not been
 	 * converted (any other skeletal mesh, a static mesh, a MetaHuman Creator character, a Blueprint) goes through
 	 * ConvertCosmetic first.
