@@ -6929,7 +6929,8 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 			Listed.Add(Existing.Id);
 		}
 		const FMantlePlaceAssetSet* Assets = Options.Assets;
-		auto AddUpload = [&Place, &Listed, &Uploads, &Result, Assets](const FString& Key, EMantleAssetKind Kind)
+		const FMantlePlaceAssetLimits MeshLimits = FMantlePlaceAssetLimits::FromContract();
+		auto AddUpload = [&Place, &Listed, &Uploads, &Result, &MeshLimits, Assets](const FString& Key, EMantleAssetKind Kind)
 		{
 			FMantleAssetRef Ref;
 			Ref.Kind = Kind;
@@ -6989,6 +6990,18 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 				else if (const FSoftObjectPath* Source = Uploads.SourceOf.Find(Key))
 				{
 					Ref.Hash = ProvisionalHash(*Source, Ref.Bytes);
+					// Before conversion a mesh's package file is its source (a Nanite mesh's holds the full-detail model and its Nanite data),
+					// not what uploads: the server memory estimate reads these bytes, so size it as the converter's GLB will be.
+					if (Kind == EMantleAssetKind::StaticMesh)
+					{
+						if (const UStaticMesh* SourceMesh = Cast<UStaticMesh>(Source->ResolveObject()))
+						{
+							if (const int64 Estimated = FMantlePlaceAssets::EstimateUploadedMeshBytes(SourceMesh, MeshLimits))
+							{
+								Ref.Bytes = Estimated;
+							}
+						}
+					}
 				}
 				else
 				{

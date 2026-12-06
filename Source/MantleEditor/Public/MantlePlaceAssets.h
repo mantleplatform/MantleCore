@@ -110,6 +110,19 @@ struct MANTLEEDITOR_API FMantleMeshLODCount
 	TArray<int32> Slots;
 };
 
+/**
+ * One LOD of a static mesh upload as FMantleGlbWriter lays it out, for FMantlePlaceAssets::EstimateStaticMeshGlbBytes: the vertices
+ * (after the shared-vertex split), triangles and material primitives, and whether it carries the optional second UV set and vertex colors.
+ */
+struct MANTLEEDITOR_API FMantleGlbLODSize
+{
+	int64 Vertices = 0;
+	int64 Triangles = 0;
+	int32 Primitives = 1;
+	bool bUV1 = false;
+	bool bColors = false;
+};
+
 /** Everything flattening a material to baked PBR loses, found from its graph and properties (FAB_ASSETS_252.md section 3). */
 enum class EMantleMaterialLoss : uint32
 {
@@ -1100,6 +1113,20 @@ public:
 	 * no render data. The creator's mesh is only read.
 	 */
 	static int32 PublishedLODIndex(const UStaticMesh* Mesh, const FMantlePlaceAssetLimits& Limits);
+
+	/**
+	 * The bytes of the GLB FMantleGlbWriter::WriteStatic writes for these LODs (LOD0 first), from counts alone: per vertex
+	 * position, normal and tangent, UV0 (48 bytes), UV1 (8) and color (4) when present; 12 bytes a triangle; and the file's headers and
+	 * JSON. Simple collision and screen sizes (a few hundred bytes) are not counted.
+	 */
+	static int64 EstimateStaticMeshGlbBytes(TConstArrayView<FMantleGlbLODSize> LODs);
+
+	/**
+	 * What Mesh will weigh once converted and uploaded, estimated from its render LODs the way the converter reads them (PublishedLODIndex,
+	 * the lower LODs it keeps) rather than from its package file: a Nanite mesh's file holds its full-detail source and Nanite data, but
+	 * the upload is its plain render LOD (its Nanite fallback). 0 when the mesh has no render data.
+	 */
+	static int64 EstimateUploadedMeshBytes(const UStaticMesh* Mesh, const FMantlePlaceAssetLimits& Limits);
 
 	/** The material a slot renders with: the component's override, else the mesh's slot material, else Unreal's default surface material. */
 	static UMaterialInterface* EffectiveMaterial(const UStaticMeshComponent* Component, int32 Slot);
