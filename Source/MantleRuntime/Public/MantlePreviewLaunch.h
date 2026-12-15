@@ -149,7 +149,7 @@ struct FMantlePreviewManifest
 namespace MantlePreviewLimits
 {
 	constexpr int64 MaxManifestBytes = 16 * 1024 * 1024;
-	constexpr int64 MaxPlaceFileBytes = 8 * 1024 * 1024;
+	constexpr int64 MaxPlaceFileBytes = 16 * 1024 * 1024;
 	constexpr int64 MaxScriptBytes = 1024 * 1024;
 	constexpr int64 MaxTotalScriptBytes = 256 * 1024 * 1024;
 	/** The place's own scripts and every script package's files (up to 64 a package) are all listed. */

@@ -120,7 +120,7 @@ namespace
 	{
 		UWorld* World = CurrentEditorWorld();
 		FMantleValidationResult Validation = FMantlePlaceValidator::Validate(World);
-		// GhzGarage/mantle#818: the place file as Publish would write it, against the 8 MiB the backend takes (and the instance limit).
+		// GhzGarage/mantle#818: the place file as Publish would write it, against the 16 MiB the backend takes (and the instance limit).
 		FMantleCheck::AppendPlaceBudget(World, Validation);
 
 		for (const FMantleValidationIssue& Issue : Validation.Issues)

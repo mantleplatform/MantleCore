@@ -1128,6 +1128,12 @@ public:
 	 */
 	static int64 EstimateUploadedMeshBytes(const UStaticMesh* Mesh, const FMantlePlaceAssetLimits& Limits);
 
+	/**
+	 * What a dedicated server will build of Mesh, for the server memory estimate before it is converted: its published LOD's vertices, and that
+	 * LOD's triangles when the mesh has no simple collision (the converter's own rule). Both 0 when the mesh has no render data.
+	 */
+	static void EstimateServerMeshShape(const UStaticMesh* Mesh, const FMantlePlaceAssetLimits& Limits, int64& OutVertices, int64& OutCollisionTriangles);
+
 	/** The material a slot renders with: the component's override, else the mesh's slot material, else Unreal's default surface material. */
 	static UMaterialInterface* EffectiveMaterial(const UStaticMeshComponent* Component, int32 Slot);
 

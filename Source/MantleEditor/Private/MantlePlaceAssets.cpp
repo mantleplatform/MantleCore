@@ -50,6 +50,7 @@
 #include "Engine/TextureCubeArray.h"
 #include "Engine/TextureRenderTarget.h"
 #include "Engine/VolumeTexture.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "MaterialDomain.h"
@@ -6009,6 +6010,24 @@ int64 FMantlePlaceAssets::EstimateStaticMeshGlbBytes(TConstArrayView<FMantleGlbL
 		Bytes += LOD.Vertices * PerVertex + LOD.Triangles * 12 + 900 + 800ll * FMath::Max(LOD.Primitives, 1);
 	}
 	return Bytes;
+}
+
+void FMantlePlaceAssets::EstimateServerMeshShape(const UStaticMesh* Mesh, const FMantlePlaceAssetLimits& Limits, int64& OutVertices, int64& OutCollisionTriangles)
+{
+	OutVertices = 0;
+	OutCollisionTriangles = 0;
+	FMantleMeshLODCount LOD;
+	const int32 PublishedLOD = Mesh ? PublishedLODIndex(Mesh, Limits) : INDEX_NONE;
+	if (!CountMeshLOD(Mesh, PublishedLOD == INDEX_NONE ? 0 : PublishedLOD, LOD))
+	{
+		return;
+	}
+	// Over a limit with no smaller LOD that fits: the converter publishes a reduced copy that fits.
+	OutVertices = FMath::Min<int64>(LOD.Vertices, Limits.MaxVertices);
+	// As the converter's ReadSimpleCollision: simple shapes are published unless the mesh collides with its triangles as simple.
+	const UBodySetup* Body = Mesh->GetBodySetup();
+	const bool bSimple = Body && Body->GetCollisionTraceFlag() != CTF_UseComplexAsSimple && Body->AggGeom.GetElementCount() > 0;
+	OutCollisionTriangles = bSimple ? 0 : FMath::Min<int64>(LOD.Triangles, Limits.MaxTriangles);
 }
 
 int64 FMantlePlaceAssets::EstimateUploadedMeshBytes(const UStaticMesh* Mesh, const FMantlePlaceAssetLimits& Limits)

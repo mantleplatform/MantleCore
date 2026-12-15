@@ -780,6 +780,13 @@ struct FMantleAssetRef
 	FString Hash;
 	int64 Bytes = 0;
 
+	/**
+	 * StaticMesh, for the server memory estimate only (FMantleServerMemoryCounts) and never in the place file: the vertices of the mesh's most
+	 * detailed LOD, and that LOD's triangles when it has no simple collision. 0 vertices: not known here, so the estimate goes by Bytes.
+	 */
+	int64 ServerVertices = 0;
+	int64 ServerCollisionTriangles = 0;
+
 	/** StaticMesh, optional (#149): the id of this manifest's Lumen entry for the mesh. */
 	FString Lumen;
 

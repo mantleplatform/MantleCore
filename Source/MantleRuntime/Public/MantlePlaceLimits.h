@@ -52,7 +52,7 @@ struct MANTLERUNTIME_API FMantlePlaceLimits
 	/**
 	 * InstancedMesh instances across a whole place. The schema cannot express a place-wide
 	 * total, so schema/validate.py's MAX_INSTANCES_PER_PLACE states it; the backend's Go test holds
-	 * the two together. At about 55 bytes an instance this stays well inside the 8 MiB place file.
+	 * the two together. At about 55 bytes an instance this stays well inside the 16 MiB place file.
 	 */
 	static constexpr int32 MaxInstancesPerPlace = 100000;
 
@@ -60,17 +60,17 @@ struct MANTLERUNTIME_API FMantlePlaceLimits
 	 * Prefabs (#357 gaps 30 and 31, levels in the Prefabs/ folder that a script spawns with Assets:SpawnLevel): at most this many in a place (the
 	 * schema's prefabs maxItems), at most MaxPiecesPerPrefab entities in one (its entities maxItems), and at most MaxPrefabPiecesPerPlace entities
 	 * in all of them together, which the schema cannot express: schema/validate.py's MAX_PREFAB_PIECES_PER_PLACE states it, and the backend's Go
-	 * test holds the three together. Prefabs are inside the 8 MiB place file too; their InstancedMesh instances count toward MaxInstancesPerPlace.
+	 * test holds the three together. Prefabs are inside the 16 MiB place file too; their InstancedMesh instances count toward MaxInstancesPerPlace.
 	 */
 	static constexpr int32 MaxPrefabsPerPlace = 64;
 	static constexpr int32 MaxPiecesPerPrefab = 1024;
 	static constexpr int32 MaxPrefabPiecesPerPlace = 8000;
 
 	/**
-	 * The place file's size in bytes: the backend's places.MaxPlaceFileBytes (8 MiB), which refuses a bigger
+	 * The place file's size in bytes: the backend's places.MaxPlaceFileBytes (16 MiB), which refuses a bigger
 	 * file at the draft save, after every asset is uploaded. Export measures the file against it so Publish can refuse first.
 	 */
-	static constexpr int64 MaxPlaceFileBytes = 8 * 1024 * 1024;
+	static constexpr int64 MaxPlaceFileBytes = 16 * 1024 * 1024;
 
 	/** DirectionalLight intensity, 0 to this. */
 	static constexpr double MaxDirectionalLightIntensity = 200.0;

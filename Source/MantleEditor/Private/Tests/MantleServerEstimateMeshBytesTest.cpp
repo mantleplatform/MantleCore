@@ -1,7 +1,10 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleGlbWriter.h"
 #include "MantlePlaceAssets.h"
+#include "MantlePlaceExporter.h"
 #include "MantleServerMemoryEstimate.h"
+
+#include "Engine/StaticMesh.h"
 
 #include "Misc/AutomationTest.h"
 
@@ -135,12 +138,72 @@ bool FMantleServerEstimateNaniteMeshBytesTest::RunTest(const FString& Parameters
 	FMantleServerMemoryCounts Uploaded;
 	Uploaded.Meshes = 1000;
 	Uploaded.MeshBytes = NaniteBytes * 1000;
+	Uploaded.UnsizedMeshBytes = Uploaded.MeshBytes;
 	FMantleServerMemoryCounts FromSources = Uploaded;
 	FromSources.MeshBytes = SourcePackageBytes * 1000;
+	FromSources.UnsizedMeshBytes = FromSources.MeshBytes;
 	const double UploadedMB = FMantleServerMemoryEstimate::Of(Uploaded).ReadyMB;
 	const double SourcesMB = FMantleServerMemoryEstimate::Of(FromSources).ReadyMB;
 	AddInfo(FString::Printf(TEXT("1000 such meshes: %.0f MB by upload size, %.0f MB by package size"), UploadedMB, SourcesMB));
 	TestTrue(TEXT("sized by upload, the place is far smaller than sized by package"), UploadedMB * 10.0 < SourcesMB);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleServerEstimateMeshShapeTest,
+	"Mantle.Check.ServerEstimate.MeshShapeIsWhatAServerBuilds",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleServerEstimateMeshShapeTest::RunTest(const FString& Parameters)
+{
+	// The engine's cube: 24 vertices and 12 triangles, and a simple box, so a server never cooks its triangles.
+	const UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	if (!TestNotNull(TEXT("the engine's cube"), Cube))
+	{
+		return false;
+	}
+	int64 Vertices = -1;
+	int64 CollisionTriangles = -1;
+	FMantlePlaceAssets::EstimateServerMeshShape(Cube, FMantlePlaceAssetLimits::FromContract(), Vertices, CollisionTriangles);
+	TestEqual(TEXT("its render vertices"), Vertices, static_cast<int64>(24));
+	TestEqual(TEXT("no triangles to collide with"), CollisionTriangles, static_cast<int64>(0));
+
+	FMantleAssetRef Built;
+	FMantleServerMemoryEstimate::SizeFromBuiltMesh(*Cube, Built);
+	TestEqual(TEXT("a server counts the same vertices once it is built"), Built.ServerVertices, Vertices);
+	TestEqual(TEXT("and the same collision triangles"), Built.ServerCollisionTriangles, CollisionTriangles);
+
+	FMantlePlaceAssets::EstimateServerMeshShape(nullptr, FMantlePlaceAssetLimits::FromContract(), Vertices, CollisionTriangles);
+	TestEqual(TEXT("no mesh, no vertices"), Vertices, static_cast<int64>(0));
+	return true;
+}
+
+// A level's lights and decals are all in the root place file, whose size is limited: their numbers are written rounded.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleLightDecalRoundedTest,
+	"Mantle.Editor.PlaceFile.LightsAndDecalsAreWrittenRounded",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleLightDecalRoundedTest::RunTest(const FString& Parameters)
+{
+	const FTransform Where(FRotator(10.123456789, 20.123456789, 30.123456789), FVector(12345.678912345, -0.004, 7.125), FVector(1.23456789, 1.0, 1.0));
+	FMantlePlace Place;
+	FMantleEntity& Light = Place.Entities.AddDefaulted_GetRef();
+	Light.Id = TEXT("ent_light");
+	Light.Type = EMantleEntityType::PointLight;
+	Light.Transform = Where;
+	FMantlePointLightProps LightProps;
+	LightProps.Color = FLinearColor(0.447f, 0.1f, 1.0f);
+	Light.Props.Set<FMantlePointLightProps>(LightProps);
+	const FString LightJson = FMantlePlaceExporter::ToJson(Place);
+	TestTrue(TEXT("a light's place to 0.01 cm"), LightJson.Contains(TEXT("12345.68")) && !LightJson.Contains(TEXT("12345.678")));
+	TestTrue(TEXT("its scale to 0.0001"), LightJson.Contains(TEXT("1.2346")) && !LightJson.Contains(TEXT("1.23456")));
+	TestTrue(TEXT("its color without a float's own digits"), LightJson.Contains(TEXT("0.447")) && !LightJson.Contains(TEXT("0.44699")));
+
+	// Anything else keeps its digits.
+	Place.Entities[0].Type = EMantleEntityType::Group;
+	Place.Entities[0].Props = FMantleEntity().Props;
+	TestTrue(TEXT("another entity is written as it was"), FMantlePlaceExporter::ToJson(Place).Contains(TEXT("12345.678912345")));
 	return true;
 }
 

@@ -5,6 +5,7 @@
 #include "MantlePlaceTypes.h"
 
 struct FMantleCellIndex;
+class UStaticMesh;
 
 /**
  * What the server memory estimate counts, over the root place and every cell (MantleCore#189, the server plan's section 6).
@@ -28,6 +29,15 @@ struct MANTLERUNTIME_API FMantleServerMemoryCounts
 	/** Those meshes' bytes as uploaded (the manifest's byte counts; one whose size is not known yet counts nothing). */
 	int64 MeshBytes = 0;
 
+	/** Vertices of those meshes' most detailed LOD, the only one a server builds (the lower LODs are in MeshBytes but never in its memory). */
+	int64 MeshVertices = 0;
+
+	/** That LOD's triangles on the meshes without simple collision: a server collides with the triangles themselves. */
+	int64 CollisionTriangles = 0;
+
+	/** The share of MeshBytes whose meshes' vertices are not known here (FMantleAssetRef::ServerVertices is 0): estimated by size instead. */
+	int64 UnsizedMeshBytes = 0;
+
 	/** Heightfield samples over every Terrain. */
 	int64 TerrainSamples = 0;
 
@@ -42,8 +52,9 @@ struct MANTLERUNTIME_API FMantleServerMemoryCounts
  * (backend/internal/places) reads them out of this file, so keep each on one line in the form
  * static constexpr double <Name> = <number>;
  *
- * Fitted (plan 6.4, 2026-11-22) to four places measured on the Linux builder with steps 1-8 in: City Sample, OrbitalBase, Pointer
- * Showcase and Sunny Steps, each within 15% at ready and at its peak, and to Unreal's memory tracker on City Sample and OrbitalBase.
+ * Fitted to five places measured on the Linux builder (refit 2026-12-15): City Sample, OrbitalBase, ShowcaseV2_Terrain, Pointer Showcase
+ * and Sunny Steps, each within 15% at ready and at its peak. The first fit (plan 6.4, 2026-11-22) had no ShowcaseV2_Terrain and went by the
+ * meshes' bytes, which put that place at 8.7 GB against a measured 4.2: most of its bytes are lower LODs, which a server never builds.
  * The Server memory calibration workflow (tools/bench/calibrate-server-memory.sh) checks them against real servers; refit them
  * when it fails (calibrate_server_memory.py check --header tries new ones on runs already made).
  */
@@ -59,15 +70,18 @@ struct MANTLERUNTIME_API FMantleServerMemoryEstimate
 	static constexpr double BytesPerInstance = 16.0;
 
 	/** Each solid thing's collision: its shape in its actor's body and the body's share of the physics scene (City Sample: 2.3 GB of physics for 1.05 M). */
-	static constexpr double BytesPerSolid = 2800.0;
+	static constexpr double BytesPerSolid = 2500.0;
 
 	/** Each mesh the server builds, beside its size: its objects and its entry in the asset set. */
 	static constexpr double BytesPerMesh = 32768.0;
 
-	/**
-	 * Each byte of those meshes as uploaded: the built mesh (collision and LOD0) and its cooked collision. Mesh sizes differ tenfold between places
-	 * (City Sample 71 KB a mesh, OrbitalBase 500 KB), so a count of meshes alone cannot say it. Measured 1.6 (City Sample) to 2.0 (OrbitalBase).
-	 */
+	/** Each vertex of a mesh's most detailed LOD, with its share of that LOD's indices. From OrbitalBase and ShowcaseV2_Terrain, whose meshes are most of them. */
+	static constexpr double BytesPerMeshVertex = 82.0;
+
+	/** Each triangle a server collides with: its cooked collision. From the same two places. */
+	static constexpr double BytesPerCollisionTriangle = 87.0;
+
+	/** Each uploaded byte of a mesh whose vertices are not known (UnsizedMeshBytes). High for a mesh with lower LODs: measured 0.9 (ShowcaseV2_Terrain) to 2.6 (OrbitalBase). */
 	static constexpr double BytesPerMeshByte = 2.0;
 
 	/** Each heightfield sample: the heights and the physics height field (MANTLE_TERRAIN_BYTES: about 4.4 bytes a sample). */
@@ -120,12 +134,18 @@ struct MANTLERUNTIME_API FMantleServerMemoryEstimate
 	static void AddManifest(TConstArrayView<FMantleAssetRef> Assets, FMantleServerMemoryCounts& OutCounts);
 
 	/**
+	 * Writes a built mesh's shape on its manifest entry (ServerVertices, ServerCollisionTriangles), for AddManifest: a server's place file says
+	 * only how many bytes a mesh has, so it counts again with this once the place is built. A mesh with no render data leaves the entry as it is.
+	 */
+	static void SizeFromBuiltMesh(const UStaticMesh& Mesh, FMantleAssetRef& InOutAsset);
+
+	/**
 	 * Adds every cell's entities, instances and solid, as its cell index states them (what the backend stores too). A dedicated server
 	 * counts its place this way once the index is read, before it reads any cell file.
 	 */
 	static void AddCellIndex(const FMantleCellIndex& Index, FMantleServerMemoryCounts& OutCounts);
 
-	/** "world_gb=6.18 peak_gb=6.88 fits=hosted entities=... instances=... solid=... meshes=... meshBytes=... terrainSamples=...", for log lines: world_gb is ReadyMB. */
+	/** "world_gb=6.18 peak_gb=6.88 fits=hosted entities=... instances=... solid=... meshes=... meshBytes=... terrainSamples=... meshVertices=... collisionTriangles=... unsizedMeshBytes=...", for log lines: world_gb is ReadyMB. */
 	FString Fields() const;
 
 	/**

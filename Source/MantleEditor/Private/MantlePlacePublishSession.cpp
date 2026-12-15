@@ -683,7 +683,7 @@ bool FMantleLevelPublishSource::MeasurePlaceSize(const FMantlePlaceAssetSet* Con
 		return true;
 	}
 	// GhzGarage/mantle#818: the root place file as it would be written, with the ids an upload will give replaced by provisional ones of
-	// the same length (nothing is converted or uploaded yet). The backend refuses a file over 8 MiB only at the draft save, after
+	// the same length (nothing is converted or uploaded yet). The backend refuses a file over 16 MiB only at the draft save, after
 	// every upload; this finds out first. The scenery in cells does not count: it has cell files of its own. MantleCore#189: measured
 	// as it will be after the uploads, at the least it can be (Exported.PlaceBytes): sha256 hashes, each mesh's Lumen and Nanite
 	// files, and, once Converted is given, each material's textures; refused only when that is over. Before conversion the most it
