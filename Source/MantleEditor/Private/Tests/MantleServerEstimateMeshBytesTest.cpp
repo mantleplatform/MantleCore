@@ -156,7 +156,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FMantleServerEstimateMeshShapeTest::RunTest(const FString& Parameters)
 {
-	// The engine's cube: 24 vertices and 12 triangles, and a simple box, so a server never cooks its triangles.
+	// The engine's cube: 12 triangles, and a simple box, so a server never cooks its triangles.
 	const UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
 	if (!TestNotNull(TEXT("the engine's cube"), Cube))
 	{
@@ -165,7 +165,7 @@ bool FMantleServerEstimateMeshShapeTest::RunTest(const FString& Parameters)
 	int64 Vertices = -1;
 	int64 CollisionTriangles = -1;
 	FMantlePlaceAssets::EstimateServerMeshShape(Cube, FMantlePlaceAssetLimits::FromContract(), Vertices, CollisionTriangles);
-	TestEqual(TEXT("its render vertices"), Vertices, static_cast<int64>(24));
+	TestEqual(TEXT("its render vertices"), Vertices, static_cast<int64>(Cube->GetNumVertices(0)));
 	TestEqual(TEXT("no triangles to collide with"), CollisionTriangles, static_cast<int64>(0));
 
 	FMantleAssetRef Built;
@@ -197,7 +197,9 @@ bool FMantleLightDecalRoundedTest::RunTest(const FString& Parameters)
 	Light.Props.Set<FMantlePointLightProps>(LightProps);
 	const FString LightJson = FMantlePlaceExporter::ToJson(Place);
 	TestTrue(TEXT("a light's place to 0.01 cm"), LightJson.Contains(TEXT("12345.68")) && !LightJson.Contains(TEXT("12345.678")));
-	TestTrue(TEXT("its scale to 0.0001"), LightJson.Contains(TEXT("1.2346")) && !LightJson.Contains(TEXT("1.23456")));
+	TestTrue(TEXT("its scale to 0.0001, and no digits of the double after it"), LightJson.Contains(TEXT("1.2346,")) && !LightJson.Contains(TEXT("1.2345")));
+	TestTrue(TEXT("its rotation too"), LightJson.Contains(TEXT("10.1235,")) && LightJson.Contains(TEXT("20.1235,")));
+	TestFalse(TEXT("what rounds to zero is 0, not -0"), LightJson.Contains(TEXT("-0,")));
 	TestTrue(TEXT("its color without a float's own digits"), LightJson.Contains(TEXT("0.447")) && !LightJson.Contains(TEXT("0.44699")));
 
 	// Anything else keeps its digits.

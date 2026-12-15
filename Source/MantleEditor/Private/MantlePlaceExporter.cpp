@@ -347,8 +347,41 @@ namespace
 		return Version;
 	}
 
-	void WriteVector(const TSharedRef<FWriter>& Writer, const TCHAR* Key, const FVector& Value)
+	/**
+	 * Writes Value as text of at most Decimals decimals. The writer's own %.17g turns a rounded double back into 17 digits
+	 * (1.2346 into 1.2345999999999999), and those are most of a light's or a decal's bytes; nothing reads that fine.
+	 */
+	void WriteRounded(const TSharedRef<FWriter>& Writer, const double Value, const int32 Decimals)
 	{
+		if (!FMath::IsFinite(Value))
+		{
+			Writer->WriteValue(Value);
+			return;
+		}
+		FString Text = FString::Printf(TEXT("%.*f"), Decimals, Value);
+		if (Text.Contains(TEXT(".")))
+		{
+			while (Text.EndsWith(TEXT("0")))
+			{
+				Text.LeftChopInline(1);
+			}
+			Text.RemoveFromEnd(TEXT("."));
+		}
+		Writer->WriteRawJSONValue(FStringView(Text == TEXT("-0") ? TEXT("0") : *Text));
+	}
+
+	/** Decimals: at most so many (WriteRounded); unset, each double's own digits. */
+	void WriteVector(const TSharedRef<FWriter>& Writer, const TCHAR* Key, const FVector& Value, const TOptional<int32> Decimals = {})
+	{
+		if (Decimals.IsSet())
+		{
+			Writer->WriteArrayStart(Key);
+			WriteRounded(Writer, Value.X, *Decimals);
+			WriteRounded(Writer, Value.Y, *Decimals);
+			WriteRounded(Writer, Value.Z, *Decimals);
+			Writer->WriteArrayEnd();
+			return;
+		}
 		Writer->WriteArrayStart(Key);
 		Writer->WriteValue(Value.X);
 		Writer->WriteValue(Value.Y);
@@ -359,22 +392,16 @@ namespace
 	/** bRounded (a light's): 5 decimals, not a float's own digits. */
 	void WriteColor(const TSharedRef<FWriter>& Writer, const TCHAR* Key, const FLinearColor& Value, const bool bRounded = false)
 	{
-		const auto Channel = [bRounded](const float C) { return bRounded ? FMath::RoundToDouble(C * 100000.0) / 100000.0 : static_cast<double>(C); };
+		if (bRounded)
+		{
+			WriteVector(Writer, Key, FVector(Value.R, Value.G, Value.B), 5);
+			return;
+		}
 		Writer->WriteArrayStart(Key);
-		Writer->WriteValue(Channel(Value.R));
-		Writer->WriteValue(Channel(Value.G));
-		Writer->WriteValue(Channel(Value.B));
+		Writer->WriteValue(static_cast<double>(Value.R));
+		Writer->WriteValue(static_cast<double>(Value.G));
+		Writer->WriteValue(static_cast<double>(Value.B));
 		Writer->WriteArrayEnd();
-	}
-
-	/** Value at so many decimals: a double's own digits (12.345000267028809) are most of a light's or a decal's bytes, and nothing reads that fine. */
-	double RoundedTo(const double Value, const double Scale)
-	{
-		return FMath::RoundToDouble(Value * Scale) / Scale;
-	}
-	FVector RoundedTo(const FVector& Value, const double Scale)
-	{
-		return FVector(RoundedTo(Value.X, Scale), RoundedTo(Value.Y, Scale), RoundedTo(Value.Z, Scale));
 	}
 
 	/** A light or a decal: a big level has thousands, all in the root place file. */
@@ -424,17 +451,14 @@ namespace
 	/** bRounded (a light or a decal): 0.01 cm, and 0.0001 degrees and scale. */
 	void WriteTransform(const TSharedRef<FWriter>& Writer, const FTransform& Transform, const bool bRounded)
 	{
-		const double Place = 100.0;
-		const double Turn = 10000.0;
-		Writer->WriteObjectStart(TEXT("transform"));
-		WriteVector(Writer, TEXT("location"), bRounded ? RoundedTo(Transform.GetLocation(), Place) : Transform.GetLocation());
 		const FRotator Rotation = Transform.GetRotation().Rotator();
-		Writer->WriteArrayStart(TEXT("rotation"));
-		Writer->WriteValue(bRounded ? RoundedTo(Rotation.Pitch, Turn) : Rotation.Pitch);
-		Writer->WriteValue(bRounded ? RoundedTo(Rotation.Yaw, Turn) : Rotation.Yaw);
-		Writer->WriteValue(bRounded ? RoundedTo(Rotation.Roll, Turn) : Rotation.Roll);
-		Writer->WriteArrayEnd();
-		WriteVector(Writer, TEXT("scale"), bRounded ? RoundedTo(Transform.GetScale3D(), Turn) : Transform.GetScale3D());
+		const FVector Turn(Rotation.Pitch, Rotation.Yaw, Rotation.Roll);
+		const TOptional<int32> Centimeters = bRounded ? TOptional<int32>(2) : TOptional<int32>();
+		const TOptional<int32> Fine = bRounded ? TOptional<int32>(4) : TOptional<int32>();
+		Writer->WriteObjectStart(TEXT("transform"));
+		WriteVector(Writer, TEXT("location"), Transform.GetLocation(), Centimeters);
+		WriteVector(Writer, TEXT("rotation"), Turn, Fine);
+		WriteVector(Writer, TEXT("scale"), Transform.GetScale3D(), Fine);
 		Writer->WriteObjectEnd();
 	}
 
@@ -7692,7 +7716,7 @@ namespace
 		{
 			Writer->WriteValue(TEXT("normal"), P9->Normal);
 		}
-		WriteVector(Writer, TEXT("size"), RoundedTo(P9->Size, 100.0));
+		WriteVector(Writer, TEXT("size"), P9->Size, 2);
 		Writer->WriteValue(TEXT("opacity"), P9->Opacity);
 		Writer->WriteValue(TEXT("sortOrder"), P9->SortOrder);
 		Writer->WriteValue(TEXT("fadeScreenSize"), P9->FadeScreenSize);

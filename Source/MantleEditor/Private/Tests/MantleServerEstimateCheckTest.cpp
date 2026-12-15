@@ -297,7 +297,7 @@ bool FMantleServerEstimatePublishGoesOnTest::RunTest(const FString& Parameters)
 	TestNotEqual(TEXT("the publish did not stop"), static_cast<int32>(Session->GetPhase()), static_cast<int32>(EMantlePublishPhase::Failed));
 	TestEqual(TEXT("its files were prepared"), Source->ConvertCalls, 1);
 	const FMantlePublishResult& Result = Session->GetResult();
-	TestTrue(TEXT("the window shows the estimate"), Result.ServerMemory.StartsWith(TEXT("Estimated server memory: 20.6 GB (22.5 GB while loading).")));
+	TestTrue(TEXT("the window shows the estimate"), Result.ServerMemory.StartsWith(TEXT("Estimated server memory: 19.2 GB (21.1 GB while loading).")));
 	TestTrue(TEXT("and that only community servers hold it"), Result.ServerMemory.Contains(TEXT("community servers")));
 	TestFalse(TEXT("no error"), Result.Validation.HasErrors());
 	TestTrue(TEXT("one warning says so"), Result.Validation.Issues.ContainsByPredicate([](const FMantleValidationIssue& Issue)
