@@ -3,6 +3,10 @@
 
 #include "MantlePlaceCells.h"
 
+#include "Engine/StaticMesh.h"
+#include "PhysicsEngine/BodySetup.h"
+#include "StaticMeshResources.h"
+
 namespace MantleServerMemoryEstimatePrivate
 {
 	/** An MHF1 heightfield's header (MantleHeightfieldReader.h); 16-bit samples follow it. */
@@ -18,6 +22,9 @@ FMantleServerMemoryCounts& FMantleServerMemoryCounts::operator+=(const FMantleSe
 	Solid += Other.Solid;
 	Meshes += Other.Meshes;
 	MeshBytes += Other.MeshBytes;
+	MeshVertices += Other.MeshVertices;
+	CollisionTriangles += Other.CollisionTriangles;
+	UnsizedMeshBytes += Other.UnsizedMeshBytes;
 	TerrainSamples += Other.TerrainSamples;
 	return *this;
 }
@@ -31,7 +38,9 @@ FMantleServerMemoryEstimate FMantleServerMemoryEstimate::Of(const FMantleServerM
 		+ BytesPerInstance * static_cast<double>(InCounts.Instances)
 		+ BytesPerSolid * static_cast<double>(InCounts.Solid)
 		+ BytesPerMesh * static_cast<double>(InCounts.Meshes)
-		+ BytesPerMeshByte * static_cast<double>(InCounts.MeshBytes)
+		+ BytesPerMeshVertex * static_cast<double>(InCounts.MeshVertices)
+		+ BytesPerCollisionTriangle * static_cast<double>(InCounts.CollisionTriangles)
+		+ BytesPerMeshByte * static_cast<double>(InCounts.UnsizedMeshBytes)
 		+ BytesPerTerrainSample * static_cast<double>(InCounts.TerrainSamples);
 	const double LoadBytes = LoadBytesPerInstance * static_cast<double>(InCounts.Instances)
 		+ LoadBytesPerEntity * static_cast<double>(InCounts.Entities);
@@ -72,7 +81,14 @@ void FMantleServerMemoryEstimate::AddManifest(TConstArrayView<FMantleAssetRef> A
 			bool bSeen = false;
 			Meshes.Add(Asset.Id, &bSeen);
 			OutCounts.Meshes += bSeen ? 0 : 1;
-			OutCounts.MeshBytes += bSeen ? 0 : FMath::Max<int64>(Asset.Bytes, 0);
+			if (!bSeen)
+			{
+				const int64 Bytes = FMath::Max<int64>(Asset.Bytes, 0);
+				OutCounts.MeshBytes += Bytes;
+				OutCounts.MeshVertices += Asset.ServerVertices;
+				OutCounts.CollisionTriangles += Asset.ServerCollisionTriangles;
+				OutCounts.UnsizedMeshBytes += Asset.ServerVertices > 0 ? 0 : Bytes;
+			}
 		}
 		else if (Asset.Kind == EMantleAssetKind::Heightfield && Asset.Bytes > HeightfieldHeaderBytes)
 		{
@@ -81,6 +97,19 @@ void FMantleServerMemoryEstimate::AddManifest(TConstArrayView<FMantleAssetRef> A
 			OutCounts.TerrainSamples += bSeen ? 0 : (Asset.Bytes - HeightfieldHeaderBytes) / 2;
 		}
 	}
+}
+
+void FMantleServerMemoryEstimate::SizeFromBuiltMesh(const UStaticMesh& Mesh, FMantleAssetRef& InOutAsset)
+{
+	const FStaticMeshRenderData* RenderData = Mesh.GetRenderData();
+	if (!RenderData || RenderData->LODResources.Num() == 0)
+	{
+		return;
+	}
+	const FStaticMeshLODResources& LOD = RenderData->LODResources[0];
+	const UBodySetup* Body = Mesh.GetBodySetup();
+	InOutAsset.ServerVertices = LOD.GetNumVertices();
+	InOutAsset.ServerCollisionTriangles = Body && Body->AggGeom.GetElementCount() > 0 ? 0 : LOD.GetNumTriangles();
 }
 
 void FMantleServerMemoryEstimate::AddCellIndex(const FMantleCellIndex& Index, FMantleServerMemoryCounts& OutCounts)
@@ -100,9 +129,10 @@ FString FMantleServerMemoryEstimate::Gigabytes(const double MB)
 
 FString FMantleServerMemoryEstimate::Fields() const
 {
-	return FString::Printf(TEXT("world_gb=%.2f peak_gb=%.2f fits=%s entities=%lld instances=%lld solid=%lld meshes=%lld meshBytes=%lld terrainSamples=%lld"),
+	return FString::Printf(TEXT("world_gb=%.2f peak_gb=%.2f fits=%s entities=%lld instances=%lld solid=%lld meshes=%lld meshBytes=%lld terrainSamples=%lld meshVertices=%lld collisionTriangles=%lld unsizedMeshBytes=%lld"),
 		ReadyMB / 1024.0, PeakMB / 1024.0, bFitsHosted ? TEXT("hosted") : TEXT("community"),
-		Counts.Entities, Counts.Instances, Counts.Solid, Counts.Meshes, Counts.MeshBytes, Counts.TerrainSamples);
+		Counts.Entities, Counts.Instances, Counts.Solid, Counts.Meshes, Counts.MeshBytes, Counts.TerrainSamples,
+		Counts.MeshVertices, Counts.CollisionTriangles, Counts.UnsizedMeshBytes);
 }
 
 FString FMantleServerMemoryEstimate::Describe() const

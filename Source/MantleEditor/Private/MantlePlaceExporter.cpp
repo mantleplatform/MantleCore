@@ -347,8 +347,41 @@ namespace
 		return Version;
 	}
 
-	void WriteVector(const TSharedRef<FWriter>& Writer, const TCHAR* Key, const FVector& Value)
+	/**
+	 * Writes Value as text of at most Decimals decimals. The writer's own %.17g turns a rounded double back into 17 digits
+	 * (1.2346 into 1.2345999999999999), and those are most of a light's or a decal's bytes; nothing reads that fine.
+	 */
+	void WriteRounded(const TSharedRef<FWriter>& Writer, const double Value, const int32 Decimals)
 	{
+		if (!FMath::IsFinite(Value))
+		{
+			Writer->WriteValue(Value);
+			return;
+		}
+		FString Text = FString::Printf(TEXT("%.*f"), Decimals, Value);
+		if (Text.Contains(TEXT(".")))
+		{
+			while (Text.EndsWith(TEXT("0")))
+			{
+				Text.LeftChopInline(1);
+			}
+			Text.RemoveFromEnd(TEXT("."));
+		}
+		Writer->WriteRawJSONValue(FStringView(Text == TEXT("-0") ? TEXT("0") : *Text));
+	}
+
+	/** Decimals: at most so many (WriteRounded); unset, each double's own digits. */
+	void WriteVector(const TSharedRef<FWriter>& Writer, const TCHAR* Key, const FVector& Value, const TOptional<int32> Decimals = {})
+	{
+		if (Decimals.IsSet())
+		{
+			Writer->WriteArrayStart(Key);
+			WriteRounded(Writer, Value.X, *Decimals);
+			WriteRounded(Writer, Value.Y, *Decimals);
+			WriteRounded(Writer, Value.Z, *Decimals);
+			Writer->WriteArrayEnd();
+			return;
+		}
 		Writer->WriteArrayStart(Key);
 		Writer->WriteValue(Value.X);
 		Writer->WriteValue(Value.Y);
@@ -356,13 +389,25 @@ namespace
 		Writer->WriteArrayEnd();
 	}
 
-	void WriteColor(const TSharedRef<FWriter>& Writer, const TCHAR* Key, const FLinearColor& Value)
+	/** bRounded (a light's): 5 decimals, not a float's own digits. */
+	void WriteColor(const TSharedRef<FWriter>& Writer, const TCHAR* Key, const FLinearColor& Value, const bool bRounded = false)
 	{
+		if (bRounded)
+		{
+			WriteVector(Writer, Key, FVector(Value.R, Value.G, Value.B), 5);
+			return;
+		}
 		Writer->WriteArrayStart(Key);
 		Writer->WriteValue(static_cast<double>(Value.R));
 		Writer->WriteValue(static_cast<double>(Value.G));
 		Writer->WriteValue(static_cast<double>(Value.B));
 		Writer->WriteArrayEnd();
+	}
+
+	/** A light or a decal: a big level has thousands, all in the root place file. */
+	bool IsLightOrDecal(const EMantleEntityType Type)
+	{
+		return Type == EMantleEntityType::PointLight || Type == EMantleEntityType::SpotLight || Type == EMantleEntityType::RectLight || Type == EMantleEntityType::Decal;
 	}
 
 	/** A JSON value built elsewhere (FMantleScatter::ToJson), written into the place file: under Key in an object, or as an array element when Key is null. */
@@ -403,17 +448,17 @@ namespace
 		}
 	}
 
-	void WriteTransform(const TSharedRef<FWriter>& Writer, const FTransform& Transform)
+	/** bRounded (a light or a decal): 0.01 cm, and 0.0001 degrees and scale. */
+	void WriteTransform(const TSharedRef<FWriter>& Writer, const FTransform& Transform, const bool bRounded)
 	{
-		Writer->WriteObjectStart(TEXT("transform"));
-		WriteVector(Writer, TEXT("location"), Transform.GetLocation());
 		const FRotator Rotation = Transform.GetRotation().Rotator();
-		Writer->WriteArrayStart(TEXT("rotation"));
-		Writer->WriteValue(Rotation.Pitch);
-		Writer->WriteValue(Rotation.Yaw);
-		Writer->WriteValue(Rotation.Roll);
-		Writer->WriteArrayEnd();
-		WriteVector(Writer, TEXT("scale"), Transform.GetScale3D());
+		const FVector Turn(Rotation.Pitch, Rotation.Yaw, Rotation.Roll);
+		const TOptional<int32> Centimeters = bRounded ? TOptional<int32>(2) : TOptional<int32>();
+		const TOptional<int32> Fine = bRounded ? TOptional<int32>(4) : TOptional<int32>();
+		Writer->WriteObjectStart(TEXT("transform"));
+		WriteVector(Writer, TEXT("location"), Transform.GetLocation(), Centimeters);
+		WriteVector(Writer, TEXT("rotation"), Turn, Fine);
+		WriteVector(Writer, TEXT("scale"), Transform.GetScale3D(), Fine);
 		Writer->WriteObjectEnd();
 	}
 
@@ -6929,7 +6974,14 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 			Listed.Add(Existing.Id);
 		}
 		const FMantlePlaceAssetSet* Assets = Options.Assets;
-		auto AddUpload = [&Place, &Listed, &Uploads, &Result, Assets](const FString& Key, EMantleAssetKind Kind)
+		const FMantlePlaceAssetLimits MeshLimits = FMantlePlaceAssetLimits::FromContract();
+		// What a server builds of a converted mesh, for the server memory estimate (never written to the place file).
+		auto SizeForServer = [](FMantleAssetRef& Ref, const FMantleConvertedMesh& Mesh)
+		{
+			Ref.ServerVertices = Mesh.Vertices;
+			Ref.ServerCollisionTriangles = Mesh.CollisionShapes > 0 ? 0 : Mesh.Triangles;
+		};
+		auto AddUpload = [&Place, &Listed, &Uploads, &Result, &MeshLimits, &SizeForServer, Assets](const FString& Key, EMantleAssetKind Kind)
 		{
 			FMantleAssetRef Ref;
 			Ref.Kind = Kind;
@@ -6939,6 +6991,10 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 				Ref.Id = Uploaded->Id;
 				Ref.Hash = Uploaded->Hash;
 				Ref.Bytes = Uploaded->Bytes;
+				if (const FMantleConvertedMesh* Mesh = Assets->FindMesh(Key))
+				{
+					SizeForServer(Ref, *Mesh);
+				}
 			}
 			else
 			{
@@ -6959,6 +7015,7 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 				{
 					Ref.Hash = Mesh->Hash;
 					Ref.Bytes = Assets->UploadSize(Key, Mesh->Bytes.Num());
+					SizeForServer(Ref, *Mesh);
 				}
 				else if (SkeletalMesh)
 				{
@@ -6989,6 +7046,19 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 				else if (const FSoftObjectPath* Source = Uploads.SourceOf.Find(Key))
 				{
 					Ref.Hash = ProvisionalHash(*Source, Ref.Bytes);
+					// Before conversion a mesh's package file is its source (a Nanite mesh's holds the full-detail model and its Nanite data),
+					// not what uploads: the server memory estimate reads these bytes, so size it as the converter's GLB will be.
+					if (Kind == EMantleAssetKind::StaticMesh)
+					{
+						if (const UStaticMesh* SourceMesh = Cast<UStaticMesh>(Source->ResolveObject()))
+						{
+							if (const int64 Estimated = FMantlePlaceAssets::EstimateUploadedMeshBytes(SourceMesh, MeshLimits))
+							{
+								Ref.Bytes = Estimated;
+							}
+							FMantlePlaceAssets::EstimateServerMeshShape(SourceMesh, MeshLimits, Ref.ServerVertices, Ref.ServerCollisionTriangles);
+						}
+					}
 				}
 				else
 				{
@@ -7367,7 +7437,7 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 	Result.bSuccess = Result.Errors.Num() == 0;
 	Result.UploadSources = Uploads.SourceOf;
 
-	// What the root place file holds against what the backend takes (GhzGarage/mantle#818): the 8 MiB file and the 100,000 instances
+	// What the root place file holds against what the backend takes (GhzGarage/mantle#818): the 16 MiB file and the 100,000 instances
 	// apply to the root only; cells have their own limits, and a dense cell gets more files instead of a refusal. Prefabs are in the
 	// root file, so they count toward both (their instances once each, not per copy); a prefab's own export is measured with its place.
 	if (!Options.bPrefab)
@@ -7525,7 +7595,7 @@ namespace
 		Writer->WriteValue(TEXT("parent"), Entity.Parent);
 	}
 
-	WriteTransform(Writer, Entity.Transform);
+	WriteTransform(Writer, Entity.Transform, IsLightOrDecal(Entity.Type));
 
 	Writer->WriteObjectStart(TEXT("properties"));
 	// A StaticMesh's, or an InstancedMesh's (#467), mesh, materials, collision and shadow.
@@ -7592,7 +7662,7 @@ namespace
 		}
 
 		// One compact line per instance: the pretty printer would put each of the nine numbers
-		// on its own indented line, several times the bytes, and a place's file is capped at 8 MiB.
+		// on its own indented line, several times the bytes, and a place's file is capped at 16 MiB.
 		if (const FMantleInstancedMeshProps* Instanced = Entity.Props.TryGet<FMantleInstancedMeshProps>())
 		{
 			Writer->WriteArrayStart(TEXT("instances"));
@@ -7607,7 +7677,7 @@ namespace
 	{
 		Writer->WriteValue(TEXT("intensity"), P2->Intensity);
 		WriteLightUnits(Writer, P2->IntensityUnits);
-		WriteColor(Writer, TEXT("color"), P2->Color);
+		WriteColor(Writer, TEXT("color"), P2->Color, /*bRounded*/ true);
 		Writer->WriteValue(TEXT("radius"), P2->Radius);
 		Writer->WriteValue(TEXT("castShadow"), P2->bCastShadow);
 		WriteLightTemperature(Writer, P2->bUseTemperature, P2->Temperature);
@@ -7617,7 +7687,7 @@ namespace
 	{
 		Writer->WriteValue(TEXT("intensity"), P3->Intensity);
 		WriteLightUnits(Writer, P3->IntensityUnits);
-		WriteColor(Writer, TEXT("color"), P3->Color);
+		WriteColor(Writer, TEXT("color"), P3->Color, /*bRounded*/ true);
 		Writer->WriteValue(TEXT("radius"), P3->Radius);
 		Writer->WriteValue(TEXT("innerCone"), P3->InnerCone);
 		Writer->WriteValue(TEXT("outerCone"), P3->OuterCone);
@@ -7630,7 +7700,7 @@ namespace
 		// A new type (#472): every key ships with it, so its shape is always written.
 		Writer->WriteValue(TEXT("intensity"), P8->Intensity);
 		WriteLightUnits(Writer, P8->IntensityUnits);
-		WriteColor(Writer, TEXT("color"), P8->Color);
+		WriteColor(Writer, TEXT("color"), P8->Color, /*bRounded*/ true);
 		Writer->WriteValue(TEXT("radius"), P8->Radius);
 		Writer->WriteValue(TEXT("sourceWidth"), P8->SourceWidth);
 		Writer->WriteValue(TEXT("sourceHeight"), P8->SourceHeight);
@@ -7646,7 +7716,7 @@ namespace
 		{
 			Writer->WriteValue(TEXT("normal"), P9->Normal);
 		}
-		WriteVector(Writer, TEXT("size"), P9->Size);
+		WriteVector(Writer, TEXT("size"), P9->Size, 2);
 		Writer->WriteValue(TEXT("opacity"), P9->Opacity);
 		Writer->WriteValue(TEXT("sortOrder"), P9->SortOrder);
 		Writer->WriteValue(TEXT("fadeScreenSize"), P9->FadeScreenSize);

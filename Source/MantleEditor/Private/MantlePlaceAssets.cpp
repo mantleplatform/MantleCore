@@ -11,6 +11,7 @@
 #include "MantleCosmeticExport.h"
 #include "MantleEffect.h"
 #include "MantleEffectExport.h"
+#include "MantleGlbWriter.h"
 #include "MantleMeshReduce.h"
 #include "MantlePlaceExporter.h"
 #include "MantlePlaceSettingsActor.h"
@@ -49,6 +50,7 @@
 #include "Engine/TextureCubeArray.h"
 #include "Engine/TextureRenderTarget.h"
 #include "Engine/VolumeTexture.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "MaterialDomain.h"
@@ -5994,6 +5996,90 @@ int32 FMantlePlaceAssets::PublishedLODIndex(const UStaticMesh* Mesh, const FMant
 		}
 	}
 	return INDEX_NONE;
+}
+
+int64 FMantlePlaceAssets::EstimateStaticMeshGlbBytes(TConstArrayView<FMantleGlbLODSize> LODs)
+{
+	// FMantleGlbWriter::AppendGlbMeshPrimitives: float POSITION and NORMAL (12 each), TEXCOORD_0 (8) and TANGENT (16) per vertex, TEXCOORD_1 (8)
+	// and COLOR_0 (4 bytes) when present; indices are 4-byte unsigned ints. The GLB is a 12-byte header, two 8-byte chunk headers, the JSON
+	// (about 1 KB for the file, 0.9 KB of buffer views per LOD, 0.8 KB of accessors and primitive per material) and the binary chunk.
+	int64 Bytes = 12 + 8 + 8 + 1000;
+	for (const FMantleGlbLODSize& LOD : LODs)
+	{
+		const int64 PerVertex = 48 + (LOD.bUV1 ? 8 : 0) + (LOD.bColors ? 4 : 0);
+		Bytes += LOD.Vertices * PerVertex + LOD.Triangles * 12 + 900 + 800ll * FMath::Max(LOD.Primitives, 1);
+	}
+	return Bytes;
+}
+
+void FMantlePlaceAssets::EstimateServerMeshShape(const UStaticMesh* Mesh, const FMantlePlaceAssetLimits& Limits, int64& OutVertices, int64& OutCollisionTriangles)
+{
+	OutVertices = 0;
+	OutCollisionTriangles = 0;
+	FMantleMeshLODCount LOD;
+	const int32 PublishedLOD = Mesh ? PublishedLODIndex(Mesh, Limits) : INDEX_NONE;
+	if (!CountMeshLOD(Mesh, PublishedLOD == INDEX_NONE ? 0 : PublishedLOD, LOD))
+	{
+		return;
+	}
+	// Over a limit with no smaller LOD that fits: the converter publishes a reduced copy that fits.
+	OutVertices = FMath::Min<int64>(LOD.Vertices, Limits.MaxVertices);
+	// As the converter's ReadSimpleCollision: simple shapes are published unless the mesh collides with its triangles as simple.
+	const UBodySetup* Body = Mesh->GetBodySetup();
+	const bool bSimple = Body && Body->GetCollisionTraceFlag() != CTF_UseComplexAsSimple && Body->AggGeom.GetElementCount() > 0;
+	OutCollisionTriangles = bSimple ? 0 : FMath::Min<int64>(LOD.Triangles, Limits.MaxTriangles);
+}
+
+int64 FMantlePlaceAssets::EstimateUploadedMeshBytes(const UStaticMesh* Mesh, const FMantlePlaceAssetLimits& Limits)
+{
+	FMantleMeshLODCount First;
+	if (!CountMeshLOD(Mesh, 0, First))
+	{
+		return 0;
+	}
+	const FStaticMeshRenderData* RenderData = Mesh->GetRenderData();
+	const auto SizeOf = [RenderData](const int32 LODIndex, const FMantleMeshLODCount& Count)
+	{
+		const FStaticMeshLODResources& LOD = RenderData->LODResources[LODIndex];
+		FMantleGlbLODSize Size;
+		Size.Vertices = Count.Vertices;
+		Size.Triangles = Count.Triangles;
+		Size.Primitives = FMath::Max(Count.Slots.Num(), 1);
+		Size.bUV1 = LOD.VertexBuffers.StaticMeshVertexBuffer.GetNumTexCoords() >= 2;
+		Size.bColors = LOD.bHasColorVertexData;
+		return Size;
+	};
+
+	TArray<FMantleGlbLODSize> Sizes;
+	const int32 PublishedLOD = PublishedLODIndex(Mesh, Limits);
+	if (PublishedLOD == INDEX_NONE)
+	{
+		// Over a limit with no smaller LOD that fits: the converter publishes a reduced copy that fits (one LOD).
+		FMantleGlbLODSize Size = SizeOf(0, First);
+		Size.Vertices = FMath::Min<int64>(Size.Vertices, Limits.MaxVertices);
+		Size.Triangles = FMath::Min<int64>(Size.Triangles, Limits.MaxTriangles);
+		Sizes.Add(Size);
+		return EstimateStaticMeshGlbBytes(Sizes);
+	}
+
+	// The converter's loop: the published LOD, then the mesh's own lower LODs while each one fits its cap and is no bigger than the one before.
+	FMantleMeshLODCount Published;
+	CountMeshLOD(Mesh, PublishedLOD, Published);
+	Sizes.Add(SizeOf(PublishedLOD, Published));
+	const int32 LODsWanted = FMath::Min(RenderData->LODResources.Num() - PublishedLOD, FMath::Clamp(Limits.MaxLODs, 1, FMantleGlbWriter::MaxLODs));
+	int32 PreviousTriangles = Published.Triangles;
+	for (int32 LODIndex = 1; LODIndex < LODsWanted; ++LODIndex)
+	{
+		FMantleMeshLODCount Lower;
+		if (!CountMeshLOD(Mesh, PublishedLOD + LODIndex, Lower) || Lower.Triangles > Limits.LODTriangleCap(LODIndex)
+			|| Lower.Triangles > PreviousTriangles || Lower.Vertices > Limits.MaxVertices)
+		{
+			break;
+		}
+		PreviousTriangles = Lower.Triangles;
+		Sizes.Add(SizeOf(PublishedLOD + LODIndex, Lower));
+	}
+	return EstimateStaticMeshGlbBytes(Sizes);
 }
 
 void FMantlePlaceAssets::CheckMesh(const UStaticMesh* Mesh, const FString& UsedBy, const FMantlePlaceAssetLimits& Limits, TArray<FMantleValidationIssue>& OutIssues)

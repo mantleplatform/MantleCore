@@ -48,16 +48,18 @@ namespace MantleServerEstimateCheckTestPrivate
 		return Ref;
 	}
 
-	// The calibration places' counts, as their servers logged them on the Linux builder (the server plan's 6.4, 2026-11-22). Measured: City Sample
-	// 5,616 MB once ready and 6,132 MB at its peak, OrbitalBase 1,092 and 1,123.
+	// The calibration places' counts, as their servers logged them on the Linux builder, with their meshes' shapes. Measured, once ready and at the
+	// peak: City Sample 4,987 and 5,612 MB (2026-12-15), OrbitalBase 1,093 and 1,113, ShowcaseV2_Terrain 4,298 and 4,352 (2026-12-06).
 	FMantleServerMemoryEstimate CitySample()
 	{
 		FMantleServerMemoryCounts Counts;
-		Counts.Entities = 368619;
-		Counts.Instances = 8800044;
-		Counts.Solid = 1047579;
-		Counts.Meshes = 11741;
-		Counts.MeshBytes = 873560000;
+		Counts.Entities = 311872;
+		Counts.Instances = 8801127;
+		Counts.Solid = 1047578;
+		Counts.Meshes = 11230;
+		Counts.MeshBytes = 873042810;
+		Counts.MeshVertices = 9134582;
+		Counts.CollisionTriangles = 5852738;
 		return FMantleServerMemoryEstimate::Of(Counts);
 	}
 
@@ -68,8 +70,25 @@ namespace MantleServerEstimateCheckTestPrivate
 		Counts.Instances = 76505;
 		Counts.Solid = 27137;
 		Counts.Meshes = 418;
-		Counts.MeshBytes = 217700000;
+		Counts.MeshBytes = 217701479;
+		Counts.MeshVertices = 2941761;
+		Counts.CollisionTriangles = 4089515;
 		Counts.TerrainSamples = 4068289;
+		return FMantleServerMemoryEstimate::Of(Counts);
+	}
+
+	// Meshes of about 3 MB with two or three LODs: 4.4 GB uploaded, most of it in lower LODs, which a server never builds.
+	FMantleServerMemoryEstimate ShowcaseTerrain()
+	{
+		FMantleServerMemoryCounts Counts;
+		Counts.Entities = 2239;
+		Counts.Instances = 4993;
+		Counts.Solid = 6223;
+		Counts.Meshes = 1457;
+		Counts.MeshBytes = 4436974064;
+		Counts.MeshVertices = 41663549;
+		Counts.CollisionTriangles = 6719651;
+		Counts.TerrainSamples = 1435204;
 		return FMantleServerMemoryEstimate::Of(Counts);
 	}
 
@@ -81,6 +100,7 @@ namespace MantleServerEstimateCheckTestPrivate
 		Counts.Solid = 5000000;
 		Counts.Meshes = 20000;
 		Counts.MeshBytes = 2000000000;
+		Counts.UnsizedMeshBytes = 2000000000;
 		return FMantleServerMemoryEstimate::Of(Counts);
 	}
 }
@@ -99,24 +119,28 @@ bool FMantleServerEstimateKnownCountsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("and loads nothing more"), Empty.PeakMB, FMantleServerMemoryEstimate::BaseMB);
 
 	const FMantleServerMemoryEstimate City = CitySample();
-	TestEqual(TEXT("City Sample's counts, ready"), City.ReadyMB, 6326.447, 0.001);
-	TestEqual(TEXT("City Sample's counts, at the load's peak"), City.PeakMB, 7046.406, 0.001);
+	TestEqual(TEXT("City Sample's counts, ready"), City.ReadyMB, 5395.705, 0.001);
+	TestEqual(TEXT("City Sample's counts, at the load's peak"), City.PeakMB, 6004.830, 0.001);
 	TestTrue(TEXT("inside the biggest hosted server's world share (6 GB once ready, 7 GB at the peak)"), City.bFitsHosted);
 	TestEqual(TEXT("Check's line"), FMantleCheck::ServerLine(City),
-		FString(TEXT("MANTLE_CHECK_SERVER world_gb=6.18 peak_gb=6.88 fits=hosted entities=368619 instances=8800044 solid=1047579 meshes=11741 meshBytes=873560000 terrainSamples=0")));
+		FString(TEXT("MANTLE_CHECK_SERVER world_gb=5.27 peak_gb=5.86 fits=hosted entities=311872 instances=8801127 solid=1047578 meshes=11230 meshBytes=873042810 terrainSamples=0 meshVertices=9134582 collisionTriangles=5852738 unsizedMeshBytes=0")));
 	TestEqual(TEXT("the creator's sentence"), City.Describe(),
-		FString(TEXT("Estimated server memory: 6.2 GB (6.9 GB while loading). Fits a hosted server.")));
+		FString(TEXT("Estimated server memory: 5.3 GB (5.9 GB while loading). Fits a hosted server.")));
 
 	const FMantleServerMemoryEstimate Orbital = OrbitalBase();
-	TestEqual(TEXT("OrbitalBase's counts with its terrain, ready"), Orbital.ReadyMB, 942.237, 0.001);
-	TestEqual(TEXT("and at the peak"), Orbital.PeakMB, 952.868, 0.001);
+	TestEqual(TEXT("OrbitalBase's counts with its terrain, ready"), Orbital.ReadyMB, 1088.598, 0.001);
+	TestEqual(TEXT("and at the peak"), Orbital.PeakMB, 1099.229, 0.001);
 	TestTrue(TEXT("fits a hosted server"), Orbital.bFitsHosted);
 	TestEqual(TEXT("the creator's sentence"), Orbital.Describe(),
-		FString(TEXT("Estimated server memory: 0.9 GB (0.9 GB while loading). Fits a hosted server.")));
+		FString(TEXT("Estimated server memory: 1.1 GB (1.1 GB while loading). Fits a hosted server.")));
+
+	const FMantleServerMemoryEstimate Terrain = ShowcaseTerrain();
+	TestEqual(TEXT("ShowcaseV2_Terrain's counts, ready: within 1% of the 4,298 MB measured"), Terrain.ReadyMB, 4298.0, 43.0);
+	TestTrue(TEXT("fits a hosted server"), Terrain.bFitsHosted);
 
 	const FMantleServerMemoryEstimate Big = TooBig();
-	TestEqual(TEXT("a place too big for hosting, ready"), Big.ReadyMB, 21113.918, 0.001);
-	TestEqual(TEXT("and at the peak"), Big.PeakMB, 23067.043, 0.001);
+	TestEqual(TEXT("a place too big for hosting, ready"), Big.ReadyMB, 19683.406, 0.001);
+	TestEqual(TEXT("and at the peak"), Big.PeakMB, 21636.531, 0.001);
 	TestFalse(TEXT("is community only"), Big.bFitsHosted);
 	TestTrue(TEXT("Check's line says so"), FMantleCheck::ServerLine(Big).Contains(TEXT(" fits=community ")));
 	TestTrue(TEXT("and the sentence names community servers"), Big.Describe().Contains(TEXT("will only run on community servers")));
@@ -156,6 +180,8 @@ bool FMantleServerEstimateCountsTest::RunTest(const FString& Parameters)
 	Exported.Place.Assets.Add(Asset(TEXT("ast_cube"), EMantleAssetKind::StaticMesh, 10));
 	Exported.Place.Assets.Add(Asset(TEXT("ast_cube"), EMantleAssetKind::StaticMesh, 10));
 	Exported.Place.Assets.Add(Asset(TEXT("ast_u0a0b0c0d0e0f00010203040506070809"), EMantleAssetKind::StaticMesh, 10));
+	Exported.Place.Assets.Last().ServerVertices = 24;
+	Exported.Place.Assets.Last().ServerCollisionTriangles = 12;
 	Exported.Place.Assets.Add(Asset(TEXT("ast_u1a1b1c1d1e1f10111213141516171819"), EMantleAssetKind::Heightfield, 36 + 2 * 100));
 	Exported.Place.Assets.Add(Asset(TEXT("ast_u2a2b2c2d2e2f20212223242526272829"), EMantleAssetKind::Heightfield, 36));
 	Exported.Place.Assets.Add(Asset(TEXT("ast_mat_basic"), EMantleAssetKind::Material, 10));
@@ -166,6 +192,9 @@ bool FMantleServerEstimateCountsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("solid: the wall, the rocks and the overlap posts, as a cell index counts it"), Estimate.Counts.Solid, static_cast<int64>(6));
 	TestEqual(TEXT("each mesh once"), Estimate.Counts.Meshes, static_cast<int64>(2));
 	TestEqual(TEXT("and its bytes once"), Estimate.Counts.MeshBytes, static_cast<int64>(20));
+	TestEqual(TEXT("the vertices of the mesh whose shape is known"), Estimate.Counts.MeshVertices, static_cast<int64>(24));
+	TestEqual(TEXT("and its collision triangles"), Estimate.Counts.CollisionTriangles, static_cast<int64>(12));
+	TestEqual(TEXT("only the other goes by its bytes"), Estimate.Counts.UnsizedMeshBytes, static_cast<int64>(10));
 	TestEqual(TEXT("the heightfield's samples; one of unknown size counts nothing"), Estimate.Counts.TerrainSamples, static_cast<int64>(100));
 	TestEqual(TEXT("the estimate is the formula's on those counts"), Estimate.ReadyMB, FMantleServerMemoryEstimate::Of(Estimate.Counts).ReadyMB);
 	return true;
@@ -268,7 +297,7 @@ bool FMantleServerEstimatePublishGoesOnTest::RunTest(const FString& Parameters)
 	TestNotEqual(TEXT("the publish did not stop"), static_cast<int32>(Session->GetPhase()), static_cast<int32>(EMantlePublishPhase::Failed));
 	TestEqual(TEXT("its files were prepared"), Source->ConvertCalls, 1);
 	const FMantlePublishResult& Result = Session->GetResult();
-	TestTrue(TEXT("the window shows the estimate"), Result.ServerMemory.StartsWith(TEXT("Estimated server memory: 20.6 GB (22.5 GB while loading).")));
+	TestTrue(TEXT("the window shows the estimate"), Result.ServerMemory.StartsWith(TEXT("Estimated server memory: 19.2 GB (21.1 GB while loading).")));
 	TestTrue(TEXT("and that only community servers hold it"), Result.ServerMemory.Contains(TEXT("community servers")));
 	TestFalse(TEXT("no error"), Result.Validation.HasErrors());
 	TestTrue(TEXT("one warning says so"), Result.Validation.Issues.ContainsByPredicate([](const FMantleValidationIssue& Issue)

@@ -134,7 +134,7 @@ struct FMantleExportResult
 
 	/**
 	 * The least the root place file can be once every asset it names is uploaded (GhzGarage/mantle#818, MantleCore#189), measured after
-	 * the scenery went to cells: what the 8 MiB limit is checked against (FMantlePlaceUploadShape, EMantleUploadShapeBound::Lowest:
+	 * the scenery went to cells: what the size limit is checked against (FMantlePlaceUploadShape, EMantleUploadShapeBound::Lowest:
 	 * each upload's sha256 hash and each mesh's Lumen and Nanite files; a material's textures only once it is converted). After
 	 * conversion it is the size to within the materials' size fields; once everything is uploaded it is PlaceBytesAsWritten.
 	 */
