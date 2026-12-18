@@ -57,9 +57,10 @@ namespace MantleMeshNaniteBakeTestPrivate
 
 	/**
 	 * A bumpy Cells x Cells grid of 10 cm squares built with Nanite on and the given residency. With Slots > 1 it has that many
-	 * materials (Slot0, Slot1, ...), each drawing one band of rows (BandOf).
+	 * materials (Slot0, Slot1, ...), each drawing one band of rows (BandOf). bUnsetUVIds gives it a shared UV channel that no
+	 * triangle has ids in, as the FBX importer leaves a missing UV set and as merged meshes have; its corners keep their UVs.
 	 */
-	UStaticMesh* MakeGrid(const int32 Cells, const bool bNanite, const uint32 ResidencyKB, const int32 Slots = 1)
+	UStaticMesh* MakeGrid(const int32 Cells, const bool bNanite, const uint32 ResidencyKB, const int32 Slots = 1, const bool bUnsetUVIds = false)
 	{
 		UPackage* Transient = GetTransientPackage();
 		UStaticMesh* Mesh = NewObject<UStaticMesh>(Transient, MakeUniqueObjectName(Transient, UStaticMesh::StaticClass(), TEXT("NaniteGrid")), RF_Transient);
@@ -105,6 +106,10 @@ namespace MantleMeshNaniteBakeTestPrivate
 				Description.CreateTriangle(Group, { Corner(X, Y), Corner(X + 1, Y + 1), Corner(X + 1, Y) });
 				Description.CreateTriangle(Group, { Corner(X, Y), Corner(X, Y + 1), Corner(X + 1, Y + 1) });
 			}
+		}
+		if (bUnsetUVIds)
+		{
+			Description.SetNumUVChannels(1);
 		}
 		Mesh->CreateMeshDescription(0, MoveTemp(Description));
 		Mesh->CommitMeshDescription(0);
@@ -969,6 +974,105 @@ bool FMantleMeshNanitePermutedSlotsTest::RunTest(const FString& Parameters)
 	Plain->MarkAsGarbage();
 	Copy->MarkAsGarbage();
 	Grid->MarkAsGarbage();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleMeshNaniteUnsetUVIdsTest,
+	"Mantle.Editor.Nanite.DropsSectionWithUnsetUVIds",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleMeshNaniteUnsetUVIdsTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleMeshNaniteBakeTestPrivate;
+
+	// PermutedSlots' mesh, with triangles that have no UV ids: removing the undrawn section stopped the editor (RP City, 2026-12-18).
+	constexpr int32 Cells = 48;
+	const TArray<int32> Published = { 2, 0 };
+	int32 BandTriangles[3] = { 0, 0, 0 };
+	for (int32 Y = 0; Y < Cells; ++Y)
+	{
+		BandTriangles[BandOf(Y, Cells, 3)] += 2 * Cells;
+	}
+	UStaticMesh* Plain = MakeGrid(Cells, /*bNanite*/ false, 0, 3, /*bUnsetUVIds*/ true);
+	UStaticMesh* Copy = DuplicateObject<UStaticMesh>(Plain, GetTransientPackage());
+	FMeshDescription* Description = Copy->GetMeshDescription(0);
+	if (!TestNotNull(TEXT("the copy has its LOD 0"), Description)
+		|| !TestEqual(TEXT("it has a shared UV channel"), Description->GetNumUVElementChannels(), 1))
+	{
+		return false;
+	}
+	int32 SetIds = 0;
+	for (const FTriangleID Triangle : Description->Triangles().GetElementIDs())
+	{
+		for (const FUVID Id : Description->GetTriangleUVIndices(Triangle, 0))
+		{
+			SetIds += Id != INDEX_NONE ? 1 : 0;
+		}
+	}
+	TestEqual(TEXT("that no triangle has an id in"), SetIds, 0);
+
+	FString Why;
+	if (!TestTrue(TEXT("the copy conforms"), FMantleMeshNaniteBake::ConformToPublished(Copy, Published, Why)))
+	{
+		AddError(Why);
+		return false;
+	}
+	Copy->Build(/*bInSilent*/ true);
+	FStaticMeshCompilingManager::Get().FinishCompilation({ Copy });
+	TMap<int32, int32> TrianglesBySlot;
+	const FStaticMeshRenderData* RenderData = Copy->GetRenderData();
+	if (TestTrue(TEXT("the copy builds"), RenderData && RenderData->LODResources.Num() > 0))
+	{
+		const FStaticMeshLODResources& LOD = RenderData->LODResources[0];
+		for (const FStaticMeshSection& Section : LOD.Sections)
+		{
+			TrianglesBySlot.FindOrAdd(Section.MaterialIndex) += static_cast<int32>(Section.NumTriangles);
+		}
+		float LargestU = 0.0f;
+		for (uint32 Vertex = 0; Vertex < LOD.VertexBuffers.StaticMeshVertexBuffer.GetNumVertices(); ++Vertex)
+		{
+			LargestU = FMath::Max(LargestU, LOD.VertexBuffers.StaticMeshVertexBuffer.GetVertexUV(Vertex, 0).X);
+		}
+		TestEqual(TEXT("its corners keep their UVs"), LargestU, 1.0f, 0.001f);
+	}
+	TestEqual(TEXT("slot 0 draws band 2"), TrianglesBySlot.FindRef(0), BandTriangles[2]);
+	TestEqual(TEXT("slot 1 draws band 0"), TrianglesBySlot.FindRef(1), BandTriangles[0]);
+	TestEqual(TEXT("nothing else is drawn"), TrianglesBySlot.Num(), 2);
+
+	// A dropped triangle without one of its edges is a damaged mesh: refused with a reason, not a stopped editor.
+	UStaticMesh* Broken = DuplicateObject<UStaticMesh>(Plain, GetTransientPackage());
+	FMeshDescription* BrokenDescription = Broken->GetMeshDescription(0);
+	if (TestNotNull(TEXT("the broken copy has its LOD 0"), BrokenDescription))
+	{
+		const FPolygonGroupID DroppedGroup(1);
+		BrokenDescription->GetTriangleEdges(BrokenDescription->GetPolygonGroupTriangles(DroppedGroup)[0])[0] = INDEX_NONE;
+		TestFalse(TEXT("a damaged mesh does not conform"), FMantleMeshNaniteBake::ConformToPublished(Broken, Published, Why));
+		TestTrue(TEXT("and says why"), Why.StartsWith(TEXT("1 triangles of its LOD 0 name corners or edges")));
+	}
+
+	if (NaniteBuilds())
+	{
+		UStaticMesh* Grid = MakeGrid(Cells, /*bNanite*/ true, 0, 3, /*bUnsetUVIds*/ true);
+		TArray<uint8> File;
+		Nanite::FResources Back;
+		TArray<int32> Slots;
+		if (!TestTrue(TEXT("the Nanite version bakes"), FMantleMeshNaniteBake::Bake(Grid, Published, MeshTag, File, Why))
+			|| !TestTrue(TEXT("its file reads back"), FMantleMeshNaniteFile::Read(File, MeshTag, Back, Slots, &Why)))
+		{
+			AddError(Why);
+			return false;
+		}
+		TestEqual(TEXT("its triangles are the two published bands"), Back.NumInputTriangles, static_cast<uint32>(BandTriangles[0] + BandTriangles[2]));
+		Grid->MarkAsGarbage();
+	}
+	else
+	{
+		AddInfo(TEXT("skipped the Nanite bake: this editor builds no Nanite data (started without a graphics device)"));
+	}
+	Plain->MarkAsGarbage();
+	Copy->MarkAsGarbage();
+	Broken->MarkAsGarbage();
 	return true;
 }
 

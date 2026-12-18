@@ -1034,7 +1034,33 @@ bool FMantleMeshNaniteBake::ConformToPublished(UStaticMesh* Copy, const TConstAr
 		OutReason = TEXT("none of its sections draws a material its upload has");
 		return false;
 	}
+	// DeleteTriangles unlinks each triangle from its corners, edges and UVs, and asserts on an id that is not set.
+	// A corner or edge that is not there is a damaged mesh: refused by name, and the plain model publishes.
+	int32 Damaged = 0;
+	for (const FTriangleID Triangle : Dropped)
+	{
+		const TArrayView<const FVertexInstanceID> Corners = Description->GetTriangleVertexInstances(Triangle);
+		const TArrayView<const FEdgeID> Edges = Description->GetTriangleEdges(Triangle);
+		for (int32 Index = 0; Index < 3; ++Index)
+		{
+			if (!Description->IsVertexInstanceValid(Corners[Index]) || !Description->IsEdgeValid(Edges[Index]))
+			{
+				++Damaged;
+				break;
+			}
+		}
+	}
+	if (Damaged > 0)
+	{
+		OutReason = FString::Printf(TEXT("%d triangles of its LOD 0 name corners or edges it does not have (re-import the mesh)"), Damaged);
+		return false;
+	}
+	// UV ids that are not set are ordinary: the FBX importer leaves them so where a UV set is missing (FbxMesh.cpp), and so does merging
+	// meshes (FStaticMeshOperations::AppendMeshDescriptions). Nothing here looks a UV's triangles up, so that index sits the deletion out;
+	// the build reads the corners' own UVs.
+	Description->SuspendUVIndexing();
 	Description->DeleteTriangles(Dropped); // also deletes the polygon groups it empties
+	Description->ResumeUVIndexing();
 	for (const FPolygonGroupID Group : DroppedGroups)
 	{
 		if (Description->IsPolygonGroupValid(Group))
