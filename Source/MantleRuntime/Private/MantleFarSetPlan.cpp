@@ -91,9 +91,16 @@ bool FMantleFarSetPlan::MakeTwin(const FMantleEntity& Source, const double Reach
 	return true;
 }
 
-bool FMantleFarSetPlan::ShouldShow(const bool bCellWanted, const bool bRealStanding)
+bool FMantleFarSetPlan::ShouldShow(const bool bCellNear, const bool bRealStanding)
 {
-	return !(bCellWanted && bRealStanding);
+	return !(bCellNear && bRealStanding);
+}
+
+bool FMantleFarSetPlan::IsNear(const bool bWasNear, const double DistanceCm, const double CellReachCm, const FMantleFarSetSettings& Settings)
+{
+	const double ShowInside = FMath::Min(CellReachCm * Settings.ShowInsideShare, Settings.MaxShowInsideCm);
+	const double HideInside = FMath::Max(FMath::Min(CellReachCm * Settings.HideInsideShare, Settings.MaxHideInsideCm), ShowInside);
+	return DistanceCm <= CellReachCm - (bWasNear ? ShowInside : HideInside);
 }
 
 FMantleFarSetPlan::ENaniteLeftOut FMantleFarSetPlan::ClassifyNaniteLeftOut(const bool bMeshHasNaniteData, const bool bAnyMaterialSeeThrough)

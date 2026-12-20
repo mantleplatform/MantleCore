@@ -2021,6 +2021,72 @@ bool FMantleFarSetHandOffTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleFarSetSwitchSpreadTest,
+	"Mantle.Runtime.FarSet.Streamer.SwitchIsSpreadAndSettles",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleFarSetSwitchSpreadTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCellStreamerTestPrivate;
+	FFixture Fixture;
+	if (!TestNotNull(TEXT("a world"), Fixture.World))
+	{
+		return false;
+	}
+	Fixture.CellAssets = MakeShared<FFakeCellAssets>();
+	Fixture.View = FVector(76000.0, 100.0, 100.0);
+	FMantleCellStreamSettings Settings = FarSettings();
+	Settings.FarSets.SwitchPerTick = 1;
+	Fixture.StartStreamer(Settings);
+	int32 DoubleDraws = 0;
+	int32 Gaps = 0;
+	// From x = 760 m cell 9 (it ends at 640 m) is 120 m off: near, its twin built and hidden.
+	if (!TestTrue(TEXT("cell 9 stands with its twin hidden"), TickAuditing(Fixture, [&Fixture]()
+	{
+		return Fixture.Streamer->IsCellBuilt(9) && FarStands(Fixture, 9, 0) && !Fixture.Streamer->IsHolding();
+	}, 4000, DoubleDraws, Gaps)))
+	{
+		return false;
+	}
+	int32 MostInATick = 0;
+	// On foot (6 m/s), 10 cm a tick.
+	const auto WalkTo = [&](const double X)
+	{
+		while (!FMath::IsNearlyEqual(Fixture.View.X, X, 1.0))
+		{
+			Fixture.View.X += X > Fixture.View.X ? 10.0 : -10.0;
+			const int32 Before = Fixture.Streamer->GetFarSetView(9).Shown;
+			TickAuditing(Fixture, []() { return true; }, 1, DoubleDraws, Gaps);
+			MostInATick = FMath::Max(MostInATick, FMath::Abs(Fixture.Streamer->GetFarSetView(9).Shown - Before));
+		}
+	};
+	const int64 ShownBefore = Fixture.Streamer->GetStats().FarBatchesShown;
+	const int64 HiddenBefore = Fixture.Streamer->GetStats().FarBatchesHidden;
+	// To 145 m off: past 138 m its four twins come one a tick, all of them before the edge (150 m).
+	WalkTo(78500.0);
+	TestTrue(TEXT("145 m off: the cell is still wanted"), Fixture.Streamer->GetFarSetView(9).bWanted);
+	TestEqual(TEXT("and its twins are all drawn"), Fixture.Streamer->GetFarSetView(9).Shown, 4);
+	TestEqual(TEXT("one twin a tick"), MostInATick, 1);
+	// Back and forth over the edge, never closer than 125 m: nothing is switched.
+	for (int32 Round = 0; Round < 3; ++Round)
+	{
+		WalkTo(79500.0);
+		WalkTo(76500.0);
+	}
+	TestEqual(TEXT("still drawn"), Fixture.Streamer->GetFarSetView(9).Shown, 4);
+	TestEqual(TEXT("switched to far once"), Fixture.Streamer->GetStats().FarBatchesShown, ShownBefore + 1);
+	TestEqual(TEXT("and never back"), Fixture.Streamer->GetStats().FarBatchesHidden, HiddenBefore);
+	// Well inside (115 m off): hidden again, one a tick.
+	WalkTo(75500.0);
+	TestEqual(TEXT("the real cell draws alone"), Fixture.Streamer->GetFarSetView(9).Shown, 0);
+	TestEqual(TEXT("switched back once"), Fixture.Streamer->GetStats().FarBatchesHidden, HiddenBefore + 1);
+	TestEqual(TEXT("still one twin a tick"), MostInATick, 1);
+	TestEqual(TEXT("no double draw at any tick"), DoubleDraws, 0);
+	TestEqual(TEXT("no gap at any tick"), Gaps, 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FMantleFarSetReleaseSpreadTest,
 	"Mantle.Runtime.FarSet.Streamer.ReleaseIsSpreadOverTicks",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)

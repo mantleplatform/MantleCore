@@ -117,6 +117,7 @@ void FMantleCellStreamer::MakeFarSet(const int32 CellIndex, const TArray<FMantle
 	}
 	Set.Rank = RankFor(CellIndex);
 	Set.bWanted = FMantleCellStreamPlan::IsWanted(Info, LastPath, Settings);
+	Set.bNear = FMantleFarSetPlan::IsNear(true, FMantleCellStreamPlan::DistanceToCell(Info, LastPath), FMantleCellStreamPlan::ReachOf(Info, Settings), Settings.FarSets);
 	FarSets.Add(CellIndex, MoveTemp(Set));
 	++Stats.FarSetsMade;
 	bRefreshNeeded = true;
@@ -208,14 +209,14 @@ void FMantleCellStreamer::RefreshFar(const FMantleCellStreamPlan::FPath& Path)
 		{
 			continue;
 		}
-		const bool bWanted = FMantleCellStreamPlan::IsWanted(Info, Path, Settings);
-		if (Set.bWanted != bWanted)
+		Set.bWanted = FMantleCellStreamPlan::IsWanted(Info, Path, Settings);
+		const bool bNear = FMantleFarSetPlan::IsNear(Set.bNear, FMantleCellStreamPlan::DistanceToCell(Info, Path), FMantleCellStreamPlan::ReachOf(Info, Settings), Settings.FarSets);
+		if (Set.bNear != bNear)
 		{
-			Set.bWanted = bWanted;
+			Set.bNear = bNear;
 			if (Set.State == EFarState::Built || Set.Cursor > 0)
 			{
-				FMantleCellPartClock VisibilityClock(TickReport, FMantleCellTickReport::FarVisibility);
-				ApplyFarVisibility(CellIndex, Set, bWanted ? TEXT("cell wanted") : TEXT("cell not wanted"));
+				QueueFarSwitch(CellIndex, Set, bNear ? TEXT("cell near") : TEXT("cell not near"));
 			}
 		}
 		if (!Cells.Contains(CellIndex) && FMantleFarSetPlan::IsReleased(Info, Path, Settings.FarSets))
@@ -516,9 +517,9 @@ bool FMantleCellStreamer::BuildOneFar()
 			Far.bBuilt = true;
 			++Stats.FarEntitiesBuilt;
 			Stats.FarInstancesBuilt += InstanceCount;
-			// Drawn unless the real entity stands in a wanted cell (then the real one draws).
+			// Drawn unless the real entity stands in a near cell (then the real one draws).
 			const bool bStanding = Far.bRealByOther || Set.Standing.Contains(Far.BaseId);
-			SetShown(Actor, FMantleFarSetPlan::ShouldShow(Set.bWanted, bStanding));
+			SetShown(Actor, FMantleFarSetPlan::ShouldShow(Set.bNear, bStanding));
 		}
 		for (const FMantleParseError& Error : Built.Errors)
 		{
@@ -661,36 +662,93 @@ void FMantleCellStreamer::ReleaseFarAssets(const int32 CellIndex, FFarSet& Set)
 	Set.bAssetsHeld = false;
 }
 
-void FMantleCellStreamer::ApplyFarVisibility(const int32 CellIndex, FFarSet& Set, const TCHAR* Why)
+void FMantleCellStreamer::QueueFarSwitch(const int32 CellIndex, FFarSet& Set, const TCHAR* Why)
 {
-	using namespace MantleCellStreamerFarPrivate;
-	const double Start = FPlatformTime::Seconds();
-	int32 NowShown = 0;
-	int32 NowHidden = 0;
-	for (FFarEntity& Far : Set.Entities)
-	{
-		if (!Far.bBuilt)
-		{
-			continue;
-		}
-		const bool bStanding = Far.bRealByOther || Set.Standing.Contains(Far.BaseId);
-		const bool bShow = FMantleFarSetPlan::ShouldShow(Set.bWanted, bStanding);
-		if (SetShown(Far.Actor.Get(), bShow))
-		{
-			(bShow ? NowShown : NowHidden) += 1;
-		}
-	}
-	if (NowShown == 0 && NowHidden == 0)
+	if (Set.bDestroying)
 	{
 		return;
 	}
-	const double Seconds = FPlatformTime::Seconds() - Start;
+	// One under way starts over with the new answer: what is right already is passed by.
+	Set.SwitchCursor = 0;
+	Set.SwitchWhy = Why;
+	if (!Set.bSwitching)
+	{
+		Set.bSwitching = true;
+		Set.SwitchedOn = 0;
+		Set.SwitchedOff = 0;
+		Set.SwitchTicks = 0;
+		Set.SwitchSeconds = 0.0;
+		FarSwitchCells.Add(CellIndex);
+	}
+}
+
+void FMantleCellStreamer::SwitchFarSome()
+{
+	using namespace MantleCellStreamerFarPrivate;
+	if (FarSwitchCells.IsEmpty())
+	{
+		return;
+	}
+	FMantleCellPartClock VisibilityClock(TickReport, FMantleCellTickReport::FarVisibility);
+	const double TickStart = FPlatformTime::Seconds();
+	// The cells past their edge first: their real entities draw no more.
+	FarSwitchCells.StableSort([this](const int32 A, const int32 B)
+	{
+		const FFarSet* SetA = FarSets.Find(A);
+		const FFarSet* SetB = FarSets.Find(B);
+		return (SetA && !SetA->bWanted) && !(SetB && !SetB->bWanted);
+	});
+	const FFarSet* First = FarSets.Find(FarSwitchCells[0]);
+	const bool bLate = First && !First->bWanted;
+	int32 Left = bHolding ? MAX_int32 : FMath::Max(bLate ? Settings.FarSets.SwitchPerTickLate : Settings.FarSets.SwitchPerTick, 1);
+	for (int32 At = 0; At < FarSwitchCells.Num() && Left > 0;)
+	{
+		const int32 CellIndex = FarSwitchCells[At];
+		FFarSet* Set = FarSets.Find(CellIndex);
+		if (!Set || Set->bDestroying)
+		{
+			if (Set)
+			{
+				Set->bSwitching = false;
+			}
+			FarSwitchCells.RemoveAt(At);
+			continue;
+		}
+		const double Start = FPlatformTime::Seconds();
+		for (; Set->SwitchCursor < Set->Entities.Num() && Left > 0; ++Set->SwitchCursor)
+		{
+			const FFarEntity& Far = Set->Entities[Set->SwitchCursor];
+			if (!Far.bBuilt)
+			{
+				continue;
+			}
+			const bool bStanding = Far.bRealByOther || Set->Standing.Contains(Far.BaseId);
+			const bool bShow = FMantleFarSetPlan::ShouldShow(Set->bNear, bStanding);
+			if (SetShown(Far.Actor.Get(), bShow))
+			{
+				(bShow ? Set->SwitchedOn : Set->SwitchedOff) += 1;
+				--Left;
+			}
+		}
+		++Set->SwitchTicks;
+		Set->SwitchSeconds += FPlatformTime::Seconds() - Start;
+		if (Set->SwitchCursor < Set->Entities.Num())
+		{
+			break;
+		}
+		Set->bSwitching = false;
+		FarSwitchCells.RemoveAt(At);
+		if (Set->SwitchedOn > 0 || Set->SwitchedOff > 0)
+		{
+			Stats.FarBatchesShown += Set->SwitchedOn > 0 ? 1 : 0;
+			Stats.FarBatchesHidden += Set->SwitchedOff > 0 ? 1 : 0;
+			UE_LOG(LogMantle, Log, TEXT("MANTLE_FARSET_SWAP cell=%s why=%s wanted=%d to_far=%d to_real=%d frame=%llu ms=%.2f ticks=%d"),
+				*InfoOf(CellIndex).KeyString(), Set->SwitchWhy, Set->bWanted ? 1 : 0, Set->SwitchedOn, Set->SwitchedOff, static_cast<uint64>(GFrameCounter), Set->SwitchSeconds * 1000.0, Set->SwitchTicks);
+		}
+	}
+	const double Seconds = FPlatformTime::Seconds() - TickStart;
 	Stats.FarToggleSeconds += Seconds;
 	Stats.WorstFarToggleSeconds = FMath::Max(Stats.WorstFarToggleSeconds, Seconds);
-	Stats.FarBatchesShown += NowShown > 0 ? 1 : 0;
-	Stats.FarBatchesHidden += NowHidden > 0 ? 1 : 0;
-	UE_LOG(LogMantle, Log, TEXT("MANTLE_FARSET_SWAP cell=%s why=%s wanted=%d to_far=%d to_real=%d frame=%llu ms=%.2f"),
-		*InfoOf(CellIndex).KeyString(), Why, Set.bWanted ? 1 : 0, NowShown, NowHidden, static_cast<uint64>(GFrameCounter), Seconds * 1000.0);
 }
 
 void FMantleCellStreamer::OnRealEntityStanding(const int32 CellIndex, const FString& BaseId)
@@ -709,7 +767,7 @@ void FMantleCellStreamer::OnRealEntityStanding(const int32 CellIndex, const FStr
 			continue;
 		}
 		const double Start = FPlatformTime::Seconds();
-		if (SetShown(Far.Actor.Get(), FMantleFarSetPlan::ShouldShow(Set->bWanted, true)))
+		if (SetShown(Far.Actor.Get(), FMantleFarSetPlan::ShouldShow(Set->bNear, true)))
 		{
 			const double Seconds = FPlatformTime::Seconds() - Start;
 			++Stats.FarHandOffs;
@@ -728,7 +786,7 @@ void FMantleCellStreamer::OnRealCellLeaving(const int32 CellIndex)
 		return;
 	}
 	Set->Standing.Reset();
-	ApplyFarVisibility(CellIndex, *Set, TEXT("real cell leaving"));
+	QueueFarSwitch(CellIndex, *Set, TEXT("real cell leaving"));
 }
 
 FMantleFarAudit FMantleCellStreamer::AuditFarSets(const TCHAR* Why)
@@ -751,13 +809,17 @@ FMantleFarAudit FMantleCellStreamer::AuditFarSets(const TCHAR* Why)
 			}
 			++Audit.Entities;
 			const bool bStanding = Far.bRealByOther || Set.Standing.Contains(Far.BaseId);
-			const bool bShouldShow = FMantleFarSetPlan::ShouldShow(Set.bWanted, bStanding);
+			const bool bShouldShow = FMantleFarSetPlan::ShouldShow(Set.bNear, bStanding);
 			const bool bShown = IsShown(Far.Actor.Get());
 			Audit.Shown += bShown ? 1 : 0;
-			if (bShown && !bShouldShow)
+			if (Set.bSwitching && bShown != bShouldShow)
+			{
+				++Audit.Switching;
+			}
+			else if (bShown && !bShouldShow)
 			{
 				++Audit.DoubleDraws;
-				UE_LOG(LogMantle, Warning, TEXT("MANTLE_FARSET_AUDIT_FAIL double draw: cell=%s entity=%s is drawn while the cell is wanted and the real entity stands (%s)"), *InfoOf(Pair.Key).KeyString(), *Far.BaseId, Why);
+				UE_LOG(LogMantle, Warning, TEXT("MANTLE_FARSET_AUDIT_FAIL double draw: cell=%s entity=%s is drawn while the cell is near and the real entity stands (%s)"), *InfoOf(Pair.Key).KeyString(), *Far.BaseId, Why);
 			}
 			else if (!bShown && bShouldShow)
 			{

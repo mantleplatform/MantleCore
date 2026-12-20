@@ -143,16 +143,18 @@ struct MANTLERUNTIME_API FMantleCellStreamStats
 	double RaisedReachCm = 0.0;
 };
 
-/** What a whole-grid look at the twins found: each built twin entity is drawn exactly when it should be (FMantleFarSetPlan::ShouldShow). */
+/** What a whole-grid look at the twins found: each built twin entity is drawn exactly when it should be (FMantleFarSetPlan::ShouldShow), or its cell is being switched. */
 struct FMantleFarAudit
 {
 	int32 Sets = 0;
 	int32 Entities = 0;
 	int32 Shown = 0;
-	/** Drawn while its cell is wanted and the real entity stands: drawn twice. */
+	/** Drawn while its cell is near and the real entity stands: drawn twice. */
 	int32 DoubleDraws = 0;
 	/** Not drawn while it should be: nothing draws there. */
 	int32 Gaps = 0;
+	/** Neither, but still to be drawn or hidden: its cell's switch is under way (a few a tick). */
+	int32 Switching = 0;
 };
 
 /**
@@ -202,7 +204,7 @@ struct MANTLERUNTIME_API FMantleCellTickReport
 		PlanLoader,      // refresh: the loader told what is wanted (SetWanted)
 		PlanPending,     // refresh: ranks of the cells waiting to be built
 		FarScan,         // refresh: twins asked whether they changed on this machine
-		FarVisibility,   // refresh: far sets shown or hidden as their cell became wanted or not
+		FarVisibility,   // work: twins shown or hidden as their cell became near or not (SwitchFarSome)
 		FarRelease,      // refresh: far sets let go or queued
 		FarAcquire,      // refresh: far sets that ask for their assets
 		TakeCell,        // take: a cell's file taken from the loader
@@ -603,6 +605,16 @@ private:
 		bool bAssetsHeld = false;
 		/** The cell is wanted by the real flow now (the view's path is within its drawDistance), as of the last plan. */
 		bool bWanted = false;
+		/** The cell is near enough for its real entities to draw it alone (FMantleFarSetPlan::IsNear): the twins of those that stand are hidden. */
+		bool bNear = false;
+		/** The set waits in FarSwitchCells: its twins from SwitchCursor on are still to be drawn or hidden as bNear says, a few a tick. */
+		bool bSwitching = false;
+		int32 SwitchCursor = 0;
+		const TCHAR* SwitchWhy = TEXT("");
+		int32 SwitchedOn = 0;
+		int32 SwitchedOff = 0;
+		int32 SwitchTicks = 0;
+		double SwitchSeconds = 0.0;
 		/** Base ids of this streamer's real entities that stand now. */
 		TSet<FString> Standing;
 		FMantleCellStreamPlan::FRank Rank;
@@ -687,8 +699,10 @@ private:
 	void OnRealEntityStanding(int32 CellIndex, const FString& BaseId);
 	/** The cell's real entities are going: they no longer count as standing, so its twins are drawn. */
 	void OnRealCellLeaving(int32 CellIndex);
-	/** Draws or hides each built twin of the cell as ShouldShow says. */
-	void ApplyFarVisibility(int32 CellIndex, FFarSet& Set, const TCHAR* Why);
+	/** Has each built twin of the cell drawn or hidden as ShouldShow says, from the first on, by SwitchFarSome. */
+	void QueueFarSwitch(int32 CellIndex, FFarSet& Set, const TCHAR* Why);
+	/** Once a tick: draws and hides the queued cells' twins, no more than the settings' count (cells past their edge first); all of them during a hold. */
+	void SwitchFarSome();
 	void ReleaseFarAssets(int32 CellIndex, FFarSet& Set);
 	void LogFarSummary(const TCHAR* Why) const;
 	/** Notes progress for the holds and the asset waits: this streamer's own work every tick, the place's downloads (CellAssets->GetProgressMark) every ProgressSampleSeconds while something waits on them. */
@@ -762,6 +776,8 @@ private:
 	TArray<int32> FarRemovingCells;
 	/** Idle far sets that the plan found wanted and that ask for their assets one by one inside the work budget (AcquireFarSome). */
 	TArray<int32> FarAcquireCells;
+	/** The cells whose twins are being drawn or hidden, a few a tick (SwitchFarSome). */
+	TArray<int32> FarSwitchCells;
 	/** The last plan's path, for the far sets. */
 	FMantleCellStreamPlan::FPath LastPath;
 	double FarAuditSeconds = 0.0;

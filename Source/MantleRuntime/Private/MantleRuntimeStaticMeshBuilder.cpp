@@ -5,6 +5,7 @@
 #include "DistanceFieldAtlas.h"
 #include "Engine/StaticMesh.h"
 #include "MantleAssetStore.h"
+#include "MantleDistanceFieldSource.h"
 #include "MantleMeshLumenData.h"
 #include "MantleNaniteSideFile.h"
 #include "MantleNanitePageSource.h"
@@ -333,6 +334,10 @@ namespace MantleRuntimeStaticMeshBuilderPrivate
 			if (Params.Lumen && Params.Lumen->DistanceField && Params.Lumen->Cards)
 			{
 				Params.Lumen->DistanceField->AssetName = Built->GetFName();
+				if (Params.Lumen->StreamedMips)
+				{
+					FMantleDistanceFieldSource::Get().Attach(*Params.Lumen->DistanceField, Params.Lumen->StreamedMips.ToSharedRef(), Built);
+				}
 				RenderData->LODResources[0].DistanceFieldData = Params.Lumen->DistanceField.Release();
 				RenderData->LODResources[0].CardRepresentationData = Params.Lumen->Cards.Release();
 			}

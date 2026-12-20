@@ -33,6 +33,7 @@ class USkeletalMesh;
 class UStaticMesh;
 class UTexture;
 struct FMantleAnimClip;
+struct FMantlePreparedMeshLumen;
 struct FMantlePreparedNanite;
 struct FMantlePreparedStaticMesh;
 struct FMantleSkinnedMesh;
@@ -530,6 +531,8 @@ public:
 	 * FullTextureFarCm they are swapped back and let go. The cell streamer calls it as the view moves (IMantleCellAssets::SetView); until it does, everything stays low.
 	 */
 	void SetTextureView(const FVector& Location) { TextureView = Location; }
+	/** The most one pump spends on the texture detail pass; 0 takes one step a pump (tests). */
+	void SetTextureDetailSlice(double Seconds) { TextureDetailSliceSeconds = Seconds; }
 	static constexpr double FullTextureNearCm = 15000.0;
 	static constexpr double FullTextureFarCm = 20000.0;
 
@@ -777,10 +780,10 @@ private:
 		TSharedPtr<const TArray<uint8>, ESPMode::ThreadSafe> Bytes;
 
 		/**
-		 * Lumen side files (#149): the MLD1 as downloaded, which is what the build is (kept while the set lives); each mesh
-		 * that names it reads its own copy of the data from it when it builds.
+		 * Lumen side files (#149): the file as the decode task read it, which is what the build is (kept while the set lives);
+		 * each mesh that names it takes its own copy of the data from it when it builds. The inner pointer is set by the task.
 		 */
-		TSharedPtr<const TArray<uint8>, ESPMode::ThreadSafe> LumenFile;
+		TSharedPtr<const TSharedPtr<const FMantlePreparedMeshLumen, ESPMode::ThreadSafe>, ESPMode::ThreadSafe> LumenFile;
 
 		/**
 		 * Nanite files: the inflated head of the MNZ2 (read and inflated by the decode task from the file in the store, so the game thread never does), and the container's table.
@@ -1064,9 +1067,14 @@ private:
 
 	/**
 	 * #189: which cell textures something near wants at full size (from the view and the cells' material needs), starting and stopping their full builds and swapping
-	 * the materials that use them over. Runs from Pump twice a second.
+	 * the materials that use them over. Runs from Pump: a pass over everything begins at most twice a second and goes on over as many pumps as it needs, at most
+	 * TextureDetailSliceSeconds in each (a whole pass over RP City's 12,000 meshes and 4,000 materials at once was a 29 ms hitch, #500).
 	 */
 	void UpdateTextureDetail();
+	/** The pass's step for one low texture record: whether it is wanted full now, and what follows. */
+	void UpdateTextureDetailOf(const FString& Key);
+	/** How near the nearest material that uses the texture record stands, by the pass's MaterialDistanceSq (the largest double: none does). */
+	double TextureDistanceSq(const FString& TextureKey) const;
 	/** Makes the record's full build from the API's answer (ApplyResolved with bFullPass), keeping Build on the low file. False when it cannot (the answer is gone, or has no full file). */
 	bool StartFullTexture(FRecord& Record);
 	/** Swaps the record's materials back to the low texture and lets the full build go. False while the full build is in flight (try again later). */
@@ -1101,9 +1109,22 @@ private:
 	int64 NaniteRootPagesAttached = 0;
 	int64 HeldTextureBytes = 0;
 
-	/** #189: the view SetTextureView last gave, when UpdateTextureDetail last ran, and which material builds use each texture record (and in which slot). */
+	/** #189: the view SetTextureView last gave, when UpdateTextureDetail's last pass began, and which material builds use each texture record (and in which slot; kept as materials come and go). */
 	TOptional<FVector> TextureView;
 	double NextTextureDetailSeconds = 0.0;
+	double TextureDetailSliceSeconds = 0.0005;
+	/** Where UpdateTextureDetail's pass is: first the holders' needs (Holder, Need), then the records by their index in Records. */
+	struct FTextureDetailPass
+	{
+		bool bRunning = false;
+		FVector View = FVector::ZeroVector;
+		TArray<int64> Holders;
+		int32 Holder = 0;
+		int32 Need = 0;
+		int32 Record = 0;
+		TMap<FString, double> MaterialDistanceSq;
+	};
+	FTextureDetailPass TextureDetailPass;
 	/** SetTextureDetailReach's: full detail within this, low again past it x FullTextureFarCm / FullTextureNearCm. */
 	double TextureNearCm = FullTextureNearCm;
 	TMap<FString, TArray<TPair<FBuildKey, int32>>> TextureUsers;

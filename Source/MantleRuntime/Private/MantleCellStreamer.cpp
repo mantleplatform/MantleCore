@@ -940,6 +940,7 @@ void FMantleCellStreamer::RunWork(const double BudgetSeconds)
 	}
 	RemoveSome(Deadline);
 	RemoveFarSome(Deadline);
+	SwitchFarSome();
 }
 
 bool FMantleCellStreamer::RemoveSome(const double Deadline)
@@ -1763,6 +1764,7 @@ void FMantleCellStreamer::Stop()
 	FarReadyCells.Reset();
 	FarRemovingCells.Reset();
 	FarAcquireCells.Reset();
+	FarSwitchCells.Reset();
 	Cells.Reset();
 	ReadyCells.Reset();
 	AssetCells.Reset();
