@@ -43,6 +43,23 @@ struct MANTLERUNTIME_API FMantleFarSetSettings
 	double FullDensityFromCm = 25000.0;
 	int32 ThinnedStride = 1;
 
+	/**
+	 * When a cell's twins are drawn and when they are hidden, measured inside the cell's reach (where its real entities stop drawing). They are drawn once the view is within ShowInside of the
+	 * edge, so they all stand by the time it is crossed, and hidden again only HideInside of it: between the two nothing changes, so walking about at the edge does not swap the cell over and
+	 * over. In that band both draw, the same mesh in the same place. Each is a share of the reach, at most so many cm.
+	 */
+	double ShowInsideShare = 0.08;
+	double MaxShowInsideCm = 3000.0;
+	double HideInsideShare = 0.18;
+	double MaxHideInsideCm = 7000.0;
+
+	/**
+	 * Twins drawn or hidden in one tick, over all cells. A whole cell at once (up to 1,111 in RP City) was followed by a GPU stall of 60 to 720 ms one time in four (2026-12-19). SwitchPerTickLate
+	 * is for cells whose edge is crossed already (a fast car, a reach that shrank). A hold (a join, a teleport) is not limited: nothing is seen moving.
+	 */
+	int32 SwitchPerTick = 16;
+	int32 SwitchPerTickLate = 64;
+
 	/** Twins get at least this share of a tick's budget while any is waiting to be built, so a flight keeps the far ring filled. */
 	double MinShareOfBudget = 0.25;
 

@@ -11,6 +11,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Misc/Compression.h"
 #include "DistanceFieldAtlas.h"
+#include "MantleDistanceFieldMips.h"
 #include "MantleMeshLumenData.h"
 #include "MeshCardBuild.h"
 #include "Misc/FileHelper.h"
@@ -3146,6 +3147,8 @@ bool FMantleTextureCutOnTheClientTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("from the same download: no second fetch"), Rig.Fetcher->Fetched.FindRef(FullUrl), 1);
 		TestEqual(TEXT("the material draws the 1024 full texture"), BaseColorWidth(), 1024);
 
+		// From here the pass takes one step a pump: what it decides is the same when it is spread over many.
+		Rig.Assets->SetTextureDetailSlice(0.0);
 		// 100 m: within the whole 150 m, past a 25 m reach (and its 33 m edge).
 		Rig.Assets->SetTextureView(FVector(10000.0, 0.0, 0.0));
 		Rig.PumpFor(1.2);
@@ -3186,22 +3189,21 @@ namespace MantleLumenDecodeTestPrivate
 	const TCHAR* const LumenMesh = TEXT("ast_u000000000000000000000000000000f1");
 	const TCHAR* const LumenFile = TEXT("ast_u000000000000000000000000000000f2");
 
-	/** A small valid MLD1 for the mesh MeshTag names (the field MantleMeshLumenDataTest builds by hand). */
+	/** A small valid MLD1 for the mesh MeshTag names. */
 	TArray<uint8> MakeMld1()
 	{
 		FDistanceFieldVolumeData Field;
 		Field.LocalSpaceMeshBounds = FBox3f(FVector3f(-50.0f), FVector3f(50.0f));
-		Field.Mips[0].IndirectionDimensions = FIntVector(2, 2, 2);
-		Field.Mips[0].NumDistanceFieldBricks = 3;
-		Field.Mips[0].BulkOffset = 16;
-		Field.Mips[0].BulkSize = 48;
-		Field.Mips[DistanceField::NumMips - 1].IndirectionDimensions = FIntVector(1, 1, 1);
-		Field.Mips[DistanceField::NumMips - 1].BulkSize = 3;
-		Field.AlwaysLoadedMip = { 9, 8, 7 };
+		// Two bricks a side, one of them stored.
+		FMantleDistanceFieldMips::SetMipNumbers(Field.LocalSpaceMeshBounds, FIntVector(2, 2, 2), Field.Mips[0]);
+		Field.Mips[0].NumDistanceFieldBricks = 1;
+		const uint32 Index[8] = { 0, MAX_uint32, MAX_uint32, MAX_uint32, MAX_uint32, MAX_uint32, MAX_uint32, MAX_uint32 };
+		TArray<uint8> Bytes(reinterpret_cast<const uint8*>(Index), sizeof(Index));
+		Bytes.AddUninitialized(512);
+		FMemory::Memset(Bytes.GetData() + sizeof(Index), 200, 512);
+		Field.Mips[0].BulkSize = Bytes.Num();
 		Field.StreamableMips.Lock(LOCK_READ_WRITE);
-		uint8* Streamed = Field.StreamableMips.Realloc(64);
-		FMemory::Memset(Streamed, 0x11, 16);
-		FMemory::Memset(Streamed + 16, 0x5A, 48);
+		FMemory::Memcpy(Field.StreamableMips.Realloc(Bytes.Num()), Bytes.GetData(), Bytes.Num());
 		Field.StreamableMips.Unlock();
 		FCardRepresentationData Cards;
 		Cards.MeshCardsBuildData.Bounds = FBox(FVector(-50.0), FVector(50.0));

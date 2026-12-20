@@ -19,6 +19,7 @@
 #include "MantleConnection.h"
 #include "MantleEngineTag.h"
 #include "MantleMeshLumenData.h"
+#include "MantleBuildRecord.h"
 #include "MantleNaniteSideFile.h"
 #include "MantlePlaceStorage.h"
 #include "MantleRuntime.h"
@@ -2934,13 +2935,14 @@ void FMantlePlaceAssets::StartDecodes()
 
 		const TSharedPtr<const TArray<uint8>, ESPMode::ThreadSafe> Bytes = MoveTemp(Build->Bytes);
 		Build->Bytes.Reset();
-		// #189: a Lumen file is an MLD3 (what the backend stores), unpacked by the decode task into this array, which only the task writes before it
-		// hands the build back, so OnDecoded's header check and the mesh builds on the game thread read the MLD1 inside.
-		TSharedPtr<TArray<uint8>, ESPMode::ThreadSafe> LumenRaw;
+		// #189: a Lumen file is an MLD3 (what the backend stores), unpacked and read by the decode task, with its distance field's rougher mips made, into here, which only the task
+		// writes before it hands the build back; the mesh builds on the game thread only copy from it.
+		using FLumenOut = TSharedPtr<const FMantlePreparedMeshLumen, ESPMode::ThreadSafe>;
+		TSharedPtr<FLumenOut, ESPMode::ThreadSafe> LumenOut;
 		if (Key.Kind == EAssetKind::Lumen)
 		{
-			LumenRaw = MakeShared<TArray<uint8>, ESPMode::ThreadSafe>();
-			Build->LumenFile = LumenRaw;
+			LumenOut = MakeShared<FLumenOut, ESPMode::ThreadSafe>();
+			Build->LumenFile = LumenOut;
 		}
 		// A Nanite file's head (its first piece, the fields and the root pages: about a MiB) is read and inflated by the decode task (a file read and an inflate are too long for the game thread) into this
 		// array, and its table into this one, which only the task writes, before it hands the build back; the game thread reads them after (OnDecoded). The streamed pages stay in the file.
@@ -2973,7 +2975,7 @@ void FMantlePlaceAssets::StartDecodes()
 		const TSharedRef<FCompletionQueue, ESPMode::ThreadSafe> Queue = Completions;
 		// Background priority: the engine's foreground workers (two on this machine's default setup) run the renderer's visibility tasks, and a decode that holds them for 70 ms (a
 		// 4 MB inflate, a 60,000-vertex mesh described) holds the render thread's frame with it.
-		UE::Tasks::Launch(TEXT("MantlePlaceAssetDecode"), [Queue, Bytes, Key, MaxTextureGpuBytes, bClipHeaderOnly, NaniteRaw, NaniteTableOut, NanitePath, LumenRaw, TexturePath, StreamedOut]()
+		UE::Tasks::Launch(TEXT("MantlePlaceAssetDecode"), [Queue, Bytes, Key, MaxTextureGpuBytes, bClipHeaderOnly, NaniteRaw, NaniteTableOut, NanitePath, LumenOut, TexturePath, StreamedOut]()
 		{
 			LLM_SCOPE_BYTAG(Mantle_PlaceAssets);
 			TSharedPtr<FMantleStaticMeshData> MeshV2;
@@ -2995,11 +2997,18 @@ void FMantlePlaceAssets::StartDecodes()
 			switch (Key.Kind)
 			{
 			case EAssetKind::Lumen:
-				if (LumenRaw.IsValid() && !FMantleMeshLumenFile::Unpack(View, *LumenRaw, &Error) && Error.IsEmpty())
+			{
+				TArray<uint8> Raw;
+				if (!FMantleMeshLumenFile::Unpack(View, Raw, &Error))
 				{
-					Error = TEXT("not an MLD3");
+					Error = FString::Printf(TEXT("is %s"), Error.IsEmpty() ? TEXT("not an MLD3") : *Error);
+				}
+				else if (LumenOut.IsValid())
+				{
+					*LumenOut = FMantleMeshLumenFile::Prepare(Raw, &Error);
 				}
 				break;
+			}
 
 			case EAssetKind::VoxelWorld:
 			case EAssetKind::VoxelTile:
@@ -3234,18 +3243,15 @@ void FMantlePlaceAssets::OnDecoded(const FBuildKey& Key, TSharedPtr<FMantleStati
 	{
 		return;
 	}
-	// #149: a Lumen side file is its bytes; each mesh reads it as it builds (FMantleMeshLumenFile::Read). Only its magic is looked at here.
+	// #149: a Lumen side file was read whole by the decode task; each mesh takes its own copy as it builds (FMantleMeshLumenFile::Take).
 	if (Key.Kind == EAssetKind::Lumen)
 	{
-		const TSharedPtr<const TArray<uint8>, ESPMode::ThreadSafe> File = Build->LumenFile;
-		FString Engine;
-		FString MeshTag;
-		if (!Error.IsEmpty() || !File.IsValid() || !FMantleMeshLumenFile::ReadHeader(*File, Engine, MeshTag))
+		if (!Error.IsEmpty() || !Build->LumenFile.IsValid() || !Build->LumenFile->IsValid())
 		{
-			FailBuild(*Build, Error.IsEmpty() ? FString(TEXT("is not a Lumen file this client reads (MLD3)")) : FString::Printf(TEXT("is %s"), *Error));
+			FailBuild(*Build, Error.IsEmpty() ? FString(TEXT("is not a Lumen file this client reads (MLD3)")) : Error);
 			return;
 		}
-		Build->Detail = FString::Printf(TEXT("MLD1, engine %s, %.1f KB"), *Engine, File->Num() / 1024.0);
+		Build->Detail = FMantleMeshLumenFile::Describe(**Build->LumenFile);
 		ReleasePending(*Build);
 		QueueBuild(Key);
 		return;
@@ -3407,6 +3413,7 @@ void FMantlePlaceAssets::OnDecoded(const FBuildKey& Key, TSharedPtr<FMantleStati
 		}
 		const EMantlePlaceTextureSlot SlotEnum = static_cast<EMantlePlaceTextureSlot>(Slot);
 		Build->TextureRecords[Slot] = RecordKey(TextureId, EAssetKind::Texture, FMantlePlaceMaterials::RoleForSlot(SlotEnum));
+		TextureUsers.FindOrAdd(Build->TextureRecords[Slot]).Emplace(Key, Slot);
 		SlotTextures.Add(FMantlePlaceMaterials::SlotName(SlotEnum), TextureId);
 	}
 	Build->State = EBuildState::WaitingForTextures;
@@ -3523,6 +3530,10 @@ void FMantlePlaceAssets::RunBuilds()
 		{
 			TRACE_CPUPROFILER_EVENT_SCOPE(MantlePlaceAssets_BuildOne);
 			MANTLE_TRACE_SCOPE_DETAIL("MantlePlaceAssetBuild", FString::Printf(TEXT("%s %s"), KindName(Key.Kind), *Build->Id));
+			// #500: a crash or freeze inside this build names the asset (MantleBuildRecord.h).
+			const int32 RecordVertices = Build->MeshV2 ? Build->MeshV2->VertexCount() : Build->MeshV1 ? Build->MeshV1->VertexCount() : -1;
+			const int32 RecordTriangles = Build->MeshV2 ? Build->MeshV2->TriangleCount() : Build->MeshV1 ? Build->MeshV1->TriangleCount() : -1;
+			const MantleBuildRecord::FScope BuildRecord(KindName(Key.Kind), *Build->Id, RecordVertices, RecordTriangles);
 			BuildOne(*Build);
 		}
 		if (NaniteBytes > 0)
@@ -3649,8 +3660,8 @@ void FMantlePlaceAssets::BuildOne(FBuild& Build)
 			const FRecord* LumenRecord = Records.Find(Build.LumenRecord);
 			const FBuild* LumenBuild = LumenRecord && LumenRecord->Build.IsSet() ? Builds.Find(LumenRecord->Build.GetValue()) : nullptr;
 			FString Reason = TEXT("did not arrive");
-			if (LumenBuild && LumenBuild->State == EBuildState::Ready && LumenBuild->LumenFile.IsValid()
-				&& FMantleMeshLumenFile::Read(*LumenBuild->LumenFile, Build.LumenMeshTag, Lumen, &Reason))
+			if (LumenBuild && LumenBuild->State == EBuildState::Ready && LumenBuild->LumenFile.IsValid() && LumenBuild->LumenFile->IsValid()
+				&& FMantleMeshLumenFile::Take(**LumenBuild->LumenFile, Build.LumenMeshTag, Lumen, &Reason))
 			{
 				Params.Lumen = &Lumen;
 				LumenDetail = TEXT(", Lumen data");
@@ -5333,6 +5344,20 @@ void FMantlePlaceAssets::EraseBuild(const FBuildKey& Key)
 	DecodeQueue.RemoveSingle(Key);
 	BuildQueue.RemoveSingle(Key);
 	WaitingMaterials.RemoveSingle(Key);
+	if (Key.Kind == EAssetKind::Material)
+	{
+		for (const FString& TextureKey : Build->TextureRecords)
+		{
+			if (TArray<TPair<FBuildKey, int32>>* Users = TextureUsers.Find(TextureKey))
+			{
+				Users->RemoveAll([&Key](const TPair<FBuildKey, int32>& User) { return User.Key == Key; });
+				if (Users->IsEmpty())
+				{
+					TextureUsers.Remove(TextureKey);
+				}
+			}
+		}
+	}
 	Builds.Remove(Key);
 }
 
@@ -5662,126 +5687,139 @@ void FMantlePlaceAssets::UpdateTextureDetail()
 	{
 		return;
 	}
+	TRACE_CPUPROFILER_EVENT_SCOPE(MantlePlaceAssets_TextureDetail);
 	const double Now = FPlatformTime::Seconds();
-	if (Now < NextTextureDetailSeconds)
+	if (!TextureDetailPass.bRunning && Now < NextTextureDetailSeconds)
 	{
 		return;
 	}
-	NextTextureDetailSeconds = Now + 0.5;
-	const FVector View = TextureView.GetValue();
-
-	// How near each material's users stand: the nearest of its needs' bounds over every holder (a far set's needs carry none, so it never asks for full detail).
-	TMap<FString, double> MaterialDistanceSq;
-	for (const TPair<int64, TArray<FMantleCellAssetNeed>>& Held : CellUse.GetHeld())
+	const double Deadline = Now + TextureDetailSliceSeconds;
+	FTextureDetailPass& Pass = TextureDetailPass;
+	if (!Pass.bRunning)
 	{
-		for (const FMantleCellAssetNeed& Need : Held.Value)
-		{
-			if (Need.bMaterial && Need.Bounds.IsValid)
-			{
-				const double DistanceSq = Need.Bounds.ComputeSquaredDistanceToPoint(View);
-				double& Nearest = MaterialDistanceSq.FindOrAdd(Need.Id, TNumericLimits<double>::Max());
-				Nearest = FMath::Min(Nearest, DistanceSq);
-			}
-		}
+		NextTextureDetailSeconds = Now + 0.5;
+		Pass.bRunning = true;
+		Pass.View = TextureView.GetValue();
+		CellUse.GetHeld().GenerateKeyArray(Pass.Holders);
+		Pass.Holder = Pass.Need = Pass.Record = 0;
+		Pass.MaterialDistanceSq.Reset();
 	}
 
-	// Which material builds use each texture record, and how near the nearest of them is.
-	TextureUsers.Reset();
-	TMap<FString, double> TextureDistanceSq;
-	for (const TPair<FBuildKey, FBuild>& Pair : Builds)
+	// How near each material's users stand: the nearest of its needs' bounds over every holder (a far set's needs carry none, so it never asks for full detail).
+	// A holder that went since the pass began is passed over.
+	for (; Pass.Holder < Pass.Holders.Num(); ++Pass.Holder, Pass.Need = 0)
 	{
-		const FBuild& Material = Pair.Value;
-		if (Material.Key.Kind != EAssetKind::Material)
+		const TArray<FMantleCellAssetNeed>* Needs = CellUse.NeedsOf(Pass.Holders[Pass.Holder]);
+		while (Needs && Pass.Need < Needs->Num())
 		{
-			continue;
-		}
-		// Ids with the same bytes share one build: the nearest user of any of them counts.
-		double Nearest = TNumericLimits<double>::Max();
-		for (const FString& MaterialId : Material.RecordIds)
-		{
-			if (const double* Found = MaterialDistanceSq.Find(MaterialId))
+			const FMantleCellAssetNeed& Need = (*Needs)[Pass.Need++];
+			if (Need.bMaterial && Need.Bounds.IsValid)
 			{
-				Nearest = FMath::Min(Nearest, *Found);
+				const double DistanceSq = Need.Bounds.ComputeSquaredDistanceToPoint(Pass.View);
+				double& Nearest = Pass.MaterialDistanceSq.FindOrAdd(Need.Id, TNumericLimits<double>::Max());
+				Nearest = FMath::Min(Nearest, DistanceSq);
 			}
-		}
-		const double* DistanceSq = Nearest < TNumericLimits<double>::Max() ? &Nearest : nullptr;
-		for (int32 Slot = 0; Slot < MantlePlaceMaterialTextureCount; ++Slot)
-		{
-			const FString& TextureKey = Material.TextureRecords[Slot];
-			if (TextureKey.IsEmpty())
+			if (FPlatformTime::Seconds() >= Deadline)
 			{
-				continue;
-			}
-			TextureUsers.FindOrAdd(TextureKey).Emplace(Material.Key, Slot);
-			if (DistanceSq)
-			{
-				double& TextureNearest = TextureDistanceSq.FindOrAdd(TextureKey, TNumericLimits<double>::Max());
-				TextureNearest = FMath::Min(TextureNearest, *DistanceSq);
+				return;
 			}
 		}
 	}
 
 	// Each low texture: wanted at full size within FullTextureNearCm, kept until past FullTextureFarCm (walking along the edge does not swap back and forth).
-	TArray<FString> LowKeys;
-	for (const TPair<FString, FRecord>& Pair : Records)
+	// By index, so records may come and go between two slices: one that lands behind the index is seen by the next pass.
+	while (Pass.Record < Records.GetMaxIndex())
 	{
-		// A record that turned out whole (cut on the client, and already 512 or smaller) lets go of a full build it was given before that was known.
-		if ((Pair.Value.bLowTexture || Pair.Value.FullBuild.IsSet()) && !Pair.Value.bFailed)
+		const FSetElementId Id = FSetElementId::FromInteger(Pass.Record++);
+		if (Records.IsValidId(Id))
 		{
-			LowKeys.Add(Pair.Key);
+			const TPair<FString, FRecord>& Pair = Records.Get(Id);
+			// A record that turned out whole (cut on the client, and already 512 or smaller) lets go of a full build it was given before that was known.
+			if ((Pair.Value.bLowTexture || Pair.Value.FullBuild.IsSet()) && !Pair.Value.bFailed)
+			{
+				UpdateTextureDetailOf(FString(Pair.Key));
+			}
+		}
+		if (FPlatformTime::Seconds() >= Deadline)
+		{
+			return;
 		}
 	}
-	for (const FString& Key : LowKeys)
-	{
-		FRecord* Record = Records.Find(Key);
-		if (!Record)
-		{
-			continue;
-		}
-		const double* FoundDistanceSq = TextureDistanceSq.Find(Key);
-		const double DistanceSq = FoundDistanceSq ? *FoundDistanceSq : TNumericLimits<double>::Max();
-		const double Edge = Record->bWantFull ? TextureNearCm * (FullTextureFarCm / FullTextureNearCm) : TextureNearCm;
-		Record->bWantFull = Record->bLowTexture && !Record->bFullFailed && DistanceSq <= Edge * Edge;
+	Pass.bRunning = false;
+}
 
-		const FBuild* Full = Record->FullBuild.IsSet() ? Builds.Find(Record->FullBuild.GetValue()) : nullptr;
-		if (Record->FullBuild.IsSet() && !Full)
+double FMantlePlaceAssets::TextureDistanceSq(const FString& TextureKey) const
+{
+	double Nearest = TNumericLimits<double>::Max();
+	if (const TArray<TPair<FBuildKey, int32>>* Users = TextureUsers.Find(TextureKey))
+	{
+		for (const TPair<FBuildKey, int32>& User : *Users)
 		{
-			// The full build was taken away under it (a download that answered 403 or 404 is let go): stay low.
-			Record->FullBuild.Reset();
-			Record->bFullShown = false;
-			Record->bFullFailed = true;
-			Record->bWantFull = false;
-			continue;
-		}
-		if (Full && Full->State == EBuildState::Failed)
-		{
-			Record->bFullFailed = true;
-			Record->bWantFull = false;
-		}
-		if (Record->bWantFull)
-		{
-			if (!Record->FullBuild.IsSet())
+			if (const FBuild* Material = Builds.Find(User.Key))
 			{
-				if (!StartFullTexture(*Record))
+				// Ids with the same bytes share one build: the nearest user of any of them counts.
+				for (const FString& MaterialId : Material->RecordIds)
 				{
-					if (FRecord* Again = Records.Find(Key))
+					if (const double* Found = TextureDetailPass.MaterialDistanceSq.Find(MaterialId))
 					{
-						Again->bFullFailed = true;
-						Again->bWantFull = false;
+						Nearest = FMath::Min(Nearest, *Found);
 					}
 				}
-				continue;
-			}
-			if (!Record->bFullShown && Full && Full->State == EBuildState::Ready && Full->Object)
-			{
-				ShowTextureDetail(Key, *Record, /*bFull*/ true);
-				Record->bFullShown = true;
 			}
 		}
-		else if (Record->FullBuild.IsSet())
+	}
+	return Nearest;
+}
+
+void FMantlePlaceAssets::UpdateTextureDetailOf(const FString& Key)
+{
+	FRecord* Record = Records.Find(Key);
+	if (!Record)
+	{
+		return;
+	}
+	const double DistanceSq = TextureDistanceSq(Key);
+	const double Edge = Record->bWantFull ? TextureNearCm * (FullTextureFarCm / FullTextureNearCm) : TextureNearCm;
+	Record->bWantFull = Record->bLowTexture && !Record->bFullFailed && DistanceSq <= Edge * Edge;
+
+	const FBuild* Full = Record->FullBuild.IsSet() ? Builds.Find(Record->FullBuild.GetValue()) : nullptr;
+	if (Record->FullBuild.IsSet() && !Full)
+	{
+		// The full build was taken away under it (a download that answered 403 or 404 is let go): stay low.
+		Record->FullBuild.Reset();
+		Record->bFullShown = false;
+		Record->bFullFailed = true;
+		Record->bWantFull = false;
+		return;
+	}
+	if (Full && Full->State == EBuildState::Failed)
+	{
+		Record->bFullFailed = true;
+		Record->bWantFull = false;
+	}
+	if (Record->bWantFull)
+	{
+		if (!Record->FullBuild.IsSet())
 		{
-			StopFullTexture(*Record);
+			if (!StartFullTexture(*Record))
+			{
+				if (FRecord* Again = Records.Find(Key))
+				{
+					Again->bFullFailed = true;
+					Again->bWantFull = false;
+				}
+			}
+			return;
 		}
+		if (!Record->bFullShown && Full && Full->State == EBuildState::Ready && Full->Object)
+		{
+			ShowTextureDetail(Key, *Record, /*bFull*/ true);
+			Record->bFullShown = true;
+		}
+	}
+	else if (Record->FullBuild.IsSet())
+	{
+		StopFullTexture(*Record);
 	}
 }
 

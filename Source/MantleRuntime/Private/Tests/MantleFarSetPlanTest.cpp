@@ -236,11 +236,34 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FMantleFarSetPlanShowTest::RunTest(const FString& Parameters)
 {
-	// The twin draws unless the real entity does: the four cases of (cell wanted, real entity standing).
-	TestTrue(TEXT("not wanted, not standing: the twin is all there is"), FMantleFarSetPlan::ShouldShow(false, false));
-	TestTrue(TEXT("not wanted, still standing (between the draw distance and the release distance): the real entity draws nothing there"), FMantleFarSetPlan::ShouldShow(false, true));
-	TestTrue(TEXT("wanted, not built yet: the twin covers until it is"), FMantleFarSetPlan::ShouldShow(true, false));
-	TestFalse(TEXT("wanted and standing: the real entity draws"), FMantleFarSetPlan::ShouldShow(true, true));
+	// The twin draws unless the real entity does: the four cases of (cell near, real entity standing).
+	TestTrue(TEXT("not near, not standing: the twin is all there is"), FMantleFarSetPlan::ShouldShow(false, false));
+	TestTrue(TEXT("not near, still standing: from just inside the draw distance on, where the real entity stops drawing"), FMantleFarSetPlan::ShouldShow(false, true));
+	TestTrue(TEXT("near, not built yet: the twin covers until it is"), FMantleFarSetPlan::ShouldShow(true, false));
+	TestFalse(TEXT("near and standing: the real entity draws"), FMantleFarSetPlan::ShouldShow(true, true));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleFarSetPlanNearTest,
+	"Mantle.Runtime.FarSet.Plan.IsNear",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleFarSetPlanNearTest::RunTest(const FString& Parameters)
+{
+	const FMantleFarSetSettings Settings;
+	// A reach of 150 m: no longer near from 138 m on (8% inside), near again at 123 m (18% inside), as it was between the two.
+	TestTrue(TEXT("near at 137 m: still near"), FMantleFarSetPlan::IsNear(true, 13700.0, 15000.0, Settings));
+	TestFalse(TEXT("near at 139 m: no longer, before the edge"), FMantleFarSetPlan::IsNear(true, 13900.0, 15000.0, Settings));
+	TestFalse(TEXT("back at 124 m: still not"), FMantleFarSetPlan::IsNear(false, 12400.0, 15000.0, Settings));
+	TestTrue(TEXT("back at 122 m: near"), FMantleFarSetPlan::IsNear(false, 12200.0, 15000.0, Settings));
+	// A reach of 600 m: 30 m and 70 m inside, the most there is.
+	TestTrue(TEXT("near at 569 m of 600"), FMantleFarSetPlan::IsNear(true, 56900.0, 60000.0, Settings));
+	TestFalse(TEXT("not at 571 m"), FMantleFarSetPlan::IsNear(true, 57100.0, 60000.0, Settings));
+	TestFalse(TEXT("back at 531 m: still not"), FMantleFarSetPlan::IsNear(false, 53100.0, 60000.0, Settings));
+	TestTrue(TEXT("back at 529 m: near"), FMantleFarSetPlan::IsNear(false, 52900.0, 60000.0, Settings));
+	// Past the edge it is never near, whatever it was.
+	TestFalse(TEXT("past the edge"), FMantleFarSetPlan::IsNear(true, 15001.0, 15000.0, Settings));
 	return true;
 }
 

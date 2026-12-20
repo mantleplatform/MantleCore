@@ -41,8 +41,11 @@ public:
 	 */
 	static bool MakeTwin(const FMantleEntity& Source, double ReachCm, const FMantleFarSetSettings& Settings, FMantleEntity& OutTwin);
 
-	/** A twin entity is drawn: not when its cell is wanted and the real entity stands (then the real one draws, and the twin would draw the same thing twice); otherwise yes. */
-	static bool ShouldShow(bool bCellWanted, bool bRealStanding);
+	/** A twin entity is drawn: not when its cell is near (IsNear) and the real entity stands (then the real one draws, and the twin would draw the same thing twice); otherwise yes. */
+	static bool ShouldShow(bool bCellNear, bool bRealStanding);
+
+	/** Whether the cell is near (its real entities draw it alone), given whether it was: near once the view is HideInside the reach, no longer near from ShowInside it on, else as it was. */
+	static bool IsNear(bool bWasNear, double DistanceCm, double CellReachCm, const FMantleFarSetSettings& Settings);
 
 	/** Why a twin's mesh is left out for want of Nanite data (see ClassifyNaniteLeftOut). */
 	enum class ENaniteLeftOut : uint8

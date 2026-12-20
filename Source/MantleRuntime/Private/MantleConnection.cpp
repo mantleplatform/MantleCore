@@ -8,6 +8,36 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 
+// The crash-test build only (Mantle.Build.cs / MantleGameRuntime.Build.cs define it from MANTLE_CRASH_TEST_BUILD=1); the plugin's own module does not define it, so it is 0 there.
+#ifndef MANTLE_CRASH_TEST_COMMANDS
+#define MANTLE_CRASH_TEST_COMMANDS 0
+#endif
+#if MANTLE_CRASH_TEST_COMMANDS
+#include "Misc/FileHelper.h"
+
+namespace
+{
+	/**
+	 * -MantleTestTokenFile=<path>: a sign-in token for a Shipping crash-test client run outside both stores (#500). Read once from the file, never from the environment (the
+	 * environment goes into crash dumps), never logged. Empty without the switch or when the file cannot be read.
+	 */
+	const FString& TestTokenFromFile()
+	{
+		static const FString Token = []()
+		{
+			FString Path;
+			FString Text;
+			if (FParse::Value(FCommandLine::Get(), TEXT("MantleTestTokenFile="), Path) && !Path.IsEmpty() && FFileHelper::LoadFileToString(Text, *Path))
+			{
+				return Text.TrimStartAndEnd();
+			}
+			return FString();
+		}();
+		return Token;
+	}
+}
+#endif
+
 // Mantle's hosted API: what the shipped client talks to, and where the editor plugin publishes
 // unless something overrides it. A name on Mantle's own zone, so moving the API to another
 // host or account is a DNS change, not a client release.
@@ -86,6 +116,13 @@ FString FMantleConnection::ResolveAuthToken()
 	}
 #endif
 
+#if MANTLE_CRASH_TEST_COMMANDS
+	if (!TestTokenFromFile().IsEmpty())
+	{
+		return TestTokenFromFile();
+	}
+#endif
+
 	FScopeLock Lock(&AuthTokenMutex);
 	return RuntimeAuthToken;
 }
@@ -104,7 +141,13 @@ FString FMantleConnection::ResolvePreviewCreatorToken()
 bool FMantleConnection::IsAuthTokenFromEnvironment()
 {
 #if !UE_BUILD_SHIPPING
-	return !FPlatformMisc::GetEnvironmentVariable(TEXT("MANTLE_AUTH_TOKEN")).TrimStartAndEnd().IsEmpty();
+	if (!FPlatformMisc::GetEnvironmentVariable(TEXT("MANTLE_AUTH_TOKEN")).TrimStartAndEnd().IsEmpty())
+	{
+		return true;
+	}
+#endif
+#if MANTLE_CRASH_TEST_COMMANDS
+	return !TestTokenFromFile().IsEmpty();
 #else
 	return false;
 #endif
