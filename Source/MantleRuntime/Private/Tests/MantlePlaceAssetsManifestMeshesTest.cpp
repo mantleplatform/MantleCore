@@ -297,7 +297,9 @@ bool FMantlePlaceAssetsRetryTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("downloaded once the connection was back"), Fetcher->Downloads, 1);
 	TestTrue(TEXT("after a wait"), FPlatformTime::Seconds() - Started >= 1.9);
 
-	// A connection that stays down fails the asset in the end: a join does not wait for ever.
+	// A connection that stays down fails the asset in the end: a join does not wait for ever. It says so in two error lines, once each (none are expected before this point).
+	AddExpectedError(TEXT("MANTLE_PLACE_ASSETS FAIL mesh"), EAutomationExpectedErrorFlags::Contains, 1);
+	AddExpectedError(TEXT("MANTLE_PLACE_ASSETS READY with 1 failed"), EAutomationExpectedErrorFlags::Contains, 1);
 	Resolver->Meshes[UsedMesh] = MakeMrm1Box(Size + 20.0f);
 	const TSharedRef<FCountingFetcher> Down = MakeShared<FCountingFetcher>();
 	Down->Source = Resolver;
@@ -306,6 +308,7 @@ bool FMantlePlaceAssetsRetryTest::RunTest(const FString& Parameters)
 	Settings.MaxNetworkRetries = 1;
 	const TSharedRef<FMantlePlaceAssets> Failing = FMantlePlaceAssets::Prepare(MakeRoot(), Settings, FMantlePlaceAssetsDone());
 	TestTrue(TEXT("the set still completes"), Failing->WaitUntilComplete(60.0f));
+	TestFalse(TEXT("without its mesh"), Failing->GetResult().bSuccess);
 	TestEqual(TEXT("after the first try and one more"), Down->Drops, 2);
 	return true;
 }
