@@ -21,6 +21,26 @@ LUAU_FASTFLAG(DebugLuauUserDefinedClassesRuntime)
 LUAU_FASTFLAG(LuauPromoteProto)
 LUAU_FASTFLAG(LuauRuntimeFeedback)
 
+// MANTLE (0002): the slow half of luaV_mantlework
+void luaV_mantleinterrupt(lua_State* L)
+{
+    global_State* g = L->global;
+    size_t calls = g->mantlework / LUAV_MANTLEWORKUNIT;
+    g->mantlework %= LUAV_MANTLEWORKUNIT;
+
+    void (*interrupt)(lua_State*, int) = g->cb.interrupt;
+    if (!interrupt)
+        return;
+
+    for (; calls > 0; calls--)
+    {
+        // this interrupt is not yieldable
+        L->nCcalls++;
+        interrupt(L, -1);
+        L->nCcalls--;
+    }
+}
+
 const TValue* luaV_tonumber(const TValue* obj, TValue* n)
 {
     double num;
@@ -356,6 +376,9 @@ static int call_orderTM(lua_State* L, const TValue* p1, const TValue* p2, TMS ev
             luaG_ordererror(L, p1, p2, event);
         return -1;
     }
+    // MANTLE (0002): a C metamethod asks no interrupt of its own, and table.sort calls it once per comparison
+    if (ttisfunction(tm1) && clvalue(tm1)->isC)
+        luaV_mantlework(L, LUAV_MANTLEWORKUNIT);
     callTMres(L, L->top, tm1, p1, p2);
     return !l_isfalse(L->top);
 }
@@ -383,6 +406,14 @@ int luaV_strcmp(const TString* ls, const TString* rs)
     return ll == lr ? 0 : ll < lr ? -1 : 1;
 }
 
+// MANTLE (0002): counts a comparison of two long strings that start alike
+static void strcmpwork(lua_State* L, const TString* ls, const TString* rs)
+{
+    size_t lmin = ls->len < rs->len ? ls->len : rs->len;
+    if (lmin >= 4096 && ls != rs && memcmp(getstr(ls), getstr(rs), 64) == 0)
+        luaV_mantlework(L, lmin);
+}
+
 int luaV_lessthan(lua_State* L, const TValue* l, const TValue* r)
 {
     if (LUAU_UNLIKELY(ttype(l) != ttype(r)))
@@ -390,7 +421,10 @@ int luaV_lessthan(lua_State* L, const TValue* l, const TValue* r)
     else if (LUAU_LIKELY(ttisnumber(l)))
         return luai_numlt(nvalue(l), nvalue(r));
     else if (ttisstring(l))
+    {
+        strcmpwork(L, tsvalue(l), tsvalue(r)); // MANTLE (0002)
         return luaV_strcmp(tsvalue(l), tsvalue(r)) < 0;
+    }
     else
         return call_orderTM(L, l, r, TM_LT, /* error= */ true);
 }
@@ -403,7 +437,10 @@ int luaV_lessequal(lua_State* L, const TValue* l, const TValue* r)
     else if (ttisnumber(l))
         return luai_numle(nvalue(l), nvalue(r));
     else if (ttisstring(l))
+    {
+        strcmpwork(L, tsvalue(l), tsvalue(r)); // MANTLE (0002)
         return luaV_strcmp(tsvalue(l), tsvalue(r)) <= 0;
+    }
     else if ((res = call_orderTM(L, l, r, TM_LE)) != -1) // first try `le'
         return res;
     else if ((res = call_orderTM(L, r, l, TM_LT)) == -1) // error if not `lt'
@@ -468,6 +505,7 @@ void luaV_concat(lua_State* L, int total, int last)
         int n = 2; // number of elements handled in this pass (at least 2)
         if (!(ttisstring(top - 2) || ttisnumber(top - 2)) || !tostring(L, top - 1))
         {
+            luaV_mantlework(L, 4096); // MANTLE (0002): one `a .. b .. c` can call a C metamethod per operand
             if (!call_binTM(L, top - 2, top - 1, top - 2, TM_CONCAT))
                 luaG_concaterror(L, top - 2, top - 1);
         }
@@ -487,6 +525,8 @@ void luaV_concat(lua_State* L, int total, int last)
                     luaG_runerror(L, "string length overflow");
                 tl += l;
             }
+
+            luaV_mantlework(L, tl); // MANTLE (0002): a long run of `s = a .. b` lines has no other interrupt
 
             char buf[LUA_BUFFERSIZE];
             TString* ts = nullptr;
@@ -632,6 +672,12 @@ void luaV_doarithimpl(lua_State* L, StkId ra, const TValue* rb, const TValue* rc
             }
         }
     }
+
+    // MANTLE (0002): reading a number out of a string takes as long as the string is
+    if (ttisstring(rb))
+        luaV_mantlework(L, tsvalue(rb)->len);
+    if (ttisstring(rc))
+        luaV_mantlework(L, tsvalue(rc)->len);
 
     if ((b = luaV_tonumber(rb, &tempb)) != NULL && (c = luaV_tonumber(rc, &tempc)) != NULL)
     {

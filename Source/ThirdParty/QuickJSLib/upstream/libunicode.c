@@ -973,7 +973,39 @@ static int unicode_get_cc(uint32_t c)
     }
 }
 
-static void sort_cc(int *buf, int len)
+/* MANTLE (0005): the insertion sort in sort_cc() for a long run of combining
+   characters, where it takes len * len steps: the same stable order from one
+   counting pass. Returns -1 if out of memory. */
+static int sort_cc_long(int *buf, int len, void *opaque,
+                        DynBufReallocFunc *realloc_func)
+{
+    int pos[256];
+    int i, cc, n, sum;
+    int *tmp;
+
+    tmp = realloc_func(opaque, NULL, sizeof(tmp[0]) * len);
+    if (!tmp)
+        return -1;
+    memset(pos, 0, sizeof(pos));
+    for(i = 0; i < len; i++) {
+        tmp[i] = buf[i];
+        pos[unicode_get_cc(buf[i]) & 255]++;
+    }
+    sum = 0;
+    for(cc = 0; cc < 256; cc++) {
+        n = pos[cc];
+        pos[cc] = sum;
+        sum += n;
+    }
+    for(i = 0; i < len; i++)
+        buf[pos[unicode_get_cc(tmp[i]) & 255]++] = tmp[i];
+    realloc_func(opaque, tmp, 0);
+    return 0;
+}
+
+/* MANTLE (0005): returns -1 if out of memory (void upstream) */
+static int sort_cc(int *buf, int len, void *opaque,
+                   DynBufReallocFunc *realloc_func)
 {
     int i, j, k, cc, cc1, start, ch1;
 
@@ -981,6 +1013,17 @@ static void sort_cc(int *buf, int len)
         cc = unicode_get_cc(buf[i]);
         if (cc != 0) {
             start = i;
+            j = i + 1;
+            /* MANTLE (0005): a long run is sorted first, which leaves the
+               loop below nothing to move */
+            while (j < len && j - start <= 64 && unicode_get_cc(buf[j]) != 0)
+                j++;
+            if (j - start > 64) {
+                while (j < len && unicode_get_cc(buf[j]) != 0)
+                    j++;
+                if (sort_cc_long(buf + start, j - start, opaque, realloc_func))
+                    return -1;
+            }
             j = i + 1;
             while (j < len) {
                 ch1 = buf[j];
@@ -1000,6 +1043,7 @@ static void sort_cc(int *buf, int len)
             i = j;
         }
     }
+    return 0; /* MANTLE (0005) */
 }
 
 static void to_nfd_rec(DynBuf *dbuf,
@@ -1087,7 +1131,11 @@ int unicode_normalize(uint32_t **pdst, const uint32_t *src, int src_len,
     buf = (int *)dbuf->buf;
     buf_len = dbuf->size / sizeof(int);
 
-    sort_cc(buf, buf_len);
+    /* MANTLE (0005): sort_cc() can fail */
+    if (sort_cc(buf, buf_len, opaque, realloc_func)) {
+        dbuf_free(dbuf);
+        goto fail;
+    }
 
     if (buf_len <= 1 || (n_type & 1) != 0) {
         /* NFD / NFKD */

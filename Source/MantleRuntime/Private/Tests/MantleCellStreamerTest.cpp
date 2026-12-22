@@ -18,6 +18,9 @@
 #include "Misc/Guid.h"
 #include "Misc/Paths.h"
 #include "HAL/PlatformProcess.h"
+#include "HAL/PlatformTime.h"
+
+#include <atomic>
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -157,13 +160,20 @@ namespace MantleCellStreamerTestPrivate
 	{
 	public:
 		TSharedPtr<FResolver> Source;
+		/** While bBusy, the file with this id answers 503. Set the id before the streamer starts. */
+		FString BusyId;
+		std::atomic<bool> bBusy{ false };
 
 		virtual void Fetch(const FString& Url, const TSharedRef<FArchive>& Sink, TFunction<void(const FMantleAssetFetchResult&)> OnDone) override
 		{
 			FMantleAssetFetchResult Result;
 			Result.bConnected = true;
 			Result.StatusCode = 404;
-			if (const FServed* Served = Source->Assets.Find(Url.RightChop(7)))
+			if (bBusy.load() && Url.RightChop(7) == BusyId)
+			{
+				Result.StatusCode = 503;
+			}
+			else if (const FServed* Served = Source->Assets.Find(Url.RightChop(7)))
 			{
 				Sink->Serialize(const_cast<uint8*>(Served->Bytes.GetData()), Served->Bytes.Num());
 				Result.StatusCode = 200;
@@ -280,6 +290,9 @@ namespace MantleCellStreamerTestPrivate
 		/** A second streamer on the same world and service (a standalone game's solid streamer), ticked with the first. */
 		TSharedPtr<FMantleCellStreamer> Other;
 		TArray<bool> OtherHoldCalls;
+		/** The cell loader's waits before it asks for a file again (StartStreamer). */
+		double LoaderRetryBaseSeconds = 2.0;
+		double LoaderRetryMaxSeconds = 30.0;
 
 		/** PictureOnly: cells whose file holds one picture and nothing solid (the index says so). */
 		explicit FFixture(const bool bPictures = false, const TSet<int32>& PictureOnly = TSet<int32>())
@@ -362,6 +375,8 @@ namespace MantleCellStreamerTestPrivate
 			LoaderSettings.Resolver = Resolver;
 			LoaderSettings.Store = Store;
 			LoaderSettings.MaxResolveAttempts = 2;
+			LoaderSettings.RetryBaseSeconds = LoaderRetryBaseSeconds;
+			LoaderSettings.RetryMaxSeconds = LoaderRetryMaxSeconds;
 			Streamer = FMantleCellStreamer::Start(World, Root, nullptr, LoaderSettings,
 				[this](FVector& OutLocation)
 				{
@@ -601,6 +616,111 @@ bool FMantleCellStreamerHoldTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("and the hold is over"), Broken.Streamer->IsHolding());
 	TestFalse(TEXT("the cell is not built"), Broken.Built(0));
 	TestTrue(TEXT("the others are"), Broken.Built(1) && Broken.Built(2));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleCellStreamerBusyCellTest,
+	"Mantle.Runtime.CellStream.Streamer.BusyCellHoldsNobody",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleCellStreamerBusyCellTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCellStreamerTestPrivate;
+	// A cell whose file keeps answering 503 is asked for again and again, but after its first round of tries no hold waits for it. The holds here never time out by themselves.
+	const auto MakeBusy = [](FFixture& Fixture, const int32 Cell)
+	{
+		FMantleAssetStoreSettings StoreSettings;
+		StoreSettings.RootDir = FPaths::AutomationTransientDir() / FString::Printf(TEXT("CellStreamerBusy_%s"), *FGuid::NewGuid().ToString());
+		StoreSettings.bAutoPump = false;
+		StoreSettings.RetryBaseSeconds = 0.01;
+		StoreSettings.RetryMaxSeconds = 0.05;
+		Fixture.Store = FMantleAssetStore::Create(StoreSettings, Fixture.Fetcher);
+		Fixture.LoaderRetryBaseSeconds = 0.05;
+		Fixture.LoaderRetryMaxSeconds = 1.0;
+		Fixture.Fetcher->BusyId = FileId(Cell);
+		Fixture.Fetcher->bBusy = true;
+	};
+	const auto TickUntil = [](FFixture& Fixture, const TFunctionRef<bool()> Done)
+	{
+		const double Deadline = FPlatformTime::Seconds() + 20.0;
+		while (!Done() && FPlatformTime::Seconds() < Deadline)
+		{
+			Fixture.Tick();
+		}
+		return Done();
+	};
+	{
+		FFixture Fixture;
+		if (!TestNotNull(TEXT("a world"), Fixture.World))
+		{
+			return false;
+		}
+		// The cell the player stands in, and room to read only one cell at a time: the busy cell must not take that room from the others.
+		MakeBusy(Fixture, 0);
+		FMantleCellStreamSettings Settings = SteadySettings();
+		Settings.HoldIdleTimeoutSeconds = 600.0;
+		Settings.MaxCellsReadAhead = 1;
+		Fixture.StartStreamer(Settings);
+		TestTrue(TEXT("the join holds"), Fixture.Streamer->IsHolding());
+		TestTrue(TEXT("and lets the player go without the busy cell"), TickUntil(Fixture, [&]() { return !Fixture.Streamer->IsHolding(); }));
+		TestTrue(TEXT("with the other cells standing"), Fixture.Built(1) && Fixture.Built(2) && !Fixture.Built(0));
+
+		// Standing in the missing cell does not hold the player again.
+		for (int32 Tick = 0; Tick < 60; ++Tick)
+		{
+			Fixture.Tick();
+		}
+		TestEqual(TEXT("one hold, begun and ended"), Fixture.HoldCalls.Num(), 2);
+		FMantleCellAreaQuery Here;
+		Here.Point = Fixture.View;
+		Here.RadiusCm = 300.0;
+		Here.bSolidOnly = true;
+		const FMantleCellAreaState Under = Fixture.Streamer->QueryArea(Here);
+		TestTrue(TEXT("the cell is known to be late, not failed and not on its way"), Under.Cells == 1 && Under.Delayed == 1 && Under.Failed == 0 && Under.Pending == 0);
+		TestFalse(TEXT("and it does not stand"), Under.AllStand());
+
+		// A later hold that includes the cell: away, and back into it.
+		Fixture.View = FVector(70000.0, 100.0, 100.0);
+		Fixture.Tick();
+		TestTrue(TEXT("a teleport away holds"), Fixture.Streamer->IsHolding());
+		TestTrue(TEXT("and ends"), TickUntil(Fixture, [&]() { return !Fixture.Streamer->IsHolding(); }) && Fixture.Built(10));
+		Fixture.HoldCalls.Reset();
+		Fixture.View = FVector(100.0, 100.0, 100.0);
+		Fixture.Tick();
+		TestTrue(TEXT("the teleport back holds"), Fixture.HoldCalls.Num() >= 1 && Fixture.HoldCalls[0]);
+		TestTrue(TEXT("and lets the player go too"), TickUntil(Fixture, [&]() { return !Fixture.Streamer->IsHolding(); }));
+		TestFalse(TEXT("still without the busy cell"), Fixture.Built(0));
+
+		// The server is well again: the cell comes by itself.
+		Fixture.Fetcher->bBusy = false;
+		TestTrue(TEXT("the cell is built once its file can be had"), TickUntil(Fixture, [&]() { return Fixture.Built(0); }));
+		TestTrue(TEXT("and everything settles"), Fixture.Settle());
+	}
+	// A streamer that keeps every cell (a standalone game's solid things): its join does not wait for the busy cell either.
+	{
+		FFixture Fixture;
+		MakeBusy(Fixture, 5);
+		FMantleCellStreamSettings Solid = SteadySettings();
+		Solid.Entities = EMantleCellEntities::SolidOnly;
+		Solid.bKeepEveryCell = true;
+		Solid.HoldIdleTimeoutSeconds = 600.0;
+		Fixture.StartStreamer(Solid);
+		TestTrue(TEXT("every cell kept: the join ends"), TickUntil(Fixture, [&]() { return !Fixture.Streamer->IsHolding(); }));
+		TestEqual(TEXT("with all cells but the busy one"), Fixture.Streamer->GetStats().CellsBuilt, CellCount - 1);
+		const FMantleCellStreamer::FAreaCount Area = Fixture.Streamer->CountHoldArea();
+		TestTrue(TEXT("and the join screen counts it as done"), Area.Cells == CellCount && Area.Done == CellCount);
+		const int32 Plans = Fixture.Streamer->GetStats().PlansRun;
+		for (int32 Tick = 0; Tick < 120; ++Tick)
+		{
+			Fixture.Tick();
+		}
+		TestTrue(TEXT("waiting for it plans nothing again and again"), Fixture.Streamer->GetStats().PlansRun - Plans <= 1);
+		TestFalse(TEXT("and holds nobody"), Fixture.Streamer->IsHolding());
+		Fixture.Fetcher->bBusy = false;
+		TestTrue(TEXT("it comes later"), TickUntil(Fixture, [&]() { return Fixture.Built(5); }));
+		TestTrue(TEXT("and then everything stands"), TickUntil(Fixture, [&]() { return Fixture.Streamer->IsEverythingBuilt(); }));
+	}
 	return true;
 }
 

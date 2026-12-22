@@ -69,6 +69,9 @@ int lre_parse_escape(const uint8_t **pp, int allow_utf16);
 bool lre_check_stack_overflow(void *opaque, size_t alloca_size);
 /* must be provided by the user, return non zero if time out */
 int lre_check_timeout(void *opaque);
+/* MANTLE (0005): must be provided by the user; told after each lre_exec() how
+   many polls it used that led to no lre_check_timeout() call */
+void lre_mantle_note_work(void *opaque, int polls);
 void *lre_realloc(void *opaque, void *ptr, size_t size);
 
 /* JS identifier test */

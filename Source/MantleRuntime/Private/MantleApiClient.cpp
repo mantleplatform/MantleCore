@@ -1419,6 +1419,13 @@ void FMantleApiClient::DataStoreReadAsync(
 	SendServerTokenRequest(TEXT("/server/datastore/read"), DataStoreRequestBody(Scope, PlayerId, Key) + TEXT("}"), OnDone);
 }
 
+void FMantleApiClient::DataStoreReadLandedAsync(
+	const FString& Scope, const FString& PlayerId, const FString& Key, int64 LandedSince, FMantleApiCallback OnDone)
+{
+	SendServerTokenRequest(TEXT("/server/datastore/read"),
+		DataStoreRequestBody(Scope, PlayerId, Key) + FString::Printf(TEXT(",\"landedSince\":%lld}"), LandedSince), OnDone);
+}
+
 void FMantleApiClient::DataStoreListAsync(
 	const FString& Scope, const FString& PlayerId, const FString& Prefix, const FString& Cursor, int32 Limit,
 	FMantleApiCallback OnDone)

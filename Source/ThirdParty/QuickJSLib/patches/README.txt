@@ -7,8 +7,7 @@ The creator-script sandbox did need source changes. UnrealBuildTool compiles
 upstream/ as-is and applies nothing from this folder, so each patch below is
 ALREADY APPLIED in upstream/; the .patch file is the replayable record of it.
 Every changed hunk in upstream/ carries a "MANTLE" comment, so
-`grep -n MANTLE upstream/quickjs.c upstream/quickjs.h upstream/libregexp.c`
-lists all of them.
+`grep -n MANTLE upstream/*.c upstream/*.h` lists all of them.
 Never change upstream/ without adding or updating a patch here.
 
 To re-vendor: copy the new upstream tag over upstream/ (see ../VERSION), then
@@ -168,6 +167,50 @@ upstream code rather than forcing it.
   interrupt counter for their work (js_mantle_charge_interrupts, patch 0002).
   js_bigint_pow also frees its partial result when a step fails. Results are
   the same.
+
+0005-mantle-charge-native-work.patch
+
+  Native loops whose work grows with the product of two sizes a script picks
+  could still run for minutes in one call (sorting 100,000 long strings that
+  differ in the last character). Goes further than 0002 item 8, which left the
+  linear natives to the handler's clock.
+
+  1. __js_poll_interrupts(): every 20 polls it looks at the CPU's cycle counter
+     and calls the handler early when it has not run for about a third of a
+     millisecond. A loop of linear natives (copies, fills, joins, number
+     parsing) is now stopped within some 20 calls instead of 1000. The handler
+     still runs at least once per JS_INTERRUPT_COUNTER_INIT polls.
+
+  2. js_mantle_note_work(ctx, units): js_mantle_charge_interrupts() for places
+     that cannot throw. It brings the next handler call closer; 64 bytes of
+     work count as one poll. Used by js_alloc_string, rope rebalancing, string
+     < and ===, hashing a Map key or property name, and walks over keys made
+     to share one hash.
+
+  3. Charged or polled inside: Array.prototype.sort / toSorted without a
+     comparator, String.raw, replace / replaceAll (and "$<" without a ">"),
+     split, padStart / padEnd, repeat, RegExp replace, JSON.parse,
+     JSON.stringify, %TypedArray%.prototype.join, and built-in iterators
+     driven by native code (JS_IteratorNext2; Set methods, iterator helpers).
+
+  4. libregexp.c: a match polls once per 64 steps of plain pattern, back
+     reference or capture-stack search, and reports its polls to the caller
+     through the new hook lre_mantle_note_work() (libregexp.h). Compiling a
+     pattern never polled; it now charges each term and everything it reads or
+     moves again for that term, and js_compile_regexp() turns the text
+     "interrupted" into the uncatchable error.
+
+  5. libunicode.c, sort_cc(): more than 64 combining characters in a row are
+     sorted by counting instead of by insertion (String.prototype.normalize).
+     The result is the same.
+
+  6. Weak references know what points at them, so freeing N weak maps with the
+     same key takes N steps instead of N * N / 2. That ran in a finalizer,
+     where nothing can be interrupted.
+
+  Results are unchanged. Not covered: names made to share one shape hash, the
+  garbage collector's own time, and one comparison of two strings built by
+  concatenation (up to 2^30 characters without the memory for them).
 
 Re-vendor record, v0.16.2 -> v0.18.0
 ------------------------------------

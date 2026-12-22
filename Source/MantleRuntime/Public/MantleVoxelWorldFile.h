@@ -61,8 +61,9 @@ struct MANTLERUNTIME_API FMantleVoxelWorldFile
 	static FMantleVoxelWorldFile FromGridSections(const FMantleVoxelGrid& Grid, TConstArrayView<int32> Indices);
 
 	/**
-	 * Fills an initialized grid of the same size and look. With TypeNames each block goes to the grid's type of that name; a type renamed
-	 * in its place keeps its id. A block of a type the grid does not have reads as air and is counted in OutUnknownIds, its type in OutLostTypes. Only the listed sections change. False when the sizes or looks differ (grid untouched) or a section is over
+	 * Fills an initialized grid of the same size and look. With TypeNames each block goes to the grid's type of that name,
+	 * wherever it is in the list now. A block of a type the grid does not have (also one renamed since) reads as air and is counted in
+	 * OutUnknownIds, its type in OutLostTypes. Only the listed sections change. False when the sizes or looks differ (grid untouched) or a section is over
 	 * the grid's cap (grid partly filled).
 	 */
 	bool ApplyTo(FMantleVoxelGrid& Grid, int32* OutUnknownIds = nullptr, FString* OutError = nullptr, TArray<FString>* OutLostTypes = nullptr) const;

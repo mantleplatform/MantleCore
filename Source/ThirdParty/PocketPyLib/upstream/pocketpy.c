@@ -28298,6 +28298,8 @@ static void CompilerTypeTxn__discard(CompilerTypeTxn* txn) {
     memset(txn, 0, sizeof(*txn));
 }
 
+#define PK_MANTLE_MAX_TYPES 32000 // Mantle
+
 static bool pk__try_new_compiler_type_with(
     py_Name name, py_Type base, const py_GlobalRef module, bool is_python,
     enum py_CompileMode mode, py_TValue* out,
@@ -28348,6 +28350,12 @@ static bool pk__try_new_compiler_type_with(
             return true;
         }
     }
+
+    // Mantle: py_Type is 16 bits and classes are never freed. Past 32767 the number went negative
+    // and pk_typeinfo() read before the start of the table.
+    if(pk_current_vm->types.length >= PK_MANTLE_MAX_TYPES)
+        return RuntimeError("too many classes: the scripts of one world may define about %d in all",
+                            PK_MANTLE_MAX_TYPES);
 
     CompilerTypeTxn txn = {0};
     if(!CompilerTypeTxn__prepare_type_table(

@@ -449,12 +449,12 @@ public:
 	bool NeedsJoinHold() const { return bJoinPending && !bJoinHoldGaveUp && !bHolding && bIndexReady && !bStopped && !IsHoldAreaBuilt(); }
 
 	/**
-	 * Every cell that has a point within RadiusCm of Point and wants to be built from there (Point is within its drawDistance of it) stands, or can
-	 * never be read. False until the index has been read.
+	 * Every cell that has a point within RadiusCm of Point and wants to be built from there (Point is within its drawDistance of it) stands, can
+	 * never be read, or is not coming for now (FMantleCellLoader::IsCellDelayed). False until the index has been read.
 	 */
 	bool IsAreaBuilt(const FVector& Point, double RadiusCm) const;
 
-	/** The cells IsAreaBuilt looks at, and how many of them stand or can never be read (the join screen shows it). Zeros until the index has been read. */
+	/** The cells IsAreaBuilt looks at, and how many of them stand, can never be read or are not coming for now (the join screen shows it). Zeros until the index has been read. */
 	struct FAreaCount
 	{
 		int32 Cells = 0;
@@ -465,7 +465,7 @@ public:
 	/** The hold's area as it is now (CountArea round the view, HoldRadiusNow; for a streamer that keeps every cell, every cell it builds). */
 	FAreaCount CountHoldArea() const;
 
-	/** Every cell this streamer builds stands, or can never be read (what the join of a streamer that keeps every cell waits for). False until the index has been read and planned. */
+	/** Every cell this streamer builds stands, can never be read or is not coming for now (what the join of a streamer that keeps every cell waits for). False until the index has been read and planned. */
 	bool IsEverythingBuilt() const;
 
 	/**

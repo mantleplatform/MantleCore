@@ -1,8 +1,10 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleAssetStore.h"
 
+#include "HAL/FileManager.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Guid.h"
 #include "Misc/Paths.h"
 
@@ -47,8 +49,9 @@ namespace MantleAssetStoreRetryTestPrivate
 			{
 				TArray<uint8>& Bytes = Files.FindChecked(Url);
 				Sink->Serialize(Bytes.GetData(), Bytes.Num());
-				Result.bConnected = true;
-				Result.StatusCode = 200;
+				// As the engine's HTTP layer does: a sink that cannot take the bytes ends the transfer, which then looks like a dropped connection.
+				Result.bConnected = !Sink->IsError();
+				Result.StatusCode = Result.bConnected ? 200 : 0;
 			}
 			OnDone(Result);
 		}
@@ -141,6 +144,29 @@ bool FMantleAssetStoreRetryTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("a missing file: the store finishes"), Store->WaitUntilIdle(30.0f));
 		TestTrue(TEXT("it failed for good"), !Last.bSuccess && !Last.bTransient && Last.StatusCode == 404);
 		TestEqual(TEXT("after one attempt"), Fetcher->Times.Num(), 4);
+	}
+	// A disk that cannot be written is not the network's failure, though the transfer ends as a dropped connection: a few tries, then it failed for good and says why.
+	{
+		const TSharedRef<FFailingFetcher> Fetcher = MakeShared<FFailingFetcher>();
+		const FMantleStoredAssetRef Ref = Fetcher->Add(TEXT("test://nodisk"), 7);
+		FMantleAssetStoreSettings Settings;
+		Settings.RootDir = FPaths::AutomationTransientDir() / TEXT("AssetStoreRetry") / FGuid::NewGuid().ToString();
+		Settings.bAutoPump = false;
+		Settings.MaxAttempts = 3;
+		Settings.RetryBaseSeconds = 0.01;
+		Settings.RetryMaxSeconds = 0.05;
+		const TSharedRef<FMantleAssetStore> Store = FMantleAssetStore::Create(Settings, Fetcher);
+		TestTrue(TEXT("the store starts"), Store->WaitUntilIdle(30.0f));
+		// A file where the store's folder for downloads was: no download can be opened for writing.
+		const FString PartialDir = Settings.RootDir / TEXT(".partial");
+		IFileManager::Get().DeleteDirectory(*PartialDir, /*RequireExists*/ false, /*Tree*/ true);
+		TestTrue(TEXT("its download folder is blocked"), FFileHelper::SaveStringToFile(TEXT("x"), *PartialDir));
+		Last = FMantleAssetResult();
+		Store->Request(Ref, EMantleAssetLoad::Bytes, Keep());
+		TestTrue(TEXT("no disk: the store finishes"), Store->WaitUntilIdle(30.0f));
+		TestTrue(TEXT("it failed for good"), !Last.bSuccess && !Last.bTransient);
+		TestTrue(*FString::Printf(TEXT("saying the disk is why: %s"), *Last.Error), Last.Error.Contains(TEXT("could not write")));
+		TestEqual(TEXT("after three attempts"), Fetcher->Times.Num(), 3);
 	}
 	// One download at a time: a file waiting to be tried again lets the next one through.
 	{

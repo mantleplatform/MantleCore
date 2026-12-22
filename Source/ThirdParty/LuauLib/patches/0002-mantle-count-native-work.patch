@@ -1,0 +1,484 @@
+diff --git a/VM/src/lbuiltins.cpp b/VM/src/lbuiltins.cpp
+index f386d36a0..81d5b7817 100644
+--- a/VM/src/lbuiltins.cpp
++++ b/VM/src/lbuiltins.cpp
+@@ -10,6 +10,7 @@
+ #include "ldo.h"
+ #include "lbuffer.h"
+ #include "lvector.h"
++#include "lvm.h" // MANTLE (0002)
+ 
+ #include <math.h>
+ #include <string.h>
+@@ -1268,6 +1269,9 @@ static int luauF_tonumber(lua_State* L, StkId res, TValue* arg0, int nresults, S
+     {
+         double num;
+ 
++        if (ttisstring(arg0))
++            luaV_mantlework(L, tsvalue(arg0)->len); // MANTLE (0002)
++
+         if (ttisnumber(arg0))
+         {
+             setnvalue(res, nvalue(arg0));
+diff --git a/VM/src/lstate.cpp b/VM/src/lstate.cpp
+index 6473d4176..e0cd9bf09 100644
+--- a/VM/src/lstate.cpp
++++ b/VM/src/lstate.cpp
+@@ -230,6 +230,7 @@ lua_State* lua_newstate(lua_Alloc allocator, void* ud)
+ 
+     g->lastprotoid = 1;
+     g->lastclassid = 1;
++    g->mantlework = 0; // MANTLE (0002)
+ 
+ #ifdef LUAI_GCMETRICS
+     g->gcmetrics = GCMetrics();
+diff --git a/VM/src/lstate.h b/VM/src/lstate.h
+index 940449f6e..93c75d5ce 100644
+--- a/VM/src/lstate.h
++++ b/VM/src/lstate.h
+@@ -295,6 +295,8 @@ typedef struct global_State
+     uint32_t lastprotoid;
+     uint32_t lastclassid;
+ 
++    size_t mantlework; // MANTLE (0002): native work done since the last interrupt it caused, in bytes (luaV_mantlework)
++
+ #ifdef LUAI_GCMETRICS
+     GCMetrics gcmetrics;
+ #endif
+diff --git a/VM/src/lstrlib.cpp b/VM/src/lstrlib.cpp
+index dfe8c4733..814995f88 100644
+--- a/VM/src/lstrlib.cpp
++++ b/VM/src/lstrlib.cpp
+@@ -3,6 +3,7 @@
+ #include "lualib.h"
+ 
+ #include "lstring.h"
++#include "lvm.h" // MANTLE (0002)
+ 
+ #include <ctype.h>
+ #include <string.h>
+@@ -349,16 +350,21 @@ static const char* matchbalance(MatchState* ms, const char* s, const char* p)
+         int b = *p;
+         int e = *(p + 1);
+         int cont = 1;
++        const char* start = s;
+         while (++s < ms->src_end)
+         {
+             if (*s == e)
+             {
+                 if (--cont == 0)
++                {
++                    luaV_mantlework(ms->L, s - start); // MANTLE (0002)
+                     return s + 1;
++                }
+             }
+             else if (*s == b)
+                 cont++;
+         }
++        luaV_mantlework(ms->L, s - start); // MANTLE (0002)
+     }
+     return NULL; // string ends out of balance
+ }
+@@ -366,8 +372,18 @@ static const char* matchbalance(MatchState* ms, const char* s, const char* p)
+ static const char* max_expand(MatchState* ms, const char* s, const char* p, const char* ep)
+ {
+     ptrdiff_t i = 0; // counts maximum expand for item
++    size_t work = 0; // MANTLE (0002): each step may scan the whole [set]
+     while (singlematch(ms, s + i, p, ep))
++    {
+         i++;
++        work += size_t(ep - p);
++        if (work >= 4096)
++        {
++            luaV_mantlework(ms->L, work);
++            work = 0;
++        }
++    }
++    luaV_mantlework(ms->L, work);
+     // keeps trying to match with the maximum repetitions
+     while (i >= 0)
+     {
+@@ -422,6 +438,8 @@ static const char* match_capture(MatchState* ms, const char* s, int l)
+     size_t len;
+     l = check_capture(ms, l);
+     len = ms->capture[l].len;
++    if ((size_t)(ms->src_end - s) >= len)
++        luaV_mantlework(ms->L, len); // MANTLE (0002)
+     if ((size_t)(ms->src_end - s) >= len && memcmp(ms->capture[l].init, s, len) == 0)
+         return s + len;
+     else
+@@ -491,6 +509,7 @@ init: // using goto's to optimize tail recursion
+                 if (*p != '[')
+                     luaL_error(ms->L, "missing '[' after '%%f' in pattern");
+                 ep = classend(ms, p); // points to what is next
++                luaV_mantlework(ms->L, ep - p); // MANTLE (0002)
+                 previous = (s == ms->src_init) ? '\0' : *(s - 1);
+                 if (!matchbracketclass(uchar(previous), p, ep - 1) && matchbracketclass(uchar(*s), p, ep - 1))
+                 {
+@@ -528,6 +547,7 @@ init: // using goto's to optimize tail recursion
+         dflt:
+         {                                     // pattern class plus optional suffix
+             const char* ep = classend(ms, p); // points to optional suffix
++            luaV_mantlework(ms->L, ep - p);   // MANTLE (0002): scans the [set], and long patterns run many steps per match()
+             // does not match at least once?
+             if (!singlematch(ms, s, p, ep))
+             {
+@@ -599,6 +619,7 @@ static const char* lmemfind(lua_State* L, const char* s1, size_t l1, const char*
+                 L->global->cb.interrupt(L, -1);
+                 L->nCcalls--;
+             }
++            luaV_mantlework(L, 64); // MANTLE (0002): the short comparisons
+             if (memcmp(init, s2 + 1, l2) == 0)
+                 return init - 1;
+             else
+@@ -786,6 +807,7 @@ static void add_s(MatchState* ms, luaL_Strbuf* b, const char* s, const char* e)
+         else
+         {
+             i++; // skip ESC
++            luaV_mantlework(ms->L, 64); // MANTLE (0002): an empty capture adds nothing, so output size doesn't bound this
+             if (!isdigit(uchar(news[i])))
+             {
+                 if (news[i] != L_ESC)
+@@ -867,8 +889,10 @@ static bool isliteralpattern(const char* p, size_t lp)
+ }
+ 
+ // finds the first occurrence of a non-empty literal in [s, end)
+-static const char* findliteral(const char* s, const char* end, const char* p, size_t lp)
++static const char* findliteral(lua_State* L, const char* s, const char* end, const char* p, size_t lp)
+ {
++    luaV_mantlework(L, LUAV_MANTLEWORKUNIT); // MANTLE (0002): once per match, as match() does
++
+     if (size_t(end - s) < lp)
+         return NULL;
+ 
+@@ -886,8 +910,12 @@ static const char* findliteral(const char* s, const char* end, const char* p, si
+     // the first and the last characters are checked inline to avoid a memcmp call at most positions
+     for (; s <= last; s++)
+     {
+-        if (s[0] == p[0] && s[lp - 1] == p[lp - 1] && memcmp(s, p, lp) == 0)
+-            return s;
++        if (s[0] == p[0] && s[lp - 1] == p[lp - 1])
++        {
++            luaV_mantlework(L, lp); // MANTLE (0002)
++            if (memcmp(s, p, lp) == 0)
++                return s;
++        }
+     }
+ 
+     return NULL;
+@@ -923,7 +951,7 @@ static int str_gsub(lua_State* L)
+ 
+         while (n < max_s)
+         {
+-            const char* e = findliteral(src, ms.src_end, p, lp);
++            const char* e = findliteral(L, src, ms.src_end, p, lp); // MANTLE (0002): L
+             if (!e)
+                 break;
+ 
+@@ -1185,6 +1213,12 @@ static int str_format(lua_State* L)
+     return 1;
+ }
+ 
++// MANTLE (0002): counts the comparison string.split is about to make: all of a long needle only if it starts alike
++static void splitwork(lua_State* L, const char* iter, const char* needle, size_t needleLen)
++{
++    luaV_mantlework(L, needleLen >= 256 && memcmp(iter, needle, 64) == 0 ? needleLen : 16);
++}
++
+ static int str_split(lua_State* L)
+ {
+     size_t haystackLen;
+@@ -1209,6 +1243,7 @@ static int str_split(lua_State* L)
+ 
+             for (const char* iter = haystack; iter < end; iter++)
+             {
++                luaV_mantlework(L, 256); // MANTLE (0002)
+                 lua_pushlstring(L, iter, 1);
+                 lua_rawseti(L, -2, ++numMatches);
+             }
+@@ -1229,6 +1264,7 @@ static int str_split(lua_State* L)
+ 
+             for (const char* found; (found = (const char*)memchr(spanStart, sep, end - spanStart)) != NULL; spanStart = found + 1)
+             {
++                luaV_mantlework(L, 256); // MANTLE (0002): each piece is looked up among all strings
+                 lua_pushlstring(L, spanStart, found - spanStart);
+                 lua_rawseti(L, -2, ++numMatches);
+             }
+@@ -1246,9 +1282,11 @@ static int str_split(lua_State* L)
+ 
+                 for (const char* iter = haystack; iter <= last;)
+                 {
++                    splitwork(L, iter, needle, needleLen); // MANTLE (0002)
+                     // the first and the last characters are checked inline to avoid a memcmp call at most positions
+                     if (iter[0] == needle[0] && iter[needleLen - 1] == needle[needleLen - 1] && memcmp(iter, needle, needleLen) == 0)
+                     {
++                        luaV_mantlework(L, 256); // MANTLE (0002): each piece is looked up among all strings
+                         lua_pushlstring(L, spanStart, iter - spanStart);
+                         lua_rawseti(L, -2, ++numMatches);
+ 
+@@ -1287,8 +1325,10 @@ static int str_split(lua_State* L)
+             // nulls to be used in either of the haystack or the needle strings.
+             // Most Lua string APIs allow embedded nulls, and this should be no
+             // exception.
++            splitwork(L, iter, needle, needleLen); // MANTLE (0002)
+             if (memcmp(iter, needle, needleLen) == 0)
+             {
++                luaV_mantlework(L, 256); // MANTLE (0002): each piece is looked up among all strings
+                 lua_pushinteger(L, ++numMatches);
+                 lua_pushlstring(L, spanStart, iter - spanStart);
+                 lua_settable(L, -3);
+@@ -1764,6 +1804,7 @@ static int str_unpack(lua_State* L)
+         pos += ntoalign; // skip alignment
+         // stack space for item + next position
+         luaL_checkstack(L, 2, "too many results");
++        luaV_mantlework(L, 256); // MANTLE (0002): each string read is looked up among all strings
+         n++;
+         switch (opt)
+         {
+diff --git a/VM/src/ltablib.cpp b/VM/src/ltablib.cpp
+index 7eedb5046..745a3d869 100644
+--- a/VM/src/ltablib.cpp
++++ b/VM/src/ltablib.cpp
+@@ -21,6 +21,9 @@ static int foreachi(lua_State* L)
+     int n = lua_objlen(L, 1);
+     for (i = 1; i <= n; i++)
+     {
++        // MANTLE (0002): a C callback asks no interrupt of its own
++        if (clvalue(L->base + 1)->isC)
++            luaV_mantlework(L, LUAV_MANTLEWORKUNIT);
+         lua_pushvalue(L, 2);   // function
+         lua_pushinteger(L, i); // 1st argument
+         lua_rawgeti(L, 1, i);  // 2nd argument
+@@ -39,6 +42,9 @@ static int foreach (lua_State* L)
+     lua_pushnil(L); // first key
+     while (lua_next(L, 1))
+     {
++        // MANTLE (0002): a C callback asks no interrupt of its own
++        if (clvalue(L->base + 1)->isC)
++            luaV_mantlework(L, LUAV_MANTLEWORKUNIT);
+         lua_pushvalue(L, 2);  // function
+         lua_pushvalue(L, -3); // key
+         lua_pushvalue(L, -3); // value
+@@ -197,6 +203,8 @@ static void moveelements(lua_State* L, int srct, int dstt, int f, int e, int t,
+     }
+     else
+     {
++        luaV_mantlework(L, size_t(n) * 32); // MANTLE (0002): one hash lookup per element, unlike the array copy above
++
+         if (t > e || t <= f || dst != src)
+         {
+             for (int i = 0; i < n; ++i)
+@@ -311,6 +319,7 @@ static void addfield(lua_State* L, luaL_Strbuf* b, int i, LuaTable* t)
+     }
+     else
+     {
++        luaV_mantlework(L, 256); // MANTLE (0002): turning a number into text looks it up among all strings
+         int tt = lua_rawgeti(L, 1, i);
+         if (tt != LUA_TSTRING && tt != LUA_TNUMBER)
+             luaL_error(L, "invalid value (%s) at index %d in table for 'concat'", luaL_typename(L, -1), i);
+@@ -398,6 +407,10 @@ static int sort_func(lua_State* L, const TValue* l, const TValue* r)
+ {
+     LUAU_ASSERT(L->top == L->base + 2); // table, function
+ 
++    // MANTLE (0002): a C comparator (string.reverse, say) asks no interrupt of its own
++    if (clvalue(&L->base[1])->isC)
++        luaV_mantlework(L, LUAV_MANTLEWORKUNIT);
++
+     setobj2s(L, L->top, &L->base[1]);
+     setobj2s(L, L->top + 1, l);
+     setobj2s(L, L->top + 2, r);
+@@ -427,6 +440,8 @@ inline int sort_less(lua_State* L, LuaTable* t, int i, int j, SortPredicate pred
+     int n = t->sizearray;
+     LUAU_ASSERT(unsigned(i) < unsigned(n) && unsigned(j) < unsigned(n)); // contract maintained in sort_less after predicate call
+ 
++    luaV_mantlework(L, 16); // MANTLE (0002): luaV_lessthan adds the length of long strings
++
+     int res = pred(L, &arr[i], &arr[j]);
+ 
+     // predicate call may resize the table, which is invalid
+@@ -650,6 +665,10 @@ static int tfind(lua_State* L)
+ 
+         StkId v = L->base + 1;
+ 
++        // MANTLE (0002): comparing objects may call a C metamethod
++        if (iscollectable(v) && !ttisstring(v))
++            luaV_mantlework(L, 4096);
++
+         if (equalobj(L, v, e))
+         {
+             lua_pushinteger(L, i);
+diff --git a/VM/src/lvm.h b/VM/src/lvm.h
+index 44e1057be..305943761 100644
+--- a/VM/src/lvm.h
++++ b/VM/src/lvm.h
+@@ -11,6 +11,18 @@
+ 
+ #define equalobj(L, o1, o2) (ttype(o1) == ttype(o2) && luaV_equalval(L, o1, o2))
+ 
++// MANTLE (0002): counts work a library loop does natively, in bytes scanned, compared or copied, and calls the interrupt once
++// per LUAV_MANTLEWORKUNIT of it. The interrupt may raise, so use it only where an error may be raised; it never yields and
++// never moves the stack. `L` is used more than once.
++#define LUAV_MANTLEWORKUNIT size_t(16 * 1024)
++#define luaV_mantlework(L, bytes) \
++    { \
++        if (LUAU_UNLIKELY((L->global->mantlework += size_t(bytes)) >= LUAV_MANTLEWORKUNIT)) \
++            luaV_mantleinterrupt(L); \
++    }
++
++LUAI_FUNC void luaV_mantleinterrupt(lua_State* L);
++
+ LUAI_FUNC int luaV_strcmp(const TString* ls, const TString* rs);
+ LUAI_FUNC int luaV_lessthan(lua_State* L, const TValue* l, const TValue* r);
+ LUAI_FUNC int luaV_lessequal(lua_State* L, const TValue* l, const TValue* r);
+diff --git a/VM/src/lvmexecute.cpp b/VM/src/lvmexecute.cpp
+index 4abccd2bd..a57124c1d 100644
+--- a/VM/src/lvmexecute.cpp
++++ b/VM/src/lvmexecute.cpp
+@@ -1643,7 +1643,8 @@ reentry:
+                     VM_NEXT();
+                 }
+                 // fast-path: string
+-                else if (ttisstring(ra) && ttisstring(rb))
++                // MANTLE (0002): long ones take the slow path, which counts the work
++                else if (ttisstring(ra) && ttisstring(rb) && tsvalue(ra)->len < 4096)
+                 {
+                     pc += luaV_strcmp(tsvalue(ra), tsvalue(rb)) <= 0 ? LUAU_INSN_D(insn) : 1;
+                     VM_ASSERT_PC(pc);
+@@ -1676,7 +1677,8 @@ reentry:
+                     VM_NEXT();
+                 }
+                 // fast-path: string
+-                else if (ttisstring(ra) && ttisstring(rb))
++                // MANTLE (0002): long ones take the slow path, which counts the work
++                else if (ttisstring(ra) && ttisstring(rb) && tsvalue(ra)->len < 4096)
+                 {
+                     pc += !(luaV_strcmp(tsvalue(ra), tsvalue(rb)) <= 0) ? LUAU_INSN_D(insn) : 1;
+                     VM_ASSERT_PC(pc);
+@@ -1709,7 +1711,8 @@ reentry:
+                     VM_NEXT();
+                 }
+                 // fast-path: string
+-                else if (ttisstring(ra) && ttisstring(rb))
++                // MANTLE (0002): long ones take the slow path, which counts the work
++                else if (ttisstring(ra) && ttisstring(rb) && tsvalue(ra)->len < 4096)
+                 {
+                     pc += luaV_strcmp(tsvalue(ra), tsvalue(rb)) < 0 ? LUAU_INSN_D(insn) : 1;
+                     VM_ASSERT_PC(pc);
+@@ -1742,7 +1745,8 @@ reentry:
+                     VM_NEXT();
+                 }
+                 // fast-path: string
+-                else if (ttisstring(ra) && ttisstring(rb))
++                // MANTLE (0002): long ones take the slow path, which counts the work
++                else if (ttisstring(ra) && ttisstring(rb) && tsvalue(ra)->len < 4096)
+                 {
+                     pc += !(luaV_strcmp(tsvalue(ra), tsvalue(rb)) < 0) ? LUAU_INSN_D(insn) : 1;
+                     VM_ASSERT_PC(pc);
+diff --git a/VM/src/lvmutils.cpp b/VM/src/lvmutils.cpp
+index 5de549a7d..4d5d4e7a8 100644
+--- a/VM/src/lvmutils.cpp
++++ b/VM/src/lvmutils.cpp
+@@ -21,6 +21,26 @@ LUAU_FASTFLAG(DebugLuauUserDefinedClassesRuntime)
+ LUAU_FASTFLAG(LuauPromoteProto)
+ LUAU_FASTFLAG(LuauRuntimeFeedback)
+ 
++// MANTLE (0002): the slow half of luaV_mantlework
++void luaV_mantleinterrupt(lua_State* L)
++{
++    global_State* g = L->global;
++    size_t calls = g->mantlework / LUAV_MANTLEWORKUNIT;
++    g->mantlework %= LUAV_MANTLEWORKUNIT;
++
++    void (*interrupt)(lua_State*, int) = g->cb.interrupt;
++    if (!interrupt)
++        return;
++
++    for (; calls > 0; calls--)
++    {
++        // this interrupt is not yieldable
++        L->nCcalls++;
++        interrupt(L, -1);
++        L->nCcalls--;
++    }
++}
++
+ const TValue* luaV_tonumber(const TValue* obj, TValue* n)
+ {
+     double num;
+@@ -356,6 +376,9 @@ static int call_orderTM(lua_State* L, const TValue* p1, const TValue* p2, TMS ev
+             luaG_ordererror(L, p1, p2, event);
+         return -1;
+     }
++    // MANTLE (0002): a C metamethod asks no interrupt of its own, and table.sort calls it once per comparison
++    if (ttisfunction(tm1) && clvalue(tm1)->isC)
++        luaV_mantlework(L, LUAV_MANTLEWORKUNIT);
+     callTMres(L, L->top, tm1, p1, p2);
+     return !l_isfalse(L->top);
+ }
+@@ -383,6 +406,14 @@ int luaV_strcmp(const TString* ls, const TString* rs)
+     return ll == lr ? 0 : ll < lr ? -1 : 1;
+ }
+ 
++// MANTLE (0002): counts a comparison of two long strings that start alike
++static void strcmpwork(lua_State* L, const TString* ls, const TString* rs)
++{
++    size_t lmin = ls->len < rs->len ? ls->len : rs->len;
++    if (lmin >= 4096 && ls != rs && memcmp(getstr(ls), getstr(rs), 64) == 0)
++        luaV_mantlework(L, lmin);
++}
++
+ int luaV_lessthan(lua_State* L, const TValue* l, const TValue* r)
+ {
+     if (LUAU_UNLIKELY(ttype(l) != ttype(r)))
+@@ -390,7 +421,10 @@ int luaV_lessthan(lua_State* L, const TValue* l, const TValue* r)
+     else if (LUAU_LIKELY(ttisnumber(l)))
+         return luai_numlt(nvalue(l), nvalue(r));
+     else if (ttisstring(l))
++    {
++        strcmpwork(L, tsvalue(l), tsvalue(r)); // MANTLE (0002)
+         return luaV_strcmp(tsvalue(l), tsvalue(r)) < 0;
++    }
+     else
+         return call_orderTM(L, l, r, TM_LT, /* error= */ true);
+ }
+@@ -403,7 +437,10 @@ int luaV_lessequal(lua_State* L, const TValue* l, const TValue* r)
+     else if (ttisnumber(l))
+         return luai_numle(nvalue(l), nvalue(r));
+     else if (ttisstring(l))
++    {
++        strcmpwork(L, tsvalue(l), tsvalue(r)); // MANTLE (0002)
+         return luaV_strcmp(tsvalue(l), tsvalue(r)) <= 0;
++    }
+     else if ((res = call_orderTM(L, l, r, TM_LE)) != -1) // first try `le'
+         return res;
+     else if ((res = call_orderTM(L, r, l, TM_LT)) == -1) // error if not `lt'
+@@ -468,6 +505,7 @@ void luaV_concat(lua_State* L, int total, int last)
+         int n = 2; // number of elements handled in this pass (at least 2)
+         if (!(ttisstring(top - 2) || ttisnumber(top - 2)) || !tostring(L, top - 1))
+         {
++            luaV_mantlework(L, 4096); // MANTLE (0002): one `a .. b .. c` can call a C metamethod per operand
+             if (!call_binTM(L, top - 2, top - 1, top - 2, TM_CONCAT))
+                 luaG_concaterror(L, top - 2, top - 1);
+         }
+@@ -488,6 +526,8 @@ void luaV_concat(lua_State* L, int total, int last)
+                 tl += l;
+             }
+ 
++            luaV_mantlework(L, tl); // MANTLE (0002): a long run of `s = a .. b` lines has no other interrupt
++
+             char buf[LUA_BUFFERSIZE];
+             TString* ts = nullptr;
+ 
+@@ -633,6 +673,12 @@ void luaV_doarithimpl(lua_State* L, StkId ra, const TValue* rb, const TValue* rc
+         }
+     }
+ 
++    // MANTLE (0002): reading a number out of a string takes as long as the string is
++    if (ttisstring(rb))
++        luaV_mantlework(L, tsvalue(rb)->len);
++    if (ttisstring(rc))
++        luaV_mantlework(L, tsvalue(rc)->len);
++
+     if ((b = luaV_tonumber(rb, &tempb)) != NULL && (c = luaV_tonumber(rc, &tempc)) != NULL)
+     {
+         double nb = nvalue(b), nc = nvalue(c);

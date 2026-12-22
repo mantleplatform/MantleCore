@@ -1643,7 +1643,8 @@ reentry:
                     VM_NEXT();
                 }
                 // fast-path: string
-                else if (ttisstring(ra) && ttisstring(rb))
+                // MANTLE (0002): long ones take the slow path, which counts the work
+                else if (ttisstring(ra) && ttisstring(rb) && tsvalue(ra)->len < 4096)
                 {
                     pc += luaV_strcmp(tsvalue(ra), tsvalue(rb)) <= 0 ? LUAU_INSN_D(insn) : 1;
                     VM_ASSERT_PC(pc);
@@ -1676,7 +1677,8 @@ reentry:
                     VM_NEXT();
                 }
                 // fast-path: string
-                else if (ttisstring(ra) && ttisstring(rb))
+                // MANTLE (0002): long ones take the slow path, which counts the work
+                else if (ttisstring(ra) && ttisstring(rb) && tsvalue(ra)->len < 4096)
                 {
                     pc += !(luaV_strcmp(tsvalue(ra), tsvalue(rb)) <= 0) ? LUAU_INSN_D(insn) : 1;
                     VM_ASSERT_PC(pc);
@@ -1709,7 +1711,8 @@ reentry:
                     VM_NEXT();
                 }
                 // fast-path: string
-                else if (ttisstring(ra) && ttisstring(rb))
+                // MANTLE (0002): long ones take the slow path, which counts the work
+                else if (ttisstring(ra) && ttisstring(rb) && tsvalue(ra)->len < 4096)
                 {
                     pc += luaV_strcmp(tsvalue(ra), tsvalue(rb)) < 0 ? LUAU_INSN_D(insn) : 1;
                     VM_ASSERT_PC(pc);
@@ -1742,7 +1745,8 @@ reentry:
                     VM_NEXT();
                 }
                 // fast-path: string
-                else if (ttisstring(ra) && ttisstring(rb))
+                // MANTLE (0002): long ones take the slow path, which counts the work
+                else if (ttisstring(ra) && ttisstring(rb) && tsvalue(ra)->len < 4096)
                 {
                     pc += !(luaV_strcmp(tsvalue(ra), tsvalue(rb)) < 0) ? LUAU_INSN_D(insn) : 1;
                     VM_ASSERT_PC(pc);

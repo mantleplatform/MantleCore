@@ -3,6 +3,7 @@
 #include "lualib.h"
 
 #include "lstring.h"
+#include "lvm.h" // MANTLE (0002)
 
 #include <ctype.h>
 #include <string.h>
@@ -349,16 +350,21 @@ static const char* matchbalance(MatchState* ms, const char* s, const char* p)
         int b = *p;
         int e = *(p + 1);
         int cont = 1;
+        const char* start = s;
         while (++s < ms->src_end)
         {
             if (*s == e)
             {
                 if (--cont == 0)
+                {
+                    luaV_mantlework(ms->L, s - start); // MANTLE (0002)
                     return s + 1;
+                }
             }
             else if (*s == b)
                 cont++;
         }
+        luaV_mantlework(ms->L, s - start); // MANTLE (0002)
     }
     return NULL; // string ends out of balance
 }
@@ -366,8 +372,18 @@ static const char* matchbalance(MatchState* ms, const char* s, const char* p)
 static const char* max_expand(MatchState* ms, const char* s, const char* p, const char* ep)
 {
     ptrdiff_t i = 0; // counts maximum expand for item
+    size_t work = 0; // MANTLE (0002): each step may scan the whole [set]
     while (singlematch(ms, s + i, p, ep))
+    {
         i++;
+        work += size_t(ep - p);
+        if (work >= 4096)
+        {
+            luaV_mantlework(ms->L, work);
+            work = 0;
+        }
+    }
+    luaV_mantlework(ms->L, work);
     // keeps trying to match with the maximum repetitions
     while (i >= 0)
     {
@@ -422,6 +438,8 @@ static const char* match_capture(MatchState* ms, const char* s, int l)
     size_t len;
     l = check_capture(ms, l);
     len = ms->capture[l].len;
+    if ((size_t)(ms->src_end - s) >= len)
+        luaV_mantlework(ms->L, len); // MANTLE (0002)
     if ((size_t)(ms->src_end - s) >= len && memcmp(ms->capture[l].init, s, len) == 0)
         return s + len;
     else
@@ -491,6 +509,7 @@ init: // using goto's to optimize tail recursion
                 if (*p != '[')
                     luaL_error(ms->L, "missing '[' after '%%f' in pattern");
                 ep = classend(ms, p); // points to what is next
+                luaV_mantlework(ms->L, ep - p); // MANTLE (0002)
                 previous = (s == ms->src_init) ? '\0' : *(s - 1);
                 if (!matchbracketclass(uchar(previous), p, ep - 1) && matchbracketclass(uchar(*s), p, ep - 1))
                 {
@@ -528,6 +547,7 @@ init: // using goto's to optimize tail recursion
         dflt:
         {                                     // pattern class plus optional suffix
             const char* ep = classend(ms, p); // points to optional suffix
+            luaV_mantlework(ms->L, ep - p);   // MANTLE (0002): scans the [set], and long patterns run many steps per match()
             // does not match at least once?
             if (!singlematch(ms, s, p, ep))
             {
@@ -599,6 +619,7 @@ static const char* lmemfind(lua_State* L, const char* s1, size_t l1, const char*
                 L->global->cb.interrupt(L, -1);
                 L->nCcalls--;
             }
+            luaV_mantlework(L, 64); // MANTLE (0002): the short comparisons
             if (memcmp(init, s2 + 1, l2) == 0)
                 return init - 1;
             else
@@ -786,6 +807,7 @@ static void add_s(MatchState* ms, luaL_Strbuf* b, const char* s, const char* e)
         else
         {
             i++; // skip ESC
+            luaV_mantlework(ms->L, 64); // MANTLE (0002): an empty capture adds nothing, so output size doesn't bound this
             if (!isdigit(uchar(news[i])))
             {
                 if (news[i] != L_ESC)
@@ -867,8 +889,10 @@ static bool isliteralpattern(const char* p, size_t lp)
 }
 
 // finds the first occurrence of a non-empty literal in [s, end)
-static const char* findliteral(const char* s, const char* end, const char* p, size_t lp)
+static const char* findliteral(lua_State* L, const char* s, const char* end, const char* p, size_t lp)
 {
+    luaV_mantlework(L, LUAV_MANTLEWORKUNIT); // MANTLE (0002): once per match, as match() does
+
     if (size_t(end - s) < lp)
         return NULL;
 
@@ -886,8 +910,12 @@ static const char* findliteral(const char* s, const char* end, const char* p, si
     // the first and the last characters are checked inline to avoid a memcmp call at most positions
     for (; s <= last; s++)
     {
-        if (s[0] == p[0] && s[lp - 1] == p[lp - 1] && memcmp(s, p, lp) == 0)
-            return s;
+        if (s[0] == p[0] && s[lp - 1] == p[lp - 1])
+        {
+            luaV_mantlework(L, lp); // MANTLE (0002)
+            if (memcmp(s, p, lp) == 0)
+                return s;
+        }
     }
 
     return NULL;
@@ -923,7 +951,7 @@ static int str_gsub(lua_State* L)
 
         while (n < max_s)
         {
-            const char* e = findliteral(src, ms.src_end, p, lp);
+            const char* e = findliteral(L, src, ms.src_end, p, lp); // MANTLE (0002): L
             if (!e)
                 break;
 
@@ -1185,6 +1213,12 @@ static int str_format(lua_State* L)
     return 1;
 }
 
+// MANTLE (0002): counts the comparison string.split is about to make: all of a long needle only if it starts alike
+static void splitwork(lua_State* L, const char* iter, const char* needle, size_t needleLen)
+{
+    luaV_mantlework(L, needleLen >= 256 && memcmp(iter, needle, 64) == 0 ? needleLen : 16);
+}
+
 static int str_split(lua_State* L)
 {
     size_t haystackLen;
@@ -1209,6 +1243,7 @@ static int str_split(lua_State* L)
 
             for (const char* iter = haystack; iter < end; iter++)
             {
+                luaV_mantlework(L, 256); // MANTLE (0002)
                 lua_pushlstring(L, iter, 1);
                 lua_rawseti(L, -2, ++numMatches);
             }
@@ -1229,6 +1264,7 @@ static int str_split(lua_State* L)
 
             for (const char* found; (found = (const char*)memchr(spanStart, sep, end - spanStart)) != NULL; spanStart = found + 1)
             {
+                luaV_mantlework(L, 256); // MANTLE (0002): each piece is looked up among all strings
                 lua_pushlstring(L, spanStart, found - spanStart);
                 lua_rawseti(L, -2, ++numMatches);
             }
@@ -1246,9 +1282,11 @@ static int str_split(lua_State* L)
 
                 for (const char* iter = haystack; iter <= last;)
                 {
+                    splitwork(L, iter, needle, needleLen); // MANTLE (0002)
                     // the first and the last characters are checked inline to avoid a memcmp call at most positions
                     if (iter[0] == needle[0] && iter[needleLen - 1] == needle[needleLen - 1] && memcmp(iter, needle, needleLen) == 0)
                     {
+                        luaV_mantlework(L, 256); // MANTLE (0002): each piece is looked up among all strings
                         lua_pushlstring(L, spanStart, iter - spanStart);
                         lua_rawseti(L, -2, ++numMatches);
 
@@ -1287,8 +1325,10 @@ static int str_split(lua_State* L)
             // nulls to be used in either of the haystack or the needle strings.
             // Most Lua string APIs allow embedded nulls, and this should be no
             // exception.
+            splitwork(L, iter, needle, needleLen); // MANTLE (0002)
             if (memcmp(iter, needle, needleLen) == 0)
             {
+                luaV_mantlework(L, 256); // MANTLE (0002): each piece is looked up among all strings
                 lua_pushinteger(L, ++numMatches);
                 lua_pushlstring(L, spanStart, iter - spanStart);
                 lua_settable(L, -3);
@@ -1764,6 +1804,7 @@ static int str_unpack(lua_State* L)
         pos += ntoalign; // skip alignment
         // stack space for item + next position
         luaL_checkstack(L, 2, "too many results");
+        luaV_mantlework(L, 256); // MANTLE (0002): each string read is looked up among all strings
         n++;
         switch (opt)
         {

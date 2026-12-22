@@ -704,9 +704,15 @@ bool FMantleCellLoaderRetryTest::RunTest(const FString& Parameters)
 	Fixture.Resolver->DownFor = 5;
 	Fixture.Fetcher->DropFirst.Add(LoaderFileB, 6);
 	Loader->SetWanted(TArray<int32>{ 1 });
+	TestFalse(TEXT("nothing has failed yet: the cell is on its way"), Loader->IsCellDelayed(1));
+	TestTrue(TEXT("after a first round of tries it is not coming for now"), PumpUntil([&]() { return Loader->IsCellDelayed(1) || Loader->IsCellReady(1); }) && Loader->IsCellDelayed(1));
+	TestFalse(TEXT("which is not a failure"), Loader->IsCellFailed(1));
 	TestTrue(TEXT("the cell is read once the API and the network are back"), PumpUntil([&]() { return Loader->IsCellReady(1) || Loader->IsCellFailed(1); }) && Loader->IsCellReady(1));
 	TestEqual(TEXT("after every API failure"), Fixture.Resolver->DownFor, 0);
 	TestEqual(TEXT("and every dropped download"), Fixture.Fetcher->DropFirst[LoaderFileB], 0);
+	FMantleCellContent Taken;
+	TestTrue(TEXT("it is taken"), Loader->TakeCell(1, Taken));
+	TestFalse(TEXT("and is late no more"), Loader->IsCellDelayed(1));
 
 	// Loading every cell at once keeps its bounded tries: the load fails and says so.
 	{

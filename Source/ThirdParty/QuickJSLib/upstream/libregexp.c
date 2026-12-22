@@ -99,6 +99,7 @@ typedef struct {
     uint8_t group_name_scope;
     int capture_count;
     int total_capture_count; /* -1 = not computed yet */
+    size_t mantle_polls; /* MANTLE (0005): see re_mantle_charge() */
     int has_named_captures; /* -1 = don't know, 0 = no, 1 = yes */
     void *opaque;
     DynBuf group_names;
@@ -707,6 +708,24 @@ static int re_parse_out_of_memory(REParseState *s)
     return re_parse_error(s, "out of memory");
 }
 
+/* MANTLE (0005): compiling never asked the interrupt handler, and several
+   steps below read or move everything parsed so far for each new term. Each
+   one counts its work here first, in the same polls as a match. Returns -1
+   with the error set when the handler says stop; js_compile_regexp() knows
+   the text. */
+static int re_mantle_charge(REParseState *s, size_t polls)
+{
+    s->mantle_polls += polls;
+    if (likely(s->mantle_polls < INTERRUPT_COUNTER_INIT))
+        return 0;
+    s->mantle_polls = 0;
+    if (lre_check_timeout(s->opaque))
+        return re_parse_error(s, "interrupted");
+    return 0;
+}
+/* a character set operation that walks the whole case table */
+#define RE_MANTLE_CASE_TABLE_POLLS 500
+
 /* If allow_overflow is false, return -1 in case of
    overflow. Otherwise return INT32_MAX. */
 static int parse_digits(const uint8_t **pp, bool allow_overflow)
@@ -1037,6 +1056,9 @@ static int parse_class_string_disjunction(REParseState *s, REStringList *cr,
                 goto fail;
             }
         }
+        /* MANTLE (0005): the strings can be made to share one hash */
+        if (re_mantle_charge(s, 1 + cr->n_strings / 16 + cr->cr.len / 32))
+            goto fail;
         if (re_string_add(cr, str.size / 4, (uint32_t *)str.buf)) {
             re_parse_out_of_memory(s);
             goto fail;
@@ -1099,6 +1121,9 @@ static int get_class_atom(REParseState *s, REStringList *cr,
         class_range:
             if (!cr)
                 goto default_escape;
+            /* MANTLE (0005) */
+            if (re_mantle_charge(s, s->ignore_case ? RE_MANTLE_CASE_TABLE_POLLS : 1))
+                return -1;
             if (cr_init_char_range(s, cr, c))
                 return -1;
             c += CLASS_RANGE_BASE;
@@ -1160,6 +1185,9 @@ static int get_class_atom(REParseState *s, REStringList *cr,
         case 'p':
         case 'P':
             if (s->is_unicode && cr) {
+                /* MANTLE (0005): builds the property's table every time */
+                if (re_mantle_charge(s, RE_MANTLE_CASE_TABLE_POLLS))
+                    return -1;
                 if (parse_unicode_property(s, cr, &p, (c == 'P'), s->unicode_sets))
                     return -1;
                 c = CLASS_RANGE_BASE;
@@ -1453,6 +1481,9 @@ static int re_parse_nested_class(REParseState *s, REStringList *cr, const uint8_
     for(;;) {
         if (*p == ']')
             break;
+        /* MANTLE (0005): adding one item copies the whole set so far */
+        if (re_mantle_charge(s, 1 + cr->cr.len / 32))
+            goto fail;
         if (*p == '[' && s->unicode_sets) {
             if (re_parse_nested_class(s, cr1, &p))
                 goto fail;
@@ -1492,6 +1523,9 @@ static int re_parse_nested_class(REParseState *s, REStringList *cr, const uint8_
                 }
                 if (s->ignore_case) {
                     CharRange cr2_s, *cr2 = &cr2_s;
+                    /* MANTLE (0005) */
+                    if (re_mantle_charge(s, RE_MANTLE_CASE_TABLE_POLLS))
+                        goto fail;
                     cr_init(cr2, s->opaque, lre_realloc);
                     if (cr_add_interval(cr2, c1, c2 + 1) ||
                         cr_regexp_canonicalize(cr2, s->is_unicode) ||
@@ -1532,6 +1566,9 @@ static int re_parse_nested_class(REParseState *s, REStringList *cr, const uint8_
                     } else {
                         goto invalid_operation;
                     }
+                    /* MANTLE (0005): walks the whole set so far */
+                    if (re_mantle_charge(s, 1 + (cr->cr.len + cr->hash_size) / 32))
+                        goto fail;
                     if (re_parse_class_set_operand(s, cr1, &p))
                         goto fail;
                     ret = re_string_list_op(cr, cr1, CR_OP_INTER);
@@ -1551,6 +1588,9 @@ static int re_parse_nested_class(REParseState *s, REStringList *cr, const uint8_
                         re_parse_error(s, "invalid operation in regular expression");
                         goto fail;
                     }
+                    /* MANTLE (0005): walks the whole set so far */
+                    if (re_mantle_charge(s, 1 + (cr->cr.len + cr->hash_size) / 32))
+                        goto fail;
                     if (re_parse_class_set_operand(s, cr1, &p))
                         goto fail;
                     ret = re_string_list_op(cr, cr1, CR_OP_SUB);
@@ -1901,6 +1941,9 @@ static int re_parse_term(REParseState *s, bool is_backward_dir)
        still be NULL: stop before computing positions inside it */
     if (dbuf_error(&s->byte_code))
         return re_parse_out_of_memory(s);
+    /* MANTLE (0005) */
+    if (re_mantle_charge(s, 1))
+        return -1;
 
     last_atom_start = -1;
     last_capture_count = 0;
@@ -2116,8 +2159,14 @@ static int re_parse_term(REParseState *s, bool is_backward_dir)
                         goto parse_class_atom;
                 }
                 is_forward = false;
+                /* MANTLE (0005): reads every group name so far, twice */
+                if (re_mantle_charge(s, s->group_names.size / 32))
+                    return -1;
                 n = find_group_name(s, s->u.tmp_buf, false);
                 if (n == 0) {
+                    /* MANTLE (0005): reads the whole pattern, twice */
+                    if (re_mantle_charge(s, (s->buf_end - s->buf_start) / 32))
+                        return -1;
                     /* no capture name parsed before, try to look
                        after (inefficient, but hopefully not common */
                     n = re_parse_captures(s, &dummy_res, s->u.tmp_buf, false);
@@ -2307,6 +2356,9 @@ static int re_parse_term(REParseState *s, bool is_backward_dir)
             if (last_atom_start < 0) {
                 return re_parse_error(s, "nothing to repeat");
             }
+            /* MANTLE (0005): reads and moves the whole atom */
+            if (re_mantle_charge(s, (s->byte_code.size - last_atom_start) / 64))
+                return -1;
             {
                 bool need_capture_init, add_zero_advance_check;
                 int len, pos;
@@ -2444,6 +2496,9 @@ static int re_parse_alternative(REParseState *s, bool is_backward_dir)
                speed is not really critical here) */
             end = s->byte_code.size;
             term_size = end - term_start;
+            /* MANTLE (0005): moves all the terms so far */
+            if (re_mantle_charge(s, (end - start) / 256))
+                return -1;
             if (dbuf_claim(&s->byte_code, term_size))
                 return re_parse_out_of_memory(s);
             memmove(s->byte_code.buf + start + term_size,
@@ -2470,6 +2525,9 @@ static int re_parse_disjunction(REParseState *s, bool is_backward_dir)
         s->buf_ptr++;
 
         len = s->byte_code.size - start;
+        /* MANTLE (0005): moves all the alternatives so far */
+        if (re_mantle_charge(s, len / 256))
+            return -1;
 
         /* insert a split before the first alternative */
         if (dbuf_insert(&s->byte_code, start, 5)) {
@@ -2841,6 +2899,7 @@ static intptr_t lre_exec_backtrack(REExecContext *s, uint8_t **capture,
     uint32_t val, c, idx;
     const uint8_t *cbuf_end;
     StackElem *sp, *bp, *stack_end;
+    int steps = 64; /* MANTLE (0005): see MANTLE_STEP() */
 #ifdef DUMP_EXEC
     const uint8_t *pc_start = pc; /* TEST */
 #endif
@@ -2873,12 +2932,26 @@ static intptr_t lre_exec_backtrack(REExecContext *s, uint8_t **capture,
         capture[idx] = (value);                         \
     }
 
+    /* MANTLE (0005): upstream polls where a match backtracks or loops. Between
+       two of those it can run any length of plain pattern, compare a whole
+       capture (back references) or search the stack (SAVE_CAPTURE_CHECK), so
+       64 steps of any of these count as one more poll. */
+#define MANTLE_STEP()                                   \
+    {                                                   \
+        if (unlikely(--steps <= 0)) {                   \
+            steps = 64;                                 \
+            if (lre_poll_timeout(s))                    \
+                return LRE_RET_TIMEOUT;                 \
+        }                                               \
+    }
+
     /* avoid saving the previous value if already saved */
 #define SAVE_CAPTURE_CHECK(idx, value)          \
     {                                           \
         StackElem *sp1;                         \
         sp1 = sp;                               \
         for(;;) {                               \
+            MANTLE_STEP(); /* MANTLE (0005) */  \
             if (sp1 > bp) {                             \
                 if (sp1[-2].val == idx)                 \
                     break;                              \
@@ -2899,6 +2972,7 @@ static intptr_t lre_exec_backtrack(REExecContext *s, uint8_t **capture,
     printf("%5s %5s %5s %5s %s\n", "PC", "CP", "BP", "SP", "OPCODE");
 #endif    
     for(;;) {
+        MANTLE_STEP(); /* MANTLE (0005) */
         opcode = *pc++;
 #ifdef DUMP_EXEC
         printf("%5ld %5ld %5ld %5ld %s\n",
@@ -3259,6 +3333,7 @@ static intptr_t lre_exec_backtrack(REExecContext *s, uint8_t **capture,
                             opcode == REOP_back_reference_i) {
                             cptr1 = cptr1_start;
                             while (cptr1 < cptr1_end) {
+                                MANTLE_STEP(); /* MANTLE (0005) */
                                 if (cptr >= cbuf_end)
                                     goto no_match;
                                 GET_CHAR(c1, cptr1, cptr1_end, cbuf_type);
@@ -3273,6 +3348,7 @@ static intptr_t lre_exec_backtrack(REExecContext *s, uint8_t **capture,
                         } else {
                             cptr1 = cptr1_end;
                             while (cptr1 > cptr1_start) {
+                                MANTLE_STEP(); /* MANTLE (0005) */
                                 if (cptr == s->cbuf)
                                     goto no_match;
                                 GET_PREV_CHAR(c1, cptr1, cptr1_start, cbuf_type);
@@ -3421,6 +3497,8 @@ int lre_exec(uint8_t **capture,
     }
 
     ret = lre_exec_backtrack(s, capture, bc_buf + RE_HEADER_LEN, cptr);
+    /* MANTLE (0005) */
+    lre_mantle_note_work(s->opaque, INTERRUPT_COUNTER_INIT - s->interrupt_counter);
 
     if (s->stack_buf != s->static_stack_buf)
         lre_realloc(s->opaque, s->stack_buf, 0);

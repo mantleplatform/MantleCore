@@ -1201,7 +1201,9 @@ JS_EXTERN void JS_SetInterruptHandler(JSRuntime *rt, JSInterruptHandler *cb, voi
    embedder's wall-clock check inside it sees a loop of heavy native calls ten
    times sooner. Budgets counted in handler calls keep upstream's unit by
    counting JS_MANTLE_INTERRUPTS_PER_BUDGET_UNIT calls as one. libregexp.c's
-   own INTERRUPT_COUNTER_INIT is lowered to the same value. */
+   own INTERRUPT_COUNTER_INIT is lowered to the same value.
+   MANTLE (0005): it also runs early, a few times per millisecond at most,
+   when the polls come slowly because each one stands for a lot of work. */
 #define JS_MANTLE_INTERRUPT_COUNTER_INIT 1000
 #define JS_MANTLE_INTERRUPTS_PER_BUDGET_UNIT (10000 / JS_MANTLE_INTERRUPT_COUNTER_INIT)
 /* if can_block is true, Atomics.wait() can be used */

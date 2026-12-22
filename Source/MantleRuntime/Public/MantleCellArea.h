@@ -27,6 +27,8 @@ struct FMantleCellAreaState
 	int32 Failed = 0;
 	/** Of them: wanted by the streamer's player and not standing yet (loading, waiting for assets, waiting to be built, being taken down, or in the backlog). */
 	int32 Pending = 0;
+	/** Of them: wanted, but a first round of tries failed on the network (FMantleCellLoader::IsCellDelayed). Still asked for, not counted in Pending: nothing should wait for them. */
+	int32 Delayed = 0;
 	/** The streamer has not read its index yet: what the cells are doing is not known. Counted as nothing standing. */
 	bool bUnknown = false;
 	/** The streamer has built or taken down a cell since it last planned, so which cells are wanted may change at its next tick. */
@@ -54,7 +56,7 @@ class MANTLERUNTIME_API FMantleCellArea
 {
 public:
 	/**
-	 * Fills State for Query and Serial (changes whenever a piece is built, a cell stands or is taken down or fails: an answer is the same while it is), and returns
+	 * Fills State for Query and Serial (changes whenever a piece is built, a cell stands or is taken down, fails or is delayed: an answer is the same while it is), and returns
 	 * true; false when this world has no cells to wait for here.
 	 */
 	using FResolver = TFunction<bool(UWorld* World, const FMantleCellAreaQuery& Query, FMantleCellAreaState& OutState, uint64& OutSerial)>;

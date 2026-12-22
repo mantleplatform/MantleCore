@@ -295,6 +295,8 @@ typedef struct global_State
     uint32_t lastprotoid;
     uint32_t lastclassid;
 
+    size_t mantlework; // MANTLE (0002): native work done since the last interrupt it caused, in bytes (luaV_mantlework)
+
 #ifdef LUAI_GCMETRICS
     GCMetrics gcmetrics;
 #endif

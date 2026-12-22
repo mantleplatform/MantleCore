@@ -623,6 +623,10 @@ public:
 	 */
 	static void DataStoreReadAsync(const FString& Scope, const FString& PlayerId, const FString& Key,
 		FMantleApiCallback OnDone);
+	/** The same read, which also answers (as "landed") whether a change this server sent since it last knew the key at LandedSince, and got no
+	    answer to, was made. A backend older than this answers 400. */
+	static void DataStoreReadLandedAsync(const FString& Scope, const FString& PlayerId, const FString& Key, int64 LandedSince,
+		FMantleApiCallback OnDone);
 	/** Bounded prefix export, in key order; the backend clamps Limit to at most
 	    datastore.MaxKeysPerSubject (1024), and treats 0 or less as 100. Cursor is empty for the
 	    first page, or the "nextCursor" the previous page's response carried: a response

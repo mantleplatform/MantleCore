@@ -1063,6 +1063,12 @@ void FMantleAssetStore::Finalize(
 		Error = FString::Printf(TEXT("the response is larger than the asset's %lld bytes"), Sink->GetMaxBytes());
 		bRetryable = false;
 	}
+	else if (!bWritten && (bHttpOk || !Result.bConnected))
+	{
+		// Before the network's own failures: a write that fails makes the HTTP layer drop the transfer, which arrives as "not connected". A full or read-only disk is
+		// not the network's fault: a few tries, then a failure for good (bTransient stays false), so nobody downloads the file again and again.
+		Error = FString::Printf(TEXT("could not write %s (is the disk full or read-only?)"), *Sink->GetPath());
+	}
 	else if (!bHttpOk)
 	{
 		Error = Result.bConnected
@@ -1070,10 +1076,6 @@ void FMantleAssetStore::Finalize(
 			: (Result.Error.IsEmpty() ? FString(TEXT("no response")) : Result.Error);
 		bRetryable = MantleAssetStoreIsRetryable(Result);
 		bTransient = bRetryable;
-	}
-	else if (!bWritten)
-	{
-		Error = FString::Printf(TEXT("could not write %s"), *Sink->GetPath());
 	}
 	else if (Actual != Hash.Digest)
 	{

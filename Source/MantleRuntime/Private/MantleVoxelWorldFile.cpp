@@ -312,17 +312,9 @@ bool FMantleVoxelWorldFile::ApplyTo(FMantleVoxelGrid& Grid, int32* OutUnknownIds
 		{
 			continue;
 		}
+		// Never a guess: a name the world does not have may be a type that was renamed, but as likely one that was removed with another in its place.
 		const int32 Named = Grid.GetTypes().FindId(Name);
-		if (Named > 0)
-		{
-			IdOf[Id] = Named;
-		}
-		else if (Id < TypeCount && TypeNames.Contains(Grid.GetTypes().Get(uint8(Id)).Name.ToString()))
-		{
-			// The name is gone, and its place in the list now belongs to another type the file knows: the type was removed.
-			// (A type the file does not know in its place is the same one renamed, and keeps the id.)
-			IdOf[Id] = INDEX_NONE;
-		}
+		IdOf[Id] = Named > 0 ? Named : INDEX_NONE;
 	}
 	bool bLost[256] = {};
 	int32 Unknown = 0;

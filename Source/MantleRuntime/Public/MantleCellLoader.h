@@ -149,6 +149,15 @@ public:
 	/** Stream mode: this cell can never be read (a file was rejected, missing, or unreadable; a network failure is retried instead); why is in Describe lines of the log and FailureOf. */
 	bool IsCellFailed(int32 CellIndex) const { return CellStreams.IsValidIndex(CellIndex) && CellStreams[CellIndex].bFailed; }
 
+	/**
+	 * Stream mode: this cell is not coming for now. A first round of tries failed on the network, the server or the API; it is still asked for behind the scenes while it
+	 * is wanted, but nobody should wait for it (a hold). True until the cell is taken, or until it is wanted anew a good while after its last failure (it then gets a fresh round).
+	 */
+	bool IsCellDelayed(int32 CellIndex) const;
+
+	/** Counts the times a cell became delayed or stopped being so. */
+	uint32 GetDelaySerial() const { return DelaySerial; }
+
 	/** Stream mode: the cell index, once OnIndex has fired. */
 	const FMantleCellIndex& GetIndex() const { return Index; }
 	bool IsIndexReady() const { return bIndexRead; }
@@ -206,6 +215,8 @@ private:
 		int32 FileCount = 0;
 		bool bWanted = false;
 		bool bFailed = false;
+		/** When its last round of tries failed for now; 0 when none has since the cell was last taken (IsCellDelayed). */
+		double DelayedAt = 0.0;
 	};
 
 	/** One asset the load needs: the index (CellIndex INDEX_NONE) or a cell file. */
@@ -256,6 +267,7 @@ private:
 	void RebuildFileOrder();
 	void DropFile(FFile& File);
 	void FailCell(int32 CellIndex, const FFile& File, const FString& Message);
+	void NoteCellDelayed(int32 CellIndex);
 
 	/** Fails the whole load with what went wrong (once; the first problem is the one reported). */
 	void Fail(const FString& Path, const FString& Message);
@@ -288,6 +300,7 @@ private:
 	bool bStream = false;
 	bool bIndexReadyPending = false;
 	int32 FilesReadTotal = 0;
+	uint32 DelaySerial = 0;
 
 	/** A resolved URL older than this is resolved again before it is used (signed URLs do not last). */
 	static constexpr double UrlLifetimeSeconds = 600.0;

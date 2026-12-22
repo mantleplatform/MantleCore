@@ -21,6 +21,9 @@ static int foreachi(lua_State* L)
     int n = lua_objlen(L, 1);
     for (i = 1; i <= n; i++)
     {
+        // MANTLE (0002): a C callback asks no interrupt of its own
+        if (clvalue(L->base + 1)->isC)
+            luaV_mantlework(L, LUAV_MANTLEWORKUNIT);
         lua_pushvalue(L, 2);   // function
         lua_pushinteger(L, i); // 1st argument
         lua_rawgeti(L, 1, i);  // 2nd argument
@@ -39,6 +42,9 @@ static int foreach (lua_State* L)
     lua_pushnil(L); // first key
     while (lua_next(L, 1))
     {
+        // MANTLE (0002): a C callback asks no interrupt of its own
+        if (clvalue(L->base + 1)->isC)
+            luaV_mantlework(L, LUAV_MANTLEWORKUNIT);
         lua_pushvalue(L, 2);  // function
         lua_pushvalue(L, -3); // key
         lua_pushvalue(L, -3); // value
@@ -197,6 +203,8 @@ static void moveelements(lua_State* L, int srct, int dstt, int f, int e, int t, 
     }
     else
     {
+        luaV_mantlework(L, size_t(n) * 32); // MANTLE (0002): one hash lookup per element, unlike the array copy above
+
         if (t > e || t <= f || dst != src)
         {
             for (int i = 0; i < n; ++i)
@@ -311,6 +319,7 @@ static void addfield(lua_State* L, luaL_Strbuf* b, int i, LuaTable* t)
     }
     else
     {
+        luaV_mantlework(L, 256); // MANTLE (0002): turning a number into text looks it up among all strings
         int tt = lua_rawgeti(L, 1, i);
         if (tt != LUA_TSTRING && tt != LUA_TNUMBER)
             luaL_error(L, "invalid value (%s) at index %d in table for 'concat'", luaL_typename(L, -1), i);
@@ -398,6 +407,10 @@ static int sort_func(lua_State* L, const TValue* l, const TValue* r)
 {
     LUAU_ASSERT(L->top == L->base + 2); // table, function
 
+    // MANTLE (0002): a C comparator (string.reverse, say) asks no interrupt of its own
+    if (clvalue(&L->base[1])->isC)
+        luaV_mantlework(L, LUAV_MANTLEWORKUNIT);
+
     setobj2s(L, L->top, &L->base[1]);
     setobj2s(L, L->top + 1, l);
     setobj2s(L, L->top + 2, r);
@@ -426,6 +439,8 @@ inline int sort_less(lua_State* L, LuaTable* t, int i, int j, SortPredicate pred
     TValue* arr = t->array;
     int n = t->sizearray;
     LUAU_ASSERT(unsigned(i) < unsigned(n) && unsigned(j) < unsigned(n)); // contract maintained in sort_less after predicate call
+
+    luaV_mantlework(L, 16); // MANTLE (0002): luaV_lessthan adds the length of long strings
 
     int res = pred(L, &arr[i], &arr[j]);
 
@@ -649,6 +664,10 @@ static int tfind(lua_State* L)
             break;
 
         StkId v = L->base + 1;
+
+        // MANTLE (0002): comparing objects may call a C metamethod
+        if (iscollectable(v) && !ttisstring(v))
+            luaV_mantlework(L, 4096);
 
         if (equalobj(L, v, e))
         {

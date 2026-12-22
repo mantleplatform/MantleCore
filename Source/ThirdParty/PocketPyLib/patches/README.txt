@@ -878,4 +878,7 @@ whole-collection costs; allocator backend, callback ordering and every charge ar
       bytes that are not UTF-8, changed builtins, very long jumps, more than
       255 written arguments, denied name and error allocations and randint over
       the whole 64-bit range no longer abort, overflow or read past the end.
+    - class numbers (py_Type) are 16 bits and classes are never freed: a class
+      statement past 32000 types in one VM raises RuntimeError. Every other
+      type is made natively while the VM starts.
     Covered by MantlePocketPySandboxTest.cpp (Mantle.Script.PythonSandbox).
