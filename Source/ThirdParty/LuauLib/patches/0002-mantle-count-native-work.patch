@@ -46,7 +46,7 @@ index 940449f6e..93c75d5ce 100644
      GCMetrics gcmetrics;
  #endif
 diff --git a/VM/src/lstrlib.cpp b/VM/src/lstrlib.cpp
-index dfe8c4733..814995f88 100644
+index dfe8c4733..d38bd2d4f 100644
 --- a/VM/src/lstrlib.cpp
 +++ b/VM/src/lstrlib.cpp
 @@ -3,6 +3,7 @@
@@ -146,7 +146,7 @@ index dfe8c4733..814995f88 100644
 -static const char* findliteral(const char* s, const char* end, const char* p, size_t lp)
 +static const char* findliteral(lua_State* L, const char* s, const char* end, const char* p, size_t lp)
  {
-+    luaV_mantlework(L, LUAV_MANTLEWORKUNIT); // MANTLE (0002): once per match, as match() does
++    luaV_mantlework(L, 64); // MANTLE (0002): once per match
 +
      if (size_t(end - s) < lp)
          return NULL;
@@ -236,7 +236,7 @@ index dfe8c4733..814995f88 100644
          switch (opt)
          {
 diff --git a/VM/src/ltablib.cpp b/VM/src/ltablib.cpp
-index 7eedb5046..745a3d869 100644
+index 7eedb5046..5241f8012 100644
 --- a/VM/src/ltablib.cpp
 +++ b/VM/src/ltablib.cpp
 @@ -21,6 +21,9 @@ static int foreachi(lua_State* L)
@@ -245,7 +245,7 @@ index 7eedb5046..745a3d869 100644
      {
 +        // MANTLE (0002): a C callback asks no interrupt of its own
 +        if (clvalue(L->base + 1)->isC)
-+            luaV_mantlework(L, LUAV_MANTLEWORKUNIT);
++            luaV_mantlework(L, LUAV_MANTLECALLWORK);
          lua_pushvalue(L, 2);   // function
          lua_pushinteger(L, i); // 1st argument
          lua_rawgeti(L, 1, i);  // 2nd argument
@@ -255,7 +255,7 @@ index 7eedb5046..745a3d869 100644
      {
 +        // MANTLE (0002): a C callback asks no interrupt of its own
 +        if (clvalue(L->base + 1)->isC)
-+            luaV_mantlework(L, LUAV_MANTLEWORKUNIT);
++            luaV_mantlework(L, LUAV_MANTLECALLWORK);
          lua_pushvalue(L, 2);  // function
          lua_pushvalue(L, -3); // key
          lua_pushvalue(L, -3); // value
@@ -282,7 +282,7 @@ index 7eedb5046..745a3d869 100644
  
 +    // MANTLE (0002): a C comparator (string.reverse, say) asks no interrupt of its own
 +    if (clvalue(&L->base[1])->isC)
-+        luaV_mantlework(L, LUAV_MANTLEWORKUNIT);
++        luaV_mantlework(L, LUAV_MANTLECALLWORK);
 +
      setobj2s(L, L->top, &L->base[1]);
      setobj2s(L, L->top + 1, l);
@@ -296,22 +296,37 @@ index 7eedb5046..745a3d869 100644
      int res = pred(L, &arr[i], &arr[j]);
  
      // predicate call may resize the table, which is invalid
-@@ -650,6 +665,10 @@ static int tfind(lua_State* L)
+@@ -595,6 +610,16 @@ static int tcreate(lua_State* L)
+     return 1;
+ }
+ 
++// MANTLE (0002): what comparing v with one element costs: next to nothing, unless v has a C __eq, which asks no interrupt of its own
++static size_t tfindwork(lua_State* L, const TValue* v)
++{
++    LuaTable* mt = ttistable(v) ? hvalue(v)->metatable : ttisuserdata(v) ? uvalue(v)->metatable : NULL;
++    const TValue* tm = fasttm(L, mt, TM_EQ);
++    if (!tm || !ttisfunction(tm) || !clvalue(tm)->isC)
++        return 16;
++    return ttisuserdata(v) ? 1024 : LUAV_MANTLECALLWORK; // a userdata's __eq is the host's own, and quick
++}
++
+ static int tfind(lua_State* L)
+ {
+     int init = 1;
+@@ -650,6 +675,8 @@ static int tfind(lua_State* L)
  
          StkId v = L->base + 1;
  
-+        // MANTLE (0002): comparing objects may call a C metamethod
-+        if (iscollectable(v) && !ttisstring(v))
-+            luaV_mantlework(L, 4096);
++        luaV_mantlework(L, tfindwork(L, v)); // MANTLE (0002)
 +
          if (equalobj(L, v, e))
          {
              lua_pushinteger(L, i);
 diff --git a/VM/src/lvm.h b/VM/src/lvm.h
-index 44e1057be..305943761 100644
+index 44e1057be..777677660 100644
 --- a/VM/src/lvm.h
 +++ b/VM/src/lvm.h
-@@ -11,6 +11,18 @@
+@@ -11,6 +11,20 @@
  
  #define equalobj(L, o1, o2) (ttype(o1) == ttype(o2) && luaV_equalval(L, o1, o2))
  
@@ -319,6 +334,8 @@ index 44e1057be..305943761 100644
 +// per LUAV_MANTLEWORKUNIT of it. The interrupt may raise, so use it only where an error may be raised; it never yields and
 +// never moves the stack. `L` is used more than once.
 +#define LUAV_MANTLEWORKUNIT size_t(16 * 1024)
++// One call of a C function. An interrupt is also a step of the host's budget, so a charge has to stay below the time the work takes.
++#define LUAV_MANTLECALLWORK size_t(4096)
 +#define luaV_mantlework(L, bytes) \
 +    { \
 +        if (LUAU_UNLIKELY((L->global->mantlework += size_t(bytes)) >= LUAV_MANTLEWORKUNIT)) \
@@ -375,7 +392,7 @@ index 4abccd2bd..a57124c1d 100644
                      pc += !(luaV_strcmp(tsvalue(ra), tsvalue(rb)) < 0) ? LUAU_INSN_D(insn) : 1;
                      VM_ASSERT_PC(pc);
 diff --git a/VM/src/lvmutils.cpp b/VM/src/lvmutils.cpp
-index 5de549a7d..4d5d4e7a8 100644
+index 5de549a7d..44ec238e2 100644
 --- a/VM/src/lvmutils.cpp
 +++ b/VM/src/lvmutils.cpp
 @@ -21,6 +21,26 @@ LUAU_FASTFLAG(DebugLuauUserDefinedClassesRuntime)
@@ -411,7 +428,7 @@ index 5de549a7d..4d5d4e7a8 100644
      }
 +    // MANTLE (0002): a C metamethod asks no interrupt of its own, and table.sort calls it once per comparison
 +    if (ttisfunction(tm1) && clvalue(tm1)->isC)
-+        luaV_mantlework(L, LUAV_MANTLEWORKUNIT);
++        luaV_mantlework(L, LUAV_MANTLECALLWORK);
      callTMres(L, L->top, tm1, p1, p2);
      return !l_isfalse(L->top);
  }
@@ -456,7 +473,7 @@ index 5de549a7d..4d5d4e7a8 100644
          int n = 2; // number of elements handled in this pass (at least 2)
          if (!(ttisstring(top - 2) || ttisnumber(top - 2)) || !tostring(L, top - 1))
          {
-+            luaV_mantlework(L, 4096); // MANTLE (0002): one `a .. b .. c` can call a C metamethod per operand
++            luaV_mantlework(L, LUAV_MANTLECALLWORK); // MANTLE (0002): one `a .. b .. c` can call a C metamethod per operand
              if (!call_binTM(L, top - 2, top - 1, top - 2, TM_CONCAT))
                  luaG_concaterror(L, top - 2, top - 1);
          }

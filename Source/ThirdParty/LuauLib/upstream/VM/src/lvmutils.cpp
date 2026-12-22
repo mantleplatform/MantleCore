@@ -378,7 +378,7 @@ static int call_orderTM(lua_State* L, const TValue* p1, const TValue* p2, TMS ev
     }
     // MANTLE (0002): a C metamethod asks no interrupt of its own, and table.sort calls it once per comparison
     if (ttisfunction(tm1) && clvalue(tm1)->isC)
-        luaV_mantlework(L, LUAV_MANTLEWORKUNIT);
+        luaV_mantlework(L, LUAV_MANTLECALLWORK);
     callTMres(L, L->top, tm1, p1, p2);
     return !l_isfalse(L->top);
 }
@@ -505,7 +505,7 @@ void luaV_concat(lua_State* L, int total, int last)
         int n = 2; // number of elements handled in this pass (at least 2)
         if (!(ttisstring(top - 2) || ttisnumber(top - 2)) || !tostring(L, top - 1))
         {
-            luaV_mantlework(L, 4096); // MANTLE (0002): one `a .. b .. c` can call a C metamethod per operand
+            luaV_mantlework(L, LUAV_MANTLECALLWORK); // MANTLE (0002): one `a .. b .. c` can call a C metamethod per operand
             if (!call_binTM(L, top - 2, top - 1, top - 2, TM_CONCAT))
                 luaG_concaterror(L, top - 2, top - 1);
         }

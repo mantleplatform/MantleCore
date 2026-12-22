@@ -22,7 +22,9 @@ Two source changes since then, to be replayed in order:
     foreachi, find, concat, the slow path of move / insert / remove, string
     comparison and concatenation, and reading a number out of a string.
     Results are the same. A host whose interrupt counts its calls sees more of
-    them. Functions that are linear in one size per call are left alone: the
+    them, so a flat charge per element must stay well below the time that
+    element takes (table.find charges more than a few bytes only for a value
+    with a C __eq). Functions that are linear in one size per call are left alone: the
     host's interrupt looks at the clock often enough to stop a loop of them.
     Marked "MANTLE (0002)".
 

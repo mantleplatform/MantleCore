@@ -891,7 +891,7 @@ static bool isliteralpattern(const char* p, size_t lp)
 // finds the first occurrence of a non-empty literal in [s, end)
 static const char* findliteral(lua_State* L, const char* s, const char* end, const char* p, size_t lp)
 {
-    luaV_mantlework(L, LUAV_MANTLEWORKUNIT); // MANTLE (0002): once per match, as match() does
+    luaV_mantlework(L, 64); // MANTLE (0002): once per match
 
     if (size_t(end - s) < lp)
         return NULL;

@@ -15,6 +15,8 @@
 // per LUAV_MANTLEWORKUNIT of it. The interrupt may raise, so use it only where an error may be raised; it never yields and
 // never moves the stack. `L` is used more than once.
 #define LUAV_MANTLEWORKUNIT size_t(16 * 1024)
+// One call of a C function. An interrupt is also a step of the host's budget, so a charge has to stay below the time the work takes.
+#define LUAV_MANTLECALLWORK size_t(4096)
 #define luaV_mantlework(L, bytes) \
     { \
         if (LUAU_UNLIKELY((L->global->mantlework += size_t(bytes)) >= LUAV_MANTLEWORKUNIT)) \
