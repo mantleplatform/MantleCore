@@ -1084,19 +1084,19 @@ bool FMantleCellStreamer::BuildOne()
 		SlicePlace.Entities.Reset();
 	}
 
-	for (const TPair<FString, AActor*>& Pair : Built.Actors)
+	for (const TPair<FString, TWeakObjectPtr<AActor>>& Pair : Built.Actors)
 	{
-		if (IsValid(Pair.Value))
+		if (AActor* const Actor = Pair.Value.Get())
 		{
-			Cell.Actors.Add(Pair.Value);
+			Cell.Actors.Add(Actor);
 			if (EntityId != BaseId)
 			{
-				Cell.PieceActors.Add(BaseId, Pair.Value);
+				Cell.PieceActors.Add(BaseId, Actor);
 			}
 			if (PieceBuilt)
 			{
 				Cell.EntityIds.AddUnique(BaseId);
-				PieceBuilt(BaseId, EntityName, Pair.Value);
+				PieceBuilt(BaseId, EntityName, Actor);
 			}
 		}
 	}

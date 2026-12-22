@@ -1,48 +1,106 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantlePlaceFreezePlan.h"
 
-namespace MantlePlaceFreezePlanPrivate
-{
-	/** The entity's transform in the world: its own, then each ancestor's, innermost first (a bad place's parent loop ends at the entity count). */
-	FTransform ComposeWorld(const FMantleEntity& Entity, const TMap<FString, const FMantleEntity*>& ById, const int32 Limit)
-	{
-		FTransform World = Entity.Transform;
-		FString ParentId = Entity.Parent;
-		for (int32 Depth = 0; !ParentId.IsEmpty() && Depth < Limit; ++Depth)
-		{
-			const FMantleEntity* const* Parent = ById.Find(ParentId);
-			if (!Parent)
-			{
-				break;
-			}
-			World = World * (*Parent)->Transform;
-			ParentId = (*Parent)->Parent;
-		}
-		return World;
-	}
-}
-
 FMantlePlaceFreezePlan FMantlePlaceFreezePlan::Make(const FMantlePlace& Place)
 {
-	using namespace MantlePlaceFreezePlanPrivate;
 	FMantlePlaceFreezePlan Plan;
-	TMap<FString, const FMantleEntity*> EntityById;
-	EntityById.Reserve(Place.Entities.Num());
-	for (const FMantleEntity& Entity : Place.Entities)
+	const TArray<FMantleEntity>& Entities = Place.Entities;
+	const int32 Count = Entities.Num();
+	TMap<FString, int32> IndexById;
+	IndexById.Reserve(Count);
+	for (int32 Index = 0; Index < Count; ++Index)
 	{
-		EntityById.Add(Entity.Id, &Entity);
-	}
-	const int32 Limit = Place.Entities.Num();
-	Plan.AllWorld.Reserve(Place.Entities.Num());
-	for (const FMantleEntity& Entity : Place.Entities)
-	{
-		Plan.AllWorld.Add(Entity.Id, ComposeWorld(Entity, EntityById, Limit));
+		IndexById.Add(Entities[Index].Id, Index);
 	}
 
-	TSet<const FMantleEntity*> GroupSet;
-	TArray<const FMantleEntity*> Groups;
-	for (const FMantleEntity& Entity : Place.Entities)
+	// Every entity's parent, and whether its chain is broken there (the parent it names is not in the place, or the chain comes back to itself; the parser refuses both).
+	TArray<int32> ParentOf;
+	ParentOf.Init(INDEX_NONE, Count);
+	TBitArray<> Broken(false, Count);
+	for (int32 Index = 0; Index < Count; ++Index)
 	{
+		if (Entities[Index].Parent.IsEmpty())
+		{
+			continue;
+		}
+		if (const int32* Parent = IndexById.Find(Entities[Index].Parent))
+		{
+			ParentOf[Index] = *Parent;
+		}
+		else
+		{
+			Broken[Index] = true;
+		}
+	}
+
+	// Parents before children, each entity walked once: what an entity needs from above it is then worked out from its parent's answer. A walk to the root for each
+	// entity would take a deep chain's length squared, and freeze every server and client that loads it.
+	enum class EWalk : uint8 { None, OnWalk, Done };
+	TArray<EWalk> WalkState;
+	WalkState.Init(EWalk::None, Count);
+	TArray<int32> Order;
+	Order.Reserve(Count);
+	TArray<int32> Walk;
+	for (int32 Start = 0; Start < Count; ++Start)
+	{
+		Walk.Reset();
+		int32 Current = Start;
+		while (Current != INDEX_NONE && WalkState[Current] == EWalk::None)
+		{
+			WalkState[Current] = EWalk::OnWalk;
+			Walk.Add(Current);
+			Current = ParentOf[Current];
+		}
+		if (Current != INDEX_NONE && WalkState[Current] == EWalk::OnWalk)
+		{
+			// A loop: cut where it closes.
+			ParentOf[Walk.Last()] = INDEX_NONE;
+			Broken[Walk.Last()] = true;
+		}
+		for (int32 At = Walk.Num() - 1; At >= 0; --At)
+		{
+			WalkState[Walk[At]] = EWalk::Done;
+			Order.Add(Walk[At]);
+		}
+	}
+
+	// Where each entity stands: its own transform, then each ancestor's, innermost first. Past ExactDepth ancestors the rest is taken from the next one's own answer, so a
+	// deep chain costs no more than a shallow one. (Not from the parent's straight away: with turned and unevenly scaled Groups the order of multiplying shows.)
+	constexpr int32 ExactDepth = 64;
+	TArray<FTransform> World;
+	World.SetNum(Count);
+	// A Group that is not dynamic, under nothing but such Groups.
+	TBitArray<> StaticGroup(false, Count);
+	for (const int32 Index : Order)
+	{
+		const FMantleEntity& Entity = Entities[Index];
+		FTransform Composed = Entity.Transform;
+		int32 Ancestor = ParentOf[Index];
+		for (int32 Depth = 0; Depth < ExactDepth && Ancestor != INDEX_NONE; ++Depth)
+		{
+			Composed = Composed * Entities[Ancestor].Transform;
+			Ancestor = ParentOf[Ancestor];
+		}
+		if (Ancestor != INDEX_NONE)
+		{
+			Composed = Composed * World[Ancestor];
+		}
+		World[Index] = Composed;
+		const int32 Parent = ParentOf[Index];
+		StaticGroup[Index] = Entity.Type == EMantleEntityType::Group && !Entity.bDynamic && !Broken[Index]
+			&& (Parent == INDEX_NONE || StaticGroup[Parent]);
+	}
+	Plan.AllWorld.Reserve(Count);
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		Plan.AllWorld.Add(Entities[Index].Id, World[Index]);
+	}
+
+	TBitArray<> GroupListed(false, Count);
+	TArray<int32> Groups;
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		const FMantleEntity& Entity = Entities[Index];
 		const bool bMesh = Entity.Type == EMantleEntityType::StaticMesh || Entity.Type == EMantleEntityType::InstancedMesh;
 		const bool bTerrain = Entity.Type == EMantleEntityType::Terrain;
 		const bool bScatter = Entity.Type == EMantleEntityType::Scatter;
@@ -52,43 +110,31 @@ FMantlePlaceFreezePlan FMantlePlaceFreezePlan::Make(const FMantlePlace& Place)
 		{
 			continue;
 		}
-
-		// Every ancestor, innermost first, as long as each is a Group that isn't dynamic. The parser refuses parent loops; the Contains check only
-		// keeps a bad place from hanging.
-		TArray<const FMantleEntity*> Ancestors;
-		bool bStaticChain = true;
-		for (FString ParentId = Entity.Parent; !ParentId.IsEmpty(); )
-		{
-			const FMantleEntity* const* Parent = EntityById.Find(ParentId);
-			if (!Parent || (*Parent)->Type != EMantleEntityType::Group || (*Parent)->bDynamic
-				|| *Parent == &Entity || Ancestors.Contains(*Parent))
-			{
-				bStaticChain = false;
-				break;
-			}
-			Ancestors.Add(*Parent);
-			ParentId = (*Parent)->Parent;
-		}
-		if (!bStaticChain)
+		// Every ancestor must be a Group that isn't dynamic.
+		const int32 Parent = ParentOf[Index];
+		if (Broken[Index] || (Parent != INDEX_NONE && !StaticGroup[Parent]))
 		{
 			continue;
 		}
 		Plan.GeometryIds.Add(Entity.Id);
-		Plan.StaticWorld.Add(Entity.Id, ComposeWorld(Entity, EntityById, Limit));
-		// Outermost first. A Group already listed keeps its place, so every Group comes after all of its own ancestors.
-		for (int32 Index = Ancestors.Num() - 1; Index >= 0; --Index)
+		Plan.StaticWorld.Add(Entity.Id, World[Index]);
+		// The Groups above it that are not listed yet, outermost first. All of a listed Group's own ancestors are listed, so the climb ends there and every Group comes
+		// after all of its own ancestors.
+		Walk.Reset();
+		for (int32 Ancestor = Parent; Ancestor != INDEX_NONE && !GroupListed[Ancestor]; Ancestor = ParentOf[Ancestor])
 		{
-			if (!GroupSet.Contains(Ancestors[Index]))
-			{
-				GroupSet.Add(Ancestors[Index]);
-				Groups.Add(Ancestors[Index]);
-			}
+			GroupListed[Ancestor] = true;
+			Walk.Add(Ancestor);
+		}
+		for (int32 At = Walk.Num() - 1; At >= 0; --At)
+		{
+			Groups.Add(Walk[At]);
 		}
 	}
-	for (const FMantleEntity* Group : Groups)
+	for (const int32 Group : Groups)
 	{
-		Plan.GroupIds.Add(Group->Id);
-		Plan.StaticWorld.Add(Group->Id, ComposeWorld(*Group, EntityById, Limit));
+		Plan.GroupIds.Add(Entities[Group].Id);
+		Plan.StaticWorld.Add(Entities[Group].Id, World[Group]);
 	}
 	return Plan;
 }

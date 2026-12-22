@@ -224,7 +224,10 @@ bool FMantleSkinMask::Derive(const FMantleGarmentSurface& Garment, TConstArrayVi
 	AddRayTriangles(Garment.Positions, Garment.Indices, nullptr, Triangles, Boxes);
 	AddRayTriangles(SourcePositions, TopologyIndices, &Weld, Triangles, Boxes);
 	FBoxGrid Grid;
-	Grid.Build(Boxes, FMantleGarmentCoverage::RayCellCm);
+	if (!Grid.Build(Boxes, FMantleGarmentCoverage::RayCellCm))
+	{
+		return RefuseMask(TEXT("skin mask"), GridTooLarge, OutError);
+	}
 	TArray<FVector3f> Local;
 	HemisphereDirections(FMath::Max(Params.Rays - 1, 0), Local);
 
@@ -451,7 +454,10 @@ bool FMantleSeeThroughAudit::Run(const FMantleSkinnedMeshLOD& Body, TConstArrayV
 	}
 	const float Reach = Bounds.GetSize().Size() + 1.0f;
 	FBoxGrid Grid;
-	Grid.Build(Boxes, FMantleGarmentCoverage::RayCellCm);
+	if (!Grid.Build(Boxes, FMantleGarmentCoverage::RayCellCm))
+	{
+		return RefuseMask(TEXT("see-through audit"), GridTooLarge, OutError);
+	}
 	TArray<FVector3f> Cameras;
 	SphereDirections(Directions, Cameras);
 

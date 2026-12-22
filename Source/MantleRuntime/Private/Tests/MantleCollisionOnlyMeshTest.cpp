@@ -178,7 +178,7 @@ namespace MantleCollisionOnlyMeshTestPrivate
 
 		const auto MeshComponentOf = [&Built](const TCHAR* Id) -> UStaticMeshComponent*
 		{
-			const AActor* Actor = Built.Actors.FindRef(Id);
+			const AActor* Actor = Built.FindActor(Id);
 			return Actor ? Actor->FindComponentByClass<UStaticMeshComponent>() : nullptr;
 		};
 		UStaticMeshComponent* Slab = MeshComponentOf(TEXT("ent_slab"));

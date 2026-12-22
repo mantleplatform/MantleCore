@@ -2271,8 +2271,8 @@ bool FMantlePlaceBuildSession::Step(const double MaxSeconds)
 					return;
 				}
 
-				AActor* const* Child = Result.Actors.Find(Entity.Id);
-				AActor* const* Parent = Result.Actors.Find(Entity.Parent);
+				AActor* const Child = Result.FindActor(Entity.Id);
+				AActor* const Parent = Result.FindActor(Entity.Parent);
 				if (!Child || !Parent)
 				{
 					// The parser already rejects dangling parents; reaching here means the parent
@@ -2282,7 +2282,7 @@ bool FMantlePlaceBuildSession::Step(const double MaxSeconds)
 
 				// Every entity stands where it ends already (Static or Movable): attaching keeps its world transform, and the Transforms pass sets the
 				// place's own relative transform, which is the same place.
-				(*Child)->AttachToActor(*Parent, FAttachmentTransformRules::KeepWorldTransform);
+				Child->AttachToActor(Parent, FAttachmentTransformRules::KeepWorldTransform);
 			});
 			if (bPhaseDone)
 			{
@@ -2295,7 +2295,7 @@ bool FMantlePlaceBuildSession::Step(const double MaxSeconds)
 			bPhaseDone = RunUnits(Place.Entities.Num(), [&](const int32 i)
 			{
 				const FMantleEntity& Entity = Place.Entities[i];
-				AActor* const* Actor = Result.Actors.Find(Entity.Id);
+				AActor* const Actor = Result.FindActor(Entity.Id);
 				if (!Actor || S.Freeze.IsStatic(Entity.Id))
 				{
 					// An entity that ends Static was made at its world transform: a registered Static component refuses to move, and has no need to.
@@ -2304,11 +2304,11 @@ bool FMantlePlaceBuildSession::Step(const double MaxSeconds)
 
 				if (Entity.Parent.IsEmpty())
 				{
-					(*Actor)->SetActorTransform(Entity.Transform);
+					Actor->SetActorTransform(Entity.Transform);
 				}
 				else
 				{
-					(*Actor)->SetActorRelativeTransform(Entity.Transform);
+					Actor->SetActorRelativeTransform(Entity.Transform);
 				}
 			});
 			if (bPhaseDone)
@@ -2325,10 +2325,10 @@ bool FMantlePlaceBuildSession::Step(const double MaxSeconds)
 				S.Surfaces.Reset();
 				for (TPair<FString, FMantleScatterTerrainSurface>& Pair : S.TerrainSurfaces)
 				{
-					AActor* const* TerrainActor = Result.Actors.Find(Pair.Key);
+					AActor* const TerrainActor = Result.FindActor(Pair.Key);
 					if (TerrainActor && Pair.Value.Field.IsValid())
 					{
-						Pair.Value.TerrainToWorld = (*TerrainActor)->GetActorTransform();
+						Pair.Value.TerrainToWorld = TerrainActor->GetActorTransform();
 						S.Surfaces.Add(Pair.Value);
 					}
 				}
@@ -2336,8 +2336,8 @@ bool FMantlePlaceBuildSession::Step(const double MaxSeconds)
 			bPhaseDone = RunUnits(S.TerrainScatters.Num(), [&](const int32 i)
 			{
 				const FString& ScatterId = S.TerrainScatters[i];
-				AActor* const* ScatterActor = Result.Actors.Find(ScatterId);
-				AMantleScatterVolume* Volume = ScatterActor ? Cast<AMantleScatterVolume>(*ScatterActor) : nullptr;
+				AActor* const ScatterActor = Result.FindActor(ScatterId);
+				AMantleScatterVolume* Volume = Cast<AMantleScatterVolume>(ScatterActor);
 				const FMantleEntity* ScatterEntity = Place.Entities.FindByPredicate([&ScatterId](const FMantleEntity& E) { return E.Id == ScatterId; });
 				const FMantleScatterParams* ScatterProps = ScatterEntity ? ScatterEntity->Props.TryGet<FMantleScatterParams>() : nullptr;
 				if (!Volume || !ScatterProps)
@@ -2378,8 +2378,8 @@ bool FMantlePlaceBuildSession::Step(const double MaxSeconds)
 			bPhaseDone = RunUnits(Place.Entities.Num(), [&](const int32 i)
 			{
 				const FMantleEntity& Entity = Place.Entities[i];
-				AActor* const* Actor = MantlePhysicsOf(Entity) ? Result.Actors.Find(Entity.Id) : nullptr;
-				if (AMantlePhysicsProp* Prop = Actor ? Cast<AMantlePhysicsProp>(*Actor) : nullptr)
+				AActor* const Actor = MantlePhysicsOf(Entity) ? Result.FindActor(Entity.Id) : nullptr;
+				if (AMantlePhysicsProp* Prop = Cast<AMantlePhysicsProp>(Actor))
 				{
 					// A place that streams its cells holds its props until the solid cells around them stand (a dedicated server merges every cell and has none to wait for).
 					Prop->BeginSimulation(Place.bCellsStreamed && World->GetNetMode() != NM_DedicatedServer);
@@ -2401,17 +2401,17 @@ bool FMantlePlaceBuildSession::Step(const double MaxSeconds)
 			{
 				const FMantleEntity& Entity = Place.Entities[i];
 				const FMantleConstraintProps* Joint = Entity.Props.TryGet<FMantleConstraintProps>();
-				AActor* const* Actor = Joint ? Result.Actors.Find(Entity.Id) : nullptr;
+				AActor* const Actor = Joint ? Result.FindActor(Entity.Id) : nullptr;
 				if (!Actor)
 				{
 					return;
 				}
-				AActor* const* ActorA = Result.Actors.Find(Joint->EntityA);
-				AActor* const* ActorB = Joint->EntityB.IsEmpty() ? nullptr : Result.Actors.Find(Joint->EntityB);
-				if (AMantleConstraint* Constraint = Cast<AMantleConstraint>(*Actor))
+				AActor* const ActorA = Result.FindActor(Joint->EntityA);
+				AActor* const ActorB = Joint->EntityB.IsEmpty() ? nullptr : Result.FindActor(Joint->EntityB);
+				if (AMantleConstraint* Constraint = Cast<AMantleConstraint>(Actor))
 				{
-					AMantlePhysicsProp* PropA = ActorA ? Cast<AMantlePhysicsProp>(*ActorA) : nullptr;
-					AMantlePhysicsProp* PropB = ActorB ? Cast<AMantlePhysicsProp>(*ActorB) : nullptr;
+					AMantlePhysicsProp* PropA = Cast<AMantlePhysicsProp>(ActorA);
+					AMantlePhysicsProp* PropB = Cast<AMantlePhysicsProp>(ActorB);
 					if (!PropA || (!Joint->EntityB.IsEmpty() && !PropB))
 					{
 						return;
@@ -2424,10 +2424,9 @@ bool FMantlePlaceBuildSession::Step(const double MaxSeconds)
 						UE_LOG(LogMantle, Warning, TEXT("MANTLE_CONSTRAINT entity=%s is not joined: %s"), *Entity.Id, *JoinError);
 					}
 				}
-				else if (APhysicsConstraintActor* Editor = Cast<APhysicsConstraintActor>(*Actor))
+				else if (APhysicsConstraintActor* Editor = Cast<APhysicsConstraintActor>(Actor))
 				{
-					FMantleConstraints::ConfigureEditorConstraint(Editor->GetConstraintComp(), *Joint, ActorA ? *ActorA : nullptr,
-						ActorB ? *ActorB : nullptr);
+					FMantleConstraints::ConfigureEditorConstraint(Editor->GetConstraintComp(), *Joint, ActorA, ActorB);
 				}
 			});
 			if (bPhaseDone)
@@ -2499,10 +2498,10 @@ bool FMantlePlaceBuildSession::Step(const double MaxSeconds)
 						continue;
 					}
 					InstancesInPlace += Props->Instances.Num();
-					AActor* const* Actor = Result.Actors.Find(Entity.Id);
-					const UInstancedStaticMeshComponent* Instances = Actor ? Cast<UInstancedStaticMeshComponent>((*Actor)->GetRootComponent()) : nullptr;
+					AActor* const Actor = Result.FindActor(Entity.Id);
+					const UInstancedStaticMeshComponent* Instances = Actor ? Cast<UInstancedStaticMeshComponent>(Actor->GetRootComponent()) : nullptr;
 					InstancesBuilt += Instances ? Instances->GetInstanceCount() : 0;
-					if (const UMantleMergedInstancesComponent* Merged = Actor ? Cast<UMantleMergedInstancesComponent>((*Actor)->GetRootComponent()) : nullptr)
+					if (const UMantleMergedInstancesComponent* Merged = Actor ? Cast<UMantleMergedInstancesComponent>(Actor->GetRootComponent()) : nullptr)
 					{
 						InstancesBuilt += Merged->GetInstanceCount();
 						++MergedEntities;
@@ -2633,20 +2632,26 @@ bool FMantlePlaceBuilder::DrawsTerrainAsFarGround(const ENetMode NetMode)
 	return true;
 }
 
+AActor* FMantleBuildResult::FindActor(const FString& EntityId) const
+{
+	const TWeakObjectPtr<AActor>* const Found = Actors.Find(EntityId);
+	return Found ? Found->Get() : nullptr;
+}
+
 void FMantlePlaceBuilder::Teardown(FMantleBuildResult& Result)
 {
-	for (const TPair<FString, AActor*>& Pair : Result.Actors)
+	for (const TPair<FString, TWeakObjectPtr<AActor>>& Pair : Result.Actors)
 	{
-		if (IsValid(Pair.Value))
+		if (AActor* const Actor = Pair.Value.Get())
 		{
-			Pair.Value->Destroy();
+			Actor->Destroy();
 		}
 	}
 	Result.Actors.Empty();
 
-	for (AActor* Actor : Result.EnvironmentActors)
+	for (const TWeakObjectPtr<AActor>& Weak : Result.EnvironmentActors)
 	{
-		if (IsValid(Actor))
+		if (AActor* const Actor = Weak.Get())
 		{
 			Actor->Destroy();
 		}

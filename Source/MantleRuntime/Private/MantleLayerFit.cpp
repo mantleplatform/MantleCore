@@ -112,7 +112,7 @@ namespace MantleLayerFitPrivate
 		TArray<FVector3f> Ends;
 		MantleGarmentGeometry::FBoxGrid Grid;
 
-		/** False (nothing built) when LOD's indices are not whole triangles in range. */
+		/** False (nothing built) when LOD's indices are not whole triangles in range, or its edges are too long for the grid. */
 		bool Build(const FMantleSkinnedMeshLOD& LOD)
 		{
 			using namespace MantleGarmentGeometry;
@@ -141,8 +141,7 @@ namespace MantleLayerFitPrivate
 					Boxes.Add(FBox3f(A.ComponentMin(B) - Pad, A.ComponentMax(B) + Pad));
 				}
 			}
-			Grid.Build(Boxes, EdgeCellCm);
-			return true;
+			return Grid.Build(Boxes, EdgeCellCm);
 		}
 
 		/** P is within KeptBandCm of an open edge (a segment is listed in every cell its box, padded by the band, touches). */

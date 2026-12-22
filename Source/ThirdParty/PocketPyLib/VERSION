@@ -418,3 +418,5 @@ Clang; added the include. The color32 ANSI-wrapper diagnostic built five
 literals. `Dict__try_get_index`'s upstream `__RESTART:` label was directly
 followed by a declaration, legal only from C23 while this module builds C11;
 added an empty statement after the label. See patches/README.txt item 36.
+
+Patch 38: holes a hostile script could use, closed. See patches/README.txt item 38.

@@ -73,7 +73,10 @@ bool FMantleGarmentClearance::Compute(const TConstArrayView<FVector3f> GarmentPo
 	TArray<FBox3f> TriangleBoxes;
 	TriangleFrames(Surface.Positions, Surface.Normals, Out.SurfaceIndices, TriangleNormals, Out.TriangleSign, TriangleBoxes);
 	FBoxGrid Grid;
-	Grid.Build(TriangleBoxes, ClearanceCellCm);
+	if (!Grid.Build(TriangleBoxes, ClearanceCellCm))
+	{
+		return MantleGarmentGeometry::RefuseFit(TEXT("clearance"), FString::Printf(TEXT("the surface: %s"), GridTooLarge), OutError);
+	}
 
 	// Nearest surface triangle per garment vertex, ring by ring: after ring K every triangle not yet seen
 	// lies at least K cells away, so the search stops once the best distance is within K cells.
@@ -244,7 +247,10 @@ void FMantleLayerCrossing::FindTwins(const FMantleSkinnedMeshLOD& Garment, TArra
 		Boxes[Vertex] = FBox3f(Garment.Positions[Vertex], Garment.Positions[Vertex]);
 	}
 	FBoxGrid Grid;
-	Grid.Build(Boxes, TwinReachCm);
+	if (!Grid.Build(Boxes, TwinReachCm))
+	{
+		return;
+	}
 	const FVector3f Reach(TwinReachCm, TwinReachCm, TwinReachCm);
 	ParallelFor(N, [&](const int32 Vertex)
 	{

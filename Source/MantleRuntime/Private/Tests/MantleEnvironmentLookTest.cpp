@@ -377,8 +377,7 @@ bool FMantleEnvironmentInteriorLampTest::RunTest(const FString& Parameters)
 		Options.bRuntimeEnvironment = false;
 		const FMantleBuildResult Built = FMantlePlaceBuilder::Build(World, Parsed.Place, Options);
 		float Lux = -1.0f;
-		AActor* const* Actor = Built.Actors.Find(TEXT("ent_lamp"));
-		if (const ADirectionalLight* Light = Actor ? Cast<ADirectionalLight>(*Actor) : nullptr)
+		if (const ADirectionalLight* Light = Cast<ADirectionalLight>(Built.FindActor(TEXT("ent_lamp"))))
 		{
 			Lux = Light->GetLightComponent()->Intensity;
 		}

@@ -95,6 +95,8 @@ namespace MantleCellLoaderTestPrivate
 		TArray<TArray<FString>> Batches;
 		TSet<FString> Unknown;
 		TSet<FString> Flaky;
+		/** The API answers this many more calls with a 503. */
+		int32 DownFor = 0;
 		int32 Asks(const FString& Id) const
 		{
 			int32 Count = 0;
@@ -109,6 +111,14 @@ namespace MantleCellLoaderTestPrivate
 		{
 			Batches.Add(Ids);
 			FMantleAssetResolveResult Result;
+			if (DownFor > 0)
+			{
+				--DownFor;
+				Result.StatusCode = 503;
+				Result.Error = TEXT("the API is down");
+				OnDone(Result);
+				return;
+			}
 			Result.bSuccess = true;
 			for (const FString& Id : Ids)
 			{
@@ -138,6 +148,8 @@ namespace MantleCellLoaderTestPrivate
 	public:
 		TSharedPtr<FLoaderResolver> Source;
 		TMap<FString, int32> RefuseFirst;
+		/** The connection drops these files' first downloads, that many times each. */
+		TMap<FString, int32> DropFirst;
 
 		virtual void Fetch(const FString& Url, const TSharedRef<FArchive>& Sink, TFunction<void(const FMantleAssetFetchResult&)> OnDone) override
 		{
@@ -150,6 +162,12 @@ namespace MantleCellLoaderTestPrivate
 			{
 				--*Left;
 				Result.StatusCode = 403;
+			}
+			else if (int32* Drops = DropFirst.Find(Id); Drops && *Drops > 0)
+			{
+				--*Drops;
+				Result.bConnected = false;
+				Result.StatusCode = 0;
 			}
 			else if (Served && Served->bServe)
 			{
@@ -203,6 +221,7 @@ namespace MantleCellLoaderTestPrivate
 			FMantleAssetStoreSettings StoreSettings;
 			StoreSettings.RootDir = FPaths::AutomationTransientDir() / FString::Printf(TEXT("CellLoader_%s"), *FGuid::NewGuid().ToString());
 			StoreSettings.bAutoPump = false;
+			StoreSettings.RetryBaseSeconds = 0.01;
 			FMantleCellLoaderSettings Settings;
 			Settings.bAutoPump = false;
 			Settings.Resolver = Resolver;
@@ -641,6 +660,63 @@ bool FMantleCellLoaderStreamTest::RunTest(const FString& Parameters)
 		}
 		TestTrue(TEXT("wanted again, it is read"), Dropping->IsCellReady(1));
 		TestEqual(TEXT("and nothing is in flight"), Dropping->GetFetchesInFlight(), 0);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleCellLoaderRetryTest,
+	"Mantle.Runtime.Place.Cells.LoaderRetry",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleCellLoaderRetryTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCellLoaderTestPrivate;
+	// Streaming: a cell whose file the network (or the API) fails for now is not lost. Far more failures than MaxResolveAttempts, one store attempt each.
+	FLoaderFixture Fixture;
+	FMantleAssetStoreSettings StoreSettings;
+	StoreSettings.RootDir = FPaths::AutomationTransientDir() / FString::Printf(TEXT("CellLoaderRetry_%s"), *FGuid::NewGuid().ToString());
+	StoreSettings.bAutoPump = false;
+	StoreSettings.MaxAttempts = 1;
+	FMantleCellLoaderSettings Settings;
+	Settings.bAutoPump = false;
+	Settings.Resolver = Fixture.Resolver;
+	Settings.Store = FMantleAssetStore::Create(StoreSettings, Fixture.Fetcher);
+	Settings.MaxResolveAttempts = 2;
+	Settings.RetryBaseSeconds = 0.01;
+	Settings.RetryMaxSeconds = 0.05;
+	const TSharedRef<FMantleCellLoader> Loader = FMantleCellLoader::Open(Fixture.Root, Settings, FMantleCellIndexReady());
+	const auto PumpUntil = [&](const TFunction<bool()>& Done)
+	{
+		const double Deadline = FPlatformTime::Seconds() + 30.0;
+		while (!Done() && FPlatformTime::Seconds() < Deadline)
+		{
+			Settings.Store->Pump();
+			Loader->Pump();
+			FPlatformProcess::Sleep(0.001f);
+		}
+		return Done();
+	};
+	if (!TestTrue(TEXT("the index is read"), PumpUntil([&]() { return Loader->IsIndexReady(); })))
+	{
+		return false;
+	}
+	Fixture.Resolver->DownFor = 5;
+	Fixture.Fetcher->DropFirst.Add(LoaderFileB, 6);
+	Loader->SetWanted(TArray<int32>{ 1 });
+	TestTrue(TEXT("the cell is read once the API and the network are back"), PumpUntil([&]() { return Loader->IsCellReady(1) || Loader->IsCellFailed(1); }) && Loader->IsCellReady(1));
+	TestEqual(TEXT("after every API failure"), Fixture.Resolver->DownFor, 0);
+	TestEqual(TEXT("and every dropped download"), Fixture.Fetcher->DropFirst[LoaderFileB], 0);
+
+	// Loading every cell at once keeps its bounded tries: the load fails and says so.
+	{
+		AddExpectedError(TEXT("MANTLE_PLACE_CELLS FAIL"), EAutomationExpectedErrorFlags::Contains, 0);
+		FLoaderFixture Whole;
+		Whole.Fetcher->DropFirst.Add(LoaderFileB, 1000);
+		FMantleCellLoadResult Result;
+		TestTrue(TEXT("a whole load without a network finishes"), Whole.Load(Result));
+		TestFalse(TEXT("and fails"), Result.bSuccess);
+		TestTrue(TEXT("saying the file could not be downloaded"), Result.ErrorSummary().Contains(TEXT("could not be downloaded")));
 	}
 	return true;
 }

@@ -359,12 +359,14 @@ namespace MantleNaniteSideFileTestPrivate
 	{
 		FMantleAssetStoreSettings StoreSettings;
 		StoreSettings.RootDir = FPaths::AutomationTransientDir() / TEXT("NaniteFlow");
+		StoreSettings.MaxAttempts = 1;
 		const TSharedRef<FRecordingResolver> Resolver = MakeShared<FRecordingResolver>();
 		FMantlePlaceAssetSettings Settings;
 		Settings.bAutoPump = false;
 		Settings.bRenderAssets = true;
 		Settings.bLoadNanite = bLoadNanite;
 		Settings.Resolver = Resolver;
+		Settings.MaxNetworkRetries = 0;
 		Settings.Store = FMantleAssetStore::Create(StoreSettings, MakeShared<FNoFetcher>());
 		const TSharedRef<FMantlePlaceAssets> Assets = FMantlePlaceAssets::Prepare(MakeFlowPlace(EngineA, EngineB), Settings, FMantlePlaceAssetsDone());
 		Assets->WaitUntilComplete(20.0f);
@@ -1297,6 +1299,7 @@ bool FMantleNaniteManifestOnlyCapTest::RunTest(const FString& Parameters)
 	{
 		FMantleAssetStoreSettings StoreSettings;
 		StoreSettings.RootDir = FPaths::AutomationTransientDir() / TEXT("NaniteCap") / FGuid::NewGuid().ToString();
+		StoreSettings.MaxAttempts = 1;
 		const TSharedRef<FRecordingResolver> Resolver = MakeShared<FRecordingResolver>();
 		FMantlePlaceAssetSettings Settings;
 		Settings.bAutoPump = false;
@@ -1304,6 +1307,7 @@ bool FMantleNaniteManifestOnlyCapTest::RunTest(const FString& Parameters)
 		Settings.bLoadNanite = true;
 		Settings.MaxManifestOnlyBytes = CapMib * 1024 * 1024;
 		Settings.Resolver = Resolver;
+		Settings.MaxNetworkRetries = 0;
 		Settings.Store = FMantleAssetStore::Create(StoreSettings, MakeShared<FNoFetcher>());
 		const TSharedRef<FMantlePlaceAssets> Assets = FMantlePlaceAssets::PrepareManifestOnly(Parsed.Place, Settings, FMantlePlaceAssetsDone());
 		Assets->WaitUntilComplete(30.0f);

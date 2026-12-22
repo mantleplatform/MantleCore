@@ -395,8 +395,7 @@ bool FMantleReflectionProbeBuilderTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("it builds"), Built.bSuccess);
 	TestEqual(TEXT("an actor for each probe, whatever this process draws"), Built.Actors.Num(), 2);
 
-	AActor* const* BoxActor = Built.Actors.Find(TEXT("ent_probe_0"));
-	const AMantleReflectionProbe* BoxProbe = BoxActor ? Cast<AMantleReflectionProbe>(*BoxActor) : nullptr;
+	const AMantleReflectionProbe* BoxProbe = Cast<AMantleReflectionProbe>(Built.FindActor(TEXT("ent_probe_0")));
 	if (TestNotNull(TEXT("the box probe is an AMantleReflectionProbe"), BoxProbe))
 	{
 		TestTrue(TEXT("a box"), BoxProbe->GetProbeProps().Shape == EMantleReflectionProbeShape::Box);
@@ -405,10 +404,10 @@ bool FMantleReflectionProbeBuilderTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("standing at its place's origin"), BoxProbe->GetActorLocation().Equals(FVector(0.0, 0.0, 0.0)));
 		TestNull(TEXT("with no capture yet: the subsystem makes them once the place has had its warm-up"), BoxProbe->GetCapture());
 	}
-	AActor* const* SphereActor = Built.Actors.Find(TEXT("ent_probe_1"));
+	AActor* const SphereActor = Built.FindActor(TEXT("ent_probe_1"));
 	if (TestTrue(TEXT("the sphere probe has an actor"), SphereActor != nullptr))
 	{
-		TestTrue(TEXT("standing at its place"), (*SphereActor)->GetActorLocation().Equals(FVector(100.0, 0.0, 0.0)));
+		TestTrue(TEXT("standing at its place"), SphereActor->GetActorLocation().Equals(FVector(100.0, 0.0, 0.0)));
 	}
 
 	FMantlePlaceBuilder::Teardown(Built);

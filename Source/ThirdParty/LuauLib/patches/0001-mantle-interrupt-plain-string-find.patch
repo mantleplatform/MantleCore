@@ -1,0 +1,36 @@
+diff --git a/VM/src/lstrlib.cpp b/VM/src/lstrlib.cpp
+index d1b8fb407..dfe8c4733 100644
+--- a/VM/src/lstrlib.cpp
++++ b/VM/src/lstrlib.cpp
+@@ -578,7 +578,7 @@ init: // using goto's to optimize tail recursion
+     return s;
+ }
+ 
+-static const char* lmemfind(const char* s1, size_t l1, const char* s2, size_t l2)
++static const char* lmemfind(lua_State* L, const char* s1, size_t l1, const char* s2, size_t l2)
+ {
+     if (l2 == 0)
+         return s1; // empty strings are everywhere
+@@ -592,6 +592,13 @@ static const char* lmemfind(const char* s1, size_t l1, const char* s2, size_t l2
+         while (l1 > 0 && (init = (const char*)memchr(s1, *s2, l1)) != NULL)
+         {
+             init++; // 1st char is already checked
++            // MANTLE (0001): ask the interrupt before each long comparison, as match() does before each step
++            if (l2 >= 256 && L->global->cb.interrupt && memcmp(init, s2 + 1, 64) == 0)
++            {
++                L->nCcalls++;
++                L->global->cb.interrupt(L, -1);
++                L->nCcalls--;
++            }
+             if (memcmp(init, s2 + 1, l2) == 0)
+                 return init - 1;
+             else
+@@ -680,7 +687,7 @@ static int str_find_aux(lua_State* L, int find)
+     if (find && (lua_toboolean(L, 4) || nospecials(p, lp)))
+     {
+         // do a plain search
+-        const char* s2 = lmemfind(s + init - 1, ls - init + 1, p, lp);
++        const char* s2 = lmemfind(L, s + init - 1, ls - init + 1, p, lp);
+         if (s2)
+         {
+             lua_pushinteger(L, (int)(s2 - s + 1));

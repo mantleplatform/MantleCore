@@ -181,6 +181,18 @@ namespace MantleGarmentGeometry
 	}
 
 	/**
+	 * Most (box, cell) pairs a grid may hold. Real clothes and bodies need well under a million; a mesh with a far-away
+	 * corner would ask for billions and take the game's memory with it.
+	 */
+	inline constexpr int32 MaxGridEntries = 4 * 1024 * 1024;
+
+	/** The furthest cell a grid takes on an axis, well inside what an int32 cell index holds. */
+	inline constexpr float MaxGridCell = 1.0e9f;
+
+	/** What a caller says when FBoxGrid::Build refuses. */
+	inline constexpr const TCHAR* GridTooLarge = TEXT("the mesh is spread too far to measure (a corner is far away from the rest)");
+
+	/**
 	 * Uniform grid over boxes (triangles, or points as zero-size boxes): each valid box is listed in every
 	 * cell it touches. Cell Id owns Items[Start[Id] .. Start[Id + 1]).
 	 */
@@ -196,12 +208,33 @@ namespace MantleGarmentGeometry
 			return FIntVector(FMath::FloorToInt32(P.X * InvCell), FMath::FloorToInt32(P.Y * InvCell), FMath::FloorToInt32(P.Z * InvCell));
 		}
 
-		void Build(TConstArrayView<FBox3f> Boxes, const float CellCm)
+		/** False, with the grid left empty, when the boxes touch more than MaxGridEntries cells: these meshes are other players' uploads. */
+		[[nodiscard]] bool Build(TConstArrayView<FBox3f> Boxes, const float CellCm)
 		{
 			InvCell = 1.0f / CellCm;
 			CellIds.Reset();
 			Start.Reset();
 			Items.Reset();
+			// Counted in doubles before anything is allocated.
+			double Entries = 0.0;
+			for (const FBox3f& Box : Boxes)
+			{
+				if (!Box.IsValid)
+				{
+					continue;
+				}
+				if (!(Box.Min.GetAbsMax() * InvCell < MaxGridCell) || !(Box.Max.GetAbsMax() * InvCell < MaxGridCell))
+				{
+					return false;
+				}
+				const FIntVector Lo = CellOf(Box.Min);
+				const FIntVector Hi = CellOf(Box.Max);
+				Entries += (static_cast<double>(Hi.X) - Lo.X + 1.0) * (static_cast<double>(Hi.Y) - Lo.Y + 1.0) * (static_cast<double>(Hi.Z) - Lo.Z + 1.0);
+				if (Entries > static_cast<double>(MaxGridEntries))
+				{
+					return false;
+				}
+			}
 			// Pass 0 counts the (box, cell) pairs per cell, pass 1 fills them in.
 			TArray<int32> Fill;
 			for (int32 Pass = 0; Pass < 2; ++Pass)
@@ -255,6 +288,7 @@ namespace MantleGarmentGeometry
 					Fill = Start;
 				}
 			}
+			return true;
 		}
 
 		template <typename FnType>

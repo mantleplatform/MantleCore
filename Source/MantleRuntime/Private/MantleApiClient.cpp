@@ -306,9 +306,10 @@ FMantleApiResult FMantleApiClient::Send(
 	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = BuildRequest(
 		Verb, Path, Body, FMantleConnection::ResolveAuthToken(), ContentType);
 
-	bool bFinished = false;
+	// Shared, not a local taken by reference: after a timeout the canceled request still answers, on a later HTTP tick, when this function's stack is gone.
+	const TSharedRef<bool, ESPMode::ThreadSafe> bFinished = MakeShared<bool, ESPMode::ThreadSafe>(false);
 	Request->OnProcessRequestComplete().BindLambda(
-		[&bFinished](FHttpRequestPtr, FHttpResponsePtr, bool) { bFinished = true; });
+		[bFinished](FHttpRequestPtr, FHttpResponsePtr, bool) { *bFinished = true; });
 
 	if (!Request->ProcessRequest())
 	{
@@ -318,13 +319,13 @@ FMantleApiResult FMantleApiClient::Send(
 
 	// The editor is not ticking while this runs, so the HTTP manager is driven directly.
 	const double Deadline = FPlatformTime::Seconds() + Budget;
-	while (!bFinished && FPlatformTime::Seconds() < Deadline)
+	while (!*bFinished && FPlatformTime::Seconds() < Deadline)
 	{
 		FHttpModule::Get().GetHttpManager().Tick(0.016f);
 		FPlatformProcess::Sleep(0.005f);
 	}
 
-	if (!bFinished)
+	if (!*bFinished)
 	{
 		Request->CancelRequest();
 		Result.Message = FString::Printf(
@@ -1558,6 +1559,11 @@ FString FMantleApiClient::BuildServerPlaceTooLargeBody(const double EstimateMB, 
 void FMantleApiClient::ServerPlaceTooLargeAsync(const double EstimateMB, const double LowerBoundMB, const double LimitMB, FMantleApiCallback OnDone)
 {
 	SendServerTokenRequest(TEXT("/server/sessions/place-too-large"), BuildServerPlaceTooLargeBody(EstimateMB, LowerBoundMB, LimitMB), OnDone);
+}
+
+void FMantleApiClient::ServerPlaceFailedAsync(FMantleApiCallback OnDone)
+{
+	SendServerTokenRequest(TEXT("/server/sessions/place-failed"), TEXT("{}"), OnDone);
 }
 
 FString FMantleApiClient::ParseVerifiedUserId(const FMantleApiResult& Response)

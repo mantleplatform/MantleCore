@@ -3,6 +3,9 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Dom/JsonObject.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -74,6 +77,38 @@ bool FMantleVehiclePaintLayersAssetTest::RunTest(const FString&)
 	TestFalse(TEXT("roof is not a layer"), FMantleVehiclePaintNames::IsLayer(TEXT("roof")));
 	TestTrue(TEXT("chrome is a finish"), FMantleVehiclePaintNames::IsFinish(TEXT("chrome")));
 	TestFalse(TEXT("glitter is not a finish"), FMantleVehiclePaintNames::IsFinish(TEXT("glitter")));
+	return true;
+}
+
+// The cook takes a vehicle document by schema/avatar/limits.json's ranges; a narrower range here publishes a car that never loads.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleVehicleAssetRangesMatchLimitsTest,
+	"Mantle.Vehicle.Asset.RangesMatchLimits",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleVehicleAssetRangesMatchLimitsTest::RunTest(const FString&)
+{
+	const FString Path = FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectDir(), TEXT("../schema/avatar/limits.json")));
+	FString Text;
+	TSharedPtr<FJsonObject> Root;
+	if (!TestTrue(TEXT("limits.json reads"), FFileHelper::LoadFileToString(Text, *Path)
+		&& FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Root) && Root.IsValid()))
+	{
+		return false;
+	}
+	const TSharedPtr<FJsonObject> Ranges = Root->GetObjectField(TEXT("placeAssets"))->GetObjectField(TEXT("vehicle"))->GetObjectField(TEXT("ranges"));
+	TestTrue(TEXT("the vehicle has ranges"), Ranges->Values.Num() > 0);
+	for (const auto& Entry : Ranges->Values)
+	{
+		const FString Key(Entry.Key.ToView());
+		const TArray<TSharedPtr<FJsonValue>>& Bounds = Entry.Value->AsArray();
+		double Min = 0.0, Max = 0.0;
+		if (TestTrue(*FString::Printf(TEXT("the reader has %s"), *Key), FMantleVehicleLimits::GetRange(Key, Min, Max)) && Bounds.Num() == 2)
+		{
+			TestEqual(*FString::Printf(TEXT("%s: minimum"), *Key), Min, Bounds[0]->AsNumber());
+			TestEqual(*FString::Printf(TEXT("%s: maximum"), *Key), Max, Bounds[1]->AsNumber());
+		}
+	}
 	return true;
 }
 

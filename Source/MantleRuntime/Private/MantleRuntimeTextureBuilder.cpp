@@ -636,7 +636,8 @@ bool FMantleRuntimeTextureBuilder::Decode(const TConstArrayView<uint8> Bytes, co
 	return true;
 }
 
-int32 FMantleRuntimeTextureBuilder::ComputeMipsToDrop(const int32 TextureQuality, const EMantleTextureRole Role, const int32 Width, const int32 Height, const int32 NumMips)
+int32 FMantleRuntimeTextureBuilder::ComputeMipsToDrop(const int32 TextureQuality, const EMantleTextureRole Role, const EPixelFormat Format,
+	const int32 Width, const int32 Height, const int32 NumMips)
 {
 	constexpr int32 MinDimension = 256;
 	if (Role == EMantleTextureRole::Data)
@@ -650,6 +651,12 @@ int32 FMantleRuntimeTextureBuilder::ComputeMipsToDrop(const int32 TextureQuality
 	{
 		Longest /= 2;
 		++Drop;
+	}
+	// The mip kept on top must be whole blocks: a graphics card refuses a block compressed texture otherwise (1920 x 1080 halved twice is 270 high).
+	const FPixelFormatInfo& FormatInfo = GPixelFormats[Format];
+	while (Drop > 0 && (FMath::Max(1, Width >> Drop) % FormatInfo.BlockSizeX != 0 || FMath::Max(1, Height >> Drop) % FormatInfo.BlockSizeY != 0))
+	{
+		--Drop;
 	}
 	return Drop;
 }
@@ -719,7 +726,7 @@ UTexture2D* FMantleRuntimeTextureBuilder::Build(FMantleDecodedTexture&& Decoded,
 	}
 
 	// The Textures setting (see ComputeMipsToDrop): the top mips are never uploaded. Mips are independent, so the chain just starts lower.
-	const int32 Drop = ComputeMipsToDrop(Scalability::GetQualityLevels().TextureQuality, Decoded.Role, Width, Height, NumMips);
+	const int32 Drop = ComputeMipsToDrop(Scalability::GetQualityLevels().TextureQuality, Decoded.Role, Decoded.Format, Width, Height, NumMips);
 	const int32 KeptWidth = Decoded.Mips[Drop].Width;
 	const int32 KeptHeight = Decoded.Mips[Drop].Height;
 
@@ -947,7 +954,7 @@ UTexture2D* FMantleRuntimeTextureBuilder::BuildStreamed(FMantleStreamedTexturePr
 	}
 
 	// The Textures setting drops top mips as Build does; the rest is the texture, the engine's tail of it resident.
-	const int32 Drop = ComputeMipsToDrop(Scalability::GetQualityLevels().TextureQuality, Prep.Role, Width, Height, NumMips);
+	const int32 Drop = ComputeMipsToDrop(Scalability::GetQualityLevels().TextureQuality, Prep.Role, Prep.Format, Width, Height, NumMips);
 	const int32 Kept = NumMips - Drop;
 	const int32 Resident = ComputeResidentMips(Prep.Format, Prep.Mips[Drop].Width, Prep.Mips[Drop].Height, Kept);
 	const int32 FirstResident = NumMips - Resident;

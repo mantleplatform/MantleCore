@@ -34,6 +34,13 @@ struct MANTLERUNTIME_API FMantlePlaceLimits
 	static constexpr double MinInteractableRange = 50.0;
 	static constexpr double MaxInteractableRange = 5000.0;
 
+	/**
+	 * Parents above one entity, up to the root. Every object under a parent is placed through all of them, so a chain of thousands
+	 * freezes whoever loads the place. A prefab holds no more pieces than this, so it never reaches it. Cross-entity: not in the
+	 * schema itself; validate.py's MAX_PARENT_DEPTH and the backend state it too.
+	 */
+	static constexpr int32 MaxParentDepth = 1024;
+
 	/** StaticMesh, InstancedMesh and SkeletalMesh materials[]. */
 	static constexpr int32 MaxMaterialSlots = 64;
 

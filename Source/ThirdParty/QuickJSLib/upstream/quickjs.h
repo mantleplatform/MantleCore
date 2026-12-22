@@ -1305,6 +1305,9 @@ JS_EXTERN int JS_EnqueueJob(JSContext *ctx, JSJobFunc *job_func,
 JS_EXTERN bool JS_IsJobPending(JSRuntime *rt);
 JS_EXTERN JSContext *JS_GetPendingJobContext(JSRuntime *rt);
 JS_EXTERN int JS_ExecutePendingJob(JSRuntime *rt, JSContext **pctx);
+/* MANTLE (0003, see ../patches/README.txt): frees ctx's queued jobs without
+   running them; call it before stopping a context that may have some left. */
+JS_EXTERN void JS_MantleDropPendingJobs(JSContext *ctx);
 
 /* Structure to retrieve (de)serialized SharedArrayBuffer objects. */
 typedef struct JSSABTab {

@@ -127,6 +127,12 @@ struct MANTLERUNTIME_API FMantlePlaceAssetSettings
 	/** Attempts per id before a resolve failure is final. */
 	int32 MaxResolveAttempts = 3;
 
+	/**
+	 * More tries for what the network or the server failed for now (no answer, a 5xx, 408 or 429): that many resolves past MaxResolveAttempts, and that many
+	 * more store requests for a file, after 2 s, doubling. Four ride out well over half a minute without a connection; then it fails, so a join never waits for ever.
+	 */
+	int32 MaxNetworkRetries = 4;
+
 	/** Store requests outstanding at once (the store itself caps concurrent downloads). */
 	int32 MaxOutstandingFetches = 24;
 
@@ -768,6 +774,9 @@ private:
 		FString Detail;
 
 		uint64 RequestId = 0;
+		/** Downloads the network failed, and when the next may start (MaxNetworkRetries). */
+		int32 FetchFailures = 0;
+		double NextFetchAt = 0.0;
 		bool bPinned = false;
 		bool bFromCache = false;
 

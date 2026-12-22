@@ -70,12 +70,9 @@ namespace
 			{
 				continue;
 			}
-			if (AActor* const* Actor = Result.Actors.Find(Entity.Id))
+			if (ADirectionalLight* Sun = Cast<ADirectionalLight>(Result.FindActor(Entity.Id)))
 			{
-				if (ADirectionalLight* Sun = Cast<ADirectionalLight>(*Actor))
-				{
-					return Sun;
-				}
+				return Sun;
 			}
 		}
 		return nullptr;

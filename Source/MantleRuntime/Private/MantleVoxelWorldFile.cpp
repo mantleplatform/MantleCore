@@ -40,6 +40,67 @@ namespace MantleVoxelWorldFilePrivate
 		}
 	}
 
+	/** Header byte 7: the file names its block types (PutTypeNames), so a changed type list can be followed. */
+	constexpr uint8 NamedTypesFlag = 1;
+
+	/** The type names (ids 1, 2, ...) as they sit at the end of the first section's bytes: u16 count, each a u8 length and UTF-8, then the u32 size of all that. */
+	void PutTypeNames(TArray<uint8>& Out, const TArray<FString>& Names)
+	{
+		const int32 Start = Out.Num();
+		Put16(Out, uint16(Names.Num()));
+		for (const FString& Name : Names)
+		{
+			const FTCHARToUTF8 Utf8(*Name);
+			const int32 Length = FMath::Min(Utf8.Length(), 255);
+			Out.Add(uint8(Length));
+			Out.Append(reinterpret_cast<const uint8*>(Utf8.Get()), Length);
+		}
+		Put32(Out, uint32(Out.Num() - Start));
+	}
+
+	/** Reads the names off the end of the first section's bytes and leaves Section as the section alone. */
+	bool TakeTypeNames(TConstArrayView<uint8>& Section, TArray<FString>& OutNames)
+	{
+		if (Section.Num() < 6)
+		{
+			return false;
+		}
+		FReader Tail{ Section, Section.Num() - 4 };
+		const int64 Length = Tail.U32();
+		if (Length < 2 || Length > Section.Num() - 4)
+		{
+			return false;
+		}
+		const int32 Start = int32(Section.Num() - 4 - Length);
+		FReader R{ Section.Slice(Start, int32(Length)) };
+		const int32 Count = R.U16();
+		if (Count > MantleVoxel::MaxBlockTypes)
+		{
+			return false;
+		}
+		for (int32 I = 0; I < Count; ++I)
+		{
+			if (!R.Has(1))
+			{
+				return false;
+			}
+			const int32 NameLength = R.U8();
+			if (!R.Has(NameLength))
+			{
+				return false;
+			}
+			const FUTF8ToTCHAR Name(reinterpret_cast<const ANSICHAR*>(R.Bytes.GetData() + R.Pos), NameLength);
+			OutNames.Emplace(Name.Length(), Name.Get());
+			R.Pos += NameLength;
+		}
+		if (R.Pos != Length)
+		{
+			return false;
+		}
+		Section = Section.Left(Start);
+		return true;
+	}
+
 	bool Fail(FString* OutError, const FString& Error)
 	{
 		if (OutError)
@@ -65,7 +126,7 @@ bool FMantleVoxelWorldFile::Read(TConstArrayView<uint8> Bytes, FMantleVoxelWorld
 	R.Pos = 4;
 	const uint16 FileVersion = R.U16();
 	const uint8 Look = R.U8();
-	R.U8();
+	const bool bNamedTypes = (R.U8() & NamedTypesFlag) != 0;
 	if (FileVersion != Version || Look > 1)
 	{
 		return Fail(OutError, FString::Printf(TEXT("is MBW1 version %d look %d; this client reads version %d, blocky or smooth"), FileVersion, Look, Version));
@@ -111,7 +172,12 @@ bool FMantleVoxelWorldFile::Read(TConstArrayView<uint8> Bytes, FMantleVoxelWorld
 		}
 		FSection& Section = Out.Sections.AddDefaulted_GetRef();
 		Section.Index = int32(Index);
-		if (!FMantleVoxelSection::Decompress(Bytes.Slice(R.Pos, Length), Section.Blocks))
+		TConstArrayView<uint8> Packed = Bytes.Slice(R.Pos, Length);
+		if (I == 0 && bNamedTypes && !TakeTypeNames(Packed, Out.TypeNames))
+		{
+			return Fail(OutError, TEXT("names its block types in a way that cannot be read"));
+		}
+		if (!FMantleVoxelSection::Decompress(Packed, Section.Blocks))
 		{
 			return Fail(OutError, FString::Printf(TEXT("section %u's blocks cannot be read"), Index));
 		}
@@ -150,7 +216,7 @@ void FMantleVoxelWorldFile::Write(TArray<uint8>& Out) const
 	Out.Append(reinterpret_cast<const uint8*>("MBW1"), 4);
 	Put16(Out, Version);
 	Out.Add(bSmooth ? 1 : 0);
-	Out.Add(0);
+	const int32 FlagsAt = Out.Add(0);
 	Put16(Out, uint16(Size.X));
 	Put16(Out, uint16(Size.Y));
 	Put16(Out, uint16(Size.Z));
@@ -160,6 +226,12 @@ void FMantleVoxelWorldFile::Write(TArray<uint8>& Out) const
 	for (const FSection& Section : Sections)
 	{
 		Section.Blocks.Compress(Packed);
+		// Only behind a zlib stream, which ends itself: a section stored as is (bit 7 of its second byte) must be exactly its size.
+		if (&Section == Sections.GetData() && !TypeNames.IsEmpty() && (Packed[1] & 0x80) == 0)
+		{
+			PutTypeNames(Packed, TypeNames);
+			Out[FlagsAt] = NamedTypesFlag;
+		}
 		Put32(Out, uint32(Section.Index));
 		Put32(Out, uint32(Packed.Num()));
 		Out.Append(Packed);
@@ -186,7 +258,9 @@ FMantleVoxelWorldFile FMantleVoxelWorldFile::FromGrid(const FMantleVoxelGrid& Gr
 		}
 		Indices.Add(Index);
 	}
-	return FromGridSections(Grid, Indices);
+	FMantleVoxelWorldFile File = FromGridSections(Grid, Indices);
+	File.TypeNames.Reset(); // an uploaded world file has no names: the backend's check refuses them
+	return File;
 }
 
 FMantleVoxelWorldFile FMantleVoxelWorldFile::FromGridSections(const FMantleVoxelGrid& Grid, TConstArrayView<int32> Indices)
@@ -194,6 +268,10 @@ FMantleVoxelWorldFile FMantleVoxelWorldFile::FromGridSections(const FMantleVoxel
 	FMantleVoxelWorldFile File;
 	File.Size = Grid.GetSize();
 	File.bSmooth = Grid.IsSmooth();
+	for (int32 Id = 1; Id < Grid.GetTypes().Num(); ++Id)
+	{
+		File.TypeNames.Add(Grid.GetTypes().Get(uint8(Id)).Name.ToString());
+	}
 	TArray<int32> Sorted(Indices.GetData(), Indices.Num());
 	Sorted.Sort();
 	for (int32 I = 0; I < Sorted.Num(); ++I)
@@ -208,7 +286,7 @@ FMantleVoxelWorldFile FMantleVoxelWorldFile::FromGridSections(const FMantleVoxel
 	return File;
 }
 
-bool FMantleVoxelWorldFile::ApplyTo(FMantleVoxelGrid& Grid, int32* OutUnknownIds, FString* OutError) const
+bool FMantleVoxelWorldFile::ApplyTo(FMantleVoxelGrid& Grid, int32* OutUnknownIds, FString* OutError, TArray<FString>* OutLostTypes) const
 {
 	using namespace MantleVoxelWorldFilePrivate;
 	if (Grid.GetSize() != Size)
@@ -220,6 +298,33 @@ bool FMantleVoxelWorldFile::ApplyTo(FMantleVoxelGrid& Grid, int32* OutUnknownIds
 		return Fail(OutError, bSmooth ? TEXT("is a smooth world; the VoxelWorld is blocky") : TEXT("is a blocky world; the VoxelWorld is smooth"));
 	}
 	const int32 TypeCount = Grid.GetTypes().Num();
+	// What each id of the file is in this world, INDEX_NONE for a type it does not have.
+	int32 IdOf[256];
+	for (int32 Id = 0; Id < 256; ++Id)
+	{
+		IdOf[Id] = Id < TypeCount ? Id : INDEX_NONE;
+		if (Id == MantleVoxel::Air || !TypeNames.IsValidIndex(Id - 1))
+		{
+			continue;
+		}
+		const FName Name(*TypeNames[Id - 1]);
+		if (Id < TypeCount && Grid.GetTypes().Get(uint8(Id)).Name == Name)
+		{
+			continue;
+		}
+		const int32 Named = Grid.GetTypes().FindId(Name);
+		if (Named > 0)
+		{
+			IdOf[Id] = Named;
+		}
+		else if (Id < TypeCount && TypeNames.Contains(Grid.GetTypes().Get(uint8(Id)).Name.ToString()))
+		{
+			// The name is gone, and its place in the list now belongs to another type the file knows: the type was removed.
+			// (A type the file does not know in its place is the same one renamed, and keeps the id.)
+			IdOf[Id] = INDEX_NONE;
+		}
+	}
+	bool bLost[256] = {};
 	int32 Unknown = 0;
 	uint8 Ids[MantleVoxel::SectionVolume];
 	for (const FSection& Section : Sections)
@@ -227,10 +332,15 @@ bool FMantleVoxelWorldFile::ApplyTo(FMantleVoxelGrid& Grid, int32* OutUnknownIds
 		Section.Blocks.GetAll(Ids);
 		for (uint8& Id : Ids)
 		{
-			if (Id >= TypeCount)
+			if (IdOf[Id] == INDEX_NONE)
 			{
+				bLost[Id] = true;
 				Id = MantleVoxel::Air;
 				++Unknown;
+			}
+			else
+			{
+				Id = uint8(IdOf[Id]);
 			}
 		}
 		bool bFits = true;
@@ -256,6 +366,17 @@ bool FMantleVoxelWorldFile::ApplyTo(FMantleVoxelGrid& Grid, int32* OutUnknownIds
 	if (OutUnknownIds)
 	{
 		*OutUnknownIds = Unknown;
+	}
+	if (OutLostTypes)
+	{
+		OutLostTypes->Reset();
+		for (int32 Id = 1; Id < 256; ++Id)
+		{
+			if (bLost[Id])
+			{
+				OutLostTypes->Add(TypeNames.IsValidIndex(Id - 1) ? TypeNames[Id - 1] : FString::Printf(TEXT("number %d"), Id));
+			}
+		}
 	}
 	return true;
 }

@@ -301,8 +301,14 @@ extern POCKETPY_HOOKS_API MantlePocketPy_InterruptFn MantlePocketPy_Interrupt;
 extern POCKETPY_HOOKS_API unsigned long long MantlePocketPy_OpCount[MANTLE_POCKETPY_MAX_VM]; /* opcodes since the last hook poll; wraps at the period */
 extern POCKETPY_HOOKS_API unsigned long long MantlePocketPy_InstructionCount[MANTLE_POCKETPY_MAX_VM]; /* the actual budget accumulator */
 /* Why the interpreter stopped a script on its own, for the host to report at the outermost resume: 0 none, 1 instruction budget,
- * 2 wall-clock watchdog, 3 CPU clock. The stop travels as a nested terminal (no Python exception), so `except` cannot catch it. */
+ * 2 wall-clock watchdog, 3 CPU clock. The stop travels as a nested terminal (no Python exception), so `except` cannot catch it.
+ * 4 means too much recursion, with no room left to raise RecursionError. */
 extern POCKETPY_HOOKS_API int MantlePocketPy_StopReason[MANTLE_POCKETPY_MAX_VM];
+
+/* The lowest stack address script work may reach on the calling thread. Below it, pocketpy.c raises RecursionError instead of
+ * recursing on: the interpreter counts its own frames only, not the native recursion of repr, ==, hash, sort or the parser.
+ * 0 (no limit) where the platform does not tell a thread's stack bounds. */
+POCKETPY_HOOKS_API size_t MantlePocketPy_NativeStackFloor(void);
 /* ---- END MANTLE PATCH ---- */
 
 /* ---- S1.16 (#132): per-INSTANCE memory accounting, on top of the per-VM accounting above.

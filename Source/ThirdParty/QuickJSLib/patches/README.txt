@@ -135,6 +135,40 @@ upstream code rather than forcing it.
   hash-based de-duplication or a linear-time string search would be a
   larger divergence from upstream).
 
+0003-mantle-keep-interrupting-and-drop-jobs.patch
+
+  1. __js_poll_interrupts(): when the interrupt handler says stop, the
+     context's poll counter goes to 0 instead of back to a full period, so
+     the next poll asks the handler again. "interrupted" cannot be caught by
+     script, but a few natives turn any exception into a promise rejection
+     (js_promise_constructor, js_promise_resolve_thenable_job, module
+     evaluation). In `for(;;) new Promise(() => { for(;;){} })` the inner loop
+     used up every period, so the outer loop was never the one interrupted
+     and the script ran forever. A handler that says stop once and then
+     carries on (as Mantle's used to) sees no difference beyond being asked
+     again sooner. Safe to interrupt over and over: the abort() in
+     js_async_function_resume is only reached by a catchable error.
+
+  2. JS_MantleDropPendingJobs(ctx) (quickjs.h, quickjs.c): frees one context's
+     queued jobs without running them; upstream only offers running a job.
+     Mantle stops draining the queue once a call is over its CPU limit (a job
+     can queue the next one forever), so a stopped script may leave jobs behind.
+
+  3. A queued job holds a reference on its context (JS_EnqueueJob,
+     JS_ExecutePendingJob, JS_FreeRuntime). Upstream keeps a bare pointer, which
+     dangles when the context goes away first; now that jobs can stay queued
+     from one tick to the next, that must not happen. JS_ExecutePendingJob
+     hands back a NULL context when the job held the last reference.
+
+0004 (its hunks are inside the 0003 patch file, marked "MANTLE (0004)")
+
+  BigInt multiply, divide, power, parsing and printing, and typed-array sort
+  without a comparator, are one bytecode each but can be a second of work, so
+  a short loop of them held the thread for minutes. They now charge the
+  interrupt counter for their work (js_mantle_charge_interrupts, patch 0002).
+  js_bigint_pow also frees its partial result when a step fails. Results are
+  the same.
+
 Re-vendor record, v0.16.2 -> v0.18.0
 ------------------------------------
 

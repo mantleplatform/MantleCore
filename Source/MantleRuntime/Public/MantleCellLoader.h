@@ -23,6 +23,13 @@ struct MANTLERUNTIME_API FMantleCellLoaderSettings
 	/** Attempts per id before a resolve failure is final. */
 	int32 MaxResolveAttempts = 3;
 
+	/**
+	 * Stream mode: a cell file the network or the server failed for now (no answer, a 5xx, 408 or 429) is asked for again for as long as its cell is
+	 * wanted, after this long, doubling, at most RetryMaxSeconds. A file that is gone, refused or cannot be read still fails its cell for good.
+	 */
+	double RetryBaseSeconds = 2.0;
+	double RetryMaxSeconds = 30.0;
+
 	/** Store requests outstanding at once (the store itself caps concurrent downloads). */
 	int32 MaxOutstandingFetches = 16;
 
@@ -139,7 +146,7 @@ public:
 	/** Stream mode: this cell's files are all read and waiting to be taken. */
 	bool IsCellReady(int32 CellIndex) const;
 
-	/** Stream mode: this cell can never be read (a file was rejected, missing, or unreadable); why is in Describe lines of the log and FailureOf. */
+	/** Stream mode: this cell can never be read (a file was rejected, missing, or unreadable; a network failure is retried instead); why is in Describe lines of the log and FailureOf. */
 	bool IsCellFailed(int32 CellIndex) const { return CellStreams.IsValidIndex(CellIndex) && CellStreams[CellIndex].bFailed; }
 
 	/** Stream mode: the cell index, once OnIndex has fired. */
@@ -213,6 +220,9 @@ private:
 		/** When the URL was resolved: a signed URL does not last, so a file waiting a long time is resolved again. */
 		double ResolvedAt = 0.0;
 		bool bReresolved = false;
+		/** Downloads the network failed since the last good one, and when the next may start. */
+		int32 FetchFailures = 0;
+		double NextFetchAt = 0.0;
 		FMantleStoredAssetRef Ref;
 		uint64 RequestId = 0;
 		/** Counts this file's fetches: an answer that carries an older number is for a request that was cancelled (the file was dropped, maybe asked for again) and is ignored. */

@@ -894,7 +894,7 @@ namespace MantleMergedInstancesTestPrivate
 		FMantleBuildResult Built = FMantlePlaceBuilder::Build(World, Parsed.Place, Options);
 		Test.TestTrue(Where + TEXT(": the build succeeds"), Built.bSuccess);
 
-		AActor* Actor = Built.Actors.FindRef(TEXT("ent_blockers"));
+		AActor* Actor = Built.FindActor(TEXT("ent_blockers"));
 		if (!Test.TestNotNull(*(Where + TEXT(": the entity's actor")), Actor))
 		{
 			FMantlePlaceBuilder::Teardown(Built);

@@ -506,11 +506,7 @@ bool FMantleCellStreamer::BuildOneFar()
 		Far.Twin = FMantleEntity();
 		FMantleBuildResult Built = FMantlePlaceBuilder::Build(LiveWorld, SlicePlace, SliceOptions);
 		SlicePlace.Entities.Reset();
-		AActor* Actor = nullptr;
-		if (AActor** Found = Built.Actors.Find(EntityId))
-		{
-			Actor = *Found;
-		}
+		AActor* const Actor = Built.FindActor(EntityId);
 		if (IsValid(Actor))
 		{
 			Far.Actor = Actor;

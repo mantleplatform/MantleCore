@@ -89,12 +89,12 @@ Never compiled, and not vendored, for the reasons above:
 
 To update: re-run the retrieval command against the new tag, diff the file lists
 above against Sources.cmake in the new checkout, re-copy, and replay anything in
-patches/ (empty at this vendoring -- no UE-specific patch was needed).
+patches/ (0001, see patches/README.txt; no UE-specific patch was needed).
 
 Warnings (checked at 0.746; redo after every update):
     A clean build gave 34 MSVC warnings in upstream code (C4127 x13, C4389 x7, C4996 x6,
     C4457 x4, C4324, C4310, C4505, C4702). Every site was read; none is a bug, so nothing is
-    patched (patches/ is still empty). They are silenced in MantleGameLuauLib.Build.cs:
+    patched for them. They are silenced in MantleGameLuauLib.Build.cs:
     _CRT_SECURE_NO_WARNINGS for C4996, and LuauWarnings.h (force-included, one reason per
     code inside it) for the rest. After an update, rebuild the module, read any NEW
     warning in the source before adding its code to LuauWarnings.h, and patch real bugs
