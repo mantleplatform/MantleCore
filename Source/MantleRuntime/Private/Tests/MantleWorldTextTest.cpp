@@ -232,8 +232,7 @@ bool FMantleWorldTextBuilderTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("an actor for each text"), Built.Actors.Num(), 2);
 
 	const UTextRenderComponent* DefaultText = GetDefault<UTextRenderComponent>();
-	AActor* const* SignActor = Built.Actors.Find(TEXT("ent_text_0"));
-	const ATextRenderActor* Sign = SignActor ? Cast<ATextRenderActor>(*SignActor) : nullptr;
+	const ATextRenderActor* Sign = Cast<ATextRenderActor>(Built.FindActor(TEXT("ent_text_0")));
 	const UTextRenderComponent* Text = Sign ? Sign->GetTextRender() : nullptr;
 	if (TestNotNull(TEXT("the sign is a Text Render actor with its component"), Text))
 	{
@@ -249,8 +248,7 @@ bool FMantleWorldTextBuilderTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("movable, so the transform applies"), Text->GetMobility() == EComponentMobility::Movable);
 	}
 
-	AActor* const* ExitActor = Built.Actors.Find(TEXT("ent_text_1"));
-	const ATextRenderActor* Exit = ExitActor ? Cast<ATextRenderActor>(*ExitActor) : nullptr;
+	const ATextRenderActor* Exit = Cast<ATextRenderActor>(Built.FindActor(TEXT("ent_text_1")));
 	if (TestNotNull(TEXT("the exit sign is a Text Render actor"), Exit) && TestNotNull(TEXT("with its component"), Exit->GetTextRender()))
 	{
 		const UTextRenderComponent* ExitText = Exit->GetTextRender();

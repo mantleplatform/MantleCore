@@ -182,8 +182,8 @@ namespace MantleVehicleAssetPrivate
 		{ TEXT("parts/*/location/*"), -1000.0, 1000.0 },
 		{ TEXT("parts/*/rotation/*"), -1.0, 1.0 },
 		{ TEXT("parts/*/scale/*"), -100.0, 100.0 },
-		{ TEXT("parts/*/paintSlots/*"), 0.0, 7.0 },
-		{ TEXT("parts/*/layerSlots/*/slots/*"), 0.0, 7.0 },
+		{ TEXT("parts/*/paintSlots/*"), 0.0, 63.0 },
+		{ TEXT("parts/*/layerSlots/*/slots/*"), 0.0, 63.0 },
 		// Seat kinds, the rider's fit and the chase camera's boom.
 		{ TEXT("seat/exitSideDistance"), 0.0, 1000.0 },
 		{ TEXT("seat/rider/handlebar/left/location/*"), -1000.0, 1000.0 },

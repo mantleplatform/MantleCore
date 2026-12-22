@@ -161,9 +161,17 @@ void FMantleCellStreamer::CollectFarWants(const FMantleCellStreamPlan::FPath& Pa
 	}
 	Pool.Sort([](const FFarWant& A, const FFarWant& B) { return FMantleCellStreamPlan::BuildsBefore(A.Rank, B.Rank); });
 	const int32 Room = FMath::Max(MaxFarCellsInFlight - FarAssetCells.Num() - FarReadyCells.Num(), 0);
-	for (int32 At = 0; At < Pool.Num() && At < Room; ++At)
+	// Cells the network keeps failing have room of their own, as in the real flow's plan (Refresh).
+	int32 Reading = 0;
+	int32 Delayed = 0;
+	for (int32 At = 0; At < Pool.Num() && Reading < Room; ++At)
 	{
-		OutFarWants.Add(Pool[At].CellIndex);
+		int32& Taken = Loader->IsCellDelayed(Pool[At].CellIndex) ? Delayed : Reading;
+		if (Taken < Room)
+		{
+			++Taken;
+			OutFarWants.Add(Pool[At].CellIndex);
+		}
 	}
 	FarLoadingCells = OutFarWants;
 }
@@ -506,11 +514,7 @@ bool FMantleCellStreamer::BuildOneFar()
 		Far.Twin = FMantleEntity();
 		FMantleBuildResult Built = FMantlePlaceBuilder::Build(LiveWorld, SlicePlace, SliceOptions);
 		SlicePlace.Entities.Reset();
-		AActor* Actor = nullptr;
-		if (AActor** Found = Built.Actors.Find(EntityId))
-		{
-			Actor = *Found;
-		}
+		AActor* const Actor = Built.FindActor(EntityId);
 		if (IsValid(Actor))
 		{
 			Far.Actor = Actor;

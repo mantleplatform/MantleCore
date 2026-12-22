@@ -101,10 +101,9 @@ bool FMantleSoundEmitterBuilderServerTest::RunTest(const FString& Parameters)
 	Options.bRuntimeEnvironment = false;
 	FMantleBuildResult Result = FMantlePlaceBuilder::Build(World, Place, Options);
 
-	AActor* const* Built = Result.Actors.Find(TEXT("ent_emitter"));
-	if (TestTrue(TEXT("the SoundEmitter entity is built on a server"), Built && *Built))
+	AActor* const Actor = Result.FindActor(TEXT("ent_emitter"));
+	if (TestTrue(TEXT("the SoundEmitter entity is built on a server"), Actor != nullptr))
 	{
-		AActor* Actor = *Built;
 		TestTrue(TEXT("as the marker, not an AmbientSound"), Actor->GetClass() == AMantleSoundEmitterMarker::StaticClass());
 		TestEqual(TEXT("at the entity's place (100, 200, 300) cm"), Actor->GetActorLocation(), FVector(100.0, 200.0, 300.0));
 	}

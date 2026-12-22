@@ -165,6 +165,11 @@ void FMantleCellStreamPlan::CellsNear(const FMantleCellIndex& Index, const TArra
 	OutCells.Reset();
 	const TArray<FMantleCellInfo>& Cells = Index.Cells;
 	const int32 Count = Cells.Num();
+	// Held to int32 before the cast: a double outside it has no defined int32 value.
+	const auto ToCellCoord = [](const double Value)
+	{
+		return static_cast<int32>(FMath::Clamp(FMath::FloorToDouble(Value), static_cast<double>(MIN_int32), static_cast<double>(MAX_int32)));
+	};
 	for (int32 Level = 0; Level < Index.Levels.Num() && Level < LevelRadii.Num(); ++Level)
 	{
 		const double Size = static_cast<double>(Index.Levels[Level].CellSize);
@@ -175,14 +180,16 @@ void FMantleCellStreamPlan::CellsNear(const FMantleCellIndex& Index, const TArra
 		const double Reach = LevelRadii[Level] + (Overhangs.IsValidIndex(Level) ? Overhangs[Level] : 0.0);
 		for (const FVector& Point : Path)
 		{
-			const int32 MinX = static_cast<int32>(FMath::FloorToDouble((Point.X - Reach) / Size));
-			const int32 MaxX = static_cast<int32>(FMath::FloorToDouble((Point.X + Reach) / Size));
-			const int32 MinY = static_cast<int32>(FMath::FloorToDouble((Point.Y - Reach) / Size));
-			const int32 MaxY = static_cast<int32>(FMath::FloorToDouble((Point.Y + Reach) / Size));
-			for (int32 X = MinX; X <= MaxX; ++X)
+			const int32 MinX = ToCellCoord((Point.X - Reach) / Size);
+			const int32 MaxX = ToCellCoord((Point.X + Reach) / Size);
+			const int32 MinY = ToCellCoord((Point.Y - Reach) / Size);
+			const int32 MaxY = ToCellCoord((Point.Y + Reach) / Size);
+			// Only columns that hold a cell are visited: a cell whose bounds reach very far makes the range billions of columns wide, and a step for each would never end.
+			int32 From = 0;
+			for (int32 X = MinX; X <= MaxX; )
 			{
 				// The first cell at or after (Level, X, MinY) in the index's order.
-				int32 Low = 0;
+				int32 Low = From;
 				int32 High = Count;
 				while (Low < High)
 				{
@@ -198,10 +205,26 @@ void FMantleCellStreamPlan::CellsNear(const FMantleCellIndex& Index, const TArra
 						High = Mid;
 					}
 				}
+				if (Low >= Count || Cells[Low].Level != Level)
+				{
+					break;
+				}
+				From = Low;
+				if (Cells[Low].X != X)
+				{
+					// Nothing (more) in this column: on to the next one that has a cell.
+					X = Cells[Low].X;
+					continue;
+				}
 				for (int32 At = Low; At < Count && Cells[At].Level == Level && Cells[At].X == X && Cells[At].Y <= MaxY; ++At)
 				{
 					OutCells.Add(At);
 				}
+				if (X == MAX_int32)
+				{
+					break;
+				}
+				++X;
 			}
 		}
 	}

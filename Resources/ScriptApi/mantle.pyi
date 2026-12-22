@@ -1186,13 +1186,19 @@ Crowds: _CrowdsService
 class _DataStoreService:
     """Durable saved data for this place (server only)."""
     def get(self, key: str, /) -> Any:
-        """This place's saved value for key, from the local cache (nil if never set, removed, or not loaded yet)."""
+        """This place's saved value for key, from the local cache (nil if never set, removed, or not loaded yet: WhenDataLoaded tells which)."""
         ...
     def get_for_player(self, player: Player, key: str, /) -> Any:
-        """This player's saved value for key, from the local cache."""
+        """This player's saved value for key, from the local cache (nil if never set, removed, or not loaded yet). In PlayerAdded it has usually not loaded yet: wait for WhenPlayerDataLoaded first."""
         ...
     def get_ordered_data_store(self, name: str, /) -> OrderedDataStore:
         """The ordered store with this name: whole-number values for this place, read back sorted, for leaderboards. A place can fill 32 stores."""
+        ...
+    def is_data_loaded(self) -> bool:
+        """Whether this place's saved data has loaded. Until it has, Get reads nil for a key that has a saved value, and a Set of such a key is discarded."""
+        ...
+    def is_player_data_loaded(self, player: Player, /) -> bool:
+        """Whether this player's saved data has loaded, like IsDataLoaded. False again for a moment when they come back to a server they left, while it is read afresh."""
         ...
     def list_keys(self, prefix: Optional[str] = ..., cursor: Optional[str] = ..., /) -> dict[str, Any]:
         """One page (up to 100) of this place's saved keys that start with prefix, in key order, from the local cache like Get. Pass nextCursor back for the next page; it is nil on the last one."""
@@ -1211,6 +1217,12 @@ class _DataStoreService:
         ...
     def set_for_player(self, player: Player, key: str, value: Any, /) -> None:
         """Save key scoped to this player, with the same values as Set. Applies to the local cache immediately; saved to the backend asynchronously."""
+        ...
+    def when_data_loaded(self) -> Signal:
+        """A Signal that fires once with true when this place's saved data has loaded (on the next frame if it already has), or false if this server has none. Call :Wait() on it straight away, or :Once(handler)."""
+        ...
+    def when_player_data_loaded(self, player: Player, /) -> Signal:
+        """Like WhenDataLoaded, for this player's saved data; false if they leave first. Example: if DataStore:WhenPlayerDataLoaded(player):Wait() then coins = DataStore:GetForPlayer(player, 'coins') or 0 end"""
         ...
 
 DataStore: _DataStoreService

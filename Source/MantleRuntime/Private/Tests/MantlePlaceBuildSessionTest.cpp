@@ -167,23 +167,23 @@ bool FMantlePlaceBuildSessionStandsLikeBuildTest::RunTest(const FString& Paramet
 	FMantleBuildResult& Staged = Session->GetResult();
 	TestTrue(TEXT("the staged build succeeds"), Staged.bSuccess);
 	TestEqual(TEXT("the same number of actors"), Staged.Actors.Num(), Whole.Actors.Num());
-	for (const TPair<FString, AActor*>& Pair : Whole.Actors)
+	for (const TPair<FString, TWeakObjectPtr<AActor>>& Pair : Whole.Actors)
 	{
-		AActor* const* Other = Staged.Actors.Find(Pair.Key);
+		AActor* const Other = Staged.FindActor(Pair.Key);
 		if (!TestNotNull(*FString::Printf(TEXT("%s was built by the staged build"), *Pair.Key), Other))
 		{
 			continue;
 		}
 		TestTrue(*FString::Printf(TEXT("%s stands in the same place"), *Pair.Key),
-			Pair.Value->GetActorLocation().Equals((*Other)->GetActorLocation()));
+			Pair.Value->GetActorLocation().Equals(Other->GetActorLocation()));
 		TestEqual(*FString::Printf(TEXT("%s has the same parent"), *Pair.Key),
-			Pair.Value->GetAttachParentActor() != nullptr, (*Other)->GetAttachParentActor() != nullptr);
+			Pair.Value->GetAttachParentActor() != nullptr, Other->GetAttachParentActor() != nullptr);
 	}
-	if (AActor* const* Child = Staged.Actors.Find(TEXT("ent_child")))
+	if (AActor* const Child = Staged.FindActor(TEXT("ent_child")))
 	{
 		TestTrue(TEXT("the child is attached to the group"),
-			(*Child)->GetAttachParentActor() == Staged.Actors.FindRef(TEXT("ent_group")));
-		TestTrue(TEXT("and stands at the group's place plus its own"), (*Child)->GetActorLocation().Equals(FVector(1100.0, 0.0, 0.0)));
+			Child->GetAttachParentActor() == Staged.FindActor(TEXT("ent_group")));
+		TestTrue(TEXT("and stands at the group's place plus its own"), Child->GetActorLocation().Equals(FVector(1100.0, 0.0, 0.0)));
 	}
 
 	FMantlePlaceBuilder::Teardown(Staged);
@@ -630,7 +630,7 @@ bool FMantlePlaceBuildSessionActorBuiltTest::RunTest(const FString& Parameters)
 	const FMantleBuildResult& Done = Session->GetResult();
 	TestEqual(TEXT("every actor was handed over exactly once"), Called.Num(), Entities);
 	TestEqual(TEXT("every id is in the result's handled set"), Done.ActorsHandledWhileBuilding.Num(), Entities);
-	for (const TPair<FString, AActor*>& Pair : Done.Actors)
+	for (const TPair<FString, TWeakObjectPtr<AActor>>& Pair : Done.Actors)
 	{
 		TestTrue(*FString::Printf(TEXT("%s was handled"), *Pair.Key), Done.ActorsHandledWhileBuilding.Contains(Pair.Key));
 	}

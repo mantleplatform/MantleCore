@@ -6128,6 +6128,9 @@ FMantleParseResult FMantlePlaceParser::ParseFromString(const FString& Json, cons
 	WalkState.Reserve(EntityById.Num());
 	TSet<const FMantleEntity*> OnLoop;
 	TArray<const FMantleEntity*> Walk;
+	// How many parents each entity has above it.
+	TMap<const FMantleEntity*, int32> ParentDepth;
+	ParentDepth.Reserve(EntityById.Num());
 	for (const TPair<FString, const FMantleEntity*>& Start : EntityById)
 	{
 		Walk.Reset();
@@ -6157,6 +6160,25 @@ FMantleParseResult FMantlePlaceParser::ParseFromString(const FString& Json, cons
 		for (const FMantleEntity* Walked : Walk)
 		{
 			WalkState[Walked] = EWalk::Finished;
+		}
+		// Outermost first: a parent's depth is known before its child's (a loop's is not, and it is refused as a loop).
+		for (int32 WalkIndex = Walk.Num() - 1; WalkIndex >= 0; --WalkIndex)
+		{
+			const FMantleEntity* Walked = Walk[WalkIndex];
+			const FMantleEntity* const* Parent = Walked->Parent.IsEmpty() ? nullptr : EntityById.Find(Walked->Parent);
+			ParentDepth.Add(Walked, Parent ? ParentDepth.FindRef(*Parent) + 1 : 0);
+		}
+	}
+	// Reported once a chain, at the first entity past the limit, not at each of the thousands under it.
+	for (int32 i = 0; i < Place.Entities.Num(); ++i)
+	{
+		const FMantleEntity* const* Owner = EntityById.Find(Place.Entities[i].Id);
+		if (Owner && ParentDepth.FindRef(*Owner) == FMantlePlaceLimits::MaxParentDepth + 1)
+		{
+			Ctx.Fail(
+				Join(Index(TEXT("/entities"), i), TEXT("parent")),
+				FString::Printf(TEXT("'%s' has more than %d parents above it; put it under fewer Groups"),
+					*Place.Entities[i].Id, FMantlePlaceLimits::MaxParentDepth));
 		}
 	}
 	if (OnLoop.Num() > 0)

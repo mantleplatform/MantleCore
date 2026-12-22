@@ -1,0 +1,910 @@
+diff --git a/libregexp.c b/libregexp.c
+index b00730ddd..f740d7ce6 100644
+--- a/libregexp.c
++++ b/libregexp.c
+@@ -99,6 +99,7 @@ typedef struct {
+     uint8_t group_name_scope;
+     int capture_count;
+     int total_capture_count; /* -1 = not computed yet */
++    size_t mantle_polls; /* MANTLE (0005): see re_mantle_charge() */
+     int has_named_captures; /* -1 = don't know, 0 = no, 1 = yes */
+     void *opaque;
+     DynBuf group_names;
+@@ -707,6 +708,24 @@ static int re_parse_out_of_memory(REParseState *s)
+     return re_parse_error(s, "out of memory");
+ }
+ 
++/* MANTLE (0005): compiling never asked the interrupt handler, and several
++   steps below read or move everything parsed so far for each new term. Each
++   one counts its work here first, in the same polls as a match. Returns -1
++   with the error set when the handler says stop; js_compile_regexp() knows
++   the text. */
++static int re_mantle_charge(REParseState *s, size_t polls)
++{
++    s->mantle_polls += polls;
++    if (likely(s->mantle_polls < INTERRUPT_COUNTER_INIT))
++        return 0;
++    s->mantle_polls = 0;
++    if (lre_check_timeout(s->opaque))
++        return re_parse_error(s, "interrupted");
++    return 0;
++}
++/* a character set operation that walks the whole case table */
++#define RE_MANTLE_CASE_TABLE_POLLS 500
++
+ /* If allow_overflow is false, return -1 in case of
+    overflow. Otherwise return INT32_MAX. */
+ static int parse_digits(const uint8_t **pp, bool allow_overflow)
+@@ -1037,6 +1056,9 @@ static int parse_class_string_disjunction(REParseState *s, REStringList *cr,
+                 goto fail;
+             }
+         }
++        /* MANTLE (0005): the strings can be made to share one hash */
++        if (re_mantle_charge(s, 1 + cr->n_strings / 16 + cr->cr.len / 32))
++            goto fail;
+         if (re_string_add(cr, str.size / 4, (uint32_t *)str.buf)) {
+             re_parse_out_of_memory(s);
+             goto fail;
+@@ -1099,6 +1121,9 @@ static int get_class_atom(REParseState *s, REStringList *cr,
+         class_range:
+             if (!cr)
+                 goto default_escape;
++            /* MANTLE (0005) */
++            if (re_mantle_charge(s, s->ignore_case ? RE_MANTLE_CASE_TABLE_POLLS : 1))
++                return -1;
+             if (cr_init_char_range(s, cr, c))
+                 return -1;
+             c += CLASS_RANGE_BASE;
+@@ -1160,6 +1185,9 @@ static int get_class_atom(REParseState *s, REStringList *cr,
+         case 'p':
+         case 'P':
+             if (s->is_unicode && cr) {
++                /* MANTLE (0005): builds the property's table every time */
++                if (re_mantle_charge(s, RE_MANTLE_CASE_TABLE_POLLS))
++                    return -1;
+                 if (parse_unicode_property(s, cr, &p, (c == 'P'), s->unicode_sets))
+                     return -1;
+                 c = CLASS_RANGE_BASE;
+@@ -1453,6 +1481,9 @@ static int re_parse_nested_class(REParseState *s, REStringList *cr, const uint8_
+     for(;;) {
+         if (*p == ']')
+             break;
++        /* MANTLE (0005): adding one item copies the whole set so far */
++        if (re_mantle_charge(s, 1 + cr->cr.len / 32))
++            goto fail;
+         if (*p == '[' && s->unicode_sets) {
+             if (re_parse_nested_class(s, cr1, &p))
+                 goto fail;
+@@ -1492,6 +1523,9 @@ static int re_parse_nested_class(REParseState *s, REStringList *cr, const uint8_
+                 }
+                 if (s->ignore_case) {
+                     CharRange cr2_s, *cr2 = &cr2_s;
++                    /* MANTLE (0005) */
++                    if (re_mantle_charge(s, RE_MANTLE_CASE_TABLE_POLLS))
++                        goto fail;
+                     cr_init(cr2, s->opaque, lre_realloc);
+                     if (cr_add_interval(cr2, c1, c2 + 1) ||
+                         cr_regexp_canonicalize(cr2, s->is_unicode) ||
+@@ -1532,6 +1566,9 @@ static int re_parse_nested_class(REParseState *s, REStringList *cr, const uint8_
+                     } else {
+                         goto invalid_operation;
+                     }
++                    /* MANTLE (0005): walks the whole set so far */
++                    if (re_mantle_charge(s, 1 + (cr->cr.len + cr->hash_size) / 32))
++                        goto fail;
+                     if (re_parse_class_set_operand(s, cr1, &p))
+                         goto fail;
+                     ret = re_string_list_op(cr, cr1, CR_OP_INTER);
+@@ -1551,6 +1588,9 @@ static int re_parse_nested_class(REParseState *s, REStringList *cr, const uint8_
+                         re_parse_error(s, "invalid operation in regular expression");
+                         goto fail;
+                     }
++                    /* MANTLE (0005): walks the whole set so far */
++                    if (re_mantle_charge(s, 1 + (cr->cr.len + cr->hash_size) / 32))
++                        goto fail;
+                     if (re_parse_class_set_operand(s, cr1, &p))
+                         goto fail;
+                     ret = re_string_list_op(cr, cr1, CR_OP_SUB);
+@@ -1901,6 +1941,9 @@ static int re_parse_term(REParseState *s, bool is_backward_dir)
+        still be NULL: stop before computing positions inside it */
+     if (dbuf_error(&s->byte_code))
+         return re_parse_out_of_memory(s);
++    /* MANTLE (0005) */
++    if (re_mantle_charge(s, 1))
++        return -1;
+ 
+     last_atom_start = -1;
+     last_capture_count = 0;
+@@ -2116,8 +2159,14 @@ static int re_parse_term(REParseState *s, bool is_backward_dir)
+                         goto parse_class_atom;
+                 }
+                 is_forward = false;
++                /* MANTLE (0005): reads every group name so far, twice */
++                if (re_mantle_charge(s, s->group_names.size / 32))
++                    return -1;
+                 n = find_group_name(s, s->u.tmp_buf, false);
+                 if (n == 0) {
++                    /* MANTLE (0005): reads the whole pattern, twice */
++                    if (re_mantle_charge(s, (s->buf_end - s->buf_start) / 32))
++                        return -1;
+                     /* no capture name parsed before, try to look
+                        after (inefficient, but hopefully not common */
+                     n = re_parse_captures(s, &dummy_res, s->u.tmp_buf, false);
+@@ -2307,6 +2356,9 @@ static int re_parse_term(REParseState *s, bool is_backward_dir)
+             if (last_atom_start < 0) {
+                 return re_parse_error(s, "nothing to repeat");
+             }
++            /* MANTLE (0005): reads and moves the whole atom */
++            if (re_mantle_charge(s, (s->byte_code.size - last_atom_start) / 64))
++                return -1;
+             {
+                 bool need_capture_init, add_zero_advance_check;
+                 int len, pos;
+@@ -2444,6 +2496,9 @@ static int re_parse_alternative(REParseState *s, bool is_backward_dir)
+                speed is not really critical here) */
+             end = s->byte_code.size;
+             term_size = end - term_start;
++            /* MANTLE (0005): moves all the terms so far */
++            if (re_mantle_charge(s, (end - start) / 256))
++                return -1;
+             if (dbuf_claim(&s->byte_code, term_size))
+                 return re_parse_out_of_memory(s);
+             memmove(s->byte_code.buf + start + term_size,
+@@ -2470,6 +2525,9 @@ static int re_parse_disjunction(REParseState *s, bool is_backward_dir)
+         s->buf_ptr++;
+ 
+         len = s->byte_code.size - start;
++        /* MANTLE (0005): moves all the alternatives so far */
++        if (re_mantle_charge(s, len / 256))
++            return -1;
+ 
+         /* insert a split before the first alternative */
+         if (dbuf_insert(&s->byte_code, start, 5)) {
+@@ -2841,6 +2899,7 @@ static intptr_t lre_exec_backtrack(REExecContext *s, uint8_t **capture,
+     uint32_t val, c, idx;
+     const uint8_t *cbuf_end;
+     StackElem *sp, *bp, *stack_end;
++    int steps = 64; /* MANTLE (0005): see MANTLE_STEP() */
+ #ifdef DUMP_EXEC
+     const uint8_t *pc_start = pc; /* TEST */
+ #endif
+@@ -2873,12 +2932,26 @@ static intptr_t lre_exec_backtrack(REExecContext *s, uint8_t **capture,
+         capture[idx] = (value);                         \
+     }
+ 
++    /* MANTLE (0005): upstream polls where a match backtracks or loops. Between
++       two of those it can run any length of plain pattern, compare a whole
++       capture (back references) or search the stack (SAVE_CAPTURE_CHECK), so
++       64 steps of any of these count as one more poll. */
++#define MANTLE_STEP()                                   \
++    {                                                   \
++        if (unlikely(--steps <= 0)) {                   \
++            steps = 64;                                 \
++            if (lre_poll_timeout(s))                    \
++                return LRE_RET_TIMEOUT;                 \
++        }                                               \
++    }
++
+     /* avoid saving the previous value if already saved */
+ #define SAVE_CAPTURE_CHECK(idx, value)          \
+     {                                           \
+         StackElem *sp1;                         \
+         sp1 = sp;                               \
+         for(;;) {                               \
++            MANTLE_STEP(); /* MANTLE (0005) */  \
+             if (sp1 > bp) {                             \
+                 if (sp1[-2].val == idx)                 \
+                     break;                              \
+@@ -2899,6 +2972,7 @@ static intptr_t lre_exec_backtrack(REExecContext *s, uint8_t **capture,
+     printf("%5s %5s %5s %5s %s\n", "PC", "CP", "BP", "SP", "OPCODE");
+ #endif    
+     for(;;) {
++        MANTLE_STEP(); /* MANTLE (0005) */
+         opcode = *pc++;
+ #ifdef DUMP_EXEC
+         printf("%5ld %5ld %5ld %5ld %s\n",
+@@ -3259,6 +3333,7 @@ static intptr_t lre_exec_backtrack(REExecContext *s, uint8_t **capture,
+                             opcode == REOP_back_reference_i) {
+                             cptr1 = cptr1_start;
+                             while (cptr1 < cptr1_end) {
++                                MANTLE_STEP(); /* MANTLE (0005) */
+                                 if (cptr >= cbuf_end)
+                                     goto no_match;
+                                 GET_CHAR(c1, cptr1, cptr1_end, cbuf_type);
+@@ -3273,6 +3348,7 @@ static intptr_t lre_exec_backtrack(REExecContext *s, uint8_t **capture,
+                         } else {
+                             cptr1 = cptr1_end;
+                             while (cptr1 > cptr1_start) {
++                                MANTLE_STEP(); /* MANTLE (0005) */
+                                 if (cptr == s->cbuf)
+                                     goto no_match;
+                                 GET_PREV_CHAR(c1, cptr1, cptr1_start, cbuf_type);
+@@ -3421,6 +3497,8 @@ int lre_exec(uint8_t **capture,
+     }
+ 
+     ret = lre_exec_backtrack(s, capture, bc_buf + RE_HEADER_LEN, cptr);
++    /* MANTLE (0005) */
++    lre_mantle_note_work(s->opaque, INTERRUPT_COUNTER_INIT - s->interrupt_counter);
+ 
+     if (s->stack_buf != s->static_stack_buf)
+         lre_realloc(s->opaque, s->stack_buf, 0);
+diff --git a/libregexp.h b/libregexp.h
+index 44eded3bf..e660063c3 100644
+--- a/libregexp.h
++++ b/libregexp.h
+@@ -69,6 +69,9 @@ int lre_parse_escape(const uint8_t **pp, int allow_utf16);
+ bool lre_check_stack_overflow(void *opaque, size_t alloca_size);
+ /* must be provided by the user, return non zero if time out */
+ int lre_check_timeout(void *opaque);
++/* MANTLE (0005): must be provided by the user; told after each lre_exec() how
++   many polls it used that led to no lre_check_timeout() call */
++void lre_mantle_note_work(void *opaque, int polls);
+ void *lre_realloc(void *opaque, void *ptr, size_t size);
+ 
+ /* JS identifier test */
+diff --git a/libunicode.c b/libunicode.c
+index 5a681bf39..716f66a80 100644
+--- a/libunicode.c
++++ b/libunicode.c
+@@ -973,7 +973,39 @@ static int unicode_get_cc(uint32_t c)
+     }
+ }
+ 
+-static void sort_cc(int *buf, int len)
++/* MANTLE (0005): the insertion sort in sort_cc() for a long run of combining
++   characters, where it takes len * len steps: the same stable order from one
++   counting pass. Returns -1 if out of memory. */
++static int sort_cc_long(int *buf, int len, void *opaque,
++                        DynBufReallocFunc *realloc_func)
++{
++    int pos[256];
++    int i, cc, n, sum;
++    int *tmp;
++
++    tmp = realloc_func(opaque, NULL, sizeof(tmp[0]) * len);
++    if (!tmp)
++        return -1;
++    memset(pos, 0, sizeof(pos));
++    for(i = 0; i < len; i++) {
++        tmp[i] = buf[i];
++        pos[unicode_get_cc(buf[i]) & 255]++;
++    }
++    sum = 0;
++    for(cc = 0; cc < 256; cc++) {
++        n = pos[cc];
++        pos[cc] = sum;
++        sum += n;
++    }
++    for(i = 0; i < len; i++)
++        buf[pos[unicode_get_cc(tmp[i]) & 255]++] = tmp[i];
++    realloc_func(opaque, tmp, 0);
++    return 0;
++}
++
++/* MANTLE (0005): returns -1 if out of memory (void upstream) */
++static int sort_cc(int *buf, int len, void *opaque,
++                   DynBufReallocFunc *realloc_func)
+ {
+     int i, j, k, cc, cc1, start, ch1;
+ 
+@@ -982,6 +1014,17 @@ static void sort_cc(int *buf, int len)
+         if (cc != 0) {
+             start = i;
+             j = i + 1;
++            /* MANTLE (0005): a long run is sorted first, which leaves the
++               loop below nothing to move */
++            while (j < len && j - start <= 64 && unicode_get_cc(buf[j]) != 0)
++                j++;
++            if (j - start > 64) {
++                while (j < len && unicode_get_cc(buf[j]) != 0)
++                    j++;
++                if (sort_cc_long(buf + start, j - start, opaque, realloc_func))
++                    return -1;
++            }
++            j = i + 1;
+             while (j < len) {
+                 ch1 = buf[j];
+                 cc1 = unicode_get_cc(ch1);
+@@ -1000,6 +1043,7 @@ static void sort_cc(int *buf, int len)
+             i = j;
+         }
+     }
++    return 0; /* MANTLE (0005) */
+ }
+ 
+ static void to_nfd_rec(DynBuf *dbuf,
+@@ -1087,7 +1131,11 @@ int unicode_normalize(uint32_t **pdst, const uint32_t *src, int src_len,
+     buf = (int *)dbuf->buf;
+     buf_len = dbuf->size / sizeof(int);
+ 
+-    sort_cc(buf, buf_len);
++    /* MANTLE (0005): sort_cc() can fail */
++    if (sort_cc(buf, buf_len, opaque, realloc_func)) {
++        dbuf_free(dbuf);
++        goto fail;
++    }
+ 
+     if (buf_len <= 1 || (n_type & 1) != 0) {
+         /* NFD / NFKD */
+diff --git a/quickjs.c b/quickjs.c
+index 4afcbbb91..504d5f274 100644
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -341,6 +341,7 @@ struct JSRuntime {
+     const char *rt_info;
+ 
+     int atom_hash_size; /* power of two */
++    uint32_t mantle_atom_steps; /* MANTLE (0005): chain steps of the last __JS_NewAtom() */
+     int atom_count;
+     int atom_size;
+     int atom_count_resize; /* resize hash table at this count */
+@@ -608,7 +609,11 @@ struct JSContext {
+     uint32_t hash_seed;
+ 
+     /* when the counter reaches zero, JSRutime.interrupt_handler is called */
++    /* MANTLE (0005): when it reaches zero __js_poll_interrupts() looks at the
++       two fields below, and calls the handler when either says it is due */
+     int interrupt_counter;
++    int mantle_polls_left;          /* polls until the handler is due */
++    uint64_t mantle_handler_cycles; /* when it last ran */
+ 
+     struct list_head loaded_modules; /* list of JSModuleDef.link */
+ 
+@@ -642,6 +647,8 @@ typedef enum {
+ typedef struct JSWeakRefRecord {
+     JSWeakRefKindEnum kind;
+     struct JSWeakRefRecord *next_weak_ref;
++    /* MANTLE (0005): the pointer that points at this record */
++    struct JSWeakRefRecord **pprev_weak_ref;
+     union {
+         struct JSMapRecord *map_record;
+         struct JSWeakRefData *weak_ref_data;
+@@ -655,6 +662,7 @@ typedef struct JSMapRecord {
+     struct JSMapState *map;
+     struct list_head link;
+     struct list_head hash_link;
++    JSWeakRefRecord *weak_ref; /* MANTLE (0005): its record if map->is_weak */
+     JSValue key;
+     JSValue value;
+ } JSMapRecord;
+@@ -2619,9 +2627,35 @@ static JSString *js_alloc_string_rt(JSRuntime *rt, int max_len, int is_wide_char
+     return str;
+ }
+ 
++/* MANTLE (0005): polls between two looks at the clock; divides
++   JS_INTERRUPT_COUNTER_INIT */
++#define JS_MANTLE_POLLS_PER_LOOK 20
++/* MANTLE (0005): bytes of plain native work that count as one poll */
++#define JS_MANTLE_BYTES_PER_POLL 64
++
++/* MANTLE (0005): counts native work in a place that cannot throw. It moves the
++   next poll that calls the interrupt handler closer; a big enough piece of
++   work makes the very next poll call it. */
++static inline void js_mantle_note_work(JSContext *ctx, int64_t units)
++{
++    if (likely(units < ctx->interrupt_counter)) {
++        ctx->interrupt_counter -= (int)units;
++        return;
++    }
++    units -= ctx->interrupt_counter;
++    ctx->interrupt_counter = 0;
++    if (units < ctx->mantle_polls_left)
++        ctx->mantle_polls_left -= (int)units;
++    else
++        ctx->mantle_polls_left = 0;
++}
++
+ static JSString *js_alloc_string(JSContext *ctx, int max_len, int is_wide_char)
+ {
+     JSString *p;
++    /* MANTLE (0005): whoever asks for a long string is about to fill it */
++    if (unlikely(max_len >= JS_MANTLE_BYTES_PER_POLL))
++        js_mantle_note_work(ctx, max_len / JS_MANTLE_BYTES_PER_POLL);
+     p = js_alloc_string_rt(ctx->rt, max_len, is_wide_char);
+     if (unlikely(!p)) {
+         JS_ThrowOutOfMemory(ctx);
+@@ -3504,7 +3538,9 @@ static JSAtom __JS_NewAtom(JSRuntime *rt, JSString *str, int atom_type)
+         h &= JS_ATOM_HASH_MASK;
+         h1 = h & (rt->atom_hash_size - 1);
+         i = rt->atom_hash[h1];
++        rt->mantle_atom_steps = 0; /* MANTLE (0005) */
+         while (i != 0) {
++            rt->mantle_atom_steps++; /* MANTLE (0005) */
+             p = rt->atom_array[i];
+             if (p->hash == h &&
+                 p->atom_type == atom_type &&
+@@ -3732,6 +3768,7 @@ static JSAtom JS_NewAtomStr(JSContext *ctx, JSString *p)
+ {
+     JSRuntime *rt = ctx->rt;
+     uint32_t n;
++    JSAtom atom; /* MANTLE (0005) */
+     if (is_num_string(&n, p)) {
+         if (n <= JS_ATOM_MAX_INT) {
+             js_free_string(rt, p);
+@@ -3739,7 +3776,16 @@ static JSAtom JS_NewAtomStr(JSContext *ctx, JSString *p)
+         }
+     }
+     /* XXX: should generate an exception */
+-    return __JS_NewAtom(rt, p, JS_ATOM_TYPE_STRING);
++    /* MANTLE (0005): counts the hashing of a long name, and the walk over
++       names that a script made to share one hash */
++    if (p->atom_type == JS_ATOM_TYPE_STRING)
++        return __JS_NewAtom(rt, p, JS_ATOM_TYPE_STRING);
++    n = p->len / JS_MANTLE_BYTES_PER_POLL;
++    atom = __JS_NewAtom(rt, p, JS_ATOM_TYPE_STRING);
++    n += rt->mantle_atom_steps / 4;
++    if (unlikely(n != 0))
++        js_mantle_note_work(ctx, n);
++    return atom;
+ }
+ 
+ /* `str` may be pure ASCII or UTF-8 encoded */
+@@ -5122,6 +5168,17 @@ static inline bool tag_is_string(int tag)
+     return tag == JS_TAG_STRING || tag == JS_TAG_STRING_ROPE;
+ }
+ 
++/* MANTLE (0005): polls that comparing two strings stands for. Zero unless they
++   are long and start the same, since a comparison stops at the first
++   difference. A string is compared in full even with itself. */
++static int js_mantle_compare_units(JSString *p1, JSString *p2)
++{
++    int len = min_int(p1->len, p2->len);
++    if (likely(len < 4096) || js_string_memcmp(p1, p2, 64) != 0)
++        return 0;
++    return len / JS_MANTLE_BYTES_PER_POLL;
++}
++
+ static uint32_t string_rope_get_len(JSValueConst val)
+ {
+     if (JS_VALUE_GET_TAG(val) == JS_TAG_STRING)
+@@ -5296,6 +5353,8 @@ static JSValue js_new_string_rope(JSContext *ctx, JSValue op1, JSValue op2)
+     res = JS_MKPTR(JS_TAG_STRING_ROPE, r);
+     if (r->depth > JS_STRING_ROPE_MAX_DEPTH) {
+         JSValue res2;
++        /* MANTLE (0005): rebalancing visits every piece of the string */
++        js_mantle_note_work(ctx, len);
+ #ifdef DUMP_ROPE_REBALANCE
+         printf("rebalance: initial depth=%d\n", r->depth);
+ #endif
+@@ -8688,10 +8747,35 @@ static void JS_ThrowInterrupted(JSContext *ctx)
+     JS_SetUncatchableError(ctx, ctx->rt->current_exception);
+ }
+ 
++/* MANTLE (0005): a cheap clock. Ticks are about a third of a nanosecond on
++   x64 and one nanosecond elsewhere, close enough for the look below. */
++static inline uint64_t js_mantle_cycles(void)
++{
++#if defined(_MSC_VER) && defined(_M_X64) && !defined(_M_ARM64EC)
++    return __rdtsc();
++#elif defined(__x86_64__)
++    return __builtin_ia32_rdtsc();
++#else
++    return js__hrtime_ns();
++#endif
++}
++#define JS_MANTLE_CYCLES_PER_HANDLER 1000000
++
+ static no_inline __exception int __js_poll_interrupts(JSContext *ctx)
+ {
+     JSRuntime *rt = ctx->rt;
+-    ctx->interrupt_counter = JS_INTERRUPT_COUNTER_INIT;
++    /* MANTLE (0005): the handler still runs once per JS_INTERRUPT_COUNTER_INIT
++       polls, and also when a third of a millisecond or so went by without it.
++       A poll is a loop iteration or a call, and one of those can be a native
++       that works for many milliseconds. */
++    uint64_t now = js_mantle_cycles();
++    ctx->interrupt_counter = JS_MANTLE_POLLS_PER_LOOK;
++    ctx->mantle_polls_left -= JS_MANTLE_POLLS_PER_LOOK;
++    if (ctx->mantle_polls_left > 0 &&
++        now - ctx->mantle_handler_cycles < JS_MANTLE_CYCLES_PER_HANDLER)
++        return 0;
++    ctx->mantle_polls_left = JS_INTERRUPT_COUNTER_INIT;
++    ctx->mantle_handler_cycles = now;
+     if (rt->interrupt_handler) {
+         if (rt->interrupt_handler(ctx, rt->interrupt_opaque)) {
+             /* MANTLE (0003): ask again at the very next poll. Some natives
+@@ -8699,6 +8783,7 @@ static no_inline __exception int __js_poll_interrupts(JSContext *ctx)
+                into a rejection; with a full period to spend, a loop around
+                such a call never reaches a poll of its own. */
+             ctx->interrupt_counter = 0;
++            ctx->mantle_polls_left = 0; /* MANTLE (0005) */
+             JS_ThrowInterrupted(ctx);
+             return -1;
+         }
+@@ -8722,6 +8807,7 @@ static inline __exception int js_poll_interrupts(JSContext *ctx)
+    the same way the equivalent hand-written JS loop is. */
+ static __exception int js_mantle_charge_interrupts(JSContext *ctx, int64_t units)
+ {
++    int64_t skip; /* MANTLE (0005) */
+     while (units > 0) {
+         if (units < ctx->interrupt_counter) {
+             ctx->interrupt_counter -= (int)units;
+@@ -8730,6 +8816,13 @@ static __exception int js_mantle_charge_interrupts(JSContext *ctx, int64_t units
+         /* the poll that takes the counter to zero (or the next one, if it
+            is already there) calls the handler */
+         units -= max_int(ctx->interrupt_counter, 1);
++        /* MANTLE (0005): go straight to the poll that is due, without a look
++           at the clock for every few units before it */
++        skip = min_int64(units, ctx->mantle_polls_left - JS_MANTLE_POLLS_PER_LOOK);
++        if (skip > 0) {
++            ctx->mantle_polls_left -= (int)skip;
++            units -= skip;
++        }
+         if (__js_poll_interrupts(ctx))
+             return -1;
+     }
+@@ -16065,10 +16158,15 @@ static no_inline int js_relational_slow(JSContext *ctx, JSValue *sp,
+     tag2 = JS_VALUE_GET_NORM_TAG(op2);
+ 
+     if (tag_is_string(tag1) && tag_is_string(tag2)) {
++        /* MANTLE (0005): the js_mantle_note_work() calls in this function */
+         if (tag1 == JS_TAG_STRING && tag2 == JS_TAG_STRING) {
++            js_mantle_note_work(ctx, js_mantle_compare_units(JS_VALUE_GET_STRING(op1),
++                                                             JS_VALUE_GET_STRING(op2)));
+             res = js_string_compare(JS_VALUE_GET_STRING(op1),
+                                     JS_VALUE_GET_STRING(op2));
+         } else {
++            js_mantle_note_work(ctx, min_uint32(string_rope_get_len(op1),
++                                                string_rope_get_len(op2)) / JS_MANTLE_BYTES_PER_POLL);
+             res = js_string_rope_compare(op1, op2, false);
+         }
+         switch(op) {
+@@ -16367,12 +16465,19 @@ static bool js_strict_eq2(JSContext *ctx, JSValueConst op1, JSValueConst op2,
+     case JS_TAG_STRING:
+     case JS_TAG_STRING_ROPE:
+         {
++            /* MANTLE (0005): the js_mantle_note_work() calls in this case.
++               Strings of different lengths are never compared. */
+             if (!tag_is_string(tag2)) {
+                 res = false;
+             } else if (tag1 == JS_TAG_STRING && tag2 == JS_TAG_STRING) {
++                if (JS_VALUE_GET_STRING(op1)->len == JS_VALUE_GET_STRING(op2)->len)
++                    js_mantle_note_work(ctx, js_mantle_compare_units(JS_VALUE_GET_STRING(op1),
++                                                                     JS_VALUE_GET_STRING(op2)));
+                 res = js_string_eq(JS_VALUE_GET_STRING(op1),
+                                    JS_VALUE_GET_STRING(op2));
+             } else {
++                if (string_rope_get_len(op1) == string_rope_get_len(op2))
++                    js_mantle_note_work(ctx, string_rope_get_len(op1) / JS_MANTLE_BYTES_PER_POLL);
+                 res = (js_string_rope_compare(op1, op2, true) == 0);
+             }
+         }
+@@ -17103,6 +17208,10 @@ static JSValue JS_IteratorNext2(JSContext *ctx, JSValueConst enum_obj,
+                 argv = args;
+             }
+             func = p->u.cfunc.c_function;
++            /* MANTLE (0005): this path skips JS_Call(), which polls. An array
++               iterator over { length: 2 ** 32 - 1 } allocates nothing. */
++            if (js_poll_interrupts(ctx))
++                goto fail;
+             return func.iterator_next(ctx, enum_obj, argc, argv,
+                                       pdone, p->u.cfunc.magic);
+         }
+@@ -32557,6 +32666,10 @@ static JSValue js_evaluate_module(JSContext *ctx, JSModuleDef *m)
+         JS_FreeValue(ctx, result);
+         assert(m->status == JS_MODULE_STATUS_EVALUATED);
+         assert(m->eval_has_exception);
++        /* MANTLE (0005): after a stop the very next poll stops again, which
++           was this call, so nobody heard of the rejection */
++        if (JS_IsUncatchableError(m->eval_exception))
++            ctx->interrupt_counter = JS_MANTLE_POLLS_PER_LOOK;
+         ret_val = JS_Call(ctx, m->resolving_funcs[1], JS_UNDEFINED,
+                           1, vc(&m->eval_exception));
+         JS_FreeValue(ctx, ret_val);
+@@ -44930,6 +45043,11 @@ static int js_array_cmp_generic(const void *a, const void *b, void *opaque) {
+                 goto exception;
+             bp->str = JS_VALUE_GET_STRING(str);
+         }
++        /* MANTLE (0005): this branch never polled, and one comparison can be
++           megabytes long */
++        if (js_mantle_charge_interrupts(ctx,
++                1 + js_mantle_compare_units(ap->str, bp->str)))
++            goto exception;
+         cmp = js_string_compare(ap->str, bp->str);
+     }
+     if (cmp != 0)
+@@ -47248,6 +47366,10 @@ static JSValue js_string_raw(JSContext *ctx, JSValueConst this_val,
+         goto exception;
+ 
+     for (i = 0; i < n; i++) {
++        /* MANTLE (0005): n is a length the script made up, and the buffer
++           does nothing once it is full */
++        if (js_poll_interrupts(ctx))
++            goto exception;
+         val = JS_ToStringFree(ctx, JS_GetPropertyInt64(ctx, raw, i));
+         if (JS_IsException(val))
+             goto exception;
+@@ -47856,6 +47978,10 @@ static JSValue js_string___GetSubstitution(JSContext *ctx, JSValueConst this_val
+         j = string_indexof_char(rp, '$', i);
+         if (j < 0 || j + 1 >= len)
+             break;
++        /* MANTLE (0005): one poll per '$' item; an item can copy the whole
++           subject, and the buffer does nothing once it is full */
++        if (js_poll_interrupts(ctx))
++            goto exception;
+         string_buffer_concat(b, rp, i, j);
+         j0 = j++;
+         c = string_get(rp, j++);
+@@ -47896,8 +48022,12 @@ static JSValue js_string___GetSubstitution(JSContext *ctx, JSValueConst this_val
+             }
+         } else if (c == '<' && !JS_IsUndefined(namedCaptures)) {
+             k = string_indexof_char(rp, '>', j);
+-            if (k < 0)
++            if (k < 0) {
++                /* MANTLE (0005): every "$<" without a '>' reads to the end */
++                if (js_mantle_charge_interrupts(ctx, len - j))
++                    goto exception;
+                 goto norep;
++            }
+             name = js_sub_string(ctx, rp, j, k);
+             if (JS_IsException(name))
+                 goto exception;
+@@ -47977,6 +48107,10 @@ static JSValue js_string_replace(JSContext *ctx, JSValueConst this_val,
+     endOfLastMatch = 0;
+     is_first = true;
+     for(;;) {
++        /* MANTLE (0005): an empty search string matches at every character
++           and is not charged by string_indexof() */
++        if (js_poll_interrupts(ctx))
++            goto exception;
+         if (unlikely(searchp->len == 0)) {
+             if (is_first)
+                 pos = 0;
+@@ -48099,6 +48233,10 @@ static JSValue js_string_split(JSContext *ctx, JSValueConst this_val,
+     }
+     q = p;
+     for (q = p; (q += !r) <= s - r - !r; q = p = e + r) {
++        /* MANTLE (0005): an empty separator is not charged by
++           string_indexof() */
++        if (js_poll_interrupts(ctx))
++            goto exception;
+         /* MANTLE (#492): ctx argument and interrupt result */
+         e = string_indexof(ctx, sp, rp, q);
+         if (e == -2)
+@@ -48266,6 +48404,9 @@ static JSValue js_string_pad(JSContext *ctx, JSValueConst this_val,
+     if (p1) {
+         while (n > 0) {
+             int chunk = min_int(n, p1->len);
++            /* MANTLE (0005): up to half as many pieces as characters */
++            if (js_poll_interrupts(ctx))
++                goto fail;
+             if (string_buffer_concat(b, p1, 0, chunk))
+                 goto fail;
+             n -= chunk;
+@@ -48333,6 +48474,11 @@ static JSValue js_string_repeat(JSContext *ctx, JSValueConst this_val,
+         string_buffer_fill(b, string_get(p, 0), n);
+     } else {
+         while (n-- > 0) {
++            /* MANTLE (0005): up to half as many pieces as characters */
++            if (js_poll_interrupts(ctx)) {
++                string_buffer_free(b);
++                goto fail;
++            }
+             string_buffer_concat(b, p, 0, len);
+         }
+     }
+@@ -49487,7 +49633,11 @@ static JSValue js_compile_regexp(JSContext *ctx, JSValueConst pattern,
+                                   sizeof(error_msg), str, len, re_flags, ctx);
+     JS_FreeCString(ctx, str);
+     if (!re_bytecode_buf) {
+-        JS_ThrowSyntaxError(ctx, "%s", error_msg);
++        /* MANTLE (0005): the text re_mantle_charge() leaves */
++        if (!strcmp(error_msg, "interrupted"))
++            JS_ThrowInterrupted(ctx);
++        else
++            JS_ThrowSyntaxError(ctx, "%s", error_msg);
+         return JS_EXCEPTION;
+     }
+ 
+@@ -49875,6 +50025,14 @@ int lre_check_timeout(void *opaque)
+             rt->interrupt_handler(ctx, rt->interrupt_opaque));
+ }
+ 
++/* MANTLE (0005): what one match cost. Its own counter starts afresh every time,
++   so a loop of matches that each stay just under it never reached the
++   interrupt handler. */
++void lre_mantle_note_work(void *opaque, int polls)
++{
++    js_mantle_note_work(opaque, polls);
++}
++
+ void *lre_realloc(void *opaque, void *ptr, size_t size)
+ {
+     JSContext *ctx = opaque;
+@@ -50215,6 +50373,9 @@ static JSValue JS_RegExpDelete(JSContext *ctx, JSValueConst this_val, JSValue ar
+     for (;;) {
+         if (last_index > str->len)
+             break;
++        /* MANTLE (0005): unlike the general path, no JS_Call() per match */
++        if (js_poll_interrupts(ctx))
++            goto fail;
+ 
+         ret = lre_exec(capture, re_bytecode,
+                        str_buf, last_index, str->len, shift, ctx);
+@@ -50719,6 +50880,9 @@ static JSValue js_regexp_Symbol_replace(JSContext *ctx, JSValueConst this_val,
+     nextSourcePosition = 0;
+     for(j = 0; j < results->len; j++) {
+         JSValue result;
++        /* MANTLE (0005): each result can copy the whole replacement text */
++        if (js_poll_interrupts(ctx))
++            goto exception;
+         result = results->arr[j];
+         if (js_get_length32(ctx, &nCaptures, result) < 0)
+             goto exception;
+@@ -51267,6 +51431,10 @@ static JSValue json_parse_value(JSParseState *s, JSONParseRecord *pr)
+     if (pr) {
+         pr->value = JS_UNDEFINED;
+     }
++    /* MANTLE (0005): one poll per value; JS_NewAtomStr() counts the walk over
++       property names made to share one hash */
++    if (js_poll_interrupts(ctx))
++        return JS_EXCEPTION;
+ 
+     switch(s->token.val) {
+     case '{':
+@@ -51837,6 +52005,9 @@ static int js_json_to_str(JSContext *ctx, JSONStringifyContext *jsc,
+                 goto exception;
+             string_buffer_putc8(jsc->b, '[');
+             for(i = 0; i < len; i++) {
++                /* MANTLE (0005): an array can be mostly holes */
++                if (js_poll_interrupts(ctx))
++                    goto exception;
+                 if (i > 0)
+                     string_buffer_putc8(jsc->b, ',');
+                 string_buffer_concat_value(jsc->b, sep);
+@@ -51877,6 +52048,10 @@ static int js_json_to_str(JSContext *ctx, JSONStringifyContext *jsc,
+             string_buffer_putc8(jsc->b, '{');
+             has_content = false;
+             for(i = 0; i < len; i++) {
++                /* MANTLE (0005): with a replacer list this is every listed name
++                   for every object, and a missing one writes nothing */
++                if (js_poll_interrupts(ctx))
++                    goto exception;
+                 JS_FreeValue(ctx, prop);
+                 prop = JS_GetPropertyInt64(ctx, tab, i);
+                 if (JS_IsException(prop))
+@@ -53628,10 +53803,13 @@ static uint32_t map_hash_key(JSContext *ctx, JSValueConst key)
+     case JS_TAG_BOOL:
+         h = JS_VALUE_GET_INT(key);
+         break;
++    /* MANTLE (0005): the js_mantle_note_work() calls for the two string kinds */
+     case JS_TAG_STRING:
++        js_mantle_note_work(ctx, JS_VALUE_GET_STRING(key)->len / JS_MANTLE_BYTES_PER_POLL);
+         h = hash_string(JS_VALUE_GET_STRING(key), 0);
+         break;
+     case JS_TAG_STRING_ROPE:
++        js_mantle_note_work(ctx, string_rope_get_len(key) / JS_MANTLE_BYTES_PER_POLL);
+         h = hash_string_rope(key, 0);
+         break;
+     case JS_TAG_OBJECT:
+@@ -53671,12 +53849,17 @@ static JSMapRecord *map_find_record(JSContext *ctx, JSMapState *s,
+     struct list_head *el;
+     JSMapRecord *mr;
+     uint32_t h;
++    uint32_t steps = 0; /* MANTLE (0005): counts keys made to share one hash */
+     h = map_hash_key(ctx, key) & (s->hash_size - 1);
+     list_for_each(el, &s->hash_table[h]) {
++        steps++;
+         mr = list_entry(el, JSMapRecord, hash_link);
+-        if (js_same_value_zero(ctx, mr->key, key))
++        if (js_same_value_zero(ctx, mr->key, key)) {
++            js_mantle_note_work(ctx, steps / 4);
+             return mr;
++        }
+     }
++    js_mantle_note_work(ctx, steps / 4);
+     return NULL;
+ }
+ 
+@@ -53711,6 +53894,14 @@ static void map_hash_resize(JSContext *ctx, JSMapState *s)
+     s->record_count_threshold = new_hash_size * 2;
+ }
+ 
++/* MANTLE (0005) */
++static void unlink_weakref_record(JSWeakRefRecord *wr)
++{
++    *wr->pprev_weak_ref = wr->next_weak_ref;
++    if (wr->next_weak_ref)
++        wr->next_weak_ref->pprev_weak_ref = wr->pprev_weak_ref;
++}
++
+ static JSWeakRefRecord **get_first_weak_ref(JSValueConst key)
+ {
+         switch (JS_VALUE_GET_TAG(key)) {
+@@ -53744,6 +53935,7 @@ static JSMapRecord *map_add_record(JSContext *ctx, JSMapState *s,
+     mr->ref_count = 1;
+     mr->map = s;
+     mr->empty = false;
++    mr->weak_ref = NULL; /* MANTLE (0005) */
+     if (s->is_weak) {
+         JSWeakRefRecord *wr = js_malloc(ctx, sizeof(*wr));
+         if (!wr) {
+@@ -53752,6 +53944,7 @@ static JSMapRecord *map_add_record(JSContext *ctx, JSMapState *s,
+         }
+         wr->kind = JS_WEAK_REF_KIND_MAP;
+         wr->u.map_record = mr;
++        mr->weak_ref = wr; /* MANTLE (0005) */
+         insert_weakref_record(key, wr);
+         mr->key = unsafe_unconst(key);
+     } else {
+@@ -53771,19 +53964,16 @@ static JSMapRecord *map_add_record(JSContext *ctx, JSMapState *s,
+    reference list. we don't use a doubly linked list to
+    save space, assuming a given object has few weak
+        references to it */
++/* MANTLE (0005): upstream searches the list, so freeing N weak maps that hold
++   the same key took N * N / 2 steps, in a place that cannot be interrupted.
++   The map record now knows its own entry. */
+ static void delete_map_weak_ref(JSRuntime *rt, JSMapRecord *mr)
+ {
+-    JSWeakRefRecord **pwr, *wr;
++    JSWeakRefRecord *wr = mr->weak_ref;
+ 
+-    pwr = get_first_weak_ref(mr->key);
+-    for(;;) {
+-        wr = *pwr;
+-        assert(wr != NULL);
+-        if (wr->kind == JS_WEAK_REF_KIND_MAP && wr->u.map_record == mr)
+-            break;
+-        pwr = &wr->next_weak_ref;
+-    }
+-    *pwr = wr->next_weak_ref;
++    assert(wr != NULL && *wr->pprev_weak_ref == wr);
++    unlink_weakref_record(wr);
++    mr->weak_ref = NULL;
+     js_free_rt(rt, wr);
+ }
+ 
+@@ -61263,6 +61453,9 @@ static JSValue js_typed_array_join(JSContext *ctx, JSValueConst this_val,
+ 
+     /* XXX: optimize with direct access */
+     for(i = 0; i < len; i++) {
++        /* MANTLE (0005): as Array.prototype.join() */
++        if (js_poll_interrupts(ctx))
++            goto fail;
+         if (i > 0) {
+             if (c >= 0) {
+                 if (string_buffer_putc8(b, c))
+@@ -63347,7 +63540,7 @@ static void js_weakref_finalizer(JSRuntime *rt, JSValueConst val)
+             break;
+         pwr = &wr->next_weak_ref;
+     }
+-    *pwr = wr->next_weak_ref;
++    unlink_weakref_record(wr); /* MANTLE (0005) */
+     js_free_rt(rt, wrd);
+     js_free_rt(rt, wr);
+ }
+@@ -63431,7 +63624,7 @@ static void delete_finrec_weakref(JSRuntime *rt, JSFinRecEntry *fre)
+             break;
+         pwr = &wr->next_weak_ref;
+     }
+-    *pwr = wr->next_weak_ref;
++    unlink_weakref_record(wr); /* MANTLE (0005) */
+     js_free_rt(rt, wr);
+ }
+ 
+@@ -63739,6 +63932,10 @@ static void insert_weakref_record(JSValueConst target,
+     JSWeakRefRecord **pwr = get_first_weak_ref(target);
+     /* Add the weak reference */
+     wr->next_weak_ref = *pwr;
++    /* MANTLE (0005): pprev_weak_ref */
++    wr->pprev_weak_ref = pwr;
++    if (wr->next_weak_ref)
++        wr->next_weak_ref->pprev_weak_ref = &wr->next_weak_ref;
+     *pwr = wr;
+ }
+ 
+diff --git a/quickjs.h b/quickjs.h
+index 4b205b671..57fc32edd 100644
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1201,7 +1201,9 @@ JS_EXTERN void JS_SetInterruptHandler(JSRuntime *rt, JSInterruptHandler *cb, voi
+    embedder's wall-clock check inside it sees a loop of heavy native calls ten
+    times sooner. Budgets counted in handler calls keep upstream's unit by
+    counting JS_MANTLE_INTERRUPTS_PER_BUDGET_UNIT calls as one. libregexp.c's
+-   own INTERRUPT_COUNTER_INIT is lowered to the same value. */
++   own INTERRUPT_COUNTER_INIT is lowered to the same value.
++   MANTLE (0005): it also runs early, a few times per millisecond at most,
++   when the polls come slowly because each one stands for a lot of work. */
+ #define JS_MANTLE_INTERRUPT_COUNTER_INIT 1000
+ #define JS_MANTLE_INTERRUPTS_PER_BUDGET_UNIT (10000 / JS_MANTLE_INTERRUPT_COUNTER_INIT)
+ /* if can_block is true, Atomics.wait() can be used */

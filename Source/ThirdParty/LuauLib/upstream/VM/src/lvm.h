@@ -11,6 +11,20 @@
 
 #define equalobj(L, o1, o2) (ttype(o1) == ttype(o2) && luaV_equalval(L, o1, o2))
 
+// MANTLE (0002): counts work a library loop does natively, in bytes scanned, compared or copied, and calls the interrupt once
+// per LUAV_MANTLEWORKUNIT of it. The interrupt may raise, so use it only where an error may be raised; it never yields and
+// never moves the stack. `L` is used more than once.
+#define LUAV_MANTLEWORKUNIT size_t(16 * 1024)
+// One call of a C function. An interrupt is also a step of the host's budget, so a charge has to stay below the time the work takes.
+#define LUAV_MANTLECALLWORK size_t(4096)
+#define luaV_mantlework(L, bytes) \
+    { \
+        if (LUAU_UNLIKELY((L->global->mantlework += size_t(bytes)) >= LUAV_MANTLEWORKUNIT)) \
+            luaV_mantleinterrupt(L); \
+    }
+
+LUAI_FUNC void luaV_mantleinterrupt(lua_State* L);
+
 LUAI_FUNC int luaV_strcmp(const TString* ls, const TString* rs);
 LUAI_FUNC int luaV_lessthan(lua_State* L, const TValue* l, const TValue* r);
 LUAI_FUNC int luaV_lessequal(lua_State* L, const TValue* l, const TValue* r);

@@ -1,0 +1,169 @@
+diff --git a/quickjs.c b/quickjs.c
+index 586297730..4afcbbb91 100644
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -2505,7 +2505,8 @@ int JS_EnqueueJob(JSContext *ctx, JSJobFunc *job_func,
+     e = js_malloc(ctx, sizeof(*e) + argc * sizeof(JSValue));
+     if (!e)
+         return -1;
+-    e->ctx = ctx;
++    /* MANTLE (0003): the job holds its context until it has run */
++    e->ctx = JS_DupContext(ctx);
+     e->job_func = job_func;
+     e->argc = argc;
+     for(i = 0; i < argc; i++) {
+@@ -2528,6 +2529,28 @@ JSContext *JS_GetPendingJobContext(JSRuntime *rt)
+     return NULL;
+ }
+ 
++/* MANTLE (0003): frees the queued jobs of ctx without running them, for an
++   embedder that stops a context with jobs still queued. */
++void JS_MantleDropPendingJobs(JSContext *ctx)
++{
++    JSRuntime *rt = ctx->rt;
++    struct list_head *el, *el1;
++    int i;
++
++    JS_DupContext(ctx); /* the jobs may hold the last references */
++    list_for_each_safe(el, el1, &rt->job_list) {
++        JSJobEntry *e = list_entry(el, JSJobEntry, link);
++        if (e->ctx != ctx)
++            continue;
++        list_del(&e->link);
++        for(i = 0; i < e->argc; i++)
++            JS_FreeValue(ctx, e->argv[i]);
++        js_free(ctx, e);
++        JS_FreeContext(ctx);
++    }
++    JS_FreeContext(ctx);
++}
++
+ /* return < 0 if exception, 0 if no job pending, 1 if a job was
+    executed successfully. the context of the job is stored in '*pctx' */
+ int JS_ExecutePendingJob(JSRuntime *rt, JSContext **pctx)
+@@ -2555,7 +2578,9 @@ int JS_ExecutePendingJob(JSRuntime *rt, JSContext **pctx)
+         ret = 1;
+     JS_FreeValue(ctx, res);
+     js_free(ctx, e);
+-    *pctx = ctx;
++    /* MANTLE (0003): NULL when the job held the last reference */
++    *pctx = JS_REF_COUNT(ctx) > 1 ? ctx : NULL;
++    JS_FreeContext(ctx);
+     return ret;
+ }
+ 
+@@ -2656,6 +2681,7 @@ void JS_FreeRuntime(JSRuntime *rt)
+         JSJobEntry *e = list_entry(el, JSJobEntry, link);
+         for(i = 0; i < e->argc; i++)
+             JS_FreeValueRT(rt, e->argv[i]);
++        JS_FreeContext(e->ctx); /* MANTLE (0003) */
+         js_free_rt(rt, e);
+     }
+     init_list_head(&rt->job_list);
+@@ -8668,6 +8694,11 @@ static no_inline __exception int __js_poll_interrupts(JSContext *ctx)
+     ctx->interrupt_counter = JS_INTERRUPT_COUNTER_INIT;
+     if (rt->interrupt_handler) {
+         if (rt->interrupt_handler(ctx, rt->interrupt_opaque)) {
++            /* MANTLE (0003): ask again at the very next poll. Some natives
++               (the Promise constructor, thenable jobs) turn the exception
++               into a rejection; with a full period to spend, a loop around
++               such a call never reaches a poll of its own. */
++            ctx->interrupt_counter = 0;
+             JS_ThrowInterrupted(ctx);
+             return -1;
+         }
+@@ -12939,6 +12970,9 @@ static JSBigInt *js_bigint_mul(JSContext *ctx, const JSBigInt *a,
+ {
+     JSBigInt *r;
+ 
++    /* MANTLE (0004): one bytecode, but up to a second of work */
++    if (js_mantle_charge_interrupts(ctx, (int64_t)a->len * b->len / 8))
++        return NULL;
+     r = js_bigint_new(ctx, a->len + b->len);
+     if (!r)
+         return NULL;
+@@ -13014,6 +13048,13 @@ static JSBigInt *js_bigint_divrem(JSContext *ctx, const JSBigInt *a,
+         }
+     }
+ 
++    /* MANTLE (0004): one bytecode, but up to a second of work */
++    if (js_mantle_charge_interrupts(ctx, (int64_t)(na - nb + 1) * nb / 8)) {
++        js_free(ctx, r);
++        js_free(ctx, tabb);
++        return NULL;
++    }
++
+     /* normalize 'b' */
+     shift = js_limb_clz(tabb[nb - 1]);
+     if (shift != 0) {
+@@ -13244,14 +13285,18 @@ static JSBigInt *js_bigint_pow(JSContext *ctx, const JSBigInt *a, JSBigInt *b)
+     memcpy(r->tab, a->tab, a->len * sizeof(a->tab[0]));
+     for(i = n_bits - 2; i >= 0; i--) {
+         r1 = js_bigint_mul(ctx, r, r);
+-        if (!r1)
++        if (!r1) {
++            js_free(ctx, r); /* MANTLE (0004) */
+             return NULL;
++        }
+         js_free(ctx, r);
+         r = r1;
+         if ((e >> i) & 1) {
+             r1 = js_bigint_mul(ctx, r, a);
+-            if (!r1)
++            if (!r1) {
++                js_free(ctx, r); /* MANTLE (0004) */
+                 return NULL;
++            }
+             js_free(ctx, r);
+             r = r1;
+         }
+@@ -13559,6 +13604,11 @@ static JSBigInt *js_bigint_from_string(JSContext *ctx,
+             if (len == 1 && r->tab[0] == 0) {
+                 r->tab[0] = v;
+             } else {
++                /* MANTLE (0004): quadratic in the number of digits */
++                if (js_mantle_charge_interrupts(ctx, len / 8)) {
++                    js_free(ctx, r);
++                    return NULL;
++                }
+                 h = js_mp_mul1(r->tab, r->tab, len, js_pow_dec[i], v);
+                 if (h != 0) {
+                     r->tab[len++] = h;
+@@ -13736,6 +13786,12 @@ static JSValue js_bigint_to_string1(JSContext *ctx, JSValueConst val, int radix)
+                     }
+                     break;
+                 } else {
++                    /* MANTLE (0004): quadratic in the number of digits */
++                    if (js_mantle_charge_interrupts(ctx, len / 8)) {
++                        js_free(ctx, tmp);
++                        js_free(ctx, buf);
++                        return JS_EXCEPTION;
++                    }
+                     v = js_mp_div1(r->tab, r->tab, len, radix_base, 0);
+                     q = js_limb_to_a(q, v, radix, js_digits_per_limb_table[radix - 2]);
+                 }
+@@ -61774,6 +61830,10 @@ static JSValue js_typed_array_sort(JSContext *ctx, JSValueConst this_val,
+         done:
+             js_free(ctx, array_idx);
+         } else {
++            /* MANTLE (0004): no script comparator, so nothing in here polls */
++            if (js_mantle_charge_interrupts(ctx, (int64_t)len *
++                                            (32 - clz32(len)) / 8))
++                return JS_EXCEPTION;
+             rqsort(p->u.array.u.ptr, len, elt_size, cmpfun, &tsc);
+             if (tsc.exception)
+                 return JS_EXCEPTION;
+diff --git a/quickjs.h b/quickjs.h
+index 1fbf8138a..4b205b671 100644
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1305,6 +1305,9 @@ JS_EXTERN int JS_EnqueueJob(JSContext *ctx, JSJobFunc *job_func,
+ JS_EXTERN bool JS_IsJobPending(JSRuntime *rt);
+ JS_EXTERN JSContext *JS_GetPendingJobContext(JSRuntime *rt);
+ JS_EXTERN int JS_ExecutePendingJob(JSRuntime *rt, JSContext **pctx);
++/* MANTLE (0003, see ../patches/README.txt): frees ctx's queued jobs without
++   running them; call it before stopping a context that may have some left. */
++JS_EXTERN void JS_MantleDropPendingJobs(JSContext *ctx);
+ 
+ /* Structure to retrieve (de)serialized SharedArrayBuffer objects. */
+ typedef struct JSSABTab {

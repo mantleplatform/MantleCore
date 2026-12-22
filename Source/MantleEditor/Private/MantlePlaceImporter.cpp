@@ -171,12 +171,12 @@ FMantleBuildResult FMantlePlaceImporter::Import(
     // the exporter reads. Restore that data before a creator saves or republishes.
     for (const FMantleEntity& Entity : Place.Entities)
     {
-        AActor* const* Actor = Result.Actors.Find(Entity.Id);
-        if (!Actor || !IsValid(*Actor)) continue;
-        (*Actor)->Modify();
-        (*Actor)->Tags.Reset(Entity.Tags.Num());
-        for (const FString& Tag : Entity.Tags) (*Actor)->Tags.Add(FName(*Tag));
-        if (USceneComponent* Root = (*Actor)->GetRootComponent())
+        AActor* Actor = Result.FindActor(Entity.Id);
+        if (!IsValid(Actor)) continue;
+        Actor->Modify();
+        Actor->Tags.Reset(Entity.Tags.Num());
+        for (const FString& Tag : Entity.Tags) Actor->Tags.Add(FName(*Tag));
+        if (USceneComponent* Root = Actor->GetRootComponent())
         {
             Root->Modify();
             Root->SetMobility(Entity.bDynamic ? EComponentMobility::Movable : EComponentMobility::Static);
@@ -187,19 +187,19 @@ FMantleBuildResult FMantlePlaceImporter::Import(
 	// keep; they point at the actors those entities became instead, so the next export names their new ids.
 	for (const FMantleEntity& Entity : Place.Entities)
 	{
-		AActor* const* Built = Result.Actors.Find(Entity.Id);
-		AMantleCrowdSpawner* Spawner = Built && IsValid(*Built) ? Cast<AMantleCrowdSpawner>(*Built) : nullptr;
+		AActor* Built = Result.FindActor(Entity.Id);
+		AMantleCrowdSpawner* Spawner = IsValid(Built) ? Cast<AMantleCrowdSpawner>(Built) : nullptr;
 		if (!Spawner)
 		{
 			continue;
 		}
 		for (FMantleCrowdPointOfInterestSettings& Point : Spawner->PointsOfInterest)
 		{
-			AActor* const* Target = Result.Actors.Find(Point.EntityId);
-			if (Target && IsValid(*Target))
+			AActor* Target = Result.FindActor(Point.EntityId);
+			if (IsValid(Target))
 			{
 				Spawner->Modify();
-				Point.Actor = *Target;
+				Point.Actor = Target;
 			}
 		}
 	}

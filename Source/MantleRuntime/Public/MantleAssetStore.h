@@ -102,6 +102,15 @@ struct MANTLERUNTIME_API FMantleAssetResult
 
 	/** Why it failed, for the log and for whoever builds a player-facing message from it. */
 	FString Error;
+
+	/**
+	 * The failure was the network's or the server's for now (no answer, a 5xx, 408 or 429), not the file's: asking again later may work.
+	 * False for a refusal (403, 404), a file of the wrong size or bytes, and a file with no URL.
+	 */
+	bool bTransient = false;
+
+	/** The server's "try again later" time in seconds, 0 when it gave none (at most FMantleAssetStoreSettings::RetryMaxSeconds). */
+	double RetryAfterSeconds = 0.0;
 };
 
 DECLARE_DELEGATE_OneParam(FMantleAssetDone, const FMantleAssetResult&);
@@ -124,6 +133,9 @@ struct MANTLERUNTIME_API FMantleAssetFetchResult
 	 * (a compressed body is often sent in chunks). The body the store hashes is always the decoded one. Logged only.
 	 */
 	int64 WireBytes = -1;
+
+	/** The response's Retry-After in seconds; 0 when it had none. */
+	double RetryAfterSeconds = 0.0;
 };
 
 /**
@@ -188,6 +200,16 @@ struct MANTLERUNTIME_API FMantleAssetStoreSettings
 
 	/** Attempts per asset, across its URLs. A corrupt download counts as a failed attempt. */
 	int32 MaxAttempts = 3;
+
+	/**
+	 * The wait before the second attempt, doubling before each one after it, at most RetryMaxSeconds. A server's Retry-After makes
+	 * a wait longer, within the same maximum.
+	 */
+	double RetryBaseSeconds = 1.0;
+	double RetryMaxSeconds = 30.0;
+
+	/** The wait after this many failures in a row (1 or more): BaseSeconds, doubling, or the server's RetryAfterSeconds when that is longer, at most MaxSeconds. */
+	static double RetryDelay(int32 Failures, double BaseSeconds, double MaxSeconds, double RetryAfterSeconds = 0.0);
 
 	/** Hard ceiling on one asset, whatever a manifest claims. TArray<uint8> is int32-sized. */
 	int64 MaxAssetBytes = 512ll * 1024 * 1024;
@@ -355,6 +377,8 @@ private:
 		int32 UrlIndex = 0;
 		int32 LastStatus = 0;
 		FString LastError;
+		/** After a failed attempt: the job stays queued and does not start before this (FPlatformTime::Seconds). */
+		double NextAttemptAt = 0.0;
 		TSharedPtr<FMantleAssetSink> Sink;
 		/** This attempt's clock (FPlatformTime::Seconds), for the timing line of "stored": queued, the fetch started, the transfer done (set on the HTTP thread before Finalize is launched). */
 		double QueuedSeconds = 0.0;
@@ -380,7 +404,7 @@ private:
 		const FMantleAssetFetchResult& Result);
 	void Deliver(const TSharedRef<FJob>& Job, bool bFromCache, int64 Size,
 		TSharedPtr<const TArray<uint8>, ESPMode::ThreadSafe> Bytes);
-	void Fail(const TSharedRef<FJob>& Job, const FString& Error, int32 StatusCode);
+	void Fail(const TSharedRef<FJob>& Job, const FString& Error, int32 StatusCode, bool bTransient = false, double RetryAfterSeconds = 0.0);
 	/** Seed's background half. */
 	FMantleAssetResult SeedFromFile(const FMantleStoredAssetRef& Ref, const FString& SourceFile);
 	void EvictToBudget();

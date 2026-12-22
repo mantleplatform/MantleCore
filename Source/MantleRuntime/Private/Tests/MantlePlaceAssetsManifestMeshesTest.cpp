@@ -1,4 +1,5 @@
 // Copyright Joshua Eger. All Rights Reserved.
+#include "HAL/PlatformTime.h"
 #include "Misc/AutomationTest.h"
 
 #include "Misc/ConfigCacheIni.h"
@@ -99,13 +100,22 @@ namespace MantlePlaceAssetsManifestMeshesTestPrivate
 	public:
 		TSharedPtr<FMeshResolver> Source;
 		int32 Downloads = 0;
+		/** The connection drops this many downloads first; how many it has dropped. */
+		int32 DropFirst = 0;
+		int32 Drops = 0;
 
 		virtual void Fetch(const FString& Url, const TSharedRef<FArchive>& Sink, TFunction<void(const FMantleAssetFetchResult&)> OnDone) override
 		{
 			FMantleAssetFetchResult Result;
 			Result.bConnected = true;
 			Result.StatusCode = 404;
-			if (const TArray<uint8>* Bytes = Source->Meshes.Find(Url.RightChop(7)))
+			if (Drops < DropFirst)
+			{
+				++Drops;
+				Result.bConnected = false;
+				Result.StatusCode = 0;
+			}
+			else if (const TArray<uint8>* Bytes = Source->Meshes.Find(Url.RightChop(7)))
 			{
 				++Downloads;
 				Sink->Serialize(const_cast<uint8*>(Bytes->GetData()), Bytes->Num());
@@ -259,6 +269,47 @@ bool FMantleCellLoaderSettingsFromIniTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("unset fetches are the code's"), Unset.MaxOutstandingFetches, Plain.MaxOutstandingFetches);
 	TestEqual(TEXT("a read limit of 0 is ignored"), Unset.MaxConcurrentDecodes, Plain.MaxConcurrentDecodes);
 	TestEqual(TEXT("unset pending bytes are the code's"), Unset.MaxPendingBytes, Plain.MaxPendingBytes);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantlePlaceAssetsRetryTest,
+	"Mantle.Runtime.PlaceAssets.NetworkRetry",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantlePlaceAssetsRetryTest::RunTest(const FString& Parameters)
+{
+	using namespace MantlePlaceAssetsManifestMeshesTestPrivate;
+	const FString Run = FGuid::NewGuid().ToString();
+	const float Size = 70.0f + static_cast<float>(GetTypeHash(Run) % 1000) / 100.0f;
+	const TSharedRef<FMeshResolver> Resolver = MakeShared<FMeshResolver>();
+	Resolver->Meshes.Add(UsedMesh, MakeMrm1Box(Size));
+
+	// The connection drops the mesh's first download, and the store gives up on it (one attempt): the place asks again after a wait instead of going without the mesh.
+	const TSharedRef<FCountingFetcher> Fetcher = MakeShared<FCountingFetcher>();
+	Fetcher->Source = Resolver;
+	Fetcher->DropFirst = 1;
+	const double Started = FPlatformTime::Seconds();
+	const TSharedRef<FMantlePlaceAssets> Place = FMantlePlaceAssets::Prepare(MakeRoot(),
+		ServerSettings(Resolver, Fetcher, TEXT("NetworkRetry") / Run / TEXT("Back")), FMantlePlaceAssetsDone());
+	TestTrue(TEXT("the set completes"), Place->WaitUntilComplete(60.0f));
+	TestTrue(*FString::Printf(TEXT("with its mesh: %s"), *Place->GetResult().ErrorSummary()), Place->GetResult().bSuccess);
+	TestEqual(TEXT("downloaded once the connection was back"), Fetcher->Downloads, 1);
+	TestTrue(TEXT("after a wait"), FPlatformTime::Seconds() - Started >= 1.9);
+
+	// A connection that stays down fails the asset in the end: a join does not wait for ever. It says so in two error lines, once each (none are expected before this point).
+	AddExpectedError(TEXT("MANTLE_PLACE_ASSETS FAIL mesh"), EAutomationExpectedErrorFlags::Contains, 1);
+	AddExpectedError(TEXT("MANTLE_PLACE_ASSETS READY with 1 failed"), EAutomationExpectedErrorFlags::Contains, 1);
+	Resolver->Meshes[UsedMesh] = MakeMrm1Box(Size + 20.0f);
+	const TSharedRef<FCountingFetcher> Down = MakeShared<FCountingFetcher>();
+	Down->Source = Resolver;
+	Down->DropFirst = MAX_int32;
+	FMantlePlaceAssetSettings Settings = ServerSettings(Resolver, Down, TEXT("NetworkRetry") / Run / TEXT("Down"));
+	Settings.MaxNetworkRetries = 1;
+	const TSharedRef<FMantlePlaceAssets> Failing = FMantlePlaceAssets::Prepare(MakeRoot(), Settings, FMantlePlaceAssetsDone());
+	TestTrue(TEXT("the set still completes"), Failing->WaitUntilComplete(60.0f));
+	TestFalse(TEXT("without its mesh"), Failing->GetResult().bSuccess);
+	TestEqual(TEXT("after the first try and one more"), Down->Drops, 2);
 	return true;
 }
 

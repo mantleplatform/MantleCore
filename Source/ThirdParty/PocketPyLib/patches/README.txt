@@ -859,3 +859,26 @@ whole-collection costs; allocator backend, callback ordering and every charge ar
     Covered by Mantle.Script.PythonSandbox.NativeOwnedTableFailureAtomicTerminal
     (instance attribute, global store, import star, class binding) through a
     diagnostics-only seam that denies one table's next growth on either path.
+
+38. Hostile scripts: holes in the engine closed, all marked "Mantle:" in
+    pocketpy.c. Python scripts run on players' PCs, so none of these may end
+    the process, write outside the VM or hold the thread.
+    - json.loads() compiled its text as Python and ran it. It has a reader of
+      its own now (json__read) and its text is only data.
+    - OP_CALL_VARGS expanded *args/**kwargs into a 64-entry buffer unchecked.
+      It expands onto the free value stack, bounds-checked.
+    - recursion_depth counts Python frames only. pk_native_headroom() checks
+      the C stack (MantlePocketPy_NativeStackFloor) and the value stack before
+      every call and raises RecursionError. The parser checks the C stack too,
+      and limits an expression's depth to 2000.
+    - pk_native_work() reads the watchdog from inside long native loops (text
+      search, strip, split, replace, dict probing, py_next, native calls).
+      math.factorial and round stop once more steps change nothing.
+    - __str__/__repr__ must return a string; __len__ of -1 is not an error;
+      bytes that are not UTF-8, changed builtins, very long jumps, more than
+      255 written arguments, denied name and error allocations and randint over
+      the whole 64-bit range no longer abort, overflow or read past the end.
+    - class numbers (py_Type) are 16 bits and classes are never freed: a class
+      statement past 32000 types in one VM raises RuntimeError. Every other
+      type is made natively while the VM starts.
+    Covered by MantlePocketPySandboxTest.cpp (Mantle.Script.PythonSandbox).

@@ -1170,12 +1170,16 @@ declare Crowds: CrowdsService
 
 --- Durable saved data for this place (server only).
 declare extern type DataStoreService with
-	--- This place's saved value for key, from the local cache (nil if never set, removed, or not loaded yet). (server only)
+	--- This place's saved value for key, from the local cache (nil if never set, removed, or not loaded yet: WhenDataLoaded tells which). (server only)
 	function Get(self, key: string): any
-	--- This player's saved value for key, from the local cache. (server only)
+	--- This player's saved value for key, from the local cache (nil if never set, removed, or not loaded yet). In PlayerAdded it has usually not loaded yet: wait for WhenPlayerDataLoaded first. (server only)
 	function GetForPlayer(self, player: Player, key: string): any
 	--- The ordered store with this name: whole-number values for this place, read back sorted, for leaderboards. A place can fill 32 stores. (server only)
 	function GetOrderedDataStore(self, name: string): OrderedDataStore
+	--- Whether this place's saved data has loaded. Until it has, Get reads nil for a key that has a saved value, and a Set of such a key is discarded. (server only)
+	function IsDataLoaded(self): boolean
+	--- Whether this player's saved data has loaded, like IsDataLoaded. False again for a moment when they come back to a server they left, while it is read afresh. (server only)
+	function IsPlayerDataLoaded(self, player: Player): boolean
 	--- One page (up to 100) of this place's saved keys that start with prefix, in key order, from the local cache like Get. Pass nextCursor back for the next page; it is nil on the last one. (server only)
 	function ListKeys(self, prefix: string?, cursor: string?): {keys: {string}, nextCursor: string?}
 	--- One page of this player's saved keys, like ListKeys. (server only)
@@ -1188,6 +1192,10 @@ declare extern type DataStoreService with
 	function Set(self, key: string, value: any): ()
 	--- Save key scoped to this player, with the same values as Set. Applies to the local cache immediately; saved to the backend asynchronously. (server only)
 	function SetForPlayer(self, player: Player, key: string, value: any): ()
+	--- A Signal that fires once with true when this place's saved data has loaded (on the next frame if it already has), or false if this server has none. Call :Wait() on it straight away, or :Once(handler). (server only)
+	function WhenDataLoaded(self): Signal<boolean>
+	--- Like WhenDataLoaded, for this player's saved data; false if they leave first. Example: if DataStore:WhenPlayerDataLoaded(player):Wait() then coins = DataStore:GetForPlayer(player, "coins") or 0 end (server only)
+	function WhenPlayerDataLoaded(self, player: Player): Signal<boolean>
 end
 declare DataStore: DataStoreService
 

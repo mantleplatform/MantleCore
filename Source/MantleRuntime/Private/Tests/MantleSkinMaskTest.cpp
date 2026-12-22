@@ -2,6 +2,8 @@
 #include "MantleSkinMask.h"
 
 #include "MantleBodyCoverage.h"
+#include "MantleGarmentClearance.h"
+#include "MantleGarmentGeometry.h"
 #include "MantleSkinnedMesh.h"
 #include "Misc/AutomationTest.h"
 
@@ -144,6 +146,55 @@ namespace MantleSkinMaskTestPrivate
 		}
 		return Nearest;
 	}
+}
+
+// A garment is another player's upload. One corner far from the rest used to make the fit's grid list billions of cells
+// and take all the memory; now the grid refuses it, and each step that uses one fails with a reason.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleGarmentGridLimitTest,
+	"Mantle.Runtime.SkinMask.GridLimit",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleGarmentGridLimitTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleSkinMaskTestPrivate;
+	const auto Build = [](const FVector3f& Min, const FVector3f& Max, MantleGarmentGeometry::FBoxGrid& Grid)
+	{
+		const TArray<FBox3f> Boxes = { FBox3f(Min, Max) };
+		return Grid.Build(Boxes, 4.0f);
+	};
+	MantleGarmentGeometry::FBoxGrid Grid;
+	TestTrue(TEXT("a box 1 m across fits"), Build(FVector3f(-50.0f), FVector3f(50.0f), Grid));
+	TestEqual(TEXT("and lists its cells"), Grid.CellIds.Num(), 26 * 26 * 26);
+	for (const float Far : { 2000.0f, 1.0e6f, 1.0e12f, 3.0e38f })
+	{
+		TestFalse(FString::Printf(TEXT("a box out to %g cm is refused"), Far), Build(FVector3f(-50.0f), FVector3f(Far), Grid));
+		TestEqual(TEXT("with nothing left in the grid"), Grid.CellIds.Num() + Grid.Items.Num(), 0);
+		TestFalse(FString::Printf(TEXT("and out to -%g cm"), Far), Build(FVector3f(-Far), FVector3f(50.0f), Grid));
+	}
+
+	const FMantleSkinnedMeshLOD Body = Arm();
+	FSleeve Sleeve(0.5f, false);
+	FMantleGarmentCoverage Coverage;
+	FMantleSkinMask Mask;
+	TestTrue(TEXT("an honest sleeve is measured"), FMantleGarmentCoverage::Compute(Sleeve.Surface(), Body.Positions, Body.Normals, Coverage));
+	Sleeve.Positions[0] = FVector3f(1.0e6f, 1.0e6f, 1.0e6f);
+	// The fit logs each refusal as an error.
+	AddExpectedError(TEXT("MANTLE_GARMENTFIT FAIL"), EAutomationExpectedErrorFlags::Contains, 0);
+	FString Error;
+	TestFalse(TEXT("one with a far corner is refused"),
+		FMantleGarmentCoverage::Compute(Sleeve.Surface(), Body.Positions, Body.Normals, Coverage, FMantleGarmentCoverage::DefaultMaxDistanceCm, &Error));
+	TestTrue(TEXT("with the reason"), Error.Contains(MantleGarmentGeometry::GridTooLarge));
+	TestFalse(TEXT("and has no skin mask"), DeriveOn(Body, Sleeve.Surface(), Mask));
+
+	FMantleSkinnedMeshLOD FarBody = Body;
+	FarBody.Positions[0] = FVector3f(0.0f, 0.0f, -1.0e6f);
+	FMantleGarmentClearance Clearance;
+	Error.Reset();
+	TestFalse(TEXT("clearance over a surface with a far corner is refused"),
+		FMantleGarmentClearance::Compute(Body.Positions, FarBody, Clearance, FMantleGarmentClearance::DefaultSearchCm, &Error));
+	TestTrue(TEXT("with the reason too"), Error.Contains(MantleGarmentGeometry::GridTooLarge));
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(

@@ -415,6 +415,8 @@ namespace MantlePlaceAssetsPrivate
 					return;
 				}
 				FMantleAssetResolveResult Refusal;
+				// Never asked, and asking again will not change it: not to be taken for a network failure (0), which is retried for longer.
+				Refusal.StatusCode = bHasServerToken ? 404 : 401;
 				Refusal.Error = bHasServerToken
 					? TEXT("this Mantle API has no POST /server/assets/resolve, so a dedicated server cannot resolve uploaded assets")
 					: TEXT("this dedicated server has no MANTLE_SERVER_TOKEN, so it cannot resolve uploaded assets");
@@ -2298,7 +2300,9 @@ void FMantlePlaceAssets::OnResolved(const TArray<FString>& Ids, const FMantleAss
 			{
 				Why = TEXT("the API did not answer for it");
 			}
-			if (Record->ResolveAttempts >= Settings.MaxResolveAttempts)
+			const bool bForNow = !Resolved.bSuccess
+				&& (Resolved.StatusCode == 0 || Resolved.StatusCode >= 500 || Resolved.StatusCode == 408 || Resolved.StatusCode == 429);
+			if (Record->ResolveAttempts >= Settings.MaxResolveAttempts + (bForNow ? Settings.MaxNetworkRetries : 0))
 			{
 				FailRecord(*Record, FString::Printf(TEXT("could not be resolved: %s"), *Why));
 			}
@@ -2769,9 +2773,10 @@ void FMantlePlaceAssets::StartFetches()
 	// (OrbitalBase, 2026-11-22: every join stopped at 170 of 458 MB, nothing downloading, its meshes waiting for Nanite files still queued).
 	TSet<FBuildKey> Needed;
 	bool bNeededKnown = false;
-	auto StartFrom = [this, &Needed, &bNeededKnown](TArray<FBuildKey>& Queue)
+	const double Now = FPlatformTime::Seconds();
+	auto StartFrom = [this, &Needed, &bNeededKnown, Now](TArray<FBuildKey>& Queue)
 	{
-		// Skipped for the budget: they keep their place at the front of the queue.
+		// Skipped for the budget, or waiting to be tried again: they keep their place at the front of the queue.
 		TArray<FBuildKey> Held;
 		int32 Next = 0;
 		while (Next < Queue.Num() && FetchesInFlight < Settings.MaxOutstandingFetches)
@@ -2798,6 +2803,12 @@ void FMantlePlaceAssets::StartFetches()
 			FBuild* Build = Builds.Find(Key);
 			if (!Build || Build->State != EBuildState::Queued)
 			{
+				continue;
+			}
+			if (Build->NextFetchAt > Now)
+			{
+				// Waiting out a failed download: it keeps its place and holds nobody else up.
+				Held.Add(Key);
 				continue;
 			}
 			if (bOverBudget)
@@ -2882,6 +2893,18 @@ void FMantlePlaceAssets::OnFetched(const FBuildKey& Key, const FMantleAssetResul
 				Builds.Remove(Key);
 				return;
 			}
+		}
+		if (Fetched.bTransient && Build->FetchFailures < Settings.MaxNetworkRetries)
+		{
+			// The network or the server, not the file: asked for again after a growing wait.
+			++Build->FetchFailures;
+			const double Wait = FMantleAssetStoreSettings::RetryDelay(Build->FetchFailures, 2.0, 30.0, Fetched.RetryAfterSeconds);
+			Build->NextFetchAt = FPlatformTime::Seconds() + Wait;
+			Build->State = EBuildState::Queued;
+			(Key.Kind == EAssetKind::Sound ? SoundFetchQueue : FetchQueue).Add(Key);
+			bFetchOrderStale = true;
+			UE_LOG(LogMantle, Log, TEXT("MANTLE_PLACE_ASSETS %s %s could not be downloaded (%s); trying again in %.0f s"), KindName(Key.Kind), *Build->Id, *Fetched.Error, Wait);
+			return;
 		}
 		FailBuild(*Build, FString::Printf(TEXT("could not be downloaded: %s"), *Fetched.Error));
 		return;

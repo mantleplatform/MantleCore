@@ -10,6 +10,7 @@
 #include "ldo.h"
 #include "lbuffer.h"
 #include "lvector.h"
+#include "lvm.h" // MANTLE (0002)
 
 #include <math.h>
 #include <string.h>
@@ -1267,6 +1268,9 @@ static int luauF_tonumber(lua_State* L, StkId res, TValue* arg0, int nresults, S
     if (nparams == 1 && nresults <= 1)
     {
         double num;
+
+        if (ttisstring(arg0))
+            luaV_mantlework(L, tsvalue(arg0)->len); // MANTLE (0002)
 
         if (ttisnumber(arg0))
         {

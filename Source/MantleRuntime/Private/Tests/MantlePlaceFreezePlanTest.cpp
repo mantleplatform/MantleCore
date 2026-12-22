@@ -7,6 +7,7 @@
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "HAL/PlatformTime.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -202,7 +203,7 @@ bool FMantleFreezePlanStepsTest::RunTest(const FString& Parameters)
 	{
 		bDone = Session->Step(0.0);
 		++Steps;
-		for (const TPair<FString, AActor*>& Pair : Session->GetResult().Actors)
+		for (const TPair<FString, TWeakObjectPtr<AActor>>& Pair : Session->GetResult().Actors)
 		{
 			const FTransform* Final = Plan.WorldOf(Pair.Key);
 			if (!Final)
@@ -233,7 +234,7 @@ bool FMantleFreezePlanStepsTest::RunTest(const FString& Parameters)
 						AddError(FString::Printf(TEXT("step %d: %s's root is registered at %s, not %s"), Steps, *Pair.Key, *Root->GetComponentLocation().ToString(), *Placed->GetLocation().ToString()));
 					}
 				}
-				TInlineComponentArray<UPrimitiveComponent*> Bodies(Pair.Value);
+				TInlineComponentArray<UPrimitiveComponent*> Bodies(Pair.Value.Get());
 				for (const UPrimitiveComponent* Body : Bodies)
 				{
 					if (Body->IsRegistered() && Body->GetCollisionEnabled() != ECollisionEnabled::NoCollision)
@@ -247,7 +248,7 @@ bool FMantleFreezePlanStepsTest::RunTest(const FString& Parameters)
 				}
 				continue;
 			}
-			TInlineComponentArray<USceneComponent*> Parts(Pair.Value);
+			TInlineComponentArray<USceneComponent*> Parts(Pair.Value.Get());
 			for (const USceneComponent* Part : Parts)
 			{
 				if (!Part->IsRegistered())
@@ -275,16 +276,16 @@ bool FMantleFreezePlanStepsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("an actor for every entity"), Built.Actors.Num(), Parsed.Place.Entities.Num());
 
 	// Attached without moving: still where the plan put them, under their Groups.
-	AActor* Cube = Built.Actors.FindRef(TEXT("ent_g1_cube"));
+	AActor* Cube = Built.FindActor(TEXT("ent_g1_cube"));
 	if (TestNotNull(TEXT("the cube"), Cube))
 	{
-		TestTrue(TEXT("the cube is attached to its group"), Cube->GetAttachParentActor() == Built.Actors.FindRef(TEXT("ent_g1")));
+		TestTrue(TEXT("the cube is attached to its group"), Cube->GetAttachParentActor() == Built.FindActor(TEXT("ent_g1")));
 		TestTrue(TEXT("and stands at x 1200"), Near(Cube->GetActorLocation(), FVector(1200, 0, 0)));
 	}
-	AActor* Ism = Built.Actors.FindRef(TEXT("ent_g2_ism"));
+	AActor* Ism = Built.FindActor(TEXT("ent_g2_ism"));
 	if (TestNotNull(TEXT("the instanced mesh"), Ism))
 	{
-		TestTrue(TEXT("the instanced mesh is attached to the inner group"), Ism->GetAttachParentActor() == Built.Actors.FindRef(TEXT("ent_g2")));
+		TestTrue(TEXT("the instanced mesh is attached to the inner group"), Ism->GetAttachParentActor() == Built.FindActor(TEXT("ent_g2")));
 		TestTrue(TEXT("and stands at (1020, 1000)"), Near(Ism->GetActorLocation(), FVector(1020, 1000, 0)));
 		const UInstancedStaticMeshComponent* Instances = Ism->FindComponentByClass<UInstancedStaticMeshComponent>();
 		TestEqual(TEXT("with its two instances"), Instances ? Instances->GetInstanceCount() : 0, 2);
@@ -294,19 +295,127 @@ bool FMantleFreezePlanStepsTest::RunTest(const FString& Parameters)
 	for (const TCHAR* Id : { TEXT("ent_dyn"), TEXT("ent_none"), TEXT("ent_text"), TEXT("ent_under_text"), TEXT("ent_gdyn"), TEXT("ent_under_gdyn"), TEXT("ent_g3"), TEXT("ent_g3_dyn"),
 		TEXT("ent_ism_dyn"), TEXT("ent_trigger_box"), TEXT("ent_trigger_sphere") })
 	{
-		const AActor* Actor = Built.Actors.FindRef(Id);
+		const AActor* Actor = Built.FindActor(Id);
 		if (TestNotNull(*FString::Printf(TEXT("%s was built"), Id), Actor) && Actor->GetRootComponent())
 		{
 			TestEqual(*FString::Printf(TEXT("%s is Movable"), Id), static_cast<int32>(Actor->GetRootComponent()->Mobility), static_cast<int32>(EComponentMobility::Movable));
 		}
 	}
-	const AActor* UnderDynamic = Built.Actors.FindRef(TEXT("ent_under_gdyn"));
+	const AActor* UnderDynamic = Built.FindActor(TEXT("ent_under_gdyn"));
 	if (UnderDynamic)
 	{
 		TestTrue(TEXT("a cube under a dynamic group stands at its place plus the group's"), Near(UnderDynamic->GetActorLocation(), FVector(9010, 0, 0)));
 	}
 
 	FMantlePlaceBuilder::Teardown(Built);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleFreezePlanDeepChainTest,
+	"Mantle.Runtime.PlaceBuild.FreezePlan.DeepChain",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleFreezePlanDeepChainTest::RunTest(const FString& Parameters)
+{
+	// 20,000 Groups, each inside the one before and 1 cm along, with a terrain in the last: a walk to the root for each of them took the length squared (200 million
+	// steps, and as many again for the Groups above the terrain) and froze the game. Children come first in the list, so the plan cannot lean on the file's order.
+	constexpr int32 Depth = 20000;
+	FMantlePlace Place;
+	Place.Entities.SetNum(Depth + 1);
+	for (int32 Index = 0; Index <= Depth; ++Index)
+	{
+		FMantleEntity& Entity = Place.Entities[Depth - Index];
+		Entity.Id = FString::Printf(TEXT("ent_%d"), Index);
+		Entity.Parent = Index > 0 ? FString::Printf(TEXT("ent_%d"), Index - 1) : FString();
+		Entity.Type = Index == Depth ? EMantleEntityType::Terrain : EMantleEntityType::Group;
+		Entity.Transform = FTransform(FVector(1, 0, 0));
+	}
+	const double Started = FPlatformTime::Seconds();
+	const FMantlePlaceFreezePlan Plan = FMantlePlaceFreezePlan::Make(Place);
+	const double Took = FPlatformTime::Seconds() - Started;
+	TestTrue(FString::Printf(TEXT("planned in %.2f s, under 3"), Took), Took < 3.0);
+	TestEqual(TEXT("every entity ends Static"), Plan.StaticWorld.Num(), Depth + 1);
+	TestEqual(TEXT("one is geometry"), Plan.GeometryIds.Num(), 1);
+	if (TestEqual(TEXT("the rest are Groups"), Plan.GroupIds.Num(), Depth))
+	{
+		TestEqual(TEXT("the outermost first"), Plan.GroupIds[0], FString(TEXT("ent_0")));
+		TestEqual(TEXT("the innermost last"), Plan.GroupIds.Last(), FString::Printf(TEXT("ent_%d"), Depth - 1));
+	}
+	// Entity n stands at n + 1 cm: under 64 parents, just past, and at the bottom.
+	for (const int32 Index : { 0, 63, 64, 65, 66, 200, Depth })
+	{
+		const FTransform* World = Plan.WorldOf(FString::Printf(TEXT("ent_%d"), Index));
+		TestTrue(FString::Printf(TEXT("entity %d stands at x %d"), Index, Index + 1), World && World->GetLocation().Equals(FVector(Index + 1, 0, 0), 0.01));
+	}
+
+	// Turned and unevenly scaled Groups: the same answer as multiplying up the chain one by one.
+	FMantlePlace Turned;
+	Turned.Entities.SetNum(12);
+	FTransform Expected;
+	for (int32 Index = 0; Index < 12; ++Index)
+	{
+		FMantleEntity& Entity = Turned.Entities[Index];
+		Entity.Id = FString::Printf(TEXT("ent_%d"), Index);
+		Entity.Parent = Index > 0 ? FString::Printf(TEXT("ent_%d"), Index - 1) : FString();
+		Entity.Transform = FTransform(FRotator(10.0 * Index, 25.0, 5.0), FVector(100, 10 * Index, 0), FVector(1.0, 1.1, 0.9));
+	}
+	Expected = Turned.Entities[11].Transform;
+	for (int32 Index = 10; Index >= 0; --Index)
+	{
+		Expected = Expected * Turned.Entities[Index].Transform;
+	}
+	const FMantlePlaceFreezePlan TurnedPlan = FMantlePlaceFreezePlan::Make(Turned);
+	const FTransform* Last = TurnedPlan.AnyWorldOf(TEXT("ent_11"));
+	TestTrue(TEXT("a turned chain composes one by one"), Last && Last->Equals(Expected, 0.0001));
+
+	// A loop and a parent that is not there (the parser refuses both) end, and neither ends Static.
+	FMantlePlace Bad;
+	Bad.Entities.SetNum(3);
+	Bad.Entities[0].Id = TEXT("ent_a");
+	Bad.Entities[0].Parent = TEXT("ent_b");
+	Bad.Entities[1].Id = TEXT("ent_b");
+	Bad.Entities[1].Parent = TEXT("ent_a");
+	Bad.Entities[2].Id = TEXT("ent_c");
+	Bad.Entities[2].Parent = TEXT("ent_nowhere");
+	for (FMantleEntity& Entity : Bad.Entities)
+	{
+		Entity.Type = EMantleEntityType::Terrain;
+	}
+	const FMantlePlaceFreezePlan BadPlan = FMantlePlaceFreezePlan::Make(Bad);
+	TestEqual(TEXT("nothing of a broken chain ends Static"), BadPlan.StaticWorld.Num(), 0);
+	TestEqual(TEXT("each still has a place in the world"), BadPlan.AllWorld.Num(), 3);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleParentDepthLimitTest,
+	"Mantle.Runtime.Parser.ParentDepthLimit",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleParentDepthLimitTest::RunTest(const FString& Parameters)
+{
+	// Groups ent_0 to ent_<Parents>, each inside the one before: the last has that many parents above it.
+	const auto Parse = [](const int32 Parents)
+	{
+		TArray<FString> Entities;
+		for (int32 Index = 0; Index <= Parents; ++Index)
+		{
+			const FString Parent = Index > 0 ? FString::Printf(TEXT("\"ent_%d\""), Index - 1) : FString(TEXT("null"));
+			Entities.Add(FString::Printf(
+				TEXT("{\"id\":\"ent_%d\",\"type\":\"Group\",\"parent\":%s,\"transform\":{\"location\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]},\"properties\":{}}"),
+				Index, *Parent));
+		}
+		return FMantlePlaceParser::ParseFromString(
+			FString(TEXT("{\"schemaVersion\":1,\"placeId\":\"plc_parentdepth\",\"revision\":{\"number\":1,\"state\":\"draft\"},"
+				"\"metadata\":{\"name\":\"Deep\",\"authorId\":\"usr_4b1d\"},\"settings\":{},\"assets\":[],\"entities\":["))
+			+ FString::Join(Entities, TEXT(",")) + TEXT("]}"));
+	};
+	const FMantleParseResult AtLimit = Parse(1024);
+	TestTrue(*FString::Printf(TEXT("1,024 parents are accepted: %s"), *AtLimit.ErrorSummary()), AtLimit.bSuccess);
+	const FMantleParseResult Past = Parse(1025);
+	TestFalse(TEXT("1,025 are refused"), Past.bSuccess);
+	TestTrue(*FString::Printf(TEXT("and the message says why: %s"), *Past.ErrorSummary()), Past.ErrorSummary().Contains(TEXT("parents above it")));
 	return true;
 }
 

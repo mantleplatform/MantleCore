@@ -362,7 +362,21 @@ void FMantleCellLoader::OnResolved(const TArray<FString>& Ids, const FMantleAsse
 			{
 				Why = TEXT("the API did not answer for it");
 			}
-			if (File.ResolveAttempts >= Settings.MaxResolveAttempts)
+			const bool bForNow = !Resolved.bSuccess
+				&& (Resolved.StatusCode == 0 || Resolved.StatusCode >= 500 || Resolved.StatusCode == 408 || Resolved.StatusCode == 429);
+			if (bStream && !File.IsIndex() && bForNow)
+			{
+				// The network or the API, not the file: asked again for as long as the cell is wanted (only a wanted cell's files are resolved).
+				const double Wait = FMantleAssetStoreSettings::RetryDelay(File.ResolveAttempts, Settings.RetryBaseSeconds, Settings.RetryMaxSeconds);
+				File.State = EFileState::Waiting;
+				File.NextResolveAt = Now + Wait;
+				UE_LOG(LogMantle, Log, TEXT("MANTLE_PLACE_CELLS %s could not be resolved (%s); trying again in %.0f s"), *Describe(File), *Why, Wait);
+				if (File.ResolveAttempts >= Settings.MaxResolveAttempts)
+				{
+					NoteCellDelayed(File.CellIndex);
+				}
+			}
+			else if (File.ResolveAttempts >= Settings.MaxResolveAttempts)
 			{
 				FailFile(File, FString::Printf(TEXT("could not be resolved: %s"), *Why));
 			}
@@ -410,6 +424,7 @@ void FMantleCellLoader::ApplyResolved(FFile& File, const FMantleUploadedAsset& A
 	File.Ref.Url = Asset.Url;
 	File.Ref.Bytes = FMath::Max<int64>(Asset.CookedBytes, 0);
 	File.ResolvedAt = FPlatformTime::Seconds();
+	File.ResolveAttempts = 0;
 	File.State = EFileState::Resolved;
 }
 
@@ -422,7 +437,7 @@ void FMantleCellLoader::StartFetches()
 	{
 		const int32 FileIndex = FileOrder[OrderIndex];
 		FFile& File = Files[FileIndex];
-		if (File.State != EFileState::Resolved)
+		if (File.State != EFileState::Resolved || File.NextFetchAt > Now)
 		{
 			continue;
 		}
@@ -468,8 +483,26 @@ void FMantleCellLoader::OnFetched(const int32 FileIndex, const uint32 FetchSeria
 			UE_LOG(LogMantle, Log, TEXT("MANTLE_PLACE_CELLS %s answered %d; resolving it again for a fresh URL"), *Describe(File), Fetched.StatusCode);
 			return;
 		}
+		if (bStream && !File.IsIndex() && Fetched.bTransient)
+		{
+			// The network or the server, not the file: asked again for as long as the cell is wanted (only a wanted cell's files are fetched).
+			++File.FetchFailures;
+			const double Wait = FMantleAssetStoreSettings::RetryDelay(File.FetchFailures, Settings.RetryBaseSeconds, Settings.RetryMaxSeconds, Fetched.RetryAfterSeconds);
+			File.NextFetchAt = FPlatformTime::Seconds() + Wait;
+			UE_LOG(LogMantle, Log, TEXT("MANTLE_PLACE_CELLS %s could not be downloaded (%s); trying again in %.0f s"), *Describe(File), *Fetched.Error, Wait);
+			// The store has already made its own round of tries.
+			NoteCellDelayed(File.CellIndex);
+			return;
+		}
 		FailFile(File, FString::Printf(TEXT("could not be downloaded: %s"), *Fetched.Error));
 		return;
+	}
+	File.FetchFailures = 0;
+	File.NextFetchAt = 0.0;
+	if (bStream)
+	{
+		// This URL worked: one that expires later in a long visit gets its own fresh one.
+		File.bReresolved = false;
 	}
 	if (!Fetched.bFromCache)
 	{
@@ -790,7 +823,22 @@ void FMantleCellLoader::SetWanted(const TConstArrayView<int32> CellsMostUrgentFi
 	{
 		if (Now.Contains(CellIndex))
 		{
-			CellStreams[CellIndex].bWanted = true;
+			FCellStream& Stream = CellStreams[CellIndex];
+			if (!Stream.bWanted && Stream.DelayedAt > 0.0 && !IsCellDelayed(CellIndex))
+			{
+				// Wanted anew long after its last failure: the network may well be back, so it starts over, with no wait left from then.
+				Stream.DelayedAt = 0.0;
+				++DelaySerial;
+				for (int32 FileIndex = Stream.FirstFile; FileIndex < Stream.FirstFile + Stream.FileCount; ++FileIndex)
+				{
+					FFile& File = Files[FileIndex];
+					File.FetchFailures = 0;
+					File.NextFetchAt = 0.0;
+					File.ResolveAttempts = 0;
+					File.NextResolveAt = 0.0;
+				}
+			}
+			Stream.bWanted = true;
 			WantedCells.Add(CellIndex);
 			Now.Remove(CellIndex);
 		}
@@ -815,6 +863,29 @@ bool FMantleCellLoader::IsCellReady(const int32 CellIndex) const
 	return Stream.FileCount > 0;
 }
 
+bool FMantleCellLoader::IsCellDelayed(const int32 CellIndex) const
+{
+	if (!CellStreams.IsValidIndex(CellIndex))
+	{
+		return false;
+	}
+	const FCellStream& Stream = CellStreams[CellIndex];
+	// A cell nobody wants is not being tried, so its failure says less and less: past twice the longest wait it counts no more.
+	return Stream.DelayedAt > 0.0 && !Stream.bFailed
+		&& (Stream.bWanted || FPlatformTime::Seconds() - Stream.DelayedAt <= 2.0 * Settings.RetryMaxSeconds);
+}
+
+void FMantleCellLoader::NoteCellDelayed(const int32 CellIndex)
+{
+	FCellStream& Stream = CellStreams[CellIndex];
+	if (Stream.DelayedAt <= 0.0)
+	{
+		++DelaySerial;
+		UE_LOG(LogMantle, Warning, TEXT("MANTLE_PLACE_CELLS cell %s is not coming for now: it is still asked for, but no hold waits for it"), *Index.Cells[CellIndex].KeyString());
+	}
+	Stream.DelayedAt = FPlatformTime::Seconds();
+}
+
 bool FMantleCellLoader::TakeCell(const int32 CellIndex, FMantleCellContent& OutContent)
 {
 	check(bStream);
@@ -836,6 +907,11 @@ bool FMantleCellLoader::TakeCell(const int32 CellIndex, FMantleCellContent& OutC
 		--FilesReady;
 	}
 	Stream.bWanted = false;
+	if (Stream.DelayedAt > 0.0)
+	{
+		Stream.DelayedAt = 0.0;
+		++DelaySerial;
+	}
 	WantedCells.RemoveSingle(CellIndex);
 	RebuildFileOrder();
 	return true;

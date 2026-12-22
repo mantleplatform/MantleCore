@@ -7,8 +7,7 @@ The creator-script sandbox did need source changes. UnrealBuildTool compiles
 upstream/ as-is and applies nothing from this folder, so each patch below is
 ALREADY APPLIED in upstream/; the .patch file is the replayable record of it.
 Every changed hunk in upstream/ carries a "MANTLE" comment, so
-`grep -n MANTLE upstream/quickjs.c upstream/quickjs.h upstream/libregexp.c`
-lists all of them.
+`grep -n MANTLE upstream/*.c upstream/*.h` lists all of them.
 Never change upstream/ without adding or updating a patch here.
 
 To re-vendor: copy the new upstream tag over upstream/ (see ../VERSION), then
@@ -134,6 +133,89 @@ upstream code rather than forcing it.
   reached sooner. Deliberately left alone: the algorithms themselves (a
   hash-based de-duplication or a linear-time string search would be a
   larger divergence from upstream).
+
+0003-mantle-keep-interrupting-and-drop-jobs.patch
+
+  1. __js_poll_interrupts(): when the interrupt handler says stop, the
+     context's poll counter goes to 0 instead of back to a full period, so
+     the next poll asks the handler again. "interrupted" cannot be caught by
+     script, but a few natives turn any exception into a promise rejection
+     (js_promise_constructor, js_promise_resolve_thenable_job, module
+     evaluation). In `for(;;) new Promise(() => { for(;;){} })` the inner loop
+     used up every period, so the outer loop was never the one interrupted
+     and the script ran forever. A handler that says stop once and then
+     carries on (as Mantle's used to) sees no difference beyond being asked
+     again sooner. Safe to interrupt over and over: the abort() in
+     js_async_function_resume is only reached by a catchable error.
+
+  2. JS_MantleDropPendingJobs(ctx) (quickjs.h, quickjs.c): frees one context's
+     queued jobs without running them; upstream only offers running a job.
+     Mantle stops draining the queue once a call is over its CPU limit (a job
+     can queue the next one forever), so a stopped script may leave jobs behind.
+
+  3. A queued job holds a reference on its context (JS_EnqueueJob,
+     JS_ExecutePendingJob, JS_FreeRuntime). Upstream keeps a bare pointer, which
+     dangles when the context goes away first; now that jobs can stay queued
+     from one tick to the next, that must not happen. JS_ExecutePendingJob
+     hands back a NULL context when the job held the last reference.
+
+0004 (its hunks are inside the 0003 patch file, marked "MANTLE (0004)")
+
+  BigInt multiply, divide, power, parsing and printing, and typed-array sort
+  without a comparator, are one bytecode each but can be a second of work, so
+  a short loop of them held the thread for minutes. They now charge the
+  interrupt counter for their work (js_mantle_charge_interrupts, patch 0002).
+  js_bigint_pow also frees its partial result when a step fails. Results are
+  the same.
+
+0005-mantle-charge-native-work.patch
+
+  Native loops whose work grows with the product of two sizes a script picks
+  could still run for minutes in one call (sorting 100,000 long strings that
+  differ in the last character). Goes further than 0002 item 8, which left the
+  linear natives to the handler's clock.
+
+  1. __js_poll_interrupts(): every 20 polls it looks at the CPU's cycle counter
+     and calls the handler early when it has not run for about a third of a
+     millisecond. A loop of linear natives (copies, fills, joins, number
+     parsing) is now stopped within some 20 calls instead of 1000. The handler
+     still runs at least once per JS_INTERRUPT_COUNTER_INIT polls.
+
+  2. js_mantle_note_work(ctx, units): js_mantle_charge_interrupts() for places
+     that cannot throw. It brings the next handler call closer; 64 bytes of
+     work count as one poll. Used by js_alloc_string, rope rebalancing, string
+     < and ===, hashing a Map key or property name, and walks over keys made
+     to share one hash.
+
+  3. Charged or polled inside: Array.prototype.sort / toSorted without a
+     comparator, String.raw, replace / replaceAll (and "$<" without a ">"),
+     split, padStart / padEnd, repeat, RegExp replace, JSON.parse,
+     JSON.stringify, %TypedArray%.prototype.join, and built-in iterators
+     driven by native code (JS_IteratorNext2; Set methods, iterator helpers).
+
+  4. libregexp.c: a match polls once per 64 steps of plain pattern, back
+     reference or capture-stack search, and reports its polls to the caller
+     through the new hook lre_mantle_note_work() (libregexp.h). Compiling a
+     pattern never polled; it now charges each term and everything it reads or
+     moves again for that term, and js_compile_regexp() turns the text
+     "interrupted" into the uncatchable error.
+
+  5. libunicode.c, sort_cc(): more than 64 combining characters in a row are
+     sorted by counting instead of by insertion (String.prototype.normalize).
+     The result is the same.
+
+  6. Weak references know what points at them, so freeing N weak maps with the
+     same key takes N steps instead of N * N / 2. That ran in a finalizer,
+     where nothing can be interrupted.
+
+  7. js_evaluate_module(): 0003 makes the poll after a stop stop again. For a
+     script stopped at its top level that poll was the call that rejects the
+     module's promise, so the rejection tracker never heard of it and the
+     creator lost the message and the line. That call now gets a few polls.
+
+  Results are unchanged. Not covered: names made to share one shape hash, the
+  garbage collector's own time, and one comparison of two strings built by
+  concatenation (up to 2^30 characters without the memory for them).
 
 Re-vendor record, v0.16.2 -> v0.18.0
 ------------------------------------

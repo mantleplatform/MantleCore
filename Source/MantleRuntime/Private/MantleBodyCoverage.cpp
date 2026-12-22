@@ -95,7 +95,8 @@ namespace MantleBodyCoveragePrivate
 		TConstArrayView<uint32> Indices;
 		MantleGarmentGeometry::FBoxGrid Grid;
 
-		void Build(TConstArrayView<FVector3f> InPositions, TConstArrayView<uint32> InIndices, const float CellCm)
+		/** False when the grid refuses it (FBoxGrid::Build). */
+		[[nodiscard]] bool Build(TConstArrayView<FVector3f> InPositions, TConstArrayView<uint32> InIndices, const float CellCm)
 		{
 			Positions = InPositions;
 			Indices = InIndices;
@@ -109,7 +110,7 @@ namespace MantleBodyCoveragePrivate
 				Boxes[Triangle] = FVector3f::CrossProduct(B - A, C - A).SizeSquared() <= MantleGarmentGeometry::DegenerateCrossSq
 					? FBox3f(ForceInit) : FBox3f(A.ComponentMin(B).ComponentMin(C), A.ComponentMax(B).ComponentMax(C));
 			}
-			Grid.Build(Boxes, CellCm);
+			return Grid.Build(Boxes, CellCm);
 		}
 
 		/**
@@ -184,9 +185,9 @@ bool FMantleGarmentCoverage::Compute(const FMantleGarmentSurface& Garment, TCons
 		return RefuseBody(TEXT("coverage"), FString::Printf(TEXT("%d body indices out of range or not whole triangles"), BodyIndices.Num()), OutError);
 	}
 	FBodySurface Body;
-	if (bNearHalf)
+	if (bNearHalf && !Body.Build(BodyPositions, BodyIndices, RayCellCm))
 	{
-		Body.Build(BodyPositions, BodyIndices, RayCellCm);
+		return RefuseBody(TEXT("coverage"), FString::Printf(TEXT("the body: %s"), GridTooLarge), OutError);
 	}
 
 	// Triangle normals oriented by the garment's vertex normals (the facing tests), bounds, and the grid the rays walk.
@@ -195,7 +196,10 @@ bool FMantleGarmentCoverage::Compute(const FMantleGarmentSurface& Garment, TCons
 	TArray<FBox3f> TriBoxes;
 	Out.GarmentTriangles = TriangleFrames(Garment.Positions, Garment.Normals, Garment.Indices, TriNormals, TriSigns, TriBoxes);
 	FBoxGrid Grid;
-	Grid.Build(TriBoxes, RayCellCm);
+	if (!Grid.Build(TriBoxes, RayCellCm))
+	{
+		return RefuseBody(TEXT("coverage"), FString::Printf(TEXT("the garment: %s"), GridTooLarge), OutError);
+	}
 	Out.GridCells = Grid.CellIds.Num();
 
 	// The segment walked starts InsideReachCm under the skin and runs LayerGapCm past the reach (hits there only tell
@@ -607,7 +611,10 @@ bool FMantleBodySink::Compute(TConstArrayView<FVector3f> BodyPositions, TConstAr
 		return true;
 	}
 	FBoxGrid Grid;
-	Grid.Build(RefBoxes, CellCm);
+	if (!Grid.Build(RefBoxes, CellCm))
+	{
+		return RefuseBody(TEXT("body sink"), FString::Printf(TEXT("the garments: %s"), GridTooLarge), OutError);
+	}
 
 	// The across-body test and the near-half rule: the whole body surface in a grid of its own.
 	const bool bAcrossBody = AcrossBodyIndices.Num() > 0;
@@ -617,9 +624,9 @@ bool FMantleBodySink::Compute(TConstArrayView<FVector3f> BodyPositions, TConstAr
 	}
 	const bool bNearHalf = bAcrossBody && Params.NearShare > 0.0f;
 	FBodySurface Body;
-	if (bAcrossBody)
+	if (bAcrossBody && !Body.Build(BodyPositions, AcrossBodyIndices, CellCm))
 	{
-		Body.Build(BodyPositions, AcrossBodyIndices, CellCm);
+		return RefuseBody(TEXT("body sink"), FString::Printf(TEXT("the body: %s"), GridTooLarge), OutError);
 	}
 	const FBoxGrid& BodyGrid = Body.Grid;
 	TArray<uint8> Across;

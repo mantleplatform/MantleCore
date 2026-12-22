@@ -38,8 +38,14 @@ struct FMantleBuildResult
 {
 	bool bSuccess = false;
 
-	/** Spawned actors keyed by entity id. */
-	TMap<FString, AActor*> Actors;
+	/**
+	 * Spawned actors keyed by entity id. Weak: this outlives the build (the game mode and the player controller keep it as long as the place),
+	 * and a script may destroy any of them meanwhile. One that is gone keeps its entry and reads as null.
+	 */
+	TMap<FString, TWeakObjectPtr<AActor>> Actors;
+
+	/** The entity's actor; null when it was not built or is gone. */
+	MANTLERUNTIME_API AActor* FindActor(const FString& EntityId) const;
 
 	/**
 	 * The entity ids whose actor FMantleBuildOptions::OnActorBuilt has been called for (as each stood, spread over the build's frames): what a caller does once for every actor does not
@@ -52,7 +58,7 @@ struct FMantleBuildResult
 	 * synthesized sun when the place has none). Not keyed by entity id — they are not place
 	 * entities — but torn down alongside Actors by every FMantlePlaceBuilder::Teardown caller.
 	 */
-	TArray<AActor*> EnvironmentActors;
+	TArray<TWeakObjectPtr<AActor>> EnvironmentActors;
 
 	/** Non-fatal problems — an entity that could not be built is reported, not skipped silently. */
 	TArray<FMantleParseError> Errors;

@@ -230,6 +230,7 @@ lua_State* lua_newstate(lua_Alloc allocator, void* ud)
 
     g->lastprotoid = 1;
     g->lastclassid = 1;
+    g->mantlework = 0; // MANTLE (0002)
 
 #ifdef LUAI_GCMETRICS
     g->gcmetrics = GCMetrics();

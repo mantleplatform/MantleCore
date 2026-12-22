@@ -427,6 +427,17 @@ namespace
 						{
 							LexFromString(Result.WireBytes, *Length);
 						}
+						// Seconds, or an HTTP date.
+						const FString RetryAfter = Response->GetHeader(TEXT("Retry-After")).TrimStartAndEnd();
+						FDateTime RetryAt;
+						if (RetryAfter.IsNumeric())
+						{
+							Result.RetryAfterSeconds = FMath::Max(FCString::Atod(*RetryAfter), 0.0);
+						}
+						else if (!RetryAfter.IsEmpty() && FDateTime::ParseHttpDate(RetryAfter, RetryAt))
+						{
+							Result.RetryAfterSeconds = FMath::Max((RetryAt - FDateTime::UtcNow()).GetTotalSeconds(), 0.0);
+						}
 					}
 					if (!Result.bConnected)
 					{
@@ -457,6 +468,12 @@ namespace
 
 // ---------------------------------------------------------------------------------------------
 // Settings
+
+double FMantleAssetStoreSettings::RetryDelay(const int32 Failures, const double BaseSeconds, const double MaxSeconds, const double RetryAfterSeconds)
+{
+	const double Growing = BaseSeconds * FMath::Pow(2.0, static_cast<double>(FMath::Clamp(Failures - 1, 0, 10)));
+	return FMath::Clamp(FMath::Max(Growing, RetryAfterSeconds), 0.0, FMath::Max(MaxSeconds, 0.0));
+}
 
 FMantleAssetStoreSettings FMantleAssetStoreSettings::FromConfig()
 {
@@ -911,6 +928,9 @@ void FMantleAssetStore::Pump()
 	TArray<FStart> Starts;
 	{
 		FScopeLock Guard(&Lock);
+		const double Now = FPlatformTime::Seconds();
+		// Waiting out a failed attempt: they keep their place and hold nobody else up.
+		TArray<FMantleContentHash> NotYet;
 		int32 Consumed = 0;
 		while (ActiveDownloads < Settings.MaxConcurrentDownloads && Consumed < DownloadQueue.Num())
 		{
@@ -919,6 +939,11 @@ void FMantleAssetStore::Pump()
 			if (!Found || (*Found)->State != EJobState::Queued || (*Found)->Urls.Num() == 0)
 			{
 				continue; // canceled, or a duplicate entry for a job already started
+			}
+			if ((*Found)->NextAttemptAt > Now)
+			{
+				NotYet.Add(Hash);
+				continue;
 			}
 
 			const TSharedRef<FJob> Job = *Found;
@@ -936,6 +961,7 @@ void FMantleAssetStore::Pump()
 		if (Consumed > 0)
 		{
 			DownloadQueue.RemoveAt(0, Consumed, EAllowShrinking::No);
+			DownloadQueue.Insert(NotYet, 0);
 		}
 	}
 
@@ -1030,11 +1056,18 @@ void FMantleAssetStore::Finalize(
 
 	FString Error;
 	bool bRetryable = true;
+	bool bTransient = false;
 	if (Sink->WasTooLarge())
 	{
 		// Checked first: refusing the bytes is what made the HTTP layer report a failure.
 		Error = FString::Printf(TEXT("the response is larger than the asset's %lld bytes"), Sink->GetMaxBytes());
 		bRetryable = false;
+	}
+	else if (!bWritten && (bHttpOk || !Result.bConnected))
+	{
+		// Before the network's own failures: a write that fails makes the HTTP layer drop the transfer, which arrives as "not connected". A full or read-only disk is
+		// not the network's fault: a few tries, then a failure for good (bTransient stays false), so nobody downloads the file again and again.
+		Error = FString::Printf(TEXT("could not write %s (is the disk full or read-only?)"), *Sink->GetPath());
 	}
 	else if (!bHttpOk)
 	{
@@ -1042,10 +1075,7 @@ void FMantleAssetStore::Finalize(
 			? FString::Printf(TEXT("HTTP %d"), Result.StatusCode)
 			: (Result.Error.IsEmpty() ? FString(TEXT("no response")) : Result.Error);
 		bRetryable = MantleAssetStoreIsRetryable(Result);
-	}
-	else if (!bWritten)
-	{
-		Error = FString::Printf(TEXT("could not write %s"), *Sink->GetPath());
+		bTransient = bRetryable;
 	}
 	else if (Actual != Hash.Digest)
 	{
@@ -1060,6 +1090,7 @@ void FMantleAssetStore::Finalize(
 
 		bool bRetry = false;
 		int32 Attempt = 0;
+		double WaitSeconds = 0.0;
 		{
 			FScopeLock Guard(&Lock);
 			--ActiveDownloads;
@@ -1072,16 +1103,19 @@ void FMantleAssetStore::Finalize(
 				// The next URL, when a caller supplied more than one.
 				++Job->UrlIndex;
 				Job->State = EJobState::Queued;
+				WaitSeconds = FMantleAssetStoreSettings::RetryDelay(Job->Attempts, Settings.RetryBaseSeconds, Settings.RetryMaxSeconds, Result.RetryAfterSeconds);
+				Job->NextAttemptAt = FPlatformTime::Seconds() + WaitSeconds;
+				Job->QueuedSeconds = Job->NextAttemptAt;
 				DownloadQueue.Add(Hash);
 				bRetry = true;
 			}
 		}
 
 		UE_LOG(LogMantle, Warning, TEXT("Asset store: download of %s failed (attempt %d of %d): %s%s"),
-			*Hash.ToString(), Attempt, Settings.MaxAttempts, *Error, bRetry ? TEXT("; retrying") : TEXT(""));
+			*Hash.ToString(), Attempt, Settings.MaxAttempts, *Error, bRetry ? *FString::Printf(TEXT("; retrying in %.1f s"), WaitSeconds) : TEXT(""));
 		if (!bRetry)
 		{
-			Fail(Job, Error, Result.StatusCode);
+			Fail(Job, Error, Result.StatusCode, bTransient, FMath::Min(Result.RetryAfterSeconds, Settings.RetryMaxSeconds));
 		}
 		return;
 	}
@@ -1260,7 +1294,7 @@ void FMantleAssetStore::Deliver(const TSharedRef<FJob>& Job, bool bFromCache, in
 	});
 }
 
-void FMantleAssetStore::Fail(const TSharedRef<FJob>& Job, const FString& Error, int32 StatusCode)
+void FMantleAssetStore::Fail(const TSharedRef<FJob>& Job, const FString& Error, int32 StatusCode, const bool bTransient, const double RetryAfterSeconds)
 {
 	const FMantleContentHash Hash = Job->Hash;
 	TArray<FWaiter> Waiters;
@@ -1281,6 +1315,8 @@ void FMantleAssetStore::Fail(const TSharedRef<FJob>& Job, const FString& Error, 
 	Result.Path = PathFor(Hash);
 	Result.StatusCode = StatusCode;
 	Result.Error = Error;
+	Result.bTransient = bTransient;
+	Result.RetryAfterSeconds = RetryAfterSeconds;
 
 	const TWeakPtr<FMantleAssetStore> Weak = AsShared();
 	Post([Weak, Failed = MoveTemp(Waiters), Result]()

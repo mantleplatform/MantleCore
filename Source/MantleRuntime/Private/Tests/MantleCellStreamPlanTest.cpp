@@ -1,6 +1,7 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleCellStreamPlan.h"
 
+#include "HAL/PlatformTime.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -323,6 +324,43 @@ bool FMantleCellStreamPlanNearTest::RunTest(const FString& Parameters)
 	for (int32 At = 1; At < Sorted.Num(); ++At)
 	{
 		TestTrue(TEXT("no duplicates"), Sorted[At] != Sorted[At - 1]);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleCellStreamPlanHugeBoundsTest,
+	"Mantle.Runtime.CellStream.Plan.CellsNearHugeBounds",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleCellStreamPlanHugeBoundsTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCellStreamPlanTestPrivate;
+
+	// A cell file can say its cell reaches absurdly far. The search used to step through every column of that reach (billions, or for ever past what a column number can
+	// hold); it must end at once, and still find the cells that are near.
+	for (const double Far : { 1.0e9, 1.0e15, 1.0e300 })
+	{
+		FMantleCellIndex Index;
+		Index.Levels.Add(FMantleCellGridLevel{ 6400, 15000.0 });
+		Index.Levels.Add(FMantleCellGridLevel{ 25600, 60000.0 });
+		Index.Cells.Add(MakeCell(0, -3, 0, FVector(-Far, 0, 0), FVector(Far, 6400, 500), 6000.0));
+		Index.Cells.Add(MakeCell(0, 0, 0, FVector(0, 0, 0), FVector(6400, 6400, 500), 6000.0));
+		Index.Cells.Add(MakeCell(0, MAX_int32, 5, FVector(0, 0, 0), FVector(6400, 6400, 500), 6000.0));
+		Index.Cells.Add(MakeCell(1, 0, 0, FVector(0, 0, 0), FVector(25600, 25600, 500), 6000.0));
+		Index.Cells.Add(MakeCell(1, 9, 9, FVector(230400, 230400, 0), FVector(256000, 256000, 500), 6000.0));
+
+		TArray<double> Overhangs;
+		FMantleCellStreamPlan::LevelOverhangs(Index, Overhangs);
+		FMantleCellStreamPlan::FPath Path;
+		Path.Add(FVector(3200, 3200, 0));
+		TArray<int32> Near;
+		const double Started = FPlatformTime::Seconds();
+		FMantleCellStreamPlan::CellsNear(Index, Overhangs, TArray<double>{ 6000.0, 6000.0 }, Path, Near);
+		const double Took = FPlatformTime::Seconds() - Started;
+		TestTrue(FString::Printf(TEXT("%g: done in %.3f s, under 1"), Far, Took), Took < 1.0);
+		TestTrue(FString::Printf(TEXT("%g: the far-reaching cell and the one at the view are near"), Far), Near.Contains(0) && Near.Contains(1));
+		TestTrue(FString::Printf(TEXT("%g: the other level answers as ever"), Far), Near.Contains(3) && !Near.Contains(4));
 	}
 	return true;
 }

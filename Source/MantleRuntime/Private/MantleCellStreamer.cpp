@@ -274,7 +274,7 @@ void FMantleCellStreamer::Tick(const double DeltaSeconds)
 		Lap(FPhase::Audit);
 	}
 	// The player's own ground (the collision rule, made general): a character that stands where a solid cell is not built here (a late download, a view that
-	// outran the loader without being a teleport) is held until it stands, as a join or a teleport holds it. A cell that can never be read does not hold it.
+	// outran the loader without being a teleport) is held until it stands, as a join or a teleport holds it. A cell that can never be read, or is not coming for now, does not hold it.
 	if (bIndexReady && !bHolding && !Settings.bKeepEveryCell && BuildsSolids(Settings.Entities))
 	{
 		FMantleCellAreaQuery OwnGround;
@@ -283,7 +283,7 @@ void FMantleCellStreamer::Tick(const double DeltaSeconds)
 		OwnGround.bSolidOnly = true;
 		const FMantleCellAreaState Under = QueryArea(OwnGround);
 		TickReport.GroundLooks = 1;
-		const bool bUnderStands = Under.Built + Under.Failed >= Under.Cells;
+		const bool bUnderStands = Under.Built + Under.Failed + Under.Delayed >= Under.Cells;
 		bOwnGroundGaveUp = bOwnGroundGaveUp && !bUnderStands;
 		if (!bUnderStands && !bOwnGroundGaveUp)
 		{
@@ -576,10 +576,18 @@ void FMantleCellStreamer::Refresh()
 	TArray<int32> WantList;
 	WantList.Reserve(Room);
 	TSet<int32> InList;
-	for (int32 At = 0; At < Pool.Num() && At < Room; ++At)
+	// Cells the network keeps failing have room of their own (as much again): they hold nothing, and the nearest of them must not keep the cells behind them from being read.
+	int32 Reading = 0;
+	int32 Delayed = 0;
+	for (int32 At = 0; At < Pool.Num() && Reading < Room; ++At)
 	{
-		WantList.Add(Pool[At].CellIndex);
-		InList.Add(Pool[At].CellIndex);
+		int32& Taken = Loader->IsCellDelayed(Pool[At].CellIndex) ? Delayed : Reading;
+		if (Taken < Room)
+		{
+			++Taken;
+			WantList.Add(Pool[At].CellIndex);
+			InList.Add(Pool[At].CellIndex);
+		}
 	}
 	for (const int32 CellIndex : TArray<int32>(LoadingCells))
 	{
@@ -630,8 +638,10 @@ void FMantleCellStreamer::Refresh()
 		PendingCells.Add(CellIndex);
 	}
 	PartLap(FMantleCellTickReport::PlanPending);
-	// A keep-every-cell streamer with nothing left to read or wait for has planned for the last time.
-	bKeepAllSettled = Settings.bKeepEveryCell && Pool.IsEmpty() && LoadingCells.IsEmpty() && AssetCells.IsEmpty() && ReadyCells.IsEmpty();
+	// A keep-every-cell streamer with nothing left to read or wait for has planned for the last time. Cells that are not coming for now and are all being asked for already
+	// need no new plan either (going through every cell of a big place four times a second for one late file): the next one to arrive asks for it (TakeFinishedCells).
+	bKeepAllSettled = Settings.bKeepEveryCell && AssetCells.IsEmpty() && ReadyCells.IsEmpty() && LoadingCells.Num() == Pool.Num()
+		&& !Pool.ContainsByPredicate([this](const FWanted& Wanted) { return !Loader->IsCellDelayed(Wanted.CellIndex); });
 	// Which far sets are wanted, which go, which are built next.
 	RefreshFar(Path);
 }
@@ -654,6 +664,7 @@ void FMantleCellStreamer::TakeFinishedCells()
 				Cells.Remove(CellIndex);
 				++Stats.CellsFailed;
 				++TickReport.CellsFailed;
+				bKeepAllSettled = false;
 				bRefreshNeeded = true;
 			}
 			continue;
@@ -675,6 +686,7 @@ void FMantleCellStreamer::TakeFinishedCells()
 		}
 		Cell.Rank = RankFor(CellIndex);
 		LoadingCells.RemoveSingle(CellIndex);
+		bKeepAllSettled = false;
 		bRefreshNeeded = true;
 		if (Cell.Content.Entities.IsEmpty())
 		{
@@ -1084,19 +1096,19 @@ bool FMantleCellStreamer::BuildOne()
 		SlicePlace.Entities.Reset();
 	}
 
-	for (const TPair<FString, AActor*>& Pair : Built.Actors)
+	for (const TPair<FString, TWeakObjectPtr<AActor>>& Pair : Built.Actors)
 	{
-		if (IsValid(Pair.Value))
+		if (AActor* const Actor = Pair.Value.Get())
 		{
-			Cell.Actors.Add(Pair.Value);
+			Cell.Actors.Add(Actor);
 			if (EntityId != BaseId)
 			{
-				Cell.PieceActors.Add(BaseId, Pair.Value);
+				Cell.PieceActors.Add(BaseId, Actor);
 			}
 			if (PieceBuilt)
 			{
 				Cell.EntityIds.AddUnique(BaseId);
-				PieceBuilt(BaseId, EntityName, Pair.Value);
+				PieceBuilt(BaseId, EntityName, Actor);
 			}
 		}
 	}
@@ -1328,7 +1340,7 @@ FMantleCellStreamer::FAreaCount FMantleCellStreamer::CountArea(const FVector& Po
 		}
 		++Area.Cells;
 		const FCell* Cell = Cells.Find(CellIndex);
-		if (Loader->IsCellFailed(CellIndex) || (Cell && Cell->State == ECellState::Built))
+		if (Loader->IsCellFailed(CellIndex) || Loader->IsCellDelayed(CellIndex) || (Cell && Cell->State == ECellState::Built))
 		{
 			++Area.Done;
 		}
@@ -1346,6 +1358,10 @@ FMantleCellStreamer::FAreaCount FMantleCellStreamer::CountHoldArea() const
 	FAreaCount Area;
 	Area.Done = BuiltCells.Num() + Stats.CellsFailed;
 	Area.Cells = Area.Done + PendingCells.Num();
+	for (const int32 CellIndex : PendingCells)
+	{
+		Area.Done += Loader->IsCellDelayed(CellIndex) ? 1 : 0;
+	}
 	return Area;
 }
 
@@ -1387,6 +1403,10 @@ FMantleCellAreaState FMantleCellStreamer::QueryArea(const FMantleCellAreaQuery& 
 				State.BuiltCellIds.Add(CellIndex);
 			}
 		}
+		else if (Loader->IsCellDelayed(CellIndex))
+		{
+			++State.Delayed;
+		}
 		else if (Cell || PendingCells.Contains(CellIndex))
 		{
 			++State.Pending;
@@ -1399,13 +1419,18 @@ FMantleCellAreaState FMantleCellStreamer::QueryArea(const FMantleCellAreaQuery& 
 uint64 FMantleCellStreamer::GetAreaSerial() const
 {
 	return static_cast<uint64>(Stats.UnitsBuilt) + static_cast<uint64>(Stats.ActorsRemoved) + static_cast<uint64>(Stats.CellsBuiltEver)
-		+ static_cast<uint64>(Stats.CellsReleasedEver) + static_cast<uint64>(Stats.CellsFailed) + (bIndexReady ? 1 : 0);
+		+ static_cast<uint64>(Stats.CellsReleasedEver) + static_cast<uint64>(Stats.CellsFailed) + (Loader.IsValid() ? Loader->GetDelaySerial() : 0) + (bIndexReady ? 1 : 0);
 }
 
 bool FMantleCellStreamer::IsEverythingBuilt() const
 {
-	// Planned since the last cell stood (a built cell asks for a new plan), and nothing is waiting to be read or built.
-	return bIndexReady && !bRefreshNeeded && PendingCells.IsEmpty() && LoadingCells.IsEmpty() && AssetCells.IsEmpty() && ReadyCells.IsEmpty();
+	// Planned since the last cell stood (a built cell asks for a new plan), and nothing is waiting to be read or built but cells that are not coming for now.
+	if (!bIndexReady || bRefreshNeeded || !AssetCells.IsEmpty() || !ReadyCells.IsEmpty())
+	{
+		return false;
+	}
+	const auto IsComing = [this](const int32 CellIndex) { return !Loader->IsCellDelayed(CellIndex); };
+	return !PendingCells.ContainsByPredicate(IsComing) && !LoadingCells.ContainsByPredicate(IsComing);
 }
 
 bool FMantleCellStreamer::IsCellBuilt(const int32 CellIndex) const

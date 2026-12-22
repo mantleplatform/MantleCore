@@ -6619,6 +6619,7 @@ typedef struct CompilerTxn {
     PyObject* untracked_managed_value;
     PoolArena* initial_admitted_arenas[kMultiPoolCount];
     int initial_gc_counter;
+    bool block_too_long; // Mantle: a jump did not fit its 16-bit argument
 } CompilerTxn;
 
 typedef struct CodeObject {
@@ -6890,6 +6891,9 @@ typedef struct VM {
      * The host clears it at the outer safe checkpoint after taking the exact
      * allocation-fatal record. */
     bool nested_terminal_pending;
+    // Mantle: see pk_native_headroom() and pk_native_work().
+    bool mantle_raising_overflow;
+    int mantle_native_work;
 
     int recursion_depth;
     int max_recursion_depth;
@@ -6956,7 +6960,68 @@ static bool pk_has_terminal_unwind(void) {
     return pk_has_current_allocation_fatal() || pk_current_vm->nested_terminal_pending;
 }
 
+// Mantle: true when the C stack is used up to its reserve, or `into_reserve` bytes past that.
+static bool pk_native_stack_low(uintptr_t into_reserve) {
+    char probe;
+    return (uintptr_t)&probe + into_reserve < MantlePocketPy_NativeStackFloor();
+}
+
+// Mantle: room kept free above the value stack's normal limit, for raising the error itself.
+#define PK_MANTLE_STACK_RESERVE 256
+
+// Mantle: every call, native or Python, checks here that the C stack and the value stack still
+// have room (`slots` values). recursion_depth only counts Python frames, so repr, ==, hash and
+// sort used to recurse until the process died. Raises RecursionError. Raising makes calls of its
+// own: those may use the reserve, and end the script when even that is gone.
+static bool pk_native_headroom(int slots) {
+    VM* vm = pk_current_vm;
+    const bool raising = vm->mantle_raising_overflow;
+    const bool stack_ok = !pk_native_stack_low(0) || (raising && !pk_native_stack_low(128 * 1024));
+    const bool values_ok =
+        vm->stack.end - vm->stack.sp >= (ptrdiff_t)slots + (raising ? 0 : PK_MANTLE_STACK_RESERVE);
+    if(stack_ok && values_ok) return true;
+    if(raising) {
+        MantlePocketPy_StopReason[MantlePocketPy_CurrentVm] = 4;
+        py_mantle_latch_nested_terminal();
+        return false;
+    }
+    vm->mantle_raising_overflow = true;
+    if(stack_ok) {
+        py_exception(tp_RecursionError,
+                     "too many values at once (too much recursion, or a very long list, table or call)");
+    } else {
+        py_exception(tp_RecursionError, "maximum recursion depth exceeded");
+    }
+    vm->mantle_raising_overflow = false;
+    return false;
+}
+
+// Mantle: the watchdog is read between opcodes, so one long native call could hold the game
+// thread for minutes. Long native loops report their work here and stop on false. The stop is the
+// watchdog's own (a nested terminal), so the loop may leave with any value: the call fails.
+static bool pk_native_work(int units) {
+    VM* vm = pk_current_vm;
+    vm->mantle_native_work += units;
+    if(vm->mantle_native_work < 4096) return true;
+    vm->mantle_native_work = 0;
+    if(vm->nested_terminal_pending) return false;
+#if PK_ENABLE_WATCHDOG
+    if(vm->watchdog_info.max_reset_time > 0 && py_debugger_status() == 0 &&
+       clock() > vm->watchdog_info.max_reset_time) {
+        vm->watchdog_info.max_reset_time = 0;
+        MantlePocketPy_StopReason[MantlePocketPy_CurrentVm] = 2;
+        py_mantle_latch_nested_terminal();
+        return false;
+    }
+#endif
+    return true;
+}
+
+// Mantle: py_namev() for names a script supplies; false when the allocation is denied.
+static bool pk_try_namev(c11_sv name, py_Name* out);
+
 static bool pk_call_nativefunc(py_Ref callable, int argc, py_Ref argv) {
+    if(!pk_native_headroom(PK_MAX_CO_VARNAMES) || !pk_native_work(1)) return false; // Mantle
     if(!pk_check_native_receiver(callable->extra, argc, argv)) return false;
     bool ok = py_callcfunc(callable->_cfunc, argc, argv);
     // MANTLE PATCH (#153): a nested host resume may record a fatal while the
@@ -6972,6 +7037,7 @@ static bool pk_call_declnative(Function* fn, int argc, py_Ref argv) {
     // outlives its module/class dictionary entry. Only native (cfunc) functions enter here.
     int owner = fn->clazz ? ((py_TypeInfo*)PyObject__userdata(fn->clazz))->index : 0;
     if(owner && strcmp(fn->decl->code.name->data, "__new__") == 0) owner = -owner;
+    if(!pk_native_headroom(PK_MAX_CO_VARNAMES) || !pk_native_work(1)) return false; // Mantle
     if(!pk_check_native_receiver(owner, argc, argv)) return false;
     bool ok = py_callcfunc(fn->cfunc, argc, argv);
     if(pk_has_terminal_unwind()) return false;
@@ -7491,7 +7557,8 @@ void pk_mappingproxy__namedict(py_Ref out, py_Ref object) {
 static bool namedict__getitem__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(2);
     PY_CHECK_ARG_TYPE(1, tp_str);
-    py_Name name = py_namev(py_tosv(py_arg(1)));
+    py_Name name;
+    if(!pk_try_namev(py_tosv(py_arg(1)), &name)) return false; // Mantle
     py_Ref res = py_getdict(py_getslot(argv, 0), name);
     if(!res) return KeyError(py_arg(1));
     py_assign(py_retval(), res);
@@ -7501,7 +7568,8 @@ static bool namedict__getitem__(int argc, py_Ref argv) {
 static bool namedict__get(int argc, py_Ref argv) {
     PY_CHECK_ARGC(3);
     PY_CHECK_ARG_TYPE(1, tp_str);
-    py_Name name = py_namev(py_tosv(py_arg(1)));
+    py_Name name;
+    if(!pk_try_namev(py_tosv(py_arg(1)), &name)) return false; // Mantle
     py_Ref res = py_getdict(py_getslot(argv, 0), name);
     py_assign(py_retval(), res ? res : py_arg(2));
     return true;
@@ -7510,7 +7578,8 @@ static bool namedict__get(int argc, py_Ref argv) {
 static bool namedict__setitem__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(3);
     PY_CHECK_ARG_TYPE(1, tp_str);
-    py_Name name = py_namev(py_tosv(py_arg(1)));
+    py_Name name;
+    if(!pk_try_namev(py_tosv(py_arg(1)), &name)) return false; // Mantle
     py_setdict(py_getslot(argv, 0), name, py_arg(2));
     py_newnone(py_retval());
     return true;
@@ -7519,7 +7588,8 @@ static bool namedict__setitem__(int argc, py_Ref argv) {
 static bool namedict__delitem__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(2);
     PY_CHECK_ARG_TYPE(1, tp_str);
-    py_Name name = py_namev(py_tosv(py_arg(1)));
+    py_Name name;
+    if(!pk_try_namev(py_tosv(py_arg(1)), &name)) return false; // Mantle
     if(!py_deldict(py_getslot(argv, 0), name)) return KeyError(py_arg(1));
     py_newnone(py_retval());
     return true;
@@ -7528,7 +7598,8 @@ static bool namedict__delitem__(int argc, py_Ref argv) {
 static bool namedict__contains__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(2);
     PY_CHECK_ARG_TYPE(1, tp_str);
-    py_Name name = py_namev(py_tosv(py_arg(1)));
+    py_Name name;
+    if(!pk_try_namev(py_tosv(py_arg(1)), &name)) return false; // Mantle
     py_Ref res = py_getdict(py_getslot(argv, 0), name);
     py_newbool(py_retval(), res != NULL);
     return true;
@@ -9288,8 +9359,10 @@ static bool str__contains__(int argc, py_Ref argv) {
         py_newnotimplemented(py_retval());
     } else {
         c11_string* other = pk_tostr(&argv[1]);
-        const char* p = strstr(self->data, other->data);
-        py_newbool(py_retval(), p != NULL);
+        // Mantle: strstr() has no time limit. Same answer, up to the first NUL as before.
+        c11_sv text = {self->data, (int)strlen(self->data)};
+        c11_sv sub = {other->data, (int)strlen(other->data)};
+        py_newbool(py_retval(), c11_sv__index2(text, sub, 0) != -1);
     }
     return true;
 }
@@ -10285,7 +10358,7 @@ static bool str_find(int argc, py_Ref argv) {
 
 static bool str_index(int argc, py_Ref argv) {
     bool ok = str_find(argc, argv);
-    if(!ok) return false;
+    if(!ok || pk_has_terminal_unwind()) return false; // Mantle: stopped, not "not found"
     if(py_toint(py_retval()) == -1) return ValueError("substring not found");
     return true;
 }
@@ -10458,9 +10531,10 @@ bool str_iterator__next__(int argc, py_Ref argv) {
     int* ud = py_touserdata(&argv[0]);
     int size;
     const char* data = py_tostrn(py_getslot(argv, 0), &size);
-    if(*ud == size) return StopIteration();
+    if(*ud >= size) return StopIteration();
     int start = *ud;
-    int len = c11__u8_header(data[*ud], false);
+    // Mantle: bytes.decode() lets any bytes in; never abort on them or read past the end.
+    int len = c11_sv__u8_span_size_at((c11_sv){data, size}, start);
     *ud += len;
     py_newstrv(py_retval(), (c11_sv){data + start, len});
     return true;
@@ -12031,16 +12105,26 @@ void pk_names_finalize() {
 }
 
 py_Name py_namev(c11_sv name) {
+    py_Name out;
+    // Mantle: a denied allocation has already retired the script; any valid name will do.
+    return pk_try_namev(name, &out) ? out : __missing__;
+}
+
+static bool pk_try_namev(c11_sv name, py_Name* out) {
     uint64_t hash = c11_sv__hash(name);
     int index = hash & 0xFFFF;
     NameTable__lock();
     NameBucket* found = NameTable__find(name, hash, NULL);
     NameTable__unlock();
-    if(found) return (py_Name)found;
+    if(found) {
+        *out = (py_Name)found;
+        return true;
+    }
 
     /* Preserve the infallible legacy API, but never invoke its allocator while
      * holding the name lock.  Recheck before publication for concurrent use. */
     NameBucket* bucket = PK_MALLOC(sizeof(NameBucket) + name.size + 1);
+    if(!bucket) return false; // Mantle: this was written through NULL
     bucket->next = NULL;
     bucket->hash = hash;
     bucket->size = name.size;
@@ -12053,7 +12137,8 @@ py_Name py_namev(c11_sv name) {
     if(found) {
         NameTable__unlock();
         PK_FREE(bucket);
-        return (py_Name)found;
+        *out = (py_Name)found;
+        return true;
     }
     if(tail) {
         assert(tail->next == NULL);
@@ -12062,7 +12147,8 @@ py_Name py_namev(c11_sv name) {
         pk_string_table.table[index] = bucket;
     }
     NameTable__unlock();
-    return (py_Name)bucket;
+    *out = (py_Name)bucket;
+    return true;
 }
 
 c11_sv py_name2sv(py_Name index) {
@@ -14555,6 +14641,7 @@ bool c11_sv__try_replace2(c11_sv self, c11_sv old, c11_sv new_,
             occurrences++;
             start = i + old.size;
         }
+        if(pk_has_terminal_unwind()) return false; // Mantle: stopped, the count is partial
     }
 
     size_t removed;
@@ -14603,6 +14690,10 @@ bool c11_sv__try_replace2(c11_sv self, c11_sv old, c11_sv new_,
             }
             start = i + old.size;
         }
+        if(pk_has_terminal_unwind()) { // Mantle: stopped early, the rest does not fit
+            c11_string__delete(value);
+            return false;
+        }
         int tail = self.size - start;
         if(tail > 0) {
             memcpy(dst, self.data + start, (size_t)tail);
@@ -14616,10 +14707,16 @@ bool c11_sv__try_replace2(c11_sv self, c11_sv old, c11_sv new_,
 
 int c11_sv__u8_length(c11_sv sv) { return c11__byte_index_to_unicode(sv.data, sv.size); }
 
+// Mantle: bytes.decode() lets any bytes in. This walk stays inside the string and never aborts
+// the process on a bad lead byte, as c11__u8_header(c, false) did.
 c11_sv c11_sv__u8_getitem(c11_sv sv, int i) {
-    i = c11__unicode_index_to_byte(sv.data, i);
-    int size = c11__u8_header(sv.data[i], false);
-    return c11_sv__slice2(sv, i, i + size);
+    int offset = 0;
+    while(i > 0 && offset < sv.size) {
+        offset += c11_sv__u8_span_size_at(sv, offset);
+        i--;
+    }
+    if(offset >= sv.size) return c11_sv__slice2(sv, sv.size, sv.size);
+    return c11_sv__slice2(sv, offset, offset + c11_sv__u8_span_size_at(sv, offset));
 }
 
 /* The public bytes.decode leaf intentionally admits arbitrary byte spans.
@@ -14931,26 +15028,24 @@ c11_sv c11_sv__slice2(c11_sv sv, int start, int stop) {
 }
 
 c11_sv c11_sv__strip(c11_sv sv, c11_sv chars, bool left, bool right) {
-    int L = 0;
-    int R = c11_sv__u8_length(sv);
-    if(left) {
-        while(L < R) {
-            c11_sv tmp = c11_sv__u8_getitem(sv, L);
-            bool found = c11_sv__index2(chars, tmp, 0) != -1;
-            if(!found) break;
-            L++;
-        }
+    // Mantle: walks bytes. Looking each character up by its index made this quadratic.
+    int start = 0;
+    int stop = sv.size;
+    while(left && start < stop) {
+        int span = c11_sv__u8_span_size_at(sv, start);
+        c11_sv tmp = c11_sv__slice2(sv, start, start + span);
+        if(c11_sv__index2(chars, tmp, 0) == -1) break;
+        start += span;
+        if(!pk_native_work(1 + chars.size / 256)) break;
     }
-    if(right) {
-        while(L < R) {
-            c11_sv tmp = c11_sv__u8_getitem(sv, R - 1);
-            bool found = c11_sv__index2(chars, tmp, 0) != -1;
-            if(!found) break;
-            R--;
-        }
+    while(right && start < stop) {
+        int previous = c11_sv__u8_previous_span(sv, stop);
+        if(previous < start) break;
+        c11_sv tmp = c11_sv__slice2(sv, previous, stop);
+        if(c11_sv__index2(chars, tmp, 0) == -1) break;
+        stop = previous;
+        if(!pk_native_work(1 + chars.size / 256)) break;
     }
-    int start = c11__unicode_index_to_byte(sv.data, L);
-    int stop = c11__unicode_index_to_byte(sv.data, R);
     return c11_sv__slice2(sv, start, stop);
 }
 
@@ -14979,9 +15074,15 @@ c11_sv c11_sv__filename(c11_sv self) {
 int c11_sv__index2(c11_sv self, c11_sv sub, int start) {
     if(sub.size == 0) return start;
     int max_end = self.size - sub.size;
+    // Mantle: a long needle that almost matches everywhere took hours. Each place whose first
+    // bytes match reports its comparison; a stop returns -1 and the native call then fails.
+    const int head = c11__min(sub.size, 32);
     for(int i = start; i <= max_end; i++) {
-        int res = memcmp(self.data + i, sub.data, sub.size);
-        if(res == 0) return i;
+        if(self.data[i] != sub.data[0]) continue;
+        if(memcmp(self.data + i, sub.data, head) != 0) continue;
+        if(sub.size == head) return i;
+        if(!pk_native_work(1 + sub.size / 256)) return -1;
+        if(memcmp(self.data + i + head, sub.data + head, sub.size - head) == 0) return i;
     }
     return -1;
 }
@@ -15184,6 +15285,7 @@ bool c11_sv__try_split2(c11_sv self, c11_sv sep, c11_vector* out) {
         count++;
         start = i + sep.size;
     }
+    if(pk_has_terminal_unwind()) return false; // Mantle: stopped, the count is partial
     if(count > INT_MAX)
         return !c11_string__allocation_failed(MantlePocketPy_AdmissionSizeOverflow);
     c11_vector value;
@@ -15196,6 +15298,10 @@ bool c11_sv__try_split2(c11_sv self, c11_sv sep, c11_vector* out) {
         if(i == -1) break;
         spans[slot++] = c11_sv__bounded_span(self, start, i);
         start = i + sep.size;
+    }
+    if(pk_has_terminal_unwind()) { // Mantle: stopped early, some spans are unset
+        c11_vector__dtor(&value);
+        return false;
     }
     spans[slot++] = c11_sv__bounded_span(self, start, self.size);
     assert(slot == value.length);
@@ -15259,8 +15365,7 @@ int c11__u8_header(unsigned char c, bool suppress) {
     if((c & 0b11111000) == 0b11110000) return 4;
     if((c & 0b11111100) == 0b11111000) return 5;
     if((c & 0b11111110) == 0b11111100) return 6;
-    if(!suppress) c11__abort("invalid utf8 char");
-    return 0;
+    return suppress ? 0 : 1; // Mantle: a bad byte is one character, not a reason to abort
 }
 
 int c11__u8_value(int u8bytes, const char* data) {
@@ -17937,10 +18042,19 @@ static int Ctx__emit_name(Ctx* self, py_Name name, int line) {
     return Ctx__emit_(self, OP_LOAD_NAME_AS_INT, (uint16_t)index, line);
 }
 
+// Mantle: Bytecode__set_signed_arg() aborts the process on a jump this long; pop_context()
+// reports it as a syntax error instead.
+static bool Ctx__jump_fits(Ctx* self, int offset) {
+    if((offset >= INT16_MIN && offset <= INT16_MAX) || !self->txn) return true;
+    self->txn->block_too_long = true;
+    return false;
+}
+
 static void Ctx__patch_jump(Ctx* self, int index) {
     if(index < 0 || (self->txn && self->txn->allocation_failed)) return;
     Bytecode* co_codes = (Bytecode*)self->co->codes.data;
     int target = self->co->codes.length;
+    if(!Ctx__jump_fits(self, target - index)) return; // Mantle
     Bytecode__set_signed_arg(&co_codes[index], target - index);
 }
 
@@ -17949,6 +18063,7 @@ static void Ctx__emit_jump(Ctx* self, int target, int line) {
     if(index < 0 || (self->txn && self->txn->allocation_failed)) return;
     // should place after Ctx__emit_ because of realloc
     Bytecode* co_codes = (Bytecode*)self->co->codes.data;
+    if(!Ctx__jump_fits(self, target - index)) return; // Mantle
     Bytecode__set_signed_arg(&co_codes[index], target - index);
 }
 
@@ -18110,6 +18225,7 @@ typedef struct Compiler {
     py_Name n_underscore;
 
     int i;  // current token index
+    int expr_depth;  // Mantle: depth of the deepest expression tree parsed so far at this level
     c11_vector /*T=CodeEmitContext*/ contexts;
     CompilerTxn txn;
 } Compiler;
@@ -18132,6 +18248,7 @@ static bool Compiler__try_ctor(Compiler* self, SourceData_ src, Token* tokens,
     self->n_self = 0;
     self->n_underscore = 0;
     self->i = 0;
+    self->expr_depth = 0;
     c11_vector__ctor(&self->contexts, sizeof(Ctx));
     self->txn = (CompilerTxn){
         .admitted = admitted,
@@ -18205,6 +18322,10 @@ static NameScope name_scope(Compiler* self) {
 Error* SyntaxError(Compiler* self, const char* fmt, ...) {
     if(self->txn.allocation_failed) return NULL;
     Error* err = PK_MALLOC(sizeof(Error));
+    if(!err) { // Mantle: denied by the memory quota
+        self->txn.allocation_failed = true;
+        return NULL;
+    }
     err->src = self->src;
     PK_INCREF(self->src);
     Token* t = self->i == self->tokens_length ? prev() : curr();
@@ -18255,8 +18376,15 @@ static bool match_end_stmt(Compiler* self) {
 
 /* Expression */
 
+#define PK_MANTLE_MAX_EXPR_DEPTH 2000 // Mantle
+
 /// Parse an expression and push it onto the stack.
 static Error* parse_expression(Compiler* self, int precedence, bool allow_slice) {
+    // Mantle: parsing, emitting and freeing an expression all recurse on the C stack. The first
+    // is bounded by the stack itself, the others by the depth of the tree ("a + a + a ...").
+    if(pk_native_stack_low(0)) return SyntaxError(self, "expression is nested too deeply");
+    const int outer_depth = self->expr_depth;
+    self->expr_depth = 0;
     PrattCallback prefix = rules[curr()->type].prefix;
     if(!prefix || (curr()->type == TK_COLON && !allow_slice)) {
         return SyntaxError(self, "expected an expression, got %s", TokenSymbols[curr()->type]);
@@ -18264,6 +18392,7 @@ static Error* parse_expression(Compiler* self, int precedence, bool allow_slice)
     advance();
     Error* err;
     check(prefix(self));
+    self->expr_depth++;
     while(rules[curr()->type].precedence >= precedence &&
           (allow_slice || curr()->type != TK_COLON)) {
         TokenIndex op = curr()->type;
@@ -18273,7 +18402,13 @@ static Error* parse_expression(Compiler* self, int precedence, bool allow_slice)
             return SyntaxError(self, "expected an infix operator, got %s", TokenSymbols[op]);
         }
         check(infix(self));
+        self->expr_depth++;
+        if(self->expr_depth > PK_MANTLE_MAX_EXPR_DEPTH)
+            return SyntaxError(self, "expression is too long, split it up");
     }
+    if(self->expr_depth > PK_MANTLE_MAX_EXPR_DEPTH)
+        return SyntaxError(self, "expression is nested too deeply");
+    self->expr_depth = c11__max(self->expr_depth, outer_depth);
     return NULL;
 }
 
@@ -18365,6 +18500,25 @@ static Error* pop_context(Compiler* self) {
     }
     if(co->consts.length > 65530) {
         return SyntaxError(self, "maximum number of constants exceeded");
+    }
+    if(co->names.length > 65530) { // Mantle: the opcode argument is 16 bits
+        return SyntaxError(self, "maximum number of names exceeded");
+    }
+    // Mantle: loop jumps are set below, and none is longer than the code itself.
+    if(codes->length > INT16_MAX) {
+        for(int i = 0; i < codes->length; i++) {
+            Bytecode* bc = c11__at(Bytecode, codes, i);
+            if(bc->op != OP_LOOP_CONTINUE && bc->op != OP_LOOP_BREAK && bc->op != OP_FOR_ITER &&
+               bc->op != OP_FOR_ITER_YIELD_VALUE)
+                continue;
+            CodeBlock* block = c11__at(CodeBlock, &co->blocks, bc->arg);
+            int target = bc->op == OP_LOOP_CONTINUE ? block->start : block->end;
+            if(bc->op == OP_LOOP_BREAK && block->end2 != -1) target = block->end2;
+            if(!Ctx__jump_fits(ctx(), target - i)) break;
+        }
+    }
+    if(self->txn.block_too_long) {
+        return SyntaxError(self, "this block is too long, split it into functions");
     }
     // pre-compute block.end or block.end2
     for(int i = 0; i < codes->length; i++) {
@@ -18816,6 +18970,10 @@ static Error* exprCall(Compiler* self) {
             }
         }
     } while(match(TK_COMMA));
+    // Mantle: OP_CALL packs both counts into one byte each. More spilled into the other count,
+    // which made the call read a script's value as a keyword name's address.
+    if(e->args.length > 255 || e->kwargs.length > 255)
+        return SyntaxError(self, "more than 255 arguments, use *args");
     consume(TK_RPAREN);
     return NULL;
 }
@@ -19162,6 +19320,7 @@ static FuncDecl_ push_f_context(Compiler* self, c11_sv name, int* out_index) {
 
 static Error* read_literal(Compiler* self, py_Ref out) {
     Error* err;
+    if(pk_native_stack_low(0)) return SyntaxError(self, "literal is nested too deeply"); // Mantle
     advance();
     const TokenValue* value = &prev()->value;
     bool negated = false;
@@ -19637,6 +19796,7 @@ static Error* compile_try_except(Compiler* self) {
 
 static Error* compile_stmt(Compiler* self) {
     Error* err;
+    if(pk_native_stack_low(0)) return SyntaxError(self, "too many nested blocks"); // Mantle
     if(match(TK_CLASS)) {
         check(compile_class(self, 0));
         return NULL;
@@ -20454,6 +20614,10 @@ static bool is_possible_number_char(char c) {
 /******************************/
 static Error* LexerError(Lexer* self, const char* fmt, ...) {
     Error* err = PK_MALLOC(sizeof(Error));
+    if(!err) { // Mantle: denied by the memory quota
+        self->allocation_failed = true;
+        return NULL;
+    }
     err->src = self->src;
     PK_INCREF(self->src);
     err->lineno = self->current_line;
@@ -20510,6 +20674,7 @@ static Error* eat_name(Lexer* self) {
 enum StringType { NORMAL_STRING, RAW_STRING, F_STRING, NORMAL_BYTES };
 
 static Error* _eat_string(Lexer* self, c11_sbuf* buff, char quote, enum StringType type) {
+    if(pk_native_stack_low(0)) return LexerError(self, "f-string is nested too deeply"); // Mantle
     bool is_raw = type == RAW_STRING;
     bool is_fstring = type == F_STRING;
 
@@ -23578,13 +23743,25 @@ void py_debugger_exceptionbreakpoint(py_Ref exc) {
         }                                                                                          \
     } while(0)
 
+// Mantle: OP_CALL_VARGS expands `*args` and `**kwargs` here, up to `limit`.
+typedef struct VargsBuffer {
+    py_TValue* p;
+    py_TValue* limit;
+} VargsBuffer;
+
+static bool VargsBuffer__reserve(const VargsBuffer* self, int count) {
+    if(count <= self->limit - self->p) return true;
+    return TypeError("too many arguments after * or ** in one call");
+}
+
 static bool unpack_dict_to_buffer(py_Ref key, py_Ref val, void* ctx) {
-    py_TValue** p = ctx;
+    VargsBuffer* buf = ctx;
     if(py_isstr(key)) {
-        py_Name name = py_namev(py_tosv(key));
-        py_newint(*p, (uintptr_t)name);
-        py_assign(*p + 1, val);
-        (*p) += 2;
+        py_Name name;
+        if(!VargsBuffer__reserve(buf, 2) || !pk_try_namev(py_tosv(key), &name)) return false;
+        py_newint(buf->p, (uintptr_t)name);
+        py_assign(buf->p + 1, val);
+        buf->p += 2;
         return true;
     }
     return TypeError("keywords must be strings, not '%t'", key->type);
@@ -23608,6 +23785,10 @@ __NEXT_FRAME:
 
 __NEXT_STEP:
     byte = co_codes[frame->ip];
+
+    // Mantle: opcodes push a few values each; a literal with thousands of items ran off the end.
+    if(self->stack.end - self->stack.sp < PK_MANTLE_STACK_RESERVE && !pk_native_headroom(0))
+        goto __ERROR;
 
     // ---- MANTLE PATCH (see PocketPyLib/VERSION and patches/README.txt): deterministic
     // per-opcode instruction budget, in place of a settrace-based one (TRACE_EVENT_LINE below
@@ -24149,7 +24330,10 @@ __NEXT_STEP:
         case OP_BUILD_IMAG: {
             // [x]
             py_Ref f = py_getdict(self->builtins, py_name("complex"));
-            assert(f != NULL);
+            if(f == NULL) { // Mantle: a script can change builtins
+                NameError(py_name("complex"));
+                goto __ERROR;
+            }
             py_TValue tmp = *TOP();
             *TOP() = *f;           // [complex]
             py_newnil(SP()++);     // [complex, NULL]
@@ -24210,7 +24394,11 @@ __NEXT_STEP:
         case OP_BUILD_SET: {
             py_TValue* begin = SP() - byte.arg;
             py_Ref typeobject_set = py_getdict(self->builtins, py_name("set"));
-            assert(typeobject_set != NULL);
+            // Mantle: a script can change builtins; that is its error, not a reason to abort.
+            if(typeobject_set == NULL) {
+                NameError(py_name("set"));
+                goto __ERROR;
+            }
             py_push(typeobject_set);
             py_pushnil();
             if(!py_vectorcall(0, 0)) goto __ERROR;
@@ -24219,7 +24407,8 @@ __NEXT_STEP:
             for(int i = 0; i < byte.arg; i++) {
                 py_push(TOP());
                 if(!py_pushmethod(id_add)) {
-                    c11__abort("OP_BUILD_SET: failed to load method 'add'");
+                    if(!py_checkexc()) AttributeError(TOP(), id_add); // Mantle: was an abort
+                    goto __ERROR;
                 }
                 py_push(begin + i);
                 if(!py_vectorcall(1, 0)) goto __ERROR;
@@ -24388,22 +24577,26 @@ __OP_BUILD_STRING_ERROR:
             uint16_t argc = byte.arg & 0xFF;
             uint16_t kwargc = byte.arg >> 8;
 
-            int n = 0;
+            // Mantle: expands onto the free part of the value stack, bounds-checked. It used a
+            // fixed 64-entry buffer with no check, so a longer `*args` overwrote the VM.
+            if(!pk_native_headroom(argc + kwargc * 2)) goto __ERROR;
             py_TValue* sp = SP();
             py_TValue* p1 = sp - kwargc * 2;
             py_TValue* base = p1 - argc;
-            py_TValue* buf = self->vectorcall_buffer;
+            VargsBuffer buf = {sp, self->stack.end};
 
             for(py_TValue* curr = base; curr != p1; curr++) {
                 if(curr->type != tp_star_wrapper) {
-                    buf[n++] = *curr;
+                    if(!VargsBuffer__reserve(&buf, 1)) goto __ERROR;
+                    *buf.p++ = *curr;
                 } else {
                     py_TValue* args = py_getslot(curr, 0);
                     py_TValue* p;
                     int length = pk_arrayview(args, &p);
                     if(length != -1) {
+                        if(!VargsBuffer__reserve(&buf, length)) goto __ERROR;
                         for(int j = 0; j < length; j++) {
-                            buf[n++] = p[j];
+                            *buf.p++ = p[j];
                         }
                         argc += length - 1;
                     } else {
@@ -24415,15 +24608,14 @@ __OP_BUILD_STRING_ERROR:
 
             for(py_TValue* curr = p1; curr != sp; curr += 2) {
                 if(curr[1].type != tp_star_wrapper) {
-                    buf[n++] = curr[0];
-                    buf[n++] = curr[1];
+                    if(!VargsBuffer__reserve(&buf, 2)) goto __ERROR;
+                    *buf.p++ = curr[0];
+                    *buf.p++ = curr[1];
                 } else {
                     assert(py_toint(&curr[0]) == 0);
                     py_TValue* kwargs = py_getslot(&curr[1], 0);
                     if(kwargs->type == tp_dict) {
-                        py_TValue* p = buf + n;
-                        if(!py_dict_apply(kwargs, unpack_dict_to_buffer, &p)) goto __ERROR;
-                        n = p - buf;
+                        if(!py_dict_apply(kwargs, unpack_dict_to_buffer, &buf)) goto __ERROR;
                         kwargc += py_dict_len(kwargs) - 1;
                     } else {
                         TypeError("**kwargs must be a dict, got '%t'", kwargs->type);
@@ -24432,7 +24624,8 @@ __OP_BUILD_STRING_ERROR:
                 }
             }
 
-            memcpy(base, buf, n * sizeof(py_TValue));
+            const int n = (int)(buf.p - sp);
+            memmove(base, sp, n * sizeof(py_TValue));
             SP() = base + n;
 
             vectorcall_opcall(argc, kwargc);
@@ -24495,7 +24688,8 @@ __OP_BUILD_STRING_ERROR:
             // [set, iter, value]
             py_push(THIRD());  // [| set]
             if(!py_pushmethod(py_name("add"))) {
-                c11__abort("OP_SET_ADD: failed to load method 'add'");
+                if(!py_checkexc()) AttributeError(TOP(), py_name("add")); // Mantle: was an abort
+                goto __ERROR;
             }  // [|add() set]
             py_push(THIRD());
             if(!py_vectorcall(1, 0)) goto __ERROR;
@@ -24630,6 +24824,7 @@ __OP_BUILD_STRING_ERROR:
                 ValueError("expected %d values to unpack, got %d", byte.arg, length);
                 goto __ERROR;
             }
+            if(!pk_native_headroom(length)) goto __ERROR; // Mantle
             POP();
             for(int i = 0; i < length; i++) {
                 PUSH(p + i);
@@ -24648,6 +24843,7 @@ __OP_BUILD_STRING_ERROR:
                 ValueError("not enough values to unpack");
                 goto __ERROR;
             }
+            if(!pk_native_headroom(byte.arg + 1)) goto __ERROR; // Mantle
             py_TValue tmp = {0};
             py_TValue* items = NULL;
             if(!py_trynewlistn(&tmp, exceed, &items)) goto __ERROR;
@@ -28102,6 +28298,8 @@ static void CompilerTypeTxn__discard(CompilerTypeTxn* txn) {
     memset(txn, 0, sizeof(*txn));
 }
 
+#define PK_MANTLE_MAX_TYPES 32000 // Mantle
+
 static bool pk__try_new_compiler_type_with(
     py_Name name, py_Type base, const py_GlobalRef module, bool is_python,
     enum py_CompileMode mode, py_TValue* out,
@@ -28152,6 +28350,12 @@ static bool pk__try_new_compiler_type_with(
             return true;
         }
     }
+
+    // Mantle: py_Type is 16 bits and classes are never freed. Past 32767 the number went negative
+    // and pk_typeinfo() read before the start of the table.
+    if(pk_current_vm->types.length >= PK_MANTLE_MAX_TYPES)
+        return RuntimeError("too many classes: the scripts of one world may define about %d in all",
+                            PK_MANTLE_MAX_TYPES);
 
     CompilerTypeTxn txn = {0};
     if(!CompilerTypeTxn__prepare_type_table(
@@ -28608,6 +28812,8 @@ void VM__ctor(VM* self) {
     self->last_retval = *py_NIL();
     self->unhandled_exc = *py_NIL();
     self->nested_terminal_pending = false;
+    self->mantle_raising_overflow = false;
+    self->mantle_native_work = 0;
 
     self->recursion_depth = 0;
     self->max_recursion_depth = 1000;
@@ -29140,6 +29346,11 @@ FrameResult VM__vectorcall(VM* self, uint16_t argc, uint16_t kwargc, bool opcall
 
     py_StackRef p1 = self->stack.sp - kwargc * 2;
     py_StackRef p0 = p1 - argc - 2;
+    // Mantle: room for a copy of the arguments (types), every local, and the *args/**kwargs roots.
+    if(!pk_native_headroom((int)(self->stack.sp - p0) + PK_MAX_CO_VARNAMES + 8)) {
+        self->stack.sp = p0;
+        return pk_failure_result();
+    }
     // [callable, <self>, args..., kwargs...]
     //      ^p0                    ^p1      ^_sp
     const py_TValue saved_callable = p0[0];
@@ -32084,7 +32295,8 @@ static bool builtins_round(int argc, py_Ref argv) {
         }
         // py_f64 factor = dmath_exp10(ndigits);
         py_f64 factor = 1.0;
-        for(int i = 0; i < ndigits; i++) factor *= 10.0;
+        // Mantle: stop at infinity, more digits change nothing (round(x, 10**12) never returned)
+        for(int i = 0; i < ndigits && !dmath_isinf(factor); i++) factor *= 10.0;
         py_newfloat(py_retval(), (py_i64)(x * factor + offset) / factor);
         return true;
     }
@@ -33007,7 +33219,8 @@ static bool builtins_callable(int argc, py_Ref argv) {
 
 static bool builtins_getattr(int argc, py_Ref argv) {
     PY_CHECK_ARG_TYPE(1, tp_str);
-    py_Name name = py_namev(py_tosv(py_arg(1)));
+    py_Name name;
+    if(!pk_try_namev(py_tosv(py_arg(1)), &name)) return false; // Mantle
     if(argc == 2) {
         return py_getattr(py_arg(0), name);
     } else if(argc == 3) {
@@ -33027,7 +33240,8 @@ static bool builtins_getattr(int argc, py_Ref argv) {
 static bool builtins_setattr(int argc, py_Ref argv) {
     PY_CHECK_ARGC(3);
     PY_CHECK_ARG_TYPE(1, tp_str);
-    py_Name name = py_namev(py_tosv(py_arg(1)));
+    py_Name name;
+    if(!pk_try_namev(py_tosv(py_arg(1)), &name)) return false; // Mantle
     py_newnone(py_retval());
     return py_setattr(py_arg(0), name, py_arg(2));
 }
@@ -33035,7 +33249,8 @@ static bool builtins_setattr(int argc, py_Ref argv) {
 static bool builtins_hasattr(int argc, py_Ref argv) {
     PY_CHECK_ARGC(2);
     PY_CHECK_ARG_TYPE(1, tp_str);
-    py_Name name = py_namev(py_tosv(py_arg(1)));
+    py_Name name;
+    if(!pk_try_namev(py_tosv(py_arg(1)), &name)) return false; // Mantle
     bool ok = py_getattr(py_arg(0), name);
     if(ok) {
         py_newbool(py_retval(), true);
@@ -33052,7 +33267,8 @@ static bool builtins_hasattr(int argc, py_Ref argv) {
 static bool builtins_delattr(int argc, py_Ref argv) {
     PY_CHECK_ARGC(2);
     PY_CHECK_ARG_TYPE(1, tp_str);
-    py_Name name = py_namev(py_tosv(py_arg(1)));
+    py_Name name;
+    if(!pk_try_namev(py_tosv(py_arg(1)), &name)) return false; // Mantle
     py_newnone(py_retval());
     return py_delattr(py_arg(0), name);
 }
@@ -33077,7 +33293,8 @@ static bool builtins_ord(int argc, py_Ref argv) {
                          c11_sv__u8_length(sv));
     }
     int u8bytes = c11__u8_header(sv.data[0], true);
-    if(u8bytes == 0) return ValueError("invalid utf-8 char: %c", sv.data[0]);
+    // Mantle: a cut-off character has fewer bytes than its first byte says.
+    if(u8bytes == 0 || u8bytes > sv.size) return ValueError("invalid utf-8 char: %c", sv.data[0]);
     int value = c11__u8_value(u8bytes, sv.data);
     py_newint(py_retval(), value);
     return true;
@@ -34594,11 +34811,12 @@ void pk__add_module_inspect() {
 }
 
 // src/modules\json.c
+static bool json__read(c11_sv source); // Mantle
+
 static bool json_loads(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
     PY_CHECK_ARG_TYPE(0, tp_str);
-    const char* source = py_tostr(argv);
-    return py_json_loads(source);
+    return json__read(py_tosv(argv)); // Mantle
 }
 
 static bool json_dumps(int argc, py_Ref argv) {
@@ -34691,6 +34909,8 @@ static bool json__write_object(c11_sbuf* buf, py_TValue* obj, int indent, int de
      * bytecode path uses, and report it the same catchable way. */
     if(depth > pk_current_vm->max_recursion_depth)
         return py_exception(tp_RecursionError, "maximum json nesting depth exceeded");
+    // Mantle: json.dumps may itself start deep inside other native calls.
+    if(!pk_native_headroom(8) || !pk_native_work(1)) return false;
     switch(obj->type) {
         case tp_NoneType: return c11_sbuf__try_write_cstr(buf, "null");
         case tp_int: return c11_sbuf__try_write_i64(buf, obj->_i64);
@@ -34764,9 +34984,275 @@ bool py_json_dumps(py_Ref val, int indent) {
     return true;
 }
 
+// Mantle: a JSON reader. json.loads() used to compile its text as Python and run it, so
+// json.loads("exit()") closed the server. It still takes what that accepted and is only data:
+// 'single quotes', \xNN (json.dumps writes it), a trailing comma, True/False/None, number keys.
+typedef struct json__reader {
+    const char* begin;
+    const char* p;
+    const char* end;
+    int depth;
+} json__reader;
+
+static bool json__read_error(json__reader* self, const char* message) {
+    return py_exception(tp_SyntaxError, "invalid JSON at character %d: %s",
+                        (int)(self->p - self->begin), message);
+}
+
+static void json__skip_space(json__reader* self) {
+    while(self->p < self->end &&
+          (*self->p == ' ' || *self->p == '\t' || *self->p == '\n' || *self->p == '\r'))
+        self->p++;
+}
+
+static bool json__match(json__reader* self, char c) {
+    if(self->p >= self->end || *self->p != c) return false;
+    self->p++;
+    return true;
+}
+
+// The slot holds nil at once: the collector reads the whole stack.
+static py_Ref json__push(void) {
+    py_Ref out = py_pushtmp();
+    py_newnil(out);
+    return out;
+}
+
+// Reads `count` hex digits. Leaves the position alone when they are not there.
+static bool json__read_hex(json__reader* self, int count, uint32_t* out) {
+    if(self->end - self->p < count) return false;
+    uint32_t value = 0;
+    for(int i = 0; i < count; i++) {
+        char c = self->p[i];
+        if(c >= '0' && c <= '9')
+            value = value * 16 + (uint32_t)(c - '0');
+        else if(c >= 'a' && c <= 'f')
+            value = value * 16 + (uint32_t)(c - 'a' + 10);
+        else if(c >= 'A' && c <= 'F')
+            value = value * 16 + (uint32_t)(c - 'A' + 10);
+        else
+            return false;
+    }
+    self->p += count;
+    *out = value;
+    return true;
+}
+
+// Reads what follows a backslash and writes it to `buf`.
+static bool json__read_escape(json__reader* self, c11_sbuf* buf) {
+    char c = self->p < self->end ? *self->p : '\0';
+    self->p++;
+    uint32_t code;
+    switch(c) {
+        case '"':
+        case '\'':
+        case '\\':
+        case '/': return c11_sbuf__try_write_char(buf, c);
+        case 'n': return c11_sbuf__try_write_char(buf, '\n');
+        case 'r': return c11_sbuf__try_write_char(buf, '\r');
+        case 't': return c11_sbuf__try_write_char(buf, '\t');
+        case 'b': return c11_sbuf__try_write_char(buf, '\b');
+        case 'f': return c11_sbuf__try_write_char(buf, '\f');
+        case 'a': return c11_sbuf__try_write_char(buf, '\a');
+        case 'v': return c11_sbuf__try_write_char(buf, '\v');
+        case '0': return c11_sbuf__try_write_char(buf, '\0');
+        case 'x':
+            if(!json__read_hex(self, 2, &code)) return json__read_error(self, "bad \\x escape");
+            break;
+        case 'u': {
+            if(!json__read_hex(self, 4, &code)) return json__read_error(self, "bad \\u escape");
+            if(code >= 0xD800 && code <= 0xDFFF) {
+                // two halves make one character; a half on its own is not a character
+                const char* after = self->p;
+                uint32_t low;
+                if(code <= 0xDBFF && json__match(self, '\\') && json__match(self, 'u') &&
+                   json__read_hex(self, 4, &low) && low >= 0xDC00 && low <= 0xDFFF) {
+                    code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                } else {
+                    self->p = after;
+                    code = 0xFFFD;
+                }
+            }
+            break;
+        }
+        default: self->p--; return json__read_error(self, "bad escape");
+    }
+    char utf8[4];
+    int size = c11__u32_to_u8(code, utf8);
+    return c11_sbuf__try_write_cstrn(buf, utf8, size);
+}
+
+// Reads a string whose opening quote is at the position. Pushes it.
+static bool json__read_string(json__reader* self) {
+    const char quote = *self->p++;
+    const char* start = self->p;
+    py_Ref out = json__push();
+    while(self->p < self->end && *self->p != quote && *self->p != '\\' && *self->p != '\n' &&
+          *self->p != '\0')
+        self->p++;
+    if(self->p < self->end && *self->p == quote) {
+        c11_sv text = {start, (int)(self->p - start)};
+        self->p++;
+        return py_trynewstrv(out, text);
+    }
+    c11_sbuf buf;
+    if(!c11_sbuf__try_ctor(&buf)) return false;
+    if(!c11_sbuf__try_write_cstrn(&buf, start, (int)(self->p - start))) goto fail;
+    while(true) {
+        if(self->p >= self->end || *self->p == '\n' || *self->p == '\0') {
+            json__read_error(self, "the string has no end");
+            goto fail;
+        }
+        char c = *self->p++;
+        if(c == quote) break;
+        if(c == '\\') {
+            if(!json__read_escape(self, &buf)) goto fail;
+        } else if(!c11_sbuf__try_write_char(&buf, c)) {
+            goto fail;
+        }
+    }
+    if(!c11_sbuf__try_py_submit(&buf, out)) goto fail;
+    return true;
+
+fail:
+    c11_sbuf__dtor(&buf);
+    return false;
+}
+
+// Reads a number without its sign. Pushes it.
+static bool json__read_number(json__reader* self, bool negative) {
+    const char* start = self->p;
+    while(self->p < self->end) {
+        char c = *self->p;
+        const bool sign = (c == '+' || c == '-') && self->p > start &&
+                          (self->p[-1] == 'e' || self->p[-1] == 'E');
+        if(!sign && c != '.' && !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'z') &&
+           !(c >= 'A' && c <= 'Z'))
+            break;
+        self->p++;
+    }
+    c11_sv text = {start, (int)(self->p - start)};
+    int64_t integer;
+    py_Ref out = json__push();
+    switch(c11__parse_uint(text, &integer, -1)) {
+        case IntParsing_SUCCESS:
+            py_newint(out, negative ? (py_i64)(0 - (uint64_t)integer) : integer);
+            return true;
+        case IntParsing_OVERFLOW:
+            self->p = start;
+            return json__read_error(self, "the whole number is too large");
+        case IntParsing_FAILURE: break;
+    }
+    // the text ends at a NUL at the latest, so strtod() stays inside it
+    char* number_end;
+    double number = strtod(start, &number_end);
+    if(number_end != self->p) {
+        self->p = start;
+        return json__read_error(self, "expected a value");
+    }
+    py_newfloat(out, negative ? -number : number);
+    return true;
+}
+
+static bool json__match_word(json__reader* self, const char* word) {
+    const int size = (int)strlen(word);
+    if(self->end - self->p < size || memcmp(self->p, word, (size_t)size) != 0) return false;
+    if(self->end - self->p > size) {
+        const char next = self->p[size];
+        if(isalnum((unsigned char)next) || next == '_') return false;
+    }
+    self->p += size;
+    return true;
+}
+
+// Reads one value and pushes it. The caller restores the stack when this fails.
+static bool json__read_value(json__reader* self) {
+    if(!pk_native_headroom(8) || !pk_native_work(1)) return false;
+    json__skip_space(self);
+    const char c = self->p < self->end ? *self->p : '\0';
+    if(c == '"' || c == '\'') return json__read_string(self);
+    if((c >= '0' && c <= '9') || c == '.') return json__read_number(self, false);
+    if(c == '-') {
+        self->p++;
+        json__skip_space(self);
+        if(json__match_word(self, "Infinity")) {
+            py_newfloat(json__push(), -DMATH_INFINITY);
+            return true;
+        }
+        if(self->p < self->end && ((*self->p >= '0' && *self->p <= '9') || *self->p == '.'))
+            return json__read_number(self, true);
+        return json__read_error(self, "expected a number after '-'");
+    }
+    if(c == '[' || c == '{') {
+        const bool is_dict = c == '{';
+        const char close = is_dict ? '}' : ']';
+        if(++self->depth > pk_current_vm->max_recursion_depth)
+            return py_exception(tp_RecursionError, "maximum json nesting depth exceeded");
+        self->p++;
+        py_Ref container = json__push();
+        if(is_dict) {
+            if(!py_trynewdict(container)) return false;
+        } else {
+            py_ItemRef items = NULL;
+            if(!py_trynewlistn(container, 0, &items)) return false;
+        }
+        json__skip_space(self);
+        while(!json__match(self, close)) {
+            if(!json__read_value(self)) return false;
+            if(is_dict) {
+                json__skip_space(self);
+                if(!json__match(self, ':')) return json__read_error(self, "expected ':'");
+                if(!json__read_value(self)) return false;
+                // [dict, key, value]
+                if(!py_dict_setitem(container, py_peek(-2), py_peek(-1))) return false;
+                py_shrink(2);
+            } else {
+                // [list, value]
+                if(!py_trylist_append(container, py_peek(-1))) return false;
+                py_pop();
+            }
+            json__skip_space(self);
+            if(json__match(self, ',')) {
+                json__skip_space(self);
+            } else if(self->p >= self->end || *self->p != close) {
+                return json__read_error(self, is_dict ? "expected ',' or '}'" : "expected ',' or ']'");
+            }
+        }
+        self->depth--;
+        return true;
+    }
+    if(json__match_word(self, "true") || json__match_word(self, "True")) {
+        py_newbool(json__push(), true);
+    } else if(json__match_word(self, "false") || json__match_word(self, "False")) {
+        py_newbool(json__push(), false);
+    } else if(json__match_word(self, "null") || json__match_word(self, "None")) {
+        py_newnone(json__push());
+    } else if(json__match_word(self, "NaN")) {
+        py_newfloat(json__push(), DMATH_NAN);
+    } else if(json__match_word(self, "Infinity")) {
+        py_newfloat(json__push(), DMATH_INFINITY);
+    } else {
+        return json__read_error(self, "expected a value");
+    }
+    return true;
+}
+
+static bool json__read(c11_sv source) {
+    VM* vm = pk_current_vm;
+    py_StackRef saved_sp = vm->stack.sp;
+    json__reader reader = {source.data, source.data, source.data + source.size, 0};
+    bool ok = json__read_value(&reader);
+    if(ok) {
+        json__skip_space(&reader);
+        if(reader.p != reader.end) ok = json__read_error(&reader, "unexpected text after the value");
+    }
+    if(ok) *py_retval() = *py_peek(-1);
+    vm->stack.sp = saved_sp;
+    return ok;
+}
+
 bool py_json_loads(const char* source) {
-    py_GlobalRef mod = py_getmodule("json");
-    return py_exec(source, "<json>", EVAL_MODE, mod);
+    return json__read((c11_sv){source, (int)strlen(source)}); // Mantle: was py_exec(EVAL_MODE)
 }
 
 
@@ -34993,10 +35479,12 @@ static bool math_factorial(int argc, py_Ref argv) {
     PY_CHECK_ARG_TYPE(0, tp_int);
     py_i64 n = py_toint(py_arg(0));
     if(n < 0) return ValueError("factorial() not defined for negative values");
-    py_i64 r = 1;
-    for(py_i64 i = 2; i <= n; i++)
-        r *= i;
-    py_newint(py_retval(), r);
+    // Mantle: the product wraps to 0 at 66! and stays 0, so stop there: factorial(10**18) ran for
+    // years. Unsigned, because signed overflow is undefined.
+    uint64_t r = 1;
+    for(py_i64 i = 2; i <= n && r != 0; i++)
+        r *= (uint64_t)i;
+    py_newint(py_retval(), (py_i64)r);
     return true;
 }
 
@@ -37031,7 +37519,9 @@ static double mt19937__uniform(mt19937* self, double a, double b) {
 
 /* generates a random number on [a, b]-interval */
 int64_t mt19937__randint(mt19937* self, int64_t a, int64_t b) {
-    uint64_t delta = b - a + 1;
+    uint64_t delta = (uint64_t)b - (uint64_t)a + 1;
+    // Mantle: the full 64-bit range wraps to 0, and % 0 ends the process.
+    if(delta == 0) return (int64_t)mt19937__next_uint64(self);
     if(delta < 0x80000000UL) {
         return a + mt19937__next_uint32(self) % delta;
     } else {
@@ -38892,7 +39382,8 @@ static bool unicodedata_east_asian_width(int argc, py_Ref argv) {
                          c11_sv__u8_length(sv));
     }
     int u8bytes = c11__u8_header(sv.data[0], true);
-    if(u8bytes == 0) return ValueError("invalid utf-8 char: %c", sv.data[0]);
+    // Mantle: a cut-off character has fewer bytes than its first byte says.
+    if(u8bytes == 0 || u8bytes > sv.size) return ValueError("invalid utf-8 char: %c", sv.data[0]);
     int value = c11__u8_value(u8bytes, sv.data);
     const char* width = c11__u32_east_asian_width(value);
     py_newstr(py_retval(), width);
@@ -44233,6 +44724,7 @@ static bool Dict__probe(Dict* self,
             }
         }
         // try next index
+        if(!pk_native_work(1)) return false; // Mantle: keys made to collide
         idx = Dict__step(idx);
     }
     // not found
@@ -44413,8 +44905,13 @@ static bool Dict__try_rehash_admitted(Dict* self, int entries_capacity) {
         DictEntry old_entry = *c11__at(DictEntry, &old_dict.entries, i);
         if(py_isnil(&old_entry.key)) continue;
         uint32_t idx = old_entry.hash % new_capacity;
-        while(Dict__get_index(&next, idx) != next.null_index_value)
+        while(Dict__get_index(&next, idx) != next.null_index_value) {
+            if(!pk_native_work(1)) { // Mantle: keys made to collide
+                Dict__dtor(&next);
+                return false;
+            }
             idx = Dict__step(idx);
+        }
         DictEntry* slot = NULL;
         if(!Dict__try_emplace_admitted(&next, &slot)) {
             Dict__dtor(&next);
@@ -47506,7 +48003,7 @@ int py_bool(py_Ref val) {
                 if(tmp) {
                     if(!py_call(tmp, 1, val)) return -1;
                     if(!py_checkint(py_retval())) return -1;
-                    return py_toint(py_retval());
+                    return py_toint(py_retval()) != 0; // Mantle: -1 means "error" to callers
                 } else {
                     return 1;  // True
                 }
@@ -47564,6 +48061,7 @@ bool py_iter(py_Ref val) {
 
 int py_next(py_Ref val) {
     VM* vm = pk_current_vm;
+    if(!pk_native_headroom(8) || !pk_native_work(1)) return -1; // Mantle: all(range(10**12))
 
     switch(val->type) {
         case tp_generator:
@@ -47605,6 +48103,12 @@ int py_next(py_Ref val) {
     return -1;
 }
 
+// Mantle: every caller reads the result as a string, so a script's own __str__ must return one.
+static bool pk_check_text_result(const char* method) {
+    if(py_isstr(py_retval())) return true;
+    return TypeError("%s returned a value that is not a string (type '%t')", method, py_retval()->type);
+}
+
 bool py_str(py_Ref val) {
     if(val->type == tp_str) {
         py_assign(py_retval(), val);
@@ -47612,10 +48116,12 @@ bool py_str(py_Ref val) {
     }
     py_Ref tmp = py_tpfindmagic(val->type, __str__);
     if(!tmp) return py_repr(val);
-    return py_call(tmp, 1, val);
+    return py_call(tmp, 1, val) && pk_check_text_result("__str__");
 }
 
-bool py_repr(py_Ref val) { return pk_callmagic(__repr__, 1, val); }
+bool py_repr(py_Ref val) {
+    return pk_callmagic(__repr__, 1, val) && pk_check_text_result("__repr__");
+}
 
 bool py_len(py_Ref val) { return pk_callmagic(__len__, 1, val); }
 
@@ -48406,6 +48912,7 @@ bool py_call(py_Ref f, int argc, py_Ref argv) {
     if(f->type == tp_nativefunc) {
         return pk_call_nativefunc(f, argc, argv);
     } else {
+        if(!pk_native_headroom(2 * (argc + 2) + PK_MAX_CO_VARNAMES + 8)) return false; // Mantle
         py_push(f);
         py_pushnil();
         for(int i = 0; i < argc; i++)

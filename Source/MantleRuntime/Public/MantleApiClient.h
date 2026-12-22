@@ -623,6 +623,10 @@ public:
 	 */
 	static void DataStoreReadAsync(const FString& Scope, const FString& PlayerId, const FString& Key,
 		FMantleApiCallback OnDone);
+	/** The same read, which also answers (as "landed") whether a change this server sent since it last knew the key at LandedSince, and got no
+	    answer to, was made. A backend older than this answers 400. */
+	static void DataStoreReadLandedAsync(const FString& Scope, const FString& PlayerId, const FString& Key, int64 LandedSince,
+		FMantleApiCallback OnDone);
 	/** Bounded prefix export, in key order; the backend clamps Limit to at most
 	    datastore.MaxKeysPerSubject (1024), and treats 0 or less as 100. Cursor is empty for the
 	    first page, or the "nextCursor" the previous page's response carried: a response
@@ -704,6 +708,12 @@ public:
 	 */
 	static void ServerPlaceTooLargeAsync(double EstimateMB, double LowerBoundMB, double LimitMB, FMantleApiCallback OnDone);
 	static FString BuildServerPlaceTooLargeBody(double EstimateMB, double LowerBoundMB, double LimitMB);
+	/**
+	 * POST /server/sessions/place-failed, when a hosted server's place did not load (MANTLE_PLACE_FAILED). The backend closes the session and stops the
+	 * server's deployment, so the next join starts a fresh server. Answers 204. A 401 right after allocation is ServerPlaceReadyAsync's: the caller
+	 * retries. Authenticated by the dedicated-server token.
+	 */
+	static void ServerPlaceFailedAsync(FMantleApiCallback OnDone);
 	static FString BuildServerSeatsHeartbeatBody(const TArray<FString>& UserIds);
 
 	/** Reads {"userId": "..."} out of a successful VerifyJoinCredentialAsync response. Empty

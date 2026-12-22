@@ -11,6 +11,59 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#elif defined(__linux__) || defined(__APPLE__)
+#include <pthread.h>
+#endif
+
+#if defined(_MSC_VER)
+#define MANTLE_THREAD_LOCAL __declspec(thread)
+#else
+#define MANTLE_THREAD_LOCAL __thread
+#endif
+
+/* Kept free for whatever the last script call goes on to do in native code (engine calls included). */
+#define MANTLE_NATIVE_STACK_RESERVE ((size_t)1024 * 1024)
+
+size_t MantlePocketPy_NativeStackFloor(void)
+{
+    static MANTLE_THREAD_LOCAL int known;
+    static MANTLE_THREAD_LOCAL size_t floor_address;
+    if(!known)
+    {
+        size_t low = 0;
+        size_t size = 0;
+#if defined(_WIN32)
+        ULONG_PTR low_limit = 0;
+        ULONG_PTR high_limit = 0;
+        GetCurrentThreadStackLimits(&low_limit, &high_limit);
+        low = (size_t)low_limit;
+        size = (size_t)(high_limit - low_limit);
+#elif defined(__linux__)
+        pthread_attr_t attributes;
+        if(pthread_getattr_np(pthread_self(), &attributes) == 0)
+        {
+            void* address = NULL;
+            if(pthread_attr_getstack(&attributes, &address, &size) == 0) low = (size_t)address;
+            pthread_attr_destroy(&attributes);
+        }
+#elif defined(__APPLE__)
+        size = pthread_get_stacksize_np(pthread_self());
+        low = (size_t)pthread_get_stackaddr_np(pthread_self()) - size;
+#endif
+        if(low != 0)
+            floor_address = low + (size / 3 < MANTLE_NATIVE_STACK_RESERVE ? size / 3 : MANTLE_NATIVE_STACK_RESERVE);
+        known = 1;
+    }
+    return floor_address;
+}
 
 int MantlePocketPy_CurrentVm = 0;
 int MantlePocketPy_EverInitialized = 0;
