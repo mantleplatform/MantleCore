@@ -208,6 +208,11 @@ upstream code rather than forcing it.
      same key takes N steps instead of N * N / 2. That ran in a finalizer,
      where nothing can be interrupted.
 
+  7. js_evaluate_module(): 0003 makes the poll after a stop stop again. For a
+     script stopped at its top level that poll was the call that rejects the
+     module's promise, so the rejection tracker never heard of it and the
+     creator lost the message and the line. That call now gets a few polls.
+
   Results are unchanged. Not covered: names made to share one shape hash, the
   garbage collector's own time, and one comparison of two strings built by
   concatenation (up to 2^30 characters without the memory for them).

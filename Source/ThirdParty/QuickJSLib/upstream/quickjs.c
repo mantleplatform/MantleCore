@@ -32666,6 +32666,10 @@ static JSValue js_evaluate_module(JSContext *ctx, JSModuleDef *m)
         JS_FreeValue(ctx, result);
         assert(m->status == JS_MODULE_STATUS_EVALUATED);
         assert(m->eval_has_exception);
+        /* MANTLE (0005): after a stop the very next poll stops again, which
+           was this call, so nobody heard of the rejection */
+        if (JS_IsUncatchableError(m->eval_exception))
+            ctx->interrupt_counter = JS_MANTLE_POLLS_PER_LOOK;
         ret_val = JS_Call(ctx, m->resolving_funcs[1], JS_UNDEFINED,
                           1, vc(&m->eval_exception));
         JS_FreeValue(ctx, ret_val);

@@ -327,7 +327,7 @@ index 5a681bf39..716f66a80 100644
      if (buf_len <= 1 || (n_type & 1) != 0) {
          /* NFD / NFKD */
 diff --git a/quickjs.c b/quickjs.c
-index 4afcbbb91..506b197b4 100644
+index 4afcbbb91..504d5f274 100644
 --- a/quickjs.c
 +++ b/quickjs.c
 @@ -341,6 +341,7 @@ struct JSRuntime {
@@ -580,7 +580,18 @@ index 4afcbbb91..506b197b4 100644
              return func.iterator_next(ctx, enum_obj, argc, argv,
                                        pdone, p->u.cfunc.magic);
          }
-@@ -44930,6 +45039,11 @@ static int js_array_cmp_generic(const void *a, const void *b, void *opaque) {
+@@ -32557,6 +32666,10 @@ static JSValue js_evaluate_module(JSContext *ctx, JSModuleDef *m)
+         JS_FreeValue(ctx, result);
+         assert(m->status == JS_MODULE_STATUS_EVALUATED);
+         assert(m->eval_has_exception);
++        /* MANTLE (0005): after a stop the very next poll stops again, which
++           was this call, so nobody heard of the rejection */
++        if (JS_IsUncatchableError(m->eval_exception))
++            ctx->interrupt_counter = JS_MANTLE_POLLS_PER_LOOK;
+         ret_val = JS_Call(ctx, m->resolving_funcs[1], JS_UNDEFINED,
+                           1, vc(&m->eval_exception));
+         JS_FreeValue(ctx, ret_val);
+@@ -44930,6 +45043,11 @@ static int js_array_cmp_generic(const void *a, const void *b, void *opaque) {
                  goto exception;
              bp->str = JS_VALUE_GET_STRING(str);
          }
@@ -592,7 +603,7 @@ index 4afcbbb91..506b197b4 100644
          cmp = js_string_compare(ap->str, bp->str);
      }
      if (cmp != 0)
-@@ -47248,6 +47362,10 @@ static JSValue js_string_raw(JSContext *ctx, JSValueConst this_val,
+@@ -47248,6 +47366,10 @@ static JSValue js_string_raw(JSContext *ctx, JSValueConst this_val,
          goto exception;
  
      for (i = 0; i < n; i++) {
@@ -603,7 +614,7 @@ index 4afcbbb91..506b197b4 100644
          val = JS_ToStringFree(ctx, JS_GetPropertyInt64(ctx, raw, i));
          if (JS_IsException(val))
              goto exception;
-@@ -47856,6 +47974,10 @@ static JSValue js_string___GetSubstitution(JSContext *ctx, JSValueConst this_val
+@@ -47856,6 +47978,10 @@ static JSValue js_string___GetSubstitution(JSContext *ctx, JSValueConst this_val
          j = string_indexof_char(rp, '$', i);
          if (j < 0 || j + 1 >= len)
              break;
@@ -614,7 +625,7 @@ index 4afcbbb91..506b197b4 100644
          string_buffer_concat(b, rp, i, j);
          j0 = j++;
          c = string_get(rp, j++);
-@@ -47896,8 +48018,12 @@ static JSValue js_string___GetSubstitution(JSContext *ctx, JSValueConst this_val
+@@ -47896,8 +48022,12 @@ static JSValue js_string___GetSubstitution(JSContext *ctx, JSValueConst this_val
              }
          } else if (c == '<' && !JS_IsUndefined(namedCaptures)) {
              k = string_indexof_char(rp, '>', j);
@@ -628,7 +639,7 @@ index 4afcbbb91..506b197b4 100644
              name = js_sub_string(ctx, rp, j, k);
              if (JS_IsException(name))
                  goto exception;
-@@ -47977,6 +48103,10 @@ static JSValue js_string_replace(JSContext *ctx, JSValueConst this_val,
+@@ -47977,6 +48107,10 @@ static JSValue js_string_replace(JSContext *ctx, JSValueConst this_val,
      endOfLastMatch = 0;
      is_first = true;
      for(;;) {
@@ -639,7 +650,7 @@ index 4afcbbb91..506b197b4 100644
          if (unlikely(searchp->len == 0)) {
              if (is_first)
                  pos = 0;
-@@ -48099,6 +48229,10 @@ static JSValue js_string_split(JSContext *ctx, JSValueConst this_val,
+@@ -48099,6 +48233,10 @@ static JSValue js_string_split(JSContext *ctx, JSValueConst this_val,
      }
      q = p;
      for (q = p; (q += !r) <= s - r - !r; q = p = e + r) {
@@ -650,7 +661,7 @@ index 4afcbbb91..506b197b4 100644
          /* MANTLE (#492): ctx argument and interrupt result */
          e = string_indexof(ctx, sp, rp, q);
          if (e == -2)
-@@ -48266,6 +48400,9 @@ static JSValue js_string_pad(JSContext *ctx, JSValueConst this_val,
+@@ -48266,6 +48404,9 @@ static JSValue js_string_pad(JSContext *ctx, JSValueConst this_val,
      if (p1) {
          while (n > 0) {
              int chunk = min_int(n, p1->len);
@@ -660,7 +671,7 @@ index 4afcbbb91..506b197b4 100644
              if (string_buffer_concat(b, p1, 0, chunk))
                  goto fail;
              n -= chunk;
-@@ -48333,6 +48470,11 @@ static JSValue js_string_repeat(JSContext *ctx, JSValueConst this_val,
+@@ -48333,6 +48474,11 @@ static JSValue js_string_repeat(JSContext *ctx, JSValueConst this_val,
          string_buffer_fill(b, string_get(p, 0), n);
      } else {
          while (n-- > 0) {
@@ -672,7 +683,7 @@ index 4afcbbb91..506b197b4 100644
              string_buffer_concat(b, p, 0, len);
          }
      }
-@@ -49487,7 +49629,11 @@ static JSValue js_compile_regexp(JSContext *ctx, JSValueConst pattern,
+@@ -49487,7 +49633,11 @@ static JSValue js_compile_regexp(JSContext *ctx, JSValueConst pattern,
                                    sizeof(error_msg), str, len, re_flags, ctx);
      JS_FreeCString(ctx, str);
      if (!re_bytecode_buf) {
@@ -685,7 +696,7 @@ index 4afcbbb91..506b197b4 100644
          return JS_EXCEPTION;
      }
  
-@@ -49875,6 +50021,14 @@ int lre_check_timeout(void *opaque)
+@@ -49875,6 +50025,14 @@ int lre_check_timeout(void *opaque)
              rt->interrupt_handler(ctx, rt->interrupt_opaque));
  }
  
@@ -700,7 +711,7 @@ index 4afcbbb91..506b197b4 100644
  void *lre_realloc(void *opaque, void *ptr, size_t size)
  {
      JSContext *ctx = opaque;
-@@ -50215,6 +50369,9 @@ static JSValue JS_RegExpDelete(JSContext *ctx, JSValueConst this_val, JSValue ar
+@@ -50215,6 +50373,9 @@ static JSValue JS_RegExpDelete(JSContext *ctx, JSValueConst this_val, JSValue ar
      for (;;) {
          if (last_index > str->len)
              break;
@@ -710,7 +721,7 @@ index 4afcbbb91..506b197b4 100644
  
          ret = lre_exec(capture, re_bytecode,
                         str_buf, last_index, str->len, shift, ctx);
-@@ -50719,6 +50876,9 @@ static JSValue js_regexp_Symbol_replace(JSContext *ctx, JSValueConst this_val,
+@@ -50719,6 +50880,9 @@ static JSValue js_regexp_Symbol_replace(JSContext *ctx, JSValueConst this_val,
      nextSourcePosition = 0;
      for(j = 0; j < results->len; j++) {
          JSValue result;
@@ -720,7 +731,7 @@ index 4afcbbb91..506b197b4 100644
          result = results->arr[j];
          if (js_get_length32(ctx, &nCaptures, result) < 0)
              goto exception;
-@@ -51267,6 +51427,10 @@ static JSValue json_parse_value(JSParseState *s, JSONParseRecord *pr)
+@@ -51267,6 +51431,10 @@ static JSValue json_parse_value(JSParseState *s, JSONParseRecord *pr)
      if (pr) {
          pr->value = JS_UNDEFINED;
      }
@@ -731,7 +742,7 @@ index 4afcbbb91..506b197b4 100644
  
      switch(s->token.val) {
      case '{':
-@@ -51837,6 +52001,9 @@ static int js_json_to_str(JSContext *ctx, JSONStringifyContext *jsc,
+@@ -51837,6 +52005,9 @@ static int js_json_to_str(JSContext *ctx, JSONStringifyContext *jsc,
                  goto exception;
              string_buffer_putc8(jsc->b, '[');
              for(i = 0; i < len; i++) {
@@ -741,7 +752,7 @@ index 4afcbbb91..506b197b4 100644
                  if (i > 0)
                      string_buffer_putc8(jsc->b, ',');
                  string_buffer_concat_value(jsc->b, sep);
-@@ -51877,6 +52044,10 @@ static int js_json_to_str(JSContext *ctx, JSONStringifyContext *jsc,
+@@ -51877,6 +52048,10 @@ static int js_json_to_str(JSContext *ctx, JSONStringifyContext *jsc,
              string_buffer_putc8(jsc->b, '{');
              has_content = false;
              for(i = 0; i < len; i++) {
@@ -752,7 +763,7 @@ index 4afcbbb91..506b197b4 100644
                  JS_FreeValue(ctx, prop);
                  prop = JS_GetPropertyInt64(ctx, tab, i);
                  if (JS_IsException(prop))
-@@ -53628,10 +53799,13 @@ static uint32_t map_hash_key(JSContext *ctx, JSValueConst key)
+@@ -53628,10 +53803,13 @@ static uint32_t map_hash_key(JSContext *ctx, JSValueConst key)
      case JS_TAG_BOOL:
          h = JS_VALUE_GET_INT(key);
          break;
@@ -766,7 +777,7 @@ index 4afcbbb91..506b197b4 100644
          h = hash_string_rope(key, 0);
          break;
      case JS_TAG_OBJECT:
-@@ -53671,12 +53845,17 @@ static JSMapRecord *map_find_record(JSContext *ctx, JSMapState *s,
+@@ -53671,12 +53849,17 @@ static JSMapRecord *map_find_record(JSContext *ctx, JSMapState *s,
      struct list_head *el;
      JSMapRecord *mr;
      uint32_t h;
@@ -785,7 +796,7 @@ index 4afcbbb91..506b197b4 100644
      return NULL;
  }
  
-@@ -53711,6 +53890,14 @@ static void map_hash_resize(JSContext *ctx, JSMapState *s)
+@@ -53711,6 +53894,14 @@ static void map_hash_resize(JSContext *ctx, JSMapState *s)
      s->record_count_threshold = new_hash_size * 2;
  }
  
@@ -800,7 +811,7 @@ index 4afcbbb91..506b197b4 100644
  static JSWeakRefRecord **get_first_weak_ref(JSValueConst key)
  {
          switch (JS_VALUE_GET_TAG(key)) {
-@@ -53744,6 +53931,7 @@ static JSMapRecord *map_add_record(JSContext *ctx, JSMapState *s,
+@@ -53744,6 +53935,7 @@ static JSMapRecord *map_add_record(JSContext *ctx, JSMapState *s,
      mr->ref_count = 1;
      mr->map = s;
      mr->empty = false;
@@ -808,7 +819,7 @@ index 4afcbbb91..506b197b4 100644
      if (s->is_weak) {
          JSWeakRefRecord *wr = js_malloc(ctx, sizeof(*wr));
          if (!wr) {
-@@ -53752,6 +53940,7 @@ static JSMapRecord *map_add_record(JSContext *ctx, JSMapState *s,
+@@ -53752,6 +53944,7 @@ static JSMapRecord *map_add_record(JSContext *ctx, JSMapState *s,
          }
          wr->kind = JS_WEAK_REF_KIND_MAP;
          wr->u.map_record = mr;
@@ -816,7 +827,7 @@ index 4afcbbb91..506b197b4 100644
          insert_weakref_record(key, wr);
          mr->key = unsafe_unconst(key);
      } else {
-@@ -53771,19 +53960,16 @@ static JSMapRecord *map_add_record(JSContext *ctx, JSMapState *s,
+@@ -53771,19 +53964,16 @@ static JSMapRecord *map_add_record(JSContext *ctx, JSMapState *s,
     reference list. we don't use a doubly linked list to
     save space, assuming a given object has few weak
         references to it */
@@ -843,7 +854,7 @@ index 4afcbbb91..506b197b4 100644
      js_free_rt(rt, wr);
  }
  
-@@ -61263,6 +61449,9 @@ static JSValue js_typed_array_join(JSContext *ctx, JSValueConst this_val,
+@@ -61263,6 +61453,9 @@ static JSValue js_typed_array_join(JSContext *ctx, JSValueConst this_val,
  
      /* XXX: optimize with direct access */
      for(i = 0; i < len; i++) {
@@ -853,7 +864,7 @@ index 4afcbbb91..506b197b4 100644
          if (i > 0) {
              if (c >= 0) {
                  if (string_buffer_putc8(b, c))
-@@ -63347,7 +63536,7 @@ static void js_weakref_finalizer(JSRuntime *rt, JSValueConst val)
+@@ -63347,7 +63540,7 @@ static void js_weakref_finalizer(JSRuntime *rt, JSValueConst val)
              break;
          pwr = &wr->next_weak_ref;
      }
@@ -862,7 +873,7 @@ index 4afcbbb91..506b197b4 100644
      js_free_rt(rt, wrd);
      js_free_rt(rt, wr);
  }
-@@ -63431,7 +63620,7 @@ static void delete_finrec_weakref(JSRuntime *rt, JSFinRecEntry *fre)
+@@ -63431,7 +63624,7 @@ static void delete_finrec_weakref(JSRuntime *rt, JSFinRecEntry *fre)
              break;
          pwr = &wr->next_weak_ref;
      }
@@ -871,7 +882,7 @@ index 4afcbbb91..506b197b4 100644
      js_free_rt(rt, wr);
  }
  
-@@ -63739,6 +63928,10 @@ static void insert_weakref_record(JSValueConst target,
+@@ -63739,6 +63932,10 @@ static void insert_weakref_record(JSValueConst target,
      JSWeakRefRecord **pwr = get_first_weak_ref(target);
      /* Add the weak reference */
      wr->next_weak_ref = *pwr;
