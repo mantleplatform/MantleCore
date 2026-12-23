@@ -127,7 +127,7 @@ FString FMantleAttribution::ForObjectPath(const FString& ObjectPath)
 	return Settings ? ForPath(ObjectPath, Settings->Rules) : FString();
 }
 
-FString FMantleAttribution::MakeRequestBody(const TArray<TPair<FString, FString>>& IdsAndAttributions)
+FString FMantleAttribution::MakeRequestBody(const TArray<TPair<FString, FString>>& IdsAndAttributions, const TMap<FString, FString>& NamesById)
 {
 	FString Body;
 	const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer =
@@ -139,6 +139,10 @@ FString FMantleAttribution::MakeRequestBody(const TArray<TPair<FString, FString>
 		Writer->WriteObjectStart();
 		Writer->WriteValue(TEXT("id"), Entry.Key);
 		Writer->WriteValue(TEXT("attribution"), Entry.Value);
+		if (const FString* Name = NamesById.Find(Entry.Key); Name && !Name->IsEmpty())
+		{
+			Writer->WriteValue(TEXT("name"), *Name);
+		}
 		Writer->WriteObjectEnd();
 	}
 	Writer->WriteArrayEnd();

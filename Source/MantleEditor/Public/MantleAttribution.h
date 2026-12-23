@@ -89,7 +89,8 @@ public:
 	/**
 	 * The body of PUT /assets/attributions: {"attributions":[{"id":...,"attribution":...}, ...]} in
 	 * the order given. Every entry is sent, empty ones included: an empty attribution clears one an
-	 * earlier publish wrote, so the claims always say what the project says now.
+	 * earlier publish wrote, so the claims always say what the project says now. An id in NamesById also sends its "name", which the
+	 * My storage window shows; without one Mantle keeps the name it has.
 	 */
-	static FString MakeRequestBody(const TArray<TPair<FString, FString>>& IdsAndAttributions);
+	static FString MakeRequestBody(const TArray<TPair<FString, FString>>& IdsAndAttributions, const TMap<FString, FString>& NamesById = TMap<FString, FString>());
 };

@@ -99,6 +99,11 @@ bool FMantleCreatorSignIn::ResolveAccountId(FString& OutAccountId, FString& OutW
 		OutAccountId = CreatorSignInAccountId;
 		return true;
 	}
+	if (Me.Code == TEXT("account_suspended"))
+	{
+		OutWhyNot = Me.Message;
+		return false;
+	}
 	OutWhyNot = Me.bSuccess
 		? FString::Printf(TEXT("Mantle at %s did not say which account is signed in."), *FMantleApiClient::BaseUrlResolver())
 		: FString::Printf(TEXT("Couldn't check which Mantle account is signed in at %s: %s"), *FMantleApiClient::BaseUrlResolver(), *Me.Message);
@@ -226,6 +231,10 @@ bool FMantleCreatorSignIn::SignInWithToken(const FString& Token, FString& OutWhy
 			: Me.Code == TEXT("account_deleted")
 				? TEXT("That creator token belongs to a Mantle account that has been deleted.")
 				: TEXT("Mantle didn't accept that creator token: it may have been revoked. Create a new one in Mantle's Settings > Account.");
+	}
+	else if (Me.Code == TEXT("account_suspended"))
+	{
+		OutWhyNot = Me.Message;
 	}
 	else
 	{

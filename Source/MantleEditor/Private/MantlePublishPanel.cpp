@@ -4,6 +4,7 @@
 #include "MantleCosmeticUpload.h"
 #include "MantleCreatorSignIn.h"
 #include "MantleRuntime.h"
+#include "SMantleStoragePanel.h"
 
 #include "Containers/Ticker.h"
 #include "Engine/World.h"
@@ -283,6 +284,18 @@ void SMantlePublishPanel::Construct(const FArguments& InArgs)
 						})
 						.ToolTipText(LOCTEXT("PublishAgainTooltip", "Run it again with the same notes. Nothing already uploaded is sent twice."))
 						.OnClicked(this, &SMantlePublishPanel::OnPublishAgain)
+					]
+					+ SHorizontalBox::Slot().AutoWidth().Padding(8, 0, 0, 0)
+					[
+						SNew(SButton)
+						.Visibility_Lambda([]
+						{
+							const TSharedPtr<FMantlePlacePublishSession> Session = SMantlePublishPanel::GetSession();
+							return Session.IsValid() && Session->IsFinished() && Session->GetResult().bStorageFull ? EVisibility::Visible : EVisibility::Collapsed;
+						})
+						.Text(LOCTEXT("OpenMyStorage", "Open My storage"))
+						.ToolTipText(LOCTEXT("OpenMyStorageTooltip", "See what your uploads take up on Mantle, and remove the ones nothing uses."))
+						.OnClicked_Lambda([] { SMantleStoragePanel::OpenTab(); return FReply::Handled(); })
 					]
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 10)

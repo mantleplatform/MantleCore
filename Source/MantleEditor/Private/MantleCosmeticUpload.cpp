@@ -205,6 +205,14 @@ FString FMantleCosmeticUploadSession::DescribeFailure(const FMantleApiResult& Re
 	{
 		return FString::Printf(TEXT("Could not reach Mantle while sending %s. Check your connection; choosing Upload again resumes where this stopped."), *What);
 	}
+	if ((Code == TEXT("account_suspended") || Code == TEXT("storage_full")) && !ApiMessage.IsEmpty())
+	{
+		return ApiMessage;
+	}
+	if (Code == TEXT("assets_freed"))
+	{
+		return FString::Printf(TEXT("%s uses a file that was removed in My storage while this was running. Choose Upload again: it uploads that file again."), *What);
+	}
 	if (Code == TEXT("creator_token_scope"))
 	{
 		// Creator tokens are accepted on every upload call, so only an older Mantle server answers this.

@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantlePlacePublishSession.h"
+#include "MantleMyStorage.h"
 #include "MantleAnimPack.h"
 #include "MantleCustomAvatar.h"
 #include "MantlePlaceThumbnail.h"
@@ -189,7 +190,7 @@ namespace MantlePlacePublishSessionPrivate
 	{
 		return Code == TEXT("assets_rejected") || Code == TEXT("assets_not_owned") || Code == TEXT("assets_missing") || Code == TEXT("assets_pending")
 			|| Code == TEXT("wrong_asset_kind") || Code == TEXT("material_slots") || Code == TEXT("compatibility_failed")
-			|| Code == TEXT("storage_item_unavailable");
+			|| Code == TEXT("storage_item_unavailable") || Code == TEXT("assets_freed");
 	}
 
 	bool IsUploadedAssetId(const FString& Id)
@@ -2029,6 +2030,7 @@ void FMantlePlacePublishSession::TickUploading()
 	switch (Queue->GetOutcome())
 	{
 	case EMantleUploadQueueOutcome::Failed:
+		Result.bStorageFull = Queue->IsStorageFull();
 		Fail(Queue->GetFailure());
 		return;
 	case EMantleUploadQueueOutcome::Canceled:
@@ -2133,13 +2135,13 @@ void FMantlePlacePublishSession::TickCrediting()
 			Batch.Add(Entry);
 			if (Batch.Num() >= AttributionBatchSize)
 			{
-				CreditBatches.Add(FMantleAttribution::MakeRequestBody(Batch));
+				CreditBatches.Add(FMantleAttribution::MakeRequestBody(Batch, NameById));
 				Batch.Reset();
 			}
 		}
 		if (Batch.Num() > 0)
 		{
-			CreditBatches.Add(FMantleAttribution::MakeRequestBody(Batch));
+			CreditBatches.Add(FMantleAttribution::MakeRequestBody(Batch, NameById));
 		}
 		bCreditsCollected = true;
 		if (CreditedAssets > 0)
@@ -2183,7 +2185,8 @@ void FMantlePlacePublishSession::HandleCredited(const FMantleApiResult& Response
 			NextActionAt = Clock() + FMath::Max(Timing.RetryDelays[Attempts++], Response.RetryAfterSeconds);
 			return;
 		}
-		Fail(FString::Printf(TEXT("Could not save the credits for this place's assets: %s"), *FMantlePublisher::DescribeApiFailure(Response)));
+		Fail(Response.Code == TEXT("assets_freed") ? DescribePlaceRefusal(Response)
+			: FString::Printf(TEXT("Could not save the credits for this place's assets: %s"), *FMantlePublisher::DescribeApiFailure(Response)));
 		return;
 	}
 	++CreditIndex;
@@ -2389,6 +2392,7 @@ void FMantlePlacePublishSession::TickCells()
 	switch (CellQueue->GetOutcome())
 	{
 	case EMantleUploadQueueOutcome::Failed:
+		Result.bStorageFull = CellQueue->IsStorageFull();
 		Fail(CellQueue->GetFailure());
 		return;
 	case EMantleUploadQueueOutcome::Canceled:
@@ -3253,6 +3257,33 @@ FString FMantlePlacePublishSession::DescribePlaceRefusal(const FMantleApiResult&
 			[](const FString& What) { return FString::Printf(TEXT("Mantle does not have %s."), *What); },
 			TEXT("Choose Publish again: it uploads it."), First);
 		return FString::Printf(TEXT("Mantle is missing %d file(s) this place uses, so nothing went live. Choose Publish again: it uploads them."), Count);
+	}
+	if (Code == TEXT("assets_freed"))
+	{
+		// Every publish asks Mantle which files it has, so this only happens to files removed in My storage while it ran.
+		TArray<FString> Ids;
+		const TArray<TSharedPtr<FJsonValue>>* Freed = nullptr;
+		if (Body.IsValid() && Body->TryGetArrayField(TEXT("freedAssets"), Freed))
+		{
+			for (const TSharedPtr<FJsonValue>& Value : *Freed)
+			{
+				const TSharedPtr<FJsonObject>* Object = nullptr;
+				FString Id;
+				if (Value.IsValid() && Value->TryGetObject(Object) && (*Object)->TryGetStringField(TEXT("id"), Id))
+				{
+					Ids.Add(Id);
+				}
+			}
+		}
+		const int32 Count = Rows(Ids, EMantleIssueSeverity::Error,
+			[](const FString& What) { return FString::Printf(TEXT("%s was removed in My storage."), *What); },
+			TEXT("Choose Publish again: it uploads it from your project."), First);
+		if (Count == 0)
+		{
+			return Refused.Message;
+		}
+		return FString::Printf(TEXT("%s this place uses %s removed in My storage while it was publishing, so nothing went live. Choose Publish again: it uploads what is missing."),
+			*FMantleMyStorage::FilesText(Count), Count == 1 ? TEXT("was") : TEXT("were"));
 	}
 	if (Code == TEXT("assets_pending"))
 	{
