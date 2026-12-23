@@ -30,6 +30,7 @@
 #include "Serialization/JsonSerializer.h"
 #include "StaticMeshAttributes.h"
 #include "UObject/Package.h"
+#include "Widgets/Text/STextBlock.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -47,6 +48,28 @@ namespace MantleBuildAnItemTestPrivate
 			Titles.Add(Step.Title.ToString());
 		}
 		return Titles;
+	}
+
+	/** Whether Widget or anything in it that is not collapsed is a text saying Text. */
+	bool ShowsText(const TSharedRef<SWidget>& Widget, const FString& Text)
+	{
+		if (Widget->GetVisibility() == EVisibility::Collapsed)
+		{
+			return false;
+		}
+		if (Widget->GetType() == FName(TEXT("STextBlock")) && StaticCastSharedRef<STextBlock>(Widget)->GetText().ToString() == Text)
+		{
+			return true;
+		}
+		FChildren* Children = Widget->GetAllChildren();
+		for (int32 Index = 0; Index < Children->Num(); ++Index)
+		{
+			if (ShowsText(Children->GetChildAt(Index), Text))
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** A one-second clip made in memory on Mesh's skeleton: the pelvis turns 40 degrees. */
@@ -125,6 +148,40 @@ bool FMantleBuildAnItemScreensTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("back to the weapon hold chosen before"), Builder->Working->Hold == EMantleWeaponHold::Pistol);
 	TestTrue(TEXT("a weapon keeps no clips"), Builder->Working->ClipUse.IsNull());
 	TestTrue(TEXT("the weapon screens are back"), StepTitles(*Builder->Flow) == Weapon);
+	return true;
+}
+
+// The Melee key's strike can be set on every item HasStrike names: a gun, a consumable and a usable item, and not on a sword.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleBuildAnItemStrikeRowsTest, "Mantle.Editor.BuildAnItem.EveryItemThatStrikesShowsItsNumbers",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+bool FMantleBuildAnItemStrikeRowsTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleBuildAnItemTestPrivate;
+	const TPair<EMantleWeaponHold, const TCHAR*> Screens[] = {
+		{ EMantleWeaponHold::Rifle, TEXT("Attack and effect") },
+		{ EMantleWeaponHold::Consumable, TEXT("Use and effect") },
+		{ EMantleWeaponHold::Item, TEXT("Melee strike") },
+		{ EMantleWeaponHold::Melee1h, TEXT("Attack and effect") },
+	};
+	const TSharedRef<SMantleWeaponBuilder> Builder = SNew(SMantleWeaponBuilder);
+	for (const TPair<EMantleWeaponHold, const TCHAR*>& Screen : Screens)
+	{
+		Builder->SetHold(Screen.Key);
+		const FMantleBuilderStep* Step = Builder->Flow->GetSteps().FindByPredicate([&Screen](const FMantleBuilderStep& Each) { return Each.Title.ToString() == Screen.Value; });
+		if (!TestNotNull(FString::Printf(TEXT("hold %d has the screen %s"), static_cast<int32>(Screen.Key), Screen.Value), Step))
+		{
+			continue;
+		}
+		const TSharedRef<SWidget> Content = Step->MakeContent();
+		// A bound visibility is first asked for in the layout pass; before one, every row reads as visible.
+		Content->SlatePrepass(1.0f);
+		const bool bExpected = MantleWeaponBuilderLogic::HasStrike(*Builder->Working);
+		TestEqual(TEXT("only the sword has no strike"), bExpected, Screen.Key != EMantleWeaponHold::Melee1h);
+		for (const TCHAR* Label : { TEXT("Melee strike damage (0–1000)"), TEXT("Melee strike reach (50–1000 cm)"), TEXT("Melee strike knockback (0–5000 cm/s)") })
+		{
+			TestEqual(FString::Printf(TEXT("hold %d shows %s"), static_cast<int32>(Screen.Key), Label), ShowsText(Content, Label), bExpected);
+		}
+	}
 	return true;
 }
 

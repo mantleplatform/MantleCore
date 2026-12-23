@@ -42,6 +42,7 @@ private:
 	friend class FMantleWeaponBuilderPanelSaveReopenTest;
 	friend class FMantleWeaponBuilderPanelAssetInvalidationTest;
 	friend class FMantleBuildAnItemScreensTest;
+	friend class FMantleBuildAnItemStrikeRowsTest;
 	friend class FMantleBuildAnItemTurnTest;
 	friend struct FMantleItemBuilderShotAccess;
 
@@ -57,6 +58,8 @@ private:
 	TSharedRef<SWidget> MakeQuarterTurnButtons();
 	TSharedRef<SWidget> MakePointsStep();
 	TSharedRef<SWidget> MakeTuningStep();
+	/** The strike on the Melee key (damage, reach, knockback); hidden for a weapon with its own melee. */
+	TSharedRef<SWidget> MakeStrikeRows();
 	TSharedRef<SWidget> MakePartsAndSoundStep();
 	TSharedRef<SWidget> MakeCreateStep();
 	/** #124: the Thumbnail step, the shared section on the weapon's (or consumable's) model. */
