@@ -698,6 +698,34 @@ namespace MantleWeaponBuilderPanelPrivate
 							}))
 				]
 			];
+			// The weapon's own two numbers, shown on the detail that is the deployed half.
+			const auto IsDeployed = [Attachment, Slot]
+			{
+				const FMantleWeaponSourceAttachment* A = Attachment();
+				return A && Slot() == EMantleWeaponSourceSlot::Fixed && A->BipodPart == EMantleWeaponSourceBipodPart::Deployed;
+			};
+			Box->AddSlot().AutoHeight().Padding(0.f, 2.f)
+			[
+				SNew(SBox).Visibility(ShownWhen(IsDeployed))
+				[
+					MakeRow(LOCTEXT("BipodSway", "Sway left on the bipod (0–1)"),
+						LOCTEXT("BipodSwayTip", "How much of the usual sway is left while the bipod is down: 0 is perfectly steady, 1 is no help. 0.25 is the usual."),
+						MakeFloatSpin(0.f, 1.f, 0.05f,
+							[Weak] { const UMantleWeaponSource* Source = Weak.Get(); return Source ? Source->BipodSwayScale : 0.f; },
+							[Weak](float Value) { if (UMantleWeaponSource* Source = Weak.Get()) Source->BipodSwayScale = FMath::Clamp(Value, 0.f, 1.f); }))
+				]
+			];
+			Box->AddSlot().AutoHeight().Padding(0.f, 2.f)
+			[
+				SNew(SBox).Visibility(ShownWhen(IsDeployed))
+				[
+					MakeRow(LOCTEXT("BipodRecoil", "Recoil left on the bipod (0–1)"),
+						LOCTEXT("BipodRecoilTip", "How much of the usual recoil is left while the bipod is down: 0 is none, 1 is no help. 0.5 is the usual."),
+						MakeFloatSpin(0.f, 1.f, 0.05f,
+							[Weak] { const UMantleWeaponSource* Source = Weak.Get(); return Source ? Source->BipodRecoilScale : 0.f; },
+							[Weak](float Value) { if (UMantleWeaponSource* Source = Weak.Get()) Source->BipodRecoilScale = FMath::Clamp(Value, 0.f, 1.f); }))
+				]
+			];
 		}
 		Box->AddSlot().AutoHeight().Padding(0.f, 3.f)
 		[
@@ -1449,6 +1477,13 @@ FText SMantleWeaponBuilder::SummaryText() const
 	if (!Working->HoldLook.IsNone()) Lines.Add(FString::Printf(TEXT("Hold: %s"), *HoldLookLabel(Working->HoldLook.ToString()).ToString()));
 	if (!Working->Stance.IsNone()) Lines.Add(FString::Printf(TEXT("Stance: %s"), *StanceLabel(Working->Stance.ToString()).ToString()));
 	if (Working->Parts.Num() > 0) Lines.Add(FString::Printf(TEXT("Moving parts: %d"), Working->Parts.Num()));
+	if (HoldInfo(Working->Hold).bHasBipod && Working->Attachments.ContainsByPredicate([](const FMantleWeaponSourceAttachment& A)
+	{
+		return A.Slot == EMantleWeaponSourceSlot::Fixed && A.BipodPart == EMantleWeaponSourceBipodPart::Deployed;
+	}))
+	{
+		Lines.Add(TEXT("Bipod: on"));
+	}
 	if (Working->Attachments.Num() > 0) Lines.Add(FString::Printf(TEXT("Fixed details: %d"), Working->Attachments.Num()));
 	if (!Working->FireSound.IsNull() || !Working->FireSuppressedSound.IsNull()) Lines.Add(TEXT("Custom sound: set"));
 	return FText::FromString(FString::Join(Lines, TEXT("\n")));
@@ -2580,20 +2615,6 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeTuningStep()
 			[this, Group](bool V) { MantleWeaponBuilderLogic::SetWeakSpotGroup(*Working, Group, V); },
 			[this] { return Working->bOverrideWeakSpots && MantleWeaponBuilderLogic::CanHeadshot(*Working) ? EVisibility::Visible : EVisibility::Collapsed; }, [] { return true; });
 	}
-	const TFunction<EVisibility()> BipodRows = [this]
-	{
-		return HoldInfo(Working->Hold).bHasBipod && Working->Attachments.ContainsByPredicate([](const FMantleWeaponSourceAttachment& A)
-		{
-			return A.Slot == EMantleWeaponSourceSlot::Fixed && A.BipodPart != EMantleWeaponSourceBipodPart::None;
-		}) ? EVisibility::Visible : EVisibility::Collapsed;
-	};
-	AddFloatWhen(LOCTEXT("BipodSway", "Sway left on the bipod (0–1)"),
-		LOCTEXT("BipodSwayTip", "How much of the usual sway is left while the bipod is down: 0 is perfectly steady, 1 is no help. 0.25 is the usual."),
-		0.f, 1.f, 0.05f, [this] { return Working->BipodSwayScale; }, [this](float V) { Working->BipodSwayScale = FMath::Clamp(V, 0.f, 1.f); }, BipodRows);
-	AddFloatWhen(LOCTEXT("BipodRecoil", "Recoil left on the bipod (0–1)"),
-		LOCTEXT("BipodRecoilTip", "How much of the usual recoil is left while the bipod is down: 0 is none, 1 is no help. 0.5 is the usual."),
-		0.f, 1.f, 0.05f, [this] { return Working->BipodRecoilScale; }, [this](float V) { Working->BipodRecoilScale = FMath::Clamp(V, 0.f, 1.f); }, BipodRows);
-
 	const TFunction<EVisibility()> HasCharge = [this]
 	{
 		// Round 4 step 8: a Battle Mage never charges (the reader refuses its charge).
