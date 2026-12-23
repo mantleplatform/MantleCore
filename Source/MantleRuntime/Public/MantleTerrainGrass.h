@@ -13,6 +13,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "MantleLiveInstanceCap.h"
 #include "Components/ActorComponent.h"
 #include "MantlePlaceTypes.h"
 
@@ -156,6 +157,8 @@ private:
 		ECellState State = ECellState::Generating;
 		TWeakObjectPtr<UInstancedStaticMeshComponent> Component;
 		int32 Instances = 0;
+		/** For a Skipped cell: how many instances it would add, so it is asked for again only when that many fit, or farther cells can make way. */
+		int32 Needed = 0;
 		int32 Entry = 0;
 		FIntPoint Coord = FIntPoint::ZeroValue;
 	};
@@ -179,6 +182,12 @@ private:
 	void StartGenerating(const FWanted& Want);
 	void Apply(FMantleGrassCellInstances&& Generated);
 	void ReleaseCell(uint64 Key);
+	/** Takes a standing cell's component down and keeps it as Skipped, to stand again when there is room. */
+	void EvictCell(uint64 Key);
+	void TakeDownCell(FCell& Cell);
+	/** The standing cells and how far each is from View, for MantleLiveInstanceCap. */
+	void StandingCells(const FVector& View, TArray<MantleLiveInstanceCap::FCell>& OutCells, TArray<uint64>& OutKeys) const;
+	void WarnCapFull();
 	void ReleaseAll();
 	void LogSummary(bool bStarted);
 
@@ -198,6 +207,10 @@ private:
 
 	TMap<uint64, FCell> Cells;
 	TArray<FWanted> Wanted;
+
+	/** The view at the last scan, and whether the live-instance limit has been warned about. */
+	FVector LastView = FVector::ZeroVector;
+	bool bCapWarned = false;
 
 	/** Finished cells not yet given a component, in the order they came back (nearest first, as they were asked for). */
 	TArray<FMantleGrassCellInstances> Ready;

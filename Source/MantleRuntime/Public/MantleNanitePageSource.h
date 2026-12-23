@@ -57,8 +57,8 @@ struct FMantleNanitePageStats
 /**
  * Where the engine reads the streamed pages of a place's Nanite meshes from. A mesh built at runtime has no package to stream from; the engine's own request for a page is a
  * read of (chunk, offset, size) through its I/O dispatcher, so this is a backend of that dispatcher (IIoDispatcherBackend, mounted once) that answers a read by reading the
- * page's piece from the mesh's downloaded file (MNZ2, contracts\nanite-v2.md) and inflating it straight into the buffer the engine handed over. It holds no page bytes: a store is
- * the file's path, the container's table and a pin on the file. See gates\fable-nanite-residency-3.check.md for the rules the backend follows.
+ * page's piece from the mesh's downloaded file (MNZ2, FMantleNaniteSideFile) and inflating it straight into the buffer the engine handed over. It holds no page bytes: a store is
+ * the file's path, the container's table and a pin on the file. The rules the backend follows:
  *
  * - The dispatcher's thread only claims a request and queues it; one queue is drained by at most MaxReadsInFlight tasks (UE::Tasks), which read and inflate. Every claimed request
  *   finishes exactly once, bytes written before it is marked done. A worker never touches the request object; the dispatcher's thread applies its result. A cancel only sets a flag.

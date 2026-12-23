@@ -222,6 +222,8 @@ struct MANTLERUNTIME_API FMantleCosmeticResolveResult
 	TArray<FMantleCosmeticItem> Items;
 	/** Ids the API does not serve (unknown, delisted, not approved): taken down, removed locally. */
 	TArray<FString> Missing;
+	/** Ids answered with something this version cannot read: tried again later, not taken down. */
+	TArray<FString> Unreadable;
 };
 
 /** The item lookup under the cache and the plugin's preview: POST /avatar/items/batch for real, a stub in tests. */
@@ -295,6 +297,8 @@ namespace MantleCosmetic
 	 */
 	MANTLERUNTIME_API void RegisterLocalDraftId(const FString& ItemId);
 	MANTLERUNTIME_API bool IsLocalDraftId(const FString& ItemId);
+	/** Whether any local-draft id is registered: false everywhere but a preview testing a draft avatar. */
+	MANTLERUNTIME_API bool HasLocalDraftIds();
 	/** Whether Text (a request path or body, a serialized descriptor) names any registered local-draft id. */
 	MANTLERUNTIME_API bool ContainsLocalDraftId(const FString& Text);
 	/** Test seam: forgets every registered id. */
@@ -345,10 +349,11 @@ namespace MantleCosmetic
 	 * {url, cookedHash, cookedBytes} or the flat "<name>Url" / "<name>CookedHash" / "<name>CookedBytes" (materials:
 	 * albedo, normal, orm); null or absent means none. A URL without a usable blake3 cooked hash is kept, named in
 	 * the item's UnverifiedAssets, and never fetched. Items of an unknown kind are kept with kind Unknown; an item
-	 * that is not an object, or has no valid id, fails the whole answer.
+	 * that cannot be read fails the whole answer, unless OutUnreadable is given: then it is left out and its id added there
+	 * (an entry that is not an object or has no id still fails the answer).
 	 */
 	MANTLERUNTIME_API bool ParseItemBatch(const FString& Json, TArray<FMantleCosmeticItem>& OutItems, TArray<FString>& OutMissing,
-		FString& OutWhyNot);
+		FString& OutWhyNot, TArray<FString>* OutUnreadable = nullptr);
 
 	/**
 	 * An item's "secondaryMotion": an object of chain id to preset id, both strings. Absent or null: true and Out

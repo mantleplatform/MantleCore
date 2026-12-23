@@ -6,6 +6,7 @@
 #include "Containers/StringConv.h"
 #include "Misc/ScopeLock.h"
 #include "Misc/CommandLine.h"
+#include "Misc/CoreMisc.h"
 #include "Misc/Parse.h"
 
 // The crash-test build only (Mantle.Build.cs / MantleGameRuntime.Build.cs define it from MANTLE_CRASH_TEST_BUILD=1); the plugin's own module does not define it, so it is 0 there.
@@ -73,20 +74,30 @@ namespace
 	}
 }
 
+bool FMantleConnection::MayOverrideApiAddress(const bool bShipping, const bool bDedicatedServer, const bool bPreview)
+{
+	return !bShipping || bDedicatedServer || bPreview;
+}
+
 FString FMantleConnection::ResolveApiBaseUrl(const FString& Fallback)
 {
-	FString FromCommandLine;
-	if (FParse::Value(FCommandLine::Get(), TEXT("MantleApi="), FromCommandLine)
-		&& !FromCommandLine.IsEmpty())
+	// A player's sign-in token goes wherever this points, so a shipped player game takes no address from a shortcut or the environment.
+	// The crash-test build is a Shipping client run against a test API.
+	if (MayOverrideApiAddress(UE_BUILD_SHIPPING && !MANTLE_CRASH_TEST_COMMANDS, IsRunningDedicatedServer(), MantlePreviewLaunch::IsRequested()))
 	{
-		return Tidy(FromCommandLine);
-	}
+		FString FromCommandLine;
+		if (FParse::Value(FCommandLine::Get(), TEXT("MantleApi="), FromCommandLine)
+			&& !FromCommandLine.IsEmpty())
+		{
+			return Tidy(FromCommandLine);
+		}
 
-	const FString FromEnvironment =
-		FPlatformMisc::GetEnvironmentVariable(TEXT("MANTLE_API_URL")).TrimStartAndEnd();
-	if (!FromEnvironment.IsEmpty())
-	{
-		return Tidy(FromEnvironment);
+		const FString FromEnvironment =
+			FPlatformMisc::GetEnvironmentVariable(TEXT("MANTLE_API_URL")).TrimStartAndEnd();
+		if (!FromEnvironment.IsEmpty())
+		{
+			return Tidy(FromEnvironment);
+		}
 	}
 
 	if (!Fallback.TrimStartAndEnd().IsEmpty())
@@ -416,14 +427,9 @@ bool FMantleConnection::ResolveSessionEndsAt(FDateTime& OutEndsAtUtc)
 	return !Value.IsEmpty() && ParseRfc3339Utc(Value, OutEndsAtUtc);
 }
 
-bool FMantleConnection::IsConfigured(FString& OutWhyNot, const FString& FallbackBaseUrl)
+bool FMantleConnection::IsConfigured(FString& OutWhyNot)
 {
-	if (ResolveApiBaseUrl(FallbackBaseUrl).IsEmpty())
-	{
-		OutWhyNot = TEXT("No Mantle server address is set. Set MANTLE_API_URL or pass -MantleApi=.");
-		return false;
-	}
-
+	// The address is not checked: it always falls back to a default one (DefaultBaseUrl), so it is never missing.
 	if (ResolveAuthToken().IsEmpty())
 	{
 #if WITH_EDITOR

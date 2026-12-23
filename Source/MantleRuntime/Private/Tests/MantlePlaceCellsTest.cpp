@@ -9,7 +9,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 // Cells (stage 1 of large places): the place file's "cells" key, the two containers, the index, a cell file's entities and the merge.
-// Expected values are worked out by hand from the contract (D:\Mantle\Untracked\local\build-plan\contracts\cells-format.md).
+// Expected values are worked out by hand from the cell format the parser reads.
 
 // Named, not anonymous: MantleRuntime builds as a unity build.
 namespace MantlePlaceCellsTestPrivate
@@ -450,21 +450,12 @@ bool FMantlePlaceCellsMergeTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("and changes nothing"), Place.Entities.Num(), 3);
 	}
 
-	// A place that streams its cells is built from its root alone, but its assets are prepared for the root and a copy of every cell's entities; nothing is changed in either.
+	// A place that streams its cells is built from its root alone; the cells' own entities are only read.
 	{
 		const TArray<FMantleCellContent> Cells = Contents();
-		FMantlePlace ForAssets;
-		TArray<FMantleParseError> AssembleErrors;
-		TestTrue(TEXT("the cells assemble for their assets"), FMantlePlaceCells::AssembleForAssets(Root, Index, Cells, ForAssets, AssembleErrors));
-		TestEqual(TEXT("the root's entity and both cells'"), ForAssets.Entities.Num(), 3);
-		TestEqual(TEXT("in the same order as a merge"), ForAssets.Entities[2].Id, FString(TEXT("ent_ism_b")));
-		TestEqual(TEXT("the root is unchanged"), Root.Entities.Num(), 1);
-		TestEqual(TEXT("and so are the cells"), Cells[0].Entities.Num() + Cells[1].Entities.Num(), 2);
 		FMantlePlace Streamed = Root;
 		Streamed.bCellsStreamed = true;
 		TestFalse(TEXT("a place that streams its cells does not ask for them again"), FMantleCellLoader::NeedsCells(Streamed));
-		TArray<FMantleParseError> Refused;
-		TestFalse(TEXT("and is not assembled twice"), FMantlePlaceCells::AssembleForAssets(Streamed, Index, Cells, ForAssets, Refused));
 		TArray<FMantleParseError> NothingChanged;
 		TestTrue(TEXT("Validate says the same as Merge's checks"), FMantlePlaceCells::Validate(Root, Index, Cells, NothingChanged));
 

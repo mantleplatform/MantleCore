@@ -195,15 +195,15 @@ namespace MantleRuntimeTextureBuilderPrivate
 	// contiguous, as one Oodle Kraken stream of its blocks (Oodle Texture encoded them), packedSize bytes;
 	// size is the blocks unpacked. MTX1 and MTX2 (raw and zlib blocks) are not read: a place cooked before is
 	// republished.
-	constexpr uint32 Mtx1Version = 1;
-	constexpr int64 Mtx1HeaderBytes = 36;
+	constexpr uint32 Mtx3Version = 1;
+	constexpr int64 Mtx3HeaderBytes = 36;
 	constexpr int64 Mtx3MipEntryBytes = 20;
-	constexpr uint32 Mtx1FlagSRGB = 1;
+	constexpr uint32 Mtx3FlagSRGB = 1;
 	/** The worker's MaxTextureDimension: no MTX mip 0 is larger on a side. */
-	constexpr uint32 Mtx1MaxDimension = 2048;
+	constexpr uint32 Mtx3MaxDimension = 2048;
 
 	/** The pixel format of an MTX format code (1 BC1, 3 BC3, 4 BC4, 5 BC5, all UNORM); PF_Unknown for any other. */
-	EPixelFormat Mtx1PixelFormat(const uint32 Code)
+	EPixelFormat Mtx3PixelFormat(const uint32 Code)
 	{
 		switch (Code)
 		{
@@ -246,7 +246,7 @@ namespace MantleRuntimeTextureBuilderPrivate
 	{
 		const TCHAR* Name = TEXT("MTX3");
 		const int64 EntryBytes = Mtx3MipEntryBytes;
-		if (Head.Num() < Mtx1HeaderBytes || Size < Mtx1HeaderBytes)
+		if (Head.Num() < Mtx3HeaderBytes || Size < Mtx3HeaderBytes)
 		{
 			return RefuseTexture(OutError, FString::Printf(TEXT("That %s texture is truncated (its header is incomplete)."), Name));
 		}
@@ -254,22 +254,22 @@ namespace MantleRuntimeTextureBuilderPrivate
 		auto Field = [Data](const int64 Offset) { return ReadLittleEndian32(Data + Offset); };
 
 		const uint32 Version = Field(4);
-		if (Version != Mtx1Version)
+		if (Version != Mtx3Version)
 		{
-			return RefuseTexture(OutError, FString::Printf(TEXT("That %s texture is version %u; this build of Mantle reads version %u."), Name, Version, Mtx1Version));
+			return RefuseTexture(OutError, FString::Printf(TEXT("That %s texture is version %u; this build of Mantle reads version %u."), Name, Version, Mtx3Version));
 		}
 		const uint32 FormatCode = Field(8);
-		const EPixelFormat Format = Mtx1PixelFormat(FormatCode);
+		const EPixelFormat Format = Mtx3PixelFormat(FormatCode);
 		if (Format == PF_Unknown)
 		{
 			return RefuseTexture(OutError, FString::Printf(TEXT("That %s texture has an unknown block format (%u)."), Name, FormatCode));
 		}
 		const uint32 Flags = Field(12);
-		if ((Flags & ~Mtx1FlagSRGB) != 0)
+		if ((Flags & ~Mtx3FlagSRGB) != 0)
 		{
 			return RefuseTexture(OutError, FString::Printf(TEXT("That %s texture has unknown flags (0x%x)."), Name, Flags));
 		}
-		const bool bSRGB = (Flags & Mtx1FlagSRGB) != 0;
+		const bool bSRGB = (Flags & Mtx3FlagSRGB) != 0;
 		if (bSRGB && Format != PF_DXT1 && Format != PF_DXT5)
 		{
 			return RefuseTexture(OutError, FString::Printf(TEXT("That %s texture is marked sRGB, which only BC1 and BC3 can be."), Name));
@@ -280,10 +280,10 @@ namespace MantleRuntimeTextureBuilderPrivate
 		const uint32 SourceWidth = Field(24);
 		const uint32 SourceHeight = Field(28);
 		const uint32 MipCount = Field(32);
-		if (Width < 4 || Height < 4 || Width > Mtx1MaxDimension || Height > Mtx1MaxDimension || Width % 4 != 0 || Height % 4 != 0)
+		if (Width < 4 || Height < 4 || Width > Mtx3MaxDimension || Height > Mtx3MaxDimension || Width % 4 != 0 || Height % 4 != 0)
 		{
 			return RefuseTexture(OutError, FString::Printf(TEXT("That %s texture's top mip is %u x %u; it must be a multiple of 4 and at most %u."),
-				Name, Width, Height, Mtx1MaxDimension));
+				Name, Width, Height, Mtx3MaxDimension));
 		}
 		const uint32 MaxDimension = static_cast<uint32>(FMath::Clamp(Params.MaxDimension, 1, HardMaxDimension));
 		if (Width > MaxDimension || Height > MaxDimension)
@@ -301,7 +301,7 @@ namespace MantleRuntimeTextureBuilderPrivate
 		{
 			return RefuseTexture(OutError, FString::Printf(TEXT("That %s texture has %u mips; a %u x %u chain has %d."), Name, MipCount, Width, Height, ExpectedMips));
 		}
-		const int64 TableEnd = Mtx1HeaderBytes + static_cast<int64>(MipCount) * EntryBytes;
+		const int64 TableEnd = Mtx3HeaderBytes + static_cast<int64>(MipCount) * EntryBytes;
 		if (Size < TableEnd || Head.Num() < TableEnd)
 		{
 			return RefuseTexture(OutError, FString::Printf(TEXT("That %s texture is truncated (its mip table is incomplete)."), Name));
@@ -338,7 +338,7 @@ namespace MantleRuntimeTextureBuilderPrivate
 		int64 Offset = TableEnd;
 		for (uint32 Mip = 0; Mip < MipCount; ++Mip)
 		{
-			const int64 Entry = Mtx1HeaderBytes + static_cast<int64>(Mip) * EntryBytes;
+			const int64 Entry = Mtx3HeaderBytes + static_cast<int64>(Mip) * EntryBytes;
 			const uint32 MipWidth = Field(Entry);
 			const uint32 MipHeight = Field(Entry + 4);
 			const uint32 MipOffset = Field(Entry + 8);
@@ -384,7 +384,7 @@ namespace MantleRuntimeTextureBuilderPrivate
 		OutTable.Mips.Reset(MipCount);
 		for (uint32 Mip = 0; Mip < MipCount; ++Mip)
 		{
-			const int64 Entry = Mtx1HeaderBytes + static_cast<int64>(Mip) * EntryBytes;
+			const int64 Entry = Mtx3HeaderBytes + static_cast<int64>(Mip) * EntryBytes;
 			FMantleTextureFileMip& Level = OutTable.Mips.AddDefaulted_GetRef();
 			Level.Width = static_cast<int32>(Field(Entry));
 			Level.Height = static_cast<int32>(Field(Entry + 4));
@@ -844,8 +844,8 @@ bool FMantleRuntimeTextureBuilder::PrepareStreamed(const FString& Path, const FM
 
 	// The header, then the table it says is there: nothing else of the file is read until the tail.
 	TArray<uint8> Head;
-	Head.SetNumUninitialized(Mtx1HeaderBytes);
-	if (FileSize < Mtx1HeaderBytes || !File->Read(Head.GetData(), Mtx1HeaderBytes))
+	Head.SetNumUninitialized(Mtx3HeaderBytes);
+	if (FileSize < Mtx3HeaderBytes || !File->Read(Head.GetData(), Mtx3HeaderBytes))
 	{
 		return RefuseTexture(OutError, TEXT("the texture's file is truncated (its header is incomplete)"));
 	}
@@ -858,8 +858,8 @@ bool FMantleRuntimeTextureBuilder::PrepareStreamed(const FString& Path, const FM
 	{
 		return RefuseTexture(OutError, FString::Printf(TEXT("the texture has %u mips (1 to %d)"), MipCount, MaxMips));
 	}
-	Head.SetNumUninitialized(static_cast<int32>(Mtx1HeaderBytes + static_cast<int64>(MipCount) * Mtx3MipEntryBytes));
-	if (!File->Read(Head.GetData() + Mtx1HeaderBytes, Head.Num() - Mtx1HeaderBytes))
+	Head.SetNumUninitialized(static_cast<int32>(Mtx3HeaderBytes + static_cast<int64>(MipCount) * Mtx3MipEntryBytes));
+	if (!File->Read(Head.GetData() + Mtx3HeaderBytes, Head.Num() - Mtx3HeaderBytes))
 	{
 		return RefuseTexture(OutError, TEXT("the texture's file is truncated (its mip table is incomplete)"));
 	}

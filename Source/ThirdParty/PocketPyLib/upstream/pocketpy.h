@@ -322,6 +322,9 @@ typedef struct py_Callbacks {
     // MANTLE PATCH (#123): optional per-VM capability check, before any import cache lookup.
     // Rejected imports appear absent (0); NULL preserves upstream behavior.
     bool (*import_allowed)(const char* path);
+    // Mantle: once set, no script can change what every script of this VM shares: a registered
+    // module, or a type that is built in or belongs to one. Native py_setdict calls still can.
+    bool shared_readonly;
     /// Used by `__import__` to load a source or compiled module.
     char* (*importfile)(const char* path, int* data_size);
     /// Called before `importfile` to lazy-import a C module.

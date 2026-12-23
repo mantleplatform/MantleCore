@@ -205,12 +205,30 @@ namespace MantleAvatarCheckPrivate
 
 bool FMantleAvatarCheck::IsSettled(const FString& Key) const
 {
-	return Find(Key) || MantleAvatarCheckPrivate::ContainsExact(GaveUp, Key);
+	return Find(Key) || GaveUp.ContainsByPredicate([&Key](const TPair<FString, double>& Other) { return Other.Key.Equals(Key, ESearchCase::CaseSensitive); });
+}
+
+void FMantleAvatarCheck::GiveUpForTesting(const FString& Key, const double At)
+{
+	GaveUp.Emplace(Key, At);
+}
+
+void FMantleAvatarCheck::ForgetOldGiveUps(const double Now)
+{
+	for (int32 Index = GaveUp.Num() - 1; Index >= 0; --Index)
+	{
+		if (Now - GaveUp[Index].Value >= RetryAfterSeconds)
+		{
+			Attempts.Remove(MantleAvatarCheckPrivate::ExactKey(GaveUp[Index].Key));
+			GaveUp.RemoveAt(Index);
+		}
+	}
 }
 
 void FMantleAvatarCheck::Ask(const TArray<FString>& Keys, TFunction<void()> OnDone)
 {
 	using namespace MantleAvatarCheckPrivate;
+	ForgetOldGiveUps(FPlatformTime::Seconds());
 	bool bAllSettled = true;
 	for (const FString& Key : Keys)
 	{
@@ -291,7 +309,7 @@ void FMantleAvatarCheck::Flush()
 					}
 					else
 					{
-						Self.GaveUp.Add(Key);
+						Self.GaveUp.Emplace(Key, FPlatformTime::Seconds());
 					}
 				}
 				UE_LOG(LogMantle, Warning, TEXT("MANTLE_AVATAR_CHECK failed items=%d status=%d: %s (%s)"), Batch.Num(), Response.StatusCode,

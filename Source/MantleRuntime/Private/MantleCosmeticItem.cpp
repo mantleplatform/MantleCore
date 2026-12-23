@@ -5,6 +5,7 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "MantleApiClient.h"
+#include "MantleRuntime.h"
 #include "Policies/CondensedJsonPrintPolicy.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
@@ -505,7 +506,7 @@ namespace MantleCosmeticItemPrivate
 					else
 					{
 						FString WhyNot;
-						Result.bSuccess = MantleCosmetic::ParseItemBatch(Response.Body, Result.Items, Result.Missing, WhyNot);
+						Result.bSuccess = MantleCosmetic::ParseItemBatch(Response.Body, Result.Items, Result.Missing, WhyNot, &Result.Unreadable);
 						if (!Result.bSuccess)
 						{
 							Result.Error = FString::Printf(TEXT("the item batch could not be read: %s"), *WhyNot);
@@ -639,6 +640,12 @@ bool MantleCosmetic::IsLocalDraftId(const FString& ItemId)
 	return MantleCosmeticLocalDraft::Ids.Contains(ItemId);
 }
 
+bool MantleCosmetic::HasLocalDraftIds()
+{
+	FScopeLock Scope(&MantleCosmeticLocalDraft::Lock);
+	return !MantleCosmeticLocalDraft::Ids.IsEmpty();
+}
+
 bool MantleCosmetic::ContainsLocalDraftId(const FString& Text)
 {
 	FScopeLock Scope(&MantleCosmeticLocalDraft::Lock);
@@ -746,7 +753,8 @@ bool MantleCosmetic::ParseAvatarStorageResolve(const FString& Json, TArray<FMant
 	FString ItemsJson;
 	FJsonSerializer::Serialize(ItemsOnly, TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&ItemsJson));
 	TArray<FString> Unused;
-	return ParseItemBatch(ItemsJson, OutItems, Unused, OutWhyNot);
+	TArray<FString> Unreadable; // Logged where they are read; the place's other items still draw.
+	return ParseItemBatch(ItemsJson, OutItems, Unused, OutWhyNot, &Unreadable);
 }
 
 void MantleCosmetic::RegisterPinnedItems(const TArray<FMantleCosmeticItem>& Items)
@@ -801,7 +809,8 @@ bool MantleCosmetic::ReadAvatarPublication(const TSharedPtr<FJsonObject>& Object
     OutMode=MoveTemp(Mode); bOutEligible=bEligible; return true;
 }
 
-bool MantleCosmetic::ParseItemBatch(const FString& Json, TArray<FMantleCosmeticItem>& OutItems, TArray<FString>& OutMissing, FString& OutWhyNot)
+bool MantleCosmetic::ParseItemBatch(const FString& Json, TArray<FMantleCosmeticItem>& OutItems, TArray<FString>& OutMissing, FString& OutWhyNot,
+	TArray<FString>* OutUnreadable)
 {
 	using namespace MantleCosmeticItemPrivate;
 	const TSharedPtr<FJsonObject> Root = ParseRoot(Json, TEXT("the item batch"), OutWhyNot);
@@ -815,9 +824,8 @@ bool MantleCosmetic::ParseItemBatch(const FString& Json, TArray<FMantleCosmeticI
 		return false;
 	}
 	TArray<FMantleCosmeticItem> Items;
-	for (int32 Index = 0; Index < Entries->Num(); ++Index)
+	const auto ReadEntry = [&Items, &OutWhyNot](const TSharedPtr<FJsonValue>& Value, const int32 Index) -> bool
 	{
-		const TSharedPtr<FJsonValue>& Value = (*Entries)[Index];
 		const FString Where = FString::Printf(TEXT("items[%d]."), Index);
 		if (!Value.IsValid() || Value->Type != EJson::Object)
 		{
@@ -998,6 +1006,24 @@ bool MantleCosmetic::ParseItemBatch(const FString& Json, TArray<FMantleCosmeticI
 		// #65, #136, #389: tuckable, tallBoots, hairRule and pairId, each the contract's default when unset.
 		MantleCosmetic::ReadItemSettings(Object, Item.bTuckable, Item.bTallBoots, Item.HairRule, Item.PairId);
 		Items.Add(MoveTemp(Item));
+		return true;
+	};
+	for (int32 Index = 0; Index < Entries->Num(); ++Index)
+	{
+		const TSharedPtr<FJsonValue>& Value = (*Entries)[Index];
+		if (ReadEntry(Value, Index))
+		{
+			continue;
+		}
+		// One item this version cannot read must not take everyone else's in the answer with it.
+		FString Id;
+		if (!OutUnreadable || !Value.IsValid() || Value->Type != EJson::Object || !Value->AsObject()->TryGetStringField(TEXT("id"), Id))
+		{
+			return false;
+		}
+		UE_LOG(LogMantle, Warning, TEXT("MANTLE_COSMETIC unreadable item=%s, left out of the batch: %s"), *Id, *OutWhyNot);
+		OutUnreadable->AddUnique(Id);
+		OutWhyNot.Reset();
 	}
 	TArray<FString> Missing;
 	if (!ReadMissingList(Root, Missing, OutWhyNot))

@@ -3,7 +3,6 @@
 
 #include "MantleAccessoryPlacement.h"
 #include "MantleHairHeadFit.h"
-#include "MantleRuntimeMesh.h"
 #include "MantleStaticMeshReader.h"
 #include "Misc/Crc.h"
 
@@ -232,7 +231,7 @@ FString FMantleHairHatSource::KeyPiece() const
 	return FString::Printf(TEXT("%s=%s/%s/%08x"), *SlotId, *MeshHash, MantleHairHatSourcePrivate::RuleName(Rule), PlacementHash());
 }
 
-FString FMantleHairHatSource::KeyFor(const TConstArrayView<FMantleHairHatSource> Sources, const EMantleHairHatAim Aim)
+FString FMantleHairHatSource::KeyFor(const TConstArrayView<FMantleHairHatSource> Sources)
 {
 	if (Sources.IsEmpty())
 	{
@@ -243,9 +242,7 @@ FString FMantleHairHatSource::KeyFor(const TConstArrayView<FMantleHairHatSource>
 	{
 		Pieces.Add(Source.KeyPiece());
 	}
-	// The default aim's key is the one fits have always had; the dev comparison's rule b is a fit of its own.
-	const TCHAR* AimSuffix = Aim == EMantleHairHatAim::UnderHatCards ? TEXT("-cards") : TEXT("");
-	return FString::Printf(TEXT(":hathair-v%d%s[%s]"), RuleVersion, AimSuffix, *FString::Join(Pieces, TEXT(";")));
+	return FString::Printf(TEXT(":hathair-v%d[%s]"), RuleVersion, *FString::Join(Pieces, TEXT(";")));
 }
 
 bool FMantleHairHatSource::BoneComponentTransform(const FMantleSkinnedMesh& Body, const FName Bone, FTransform& Out)
@@ -301,42 +298,20 @@ bool FMantleHairHatSource::ReadMesh(TArray<FVector3f>& OutPositions, TArray<uint
 		Error = TEXT("the hat's mesh is not loaded");
 		return false;
 	}
-	const TArray<uint8>& Bytes = *MeshBytes;
-	const TConstArrayView<uint8> View(Bytes);
-	if (FMantleStaticMeshReader::HasMagic(View))
+	FMantleStaticMeshData Data;
+	if (!FMantleStaticMeshReader::Read(*MeshBytes, Data, &Error))
 	{
-		FMantleStaticMeshData Data;
-		if (!FMantleStaticMeshReader::Read(View, Data, &Error))
-		{
-			return false;
-		}
-		OutPositions = MoveTemp(Data.Positions);
-		OutIndices = MoveTemp(Data.Indices);
-		OutBounds = Data.Bounds;
-		return true;
+		return false;
 	}
-	if (Bytes.Num() >= 4 && FMemory::Memcmp(Bytes.GetData(), "MRM1", 4) == 0)
-	{
-		// Accessories cooked before F2: MRM1's own axis convention, the way the assembler reads them.
-		FMantleRuntimeMeshResult Old = FMantleRuntimeMeshReader::Read(Bytes);
-		if (!Old.bSuccess)
-		{
-			Error = Old.Error;
-			return false;
-		}
-		OutPositions = MoveTemp(Old.Mesh.Positions);
-		OutIndices = MoveTemp(Old.Mesh.Indices);
-		// MRM1's header bounds are not checked against its positions; measure the positions themselves.
-		OutBounds = FBox3f(OutPositions.GetData(), OutPositions.Num());
-		return true;
-	}
-	Error = TEXT("the hat's mesh is not a cooked Mantle mesh (MRM4 or MRM1)");
-	return false;
+	OutPositions = MoveTemp(Data.Positions);
+	OutIndices = MoveTemp(Data.Indices);
+	OutBounds = Data.Bounds;
+	return true;
 }
 
 bool FMantleHairHatSource::ApplyTriangles(const TConstArrayView<FVector3f> HatPositions, const TConstArrayView<uint32> HatIndices,
 	const TConstArrayView<FVector3f> ScalpPositions, const TConstArrayView<uint32> ScalpIndices,
-	const bool bFacialHair, FMantleSkinnedMesh& Hair, FMantleHairHatStats& Stats, FString& Error, const EMantleHairHatAim Aim)
+	const bool bFacialHair, FMantleSkinnedMesh& Hair, FMantleHairHatStats& Stats, FString& Error)
 {
 	if (HatIndices.Num() < 3 || ScalpIndices.Num() < 3)
 	{
@@ -344,7 +319,6 @@ bool FMantleHairHatSource::ApplyTriangles(const TConstArrayView<FVector3f> HatPo
 	}
 	FMantleHairHatFitParams Params;
 	Params.Rule = EMantleHairHatRule::UnderIt;
-	Params.Aim = Aim;
 	Params.bFacialHair = bFacialHair;
 	// Every ray starts from the same point inside the head, whatever the LOD.
 	Params.HeadCentre = FMantleHairHatFit::HeadCentreFromSkin(ScalpPositions, ScalpIndices);
@@ -415,7 +389,7 @@ bool FMantleHairHatSource::ApplyTriangles(const TConstArrayView<FVector3f> HatPo
 }
 
 bool FMantleHairHatSource::Apply(const TConstArrayView<FMantleHairHatSource> Sources, const FMantleSkinnedMesh& Body, const FMantleSkinnedMesh& Face,
-	const bool bFacialHair, FMantleSkinnedMesh& Hair, FMantleHairHatStats& Stats, FString& Error, const EMantleHairHatAim Aim)
+	const bool bFacialHair, FMantleSkinnedMesh& Hair, FMantleHairHatStats& Stats, FString& Error)
 {
 	using namespace MantleHairHatSourcePrivate;
 	Stats = FMantleHairHatStats();
@@ -500,7 +474,7 @@ bool FMantleHairHatSource::Apply(const TConstArrayView<FMantleHairHatSource> Sou
 		Error = TEXT("the wearer's face has no head skin to fit the hair under a hat against");
 		return Finish(false, Error);
 	}
-	const bool bResult = ApplyTriangles(HatPositions, HatIndices, ScalpPositions, ScalpIndices, bFacialHair, Hair, Stats, Error, Aim);
+	const bool bResult = ApplyTriangles(HatPositions, HatIndices, ScalpPositions, ScalpIndices, bFacialHair, Hair, Stats, Error);
 	Stats.bApplied = bResult;
 	return Finish(bResult, Error);
 }

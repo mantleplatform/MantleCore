@@ -101,8 +101,9 @@ struct FMantleScatterTerrainSurface
  * per Scatter entity. Both generate the instances with FMantleScatter from the same parameters, so the
  * editor preview is exactly what every player sees.
  *
- * Visual only: no collision, nothing for navigation, never replicated. Only a machine that draws builds
- * the instances; a dedicated server keeps the actor (a transform node for the entity) and builds nothing.
+ * Never replicated. Visual only by default: no collision, nothing for navigation, and only a machine that draws builds the
+ * instances (a dedicated server keeps the actor, a transform node for the entity). With bCollision every machine builds them, the
+ * server included, each blocking and part of the NPC navigation mesh.
  *
  * The instances are in the actor's own space: the box is HalfExtent about the actor, and the actor's
  * transform moves, turns and scales the whole field.
@@ -318,11 +319,9 @@ public:
 	 * what Scatter reads for scripts (Entity:InstancesIn, GetScatterHash). Works on a dedicated server, which draws nothing.
 	 * The instances are in the volume's own space. False with OutError when the settings cannot generate.
 	 */
-	bool GenerateFull(TArray<FMantleScatterInstance>& OutInstances, FString& OutError) const;
-
 	/**
-	 * GenerateFull without the copy: the cached instances, valid until the settings, the terrains or the volume's transform change
-	 * (or the next GenerateFull). Null, with OutError, when the settings cannot generate.
+	 * The cached instances, valid until the settings, the terrains or the volume's transform change (or the next call). Null, with
+	 * OutError, when the settings cannot generate.
 	 */
 	const TArray<FMantleScatterInstance>* GenerateFullCached(FString& OutError) const;
 
@@ -330,9 +329,10 @@ public:
 	 * The instances of the full stream whose X-Y lie in the box MinXCm..MaxXCm by MinYCm..MaxYCm (the volume's own space, cm, edges included), in
 	 * index order. A box far larger than any place (or unbounded: pass +- DBL_MAX) means every instance. For a Scatter built in cells this reads only
 	 * the cells the box covers, so a dedicated server (which builds nothing visual) answers a query in the area's own time, whatever the Scatter's size.
-	 * False with OutError when the settings cannot generate.
+	 * False with OutError when the settings cannot generate. StopAfter, when given, ends a cell read at the first instance it says true for (FMantleScatterGenerateOptions).
 	 */
-	bool GenerateInArea(double MinXCm, double MinYCm, double MaxXCm, double MaxYCm, TArray<FMantleScatterInstance>& OutInstances, FString& OutError) const;
+	bool GenerateInArea(double MinXCm, double MinYCm, double MaxXCm, double MaxYCm, TArray<FMantleScatterInstance>& OutInstances, FString& OutError,
+		TFunction<bool(const FMantleScatterInstance&)> StopAfter = nullptr) const;
 
 	/** Whether the current settings make a Scatter of more than 200,000 instances, which a game builds in cells. False where they cannot generate. */
 	bool UsesCells() const;
@@ -343,7 +343,7 @@ public:
 	 */
 	void StartCellIndex();
 
-	/** FMantleScatter::Hash of the last GenerateFull's instances. */
+	/** FMantleScatter::Hash of the last GenerateFullCached's instances. */
 	uint64 GetFullHash() const { return FullHash; }
 
 	/** Removes the built instances. */
@@ -411,7 +411,7 @@ private:
 	/** The index, waiting for the build if it is still running; null with OutError when there is none. */
 	const FMantleScatterCellIndex* GetQueryIndex(const FMantleScatterParams& Params, FString& OutError) const;
 
-	/** GenerateFull's cache. */
+	/** GenerateFullCached's cache. */
 	mutable TArray<FMantleScatterInstance> FullInstances;
 	mutable FString FullKey;
 	mutable uint64 FullHash = 0;

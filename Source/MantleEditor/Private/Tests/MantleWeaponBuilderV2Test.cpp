@@ -811,6 +811,202 @@ bool FMantleWeaponBuilderV2BowBashTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// The plain strike on the Melee key: the usual numbers write nothing, a change is written alone and reads again, and a weapon with its own melee has none.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleWeaponBuilderV2StrikeTest, "Mantle.Editor.WeaponBuilderV2.Strike", EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+bool FMantleWeaponBuilderV2StrikeTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleWeaponBuilderV2TestPrivate;
+	auto Build = [](const EMantleWeaponHold Hold, const float Damage, const bool bStaffMelee, FMantleWeaponDesc& Desc)
+	{
+		UMantleWeaponSource* Input = Source(Hold, TEXT("Strike"), nullptr);
+		Input->StrikeDamage = Damage;
+		Input->bStaffMelee = bStaffMelee;
+		TArray<FText> Messages;
+		return FMantleWeaponBuilderExport::BuildDocument(*Input, RequiredPoints(Hold), TEXT("FixtureMesh"), Desc, Messages);
+	};
+	FMantleWeaponDesc Desc;
+	if (TestTrue(TEXT("a rifle left as it is builds"), Build(EMantleWeaponHold::Rifle, 100.0f, false, Desc)))
+	{
+		TestFalse(TEXT("and writes no strike"), Desc.Strike.bSet);
+	}
+	if (TestTrue(TEXT("a rifle with a strike damage builds"), Build(EMantleWeaponHold::Rifle, 40.0f, false, Desc)))
+	{
+		FString Error;
+		FMantleWeaponDesc Again;
+		TestTrue(TEXT("the document reads again"), FMantleWeaponDocument::Parse(FMantleWeaponDocument::Write(Desc), Again, Error));
+		TestTrue(TEXT("with the damage"), Again.Strike.bSet && Again.Strike.Value.Damage.bSet && Again.Strike.Value.Damage.Value == 40.0);
+		TestFalse(TEXT("and nothing the creator left alone"), Again.Strike.Value.Reach.bSet || Again.Strike.Value.Launch.bSet);
+	}
+	if (TestTrue(TEXT("a usable item builds"), Build(EMantleWeaponHold::Item, 40.0f, false, Desc)))
+	{
+		TestTrue(TEXT("and writes it"), Desc.Strike.bSet);
+	}
+	if (TestTrue(TEXT("a staff that fights builds"), Build(EMantleWeaponHold::Staff, 40.0f, true, Desc)))
+	{
+		TestFalse(TEXT("and writes no strike: it has its own melee"), Desc.Strike.bSet);
+	}
+	if (TestTrue(TEXT("a sword builds"), Build(EMantleWeaponHold::Melee1h, 40.0f, false, Desc)))
+	{
+		TestFalse(TEXT("and writes none either"), Desc.Strike.bSet);
+	}
+	return true;
+}
+
+// Burst size, headshot bones and the bipod: nothing is written until the creator changes it, an empty headshot list is written as one, and a bipod needs both halves.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleWeaponBuilderV2BurstHeadshotBipodTest, "Mantle.Editor.WeaponBuilderV2.BurstHeadshotBipod", EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+bool FMantleWeaponBuilderV2BurstHeadshotBipodTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleWeaponBuilderV2TestPrivate;
+	const auto Build = [](const UMantleWeaponSource& Input, FMantleWeaponDesc& Desc)
+	{
+		TArray<FText> Messages;
+		Desc = FMantleWeaponDesc();
+		return FMantleWeaponBuilderExport::BuildDocument(Input, RequiredPoints(Input.Hold), TEXT("FixtureMesh"), Desc, Messages);
+	};
+	FMantleWeaponDesc Desc;
+	FMantleWeaponDesc Again;
+	FString Error;
+
+	UMantleWeaponSource* Rifle = Source(EMantleWeaponHold::Rifle, TEXT("Burst"), nullptr);
+	Rifle->Tuning.BurstShots = 5;
+	if (TestTrue(TEXT("a rifle builds"), Build(*Rifle, Desc)))
+	{
+		TestFalse(TEXT("with no burst mode it writes no burst size"), Desc.Fire.BurstShots.bSet);
+		TestFalse(TEXT("nor headshots"), Desc.Fire.WeakSpotBones.bSet);
+	}
+	Rifle->Tuning.bBurstMode = true;
+	Rifle->bOverrideWeakSpots = true;
+	TestTrue(TEXT("the usual headshots are the head"), MantleWeaponBuilderLogic::HasWeakSpotGroup(*Rifle, 0));
+	TestFalse(TEXT("not the hands"), MantleWeaponBuilderLogic::HasWeakSpotGroup(*Rifle, 5));
+	MantleWeaponBuilderLogic::SetWeakSpotGroup(*Rifle, 5, true);
+	if (TestTrue(TEXT("a burst rifle builds"), Build(*Rifle, Desc)) && TestTrue(TEXT("and reads again"), FMantleWeaponDocument::Parse(FMantleWeaponDocument::Write(Desc), Again, Error)))
+	{
+		TestTrue(TEXT("with its burst size"), Again.Fire.BurstShots.bSet && Again.Fire.BurstShots.Value == 5);
+		TestTrue(TEXT("and its headshot bones"), Again.Fire.WeakSpotBones.bSet && Again.Fire.WeakSpotBones.Value.Contains(TEXT("head")) && Again.Fire.WeakSpotBones.Value.Contains(TEXT("hand_r")));
+	}
+	for (int32 Group = 0; Group < MantleWeaponBuilderLogic::WeakSpotGroups().Num(); ++Group)
+	{
+		MantleWeaponBuilderLogic::SetWeakSpotGroup(*Rifle, Group, true);
+	}
+	TestTrue(TEXT("every part at once still fits the file"), Build(*Rifle, Desc) && FMantleWeaponDocument::Parse(FMantleWeaponDocument::Write(Desc), Again, Error));
+	Rifle->WeakSpotBones.Reset();
+	if (TestTrue(TEXT("a rifle with no headshots builds"), Build(*Rifle, Desc)) && TestTrue(TEXT("and reads again"), FMantleWeaponDocument::Parse(FMantleWeaponDocument::Write(Desc), Again, Error)))
+	{
+		TestTrue(TEXT("with an empty list, not a missing one"), Again.Fire.WeakSpotBones.bSet && Again.Fire.WeakSpotBones.Value.IsEmpty());
+	}
+	UMantleWeaponSource* Sword = Source(EMantleWeaponHold::Melee1h, TEXT("NoHeadshots"), nullptr);
+	Sword->bOverrideWeakSpots = true;
+	TestTrue(TEXT("a sword writes no headshots"), Build(*Sword, Desc) && !Desc.Fire.WeakSpotBones.bSet);
+
+	UMantleWeaponSource* Sniper = Source(EMantleWeaponHold::BoltSniper, TEXT("Bipod"), nullptr);
+	for (const TCHAR* Name : { TEXT("BipodUp"), TEXT("BipodDown") })
+	{
+		FMantleWeaponSourceAttachment& Detail = Sniper->Attachments.AddDefaulted_GetRef();
+		Detail.Name = Name;
+		Detail.bEffect = true;
+	}
+	TestTrue(TEXT("a sniper with unmarked details has no bipod"), Build(*Sniper, Desc) && !Desc.Bipod.bSet);
+	Sniper->Attachments[0].BipodPart = EMantleWeaponSourceBipodPart::Folded;
+	TestFalse(TEXT("one half alone is refused"), Build(*Sniper, Desc));
+	Sniper->Attachments[1].BipodPart = EMantleWeaponSourceBipodPart::Deployed;
+	Sniper->BipodSwayScale = 0.0f;
+	if (TestTrue(TEXT("both halves build"), Build(*Sniper, Desc)) && TestTrue(TEXT("and read again"), FMantleWeaponDocument::Parse(FMantleWeaponDocument::Write(Desc), Again, Error)))
+	{
+		TestTrue(TEXT("as the bipod"), Again.Bipod.bSet && Again.Bipod.Value.Folded == TEXT("BipodUp") && Again.Bipod.Value.Deployed == TEXT("BipodDown"));
+		TestTrue(TEXT("with the changed sway"), Again.Bipod.Value.SwayScale.bSet && Again.Bipod.Value.SwayScale.Value == 0.0);
+		TestFalse(TEXT("and not the usual recoil"), Again.Bipod.Value.RecoilScale.bSet);
+	}
+	return true;
+}
+
+// Parry, plunge, power move and telekinesis numbers: nothing is written until the creator changes it, only what changed is written, and only on a hold that has it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleWeaponBuilderV2MoveNumbersTest, "Mantle.Editor.WeaponBuilderV2.MoveNumbers", EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+bool FMantleWeaponBuilderV2MoveNumbersTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleWeaponBuilderV2TestPrivate;
+	// Builds, writes and reads the document again.
+	const auto RoundTrip = [this](const TCHAR* What, const UMantleWeaponSource& Input, FMantleWeaponDesc& Out)
+	{
+		TArray<FText> Messages;
+		FMantleWeaponDesc Desc;
+		FString Error;
+		Out = FMantleWeaponDesc();
+		const bool bBuilt = FMantleWeaponBuilderExport::BuildDocument(Input, RequiredPoints(Input.Hold), TEXT("FixtureMesh"), Desc, Messages);
+		TestTrue(FString::Printf(TEXT("%s builds"), What), bBuilt);
+		const bool bRead = bBuilt && FMantleWeaponDocument::Parse(FMantleWeaponDocument::Write(Desc), Out, Error);
+		TestTrue(FString::Printf(TEXT("%s reads again: %s"), What, *Error), bRead);
+		return bRead;
+	};
+	const auto ChangeEverything = [](UMantleWeaponSource& Input)
+	{
+		Input.ParrySeconds = 1.0f;
+		Input.CounterSeconds = 2.0f;
+		Input.PlungeRadius = 500.0f;
+		Input.PowerCooldownSeconds = 10.0f;
+		Input.Telekinesis.ThrowDamage = 60.0f;
+	};
+	FMantleWeaponDesc Desc;
+
+	UMantleWeaponSource* Sword = Source(EMantleWeaponHold::Melee1h, TEXT("Moves"), nullptr);
+	Sword->bBlock = true;
+	if (RoundTrip(TEXT("an unchanged sword"), *Sword, Desc))
+	{
+		TestTrue(TEXT("its block says nothing of a parry"), Desc.Block.bSet && !Desc.Block.Value.bParry.bSet && !Desc.Block.Value.ParrySeconds.bSet && !Desc.Block.Value.ParryDownSeconds.bSet);
+		TestFalse(TEXT("nor is a plunge written"), Desc.Plunge.bSet);
+		TestFalse(TEXT("nor a power move"), Desc.Power.bSet);
+	}
+	ChangeEverything(*Sword);
+	if (RoundTrip(TEXT("a changed sword"), *Sword, Desc))
+	{
+		TestTrue(TEXT("the parry time is written"), Desc.Block.Value.ParrySeconds.bSet && Desc.Block.Value.ParrySeconds.Value == 1.0);
+		TestFalse(TEXT("the wait it kept is not"), Desc.Block.Value.ParryDownSeconds.bSet);
+		TestFalse(TEXT("a counter is a shield's only"), Desc.Block.Value.CounterSeconds.bSet);
+		TestTrue(TEXT("the plunge's reach is written"), Desc.Plunge.bSet && Desc.Plunge.Value.Radius.Value == 500.0 && !Desc.Plunge.Value.MinHeight.bSet);
+		TestTrue(TEXT("the power move's wait is written"), Desc.Power.bSet && Desc.Power.Value.CooldownSeconds.Value == 10.0);
+	}
+	Sword->bParry = false;
+	Sword->bPlunge = false;
+	Sword->bPowerMove = false;
+	if (RoundTrip(TEXT("a sword with its moves off"), *Sword, Desc))
+	{
+		TestTrue(TEXT("no parry"), Desc.Block.Value.bParry.bSet && !Desc.Block.Value.bParry.Value && !Desc.Block.Value.ParrySeconds.bSet);
+		TestTrue(TEXT("no plunge"), Desc.Plunge.bSet && !Desc.Plunge.Value.bEnabled.Value && !Desc.Plunge.Value.Radius.bSet);
+		TestTrue(TEXT("no power move"), Desc.Power.bSet && !Desc.Power.Value.bEnabled.Value && !Desc.Power.Value.CooldownSeconds.bSet);
+	}
+	Sword->bBlock = false;
+	TestTrue(TEXT("a sword that cannot block writes no block for its parry"), RoundTrip(TEXT("a sword with no block"), *Sword, Desc) && !Desc.Block.bSet);
+
+	UMantleWeaponSource* Shield = Source(EMantleWeaponHold::Shield, TEXT("Moves"), nullptr);
+	ChangeEverything(*Shield);
+	if (RoundTrip(TEXT("a changed shield"), *Shield, Desc))
+	{
+		TestTrue(TEXT("a shield writes its counter"), Desc.Block.bSet && Desc.Block.Value.CounterSeconds.bSet && Desc.Block.Value.CounterSeconds.Value == 2.0);
+		TestTrue(TEXT("and no plunge or power move"), !Desc.Plunge.bSet && !Desc.Power.bSet);
+	}
+
+	UMantleWeaponSource* Rifle = Source(EMantleWeaponHold::Rifle, TEXT("Moves"), nullptr);
+	ChangeEverything(*Rifle);
+	TestTrue(TEXT("a gun writes none of them"), RoundTrip(TEXT("a rifle"), *Rifle, Desc) && !Desc.Block.bSet && !Desc.Plunge.bSet && !Desc.Power.bSet && !Desc.Extra.bSet);
+
+	UMantleWeaponSource* Staff = Source(EMantleWeaponHold::Staff, TEXT("Moves"), nullptr);
+	ChangeEverything(*Staff);
+	Staff->Extra = TEXT("telekinesis");
+	if (RoundTrip(TEXT("a staff"), *Staff, Desc))
+	{
+		TestFalse(TEXT("a staff that does not fight writes no power move"), Desc.Power.bSet);
+		TestTrue(TEXT("telekinesis writes the damage that changed"), Desc.Extra.bSet && Desc.Extra.Value.ThrowDamage.bSet && Desc.Extra.Value.ThrowDamage.Value == 60.0);
+		TestTrue(TEXT("and nothing that did not"), !Desc.Extra.Value.SlamDamage.bSet && !Desc.Extra.Value.LiftRange.bSet && !Desc.Extra.Value.PlayerHoldSeconds.bSet);
+	}
+	Staff->bStaffMelee = true;
+	Staff->Extra = TEXT("levitate");
+	if (RoundTrip(TEXT("a fighting staff"), *Staff, Desc))
+	{
+		TestTrue(TEXT("a staff that fights writes its power move"), Desc.Power.bSet && Desc.Power.Value.CooldownSeconds.Value == 10.0);
+		TestFalse(TEXT("another extra writes no telekinesis number"), Desc.Extra.Value.ThrowDamage.bSet);
+	}
+	return true;
+}
+
 // Round 3 step 12: a shield's throw is off by default and writes nothing; turned on it writes its range and damage and reads again; no other hold
 // has one.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleWeaponBuilderV2ShieldThrowTest, "Mantle.Editor.WeaponBuilderV2.ShieldThrow", EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
@@ -1314,6 +1510,23 @@ bool FMantleWeaponBuilderV2SignatureTest::RunTest(const FString& Parameters)
 	Input->Quiver = TEXT("hip"); Changed(TEXT("quiver changes signature")); Input->Quiver = NAME_None;
 	Input->bBash = false; Changed(TEXT("bash changes signature")); Input->bBash = true;
 	Input->BashDamage = 35.0f; Changed(TEXT("bash damage changes signature")); Input->BashDamage = 20.0f;
+	Input->StrikeDamage = 50.0f; Changed(TEXT("strike damage changes signature")); Input->StrikeDamage = 100.0f;
+	Input->StrikeReach = 200.0f; Changed(TEXT("strike reach changes signature")); Input->StrikeReach = 350.0f;
+	Input->StrikeLaunch = 0.0f; Changed(TEXT("strike launch changes signature")); Input->StrikeLaunch = 2200.0f;
+	Input->bParry = false; Changed(TEXT("parry changes signature")); Input->bParry = true;
+	Input->ParrySeconds = 1.0f; Changed(TEXT("parry time changes signature")); Input->ParrySeconds = 0.3f;
+	Input->ParryDownSeconds = 1.0f; Changed(TEXT("parry wait changes signature")); Input->ParryDownSeconds = 0.5f;
+	Input->CounterSeconds = 2.0f; Changed(TEXT("counter time changes signature")); Input->CounterSeconds = 1.0f;
+	Input->bPlunge = false; Changed(TEXT("plunge changes signature")); Input->bPlunge = true;
+	Input->PlungeMinHeight = 400.0f; Changed(TEXT("plunge height changes signature")); Input->PlungeMinHeight = 200.0f;
+	Input->PlungeRadius = 400.0f; Changed(TEXT("plunge radius changes signature")); Input->PlungeRadius = 200.0f;
+	Input->bPowerMove = false; Changed(TEXT("power move changes signature")); Input->bPowerMove = true;
+	Input->PowerCooldownSeconds = 9.0f; Changed(TEXT("power cooldown changes signature")); Input->PowerCooldownSeconds = 3.0f;
+	Input->Telekinesis.ThrowDamage = 50.0f; Changed(TEXT("telekinesis damage changes signature")); Input->Telekinesis.ThrowDamage = 25.0f;
+	Input->Tuning.BurstShots = 5; Changed(TEXT("burst shots change signature")); Input->Tuning.BurstShots = 3;
+	Input->bOverrideWeakSpots = true; Changed(TEXT("headshot choice changes signature")); Input->bOverrideWeakSpots = false;
+	Input->BipodSwayScale = 0.0f; Changed(TEXT("bipod sway changes signature")); Input->BipodSwayScale = 0.25f;
+	Input->BipodRecoilScale = 0.0f; Changed(TEXT("bipod recoil changes signature")); Input->BipodRecoilScale = 0.5f;
 	Input->bShieldThrow = true; Changed(TEXT("shield throw changes signature")); Input->bShieldThrow = false;
 	Input->ShieldThrowRange = 1500.0f; Changed(TEXT("shield throw range changes signature")); Input->ShieldThrowRange = 1000.0f;
 	Input->ShieldThrowDamage = 40.0f; Changed(TEXT("shield throw damage changes signature")); Input->ShieldThrowDamage = 25.0f;

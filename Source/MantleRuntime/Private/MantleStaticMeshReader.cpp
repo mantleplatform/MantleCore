@@ -494,10 +494,12 @@ bool FMantleStaticMeshReader::Read(const TConstArrayView<uint8> Data, FMantleSta
 	using namespace MantleStaticMeshReaderPrivate;
 
 	Out = FMantleStaticMeshData();
-	if (MantleCookedPacking::HasMagic(Data, "MRM2") || MantleCookedPacking::HasMagic(Data, "MRM3"))
+	for (const ANSICHAR* Old : { "MRM1", "MRM2", "MRM3" })
 	{
-		return FailStatic(Out, OutError, FString::Printf(TEXT("that mesh is %hs, cooked before this build of Mantle; its place must be published again"),
-			MantleCookedPacking::HasMagic(Data, "MRM2") ? "MRM2" : "MRM3"));
+		if (MantleCookedPacking::HasMagic(Data, Old))
+		{
+			return FailStatic(Out, OutError, FString::Printf(TEXT("that mesh is %hs, cooked before this build of Mantle; its place must be published again"), Old));
+		}
 	}
 	// #189 step 5a: the MRM2 inside an MRM4, read by ReadInner with every check.
 	TArray<uint8> Inner;

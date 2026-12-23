@@ -116,6 +116,8 @@ void AMantleVehicleSpawnPoint::ApplyProps(const FMantleVehicleSpawnProps& In)
 	VehicleId = In.Vehicle;
 	StorageItem = In.StorageItem;
 	RespawnSeconds = In.RespawnSeconds;
+	AbandonedSeconds = In.AbandonedSeconds;
+	AbandonedDistance = In.AbandonedDistance;
 	bEnabled = In.bEnabled;
 	Livery = In.Livery;
 	UpdateEditorLabel();
@@ -126,12 +128,26 @@ bool AMantleVehicleSpawnPoint::ReadProps(FMantleVehicleSpawnProps& Out, FString&
 	Out.Vehicle = VehicleId;
 	Out.StorageItem = StorageItem;
 	Out.RespawnSeconds = RespawnSeconds;
+	Out.AbandonedSeconds = AbandonedSeconds;
+	Out.AbandonedDistance = AbandonedDistance;
 	Out.bEnabled = bEnabled;
 	Out.Livery = Livery;
 	if (!FMath::IsFinite(RespawnSeconds) || RespawnSeconds < 0.0 || RespawnSeconds > FMantlePlaceLimits::MaxVehicleRespawnSeconds)
 	{
 		OutProblem = FString::Printf(TEXT("respawns after %g s; set Respawn Seconds between 0 and %g"),
 			RespawnSeconds, FMantlePlaceLimits::MaxVehicleRespawnSeconds);
+		return false;
+	}
+	if (!FMath::IsFinite(AbandonedSeconds) || AbandonedSeconds < 0.0 || AbandonedSeconds > FMantlePlaceLimits::MaxVehicleAbandonedSeconds)
+	{
+		OutProblem = FString::Printf(TEXT("is put back after %g s; set Abandoned Seconds between 0 (never) and %g"),
+			AbandonedSeconds, FMantlePlaceLimits::MaxVehicleAbandonedSeconds);
+		return false;
+	}
+	if (!FMath::IsFinite(AbandonedDistance) || AbandonedDistance < 0.0 || AbandonedDistance > FMantlePlaceLimits::MaxVehicleAbandonedDistance)
+	{
+		OutProblem = FString::Printf(TEXT("counts as left behind past %g cm; set Abandoned Distance between 0 and %g"),
+			AbandonedDistance, FMantlePlaceLimits::MaxVehicleAbandonedDistance);
 		return false;
 	}
 	if (Livery < -1 || Livery > FMantlePlaceLimits::MaxVehicleLiveryIndex)

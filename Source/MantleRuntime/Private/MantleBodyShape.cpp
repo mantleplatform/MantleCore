@@ -14,6 +14,48 @@ namespace MantleBodyShapePrivate
 		OutError = Error;
 		return false;
 	}
+
+	/** FMantleBodyShape::ValidateWeights over Positions followed by Extra (a neck's samples), without joining the two. */
+	bool ValidateWeightsOver(const FMantleRBFInterpolationData& Weights, const TConstArrayView<FVector3f> Positions,
+		const TConstArrayView<FVector3f> Extra, FString& OutError)
+	{
+		const int32 S = Weights.SampleIndices.Num();
+		if (S == 0)
+		{
+			return RejectShape(OutError, TEXT("the shape has no RBF weights"));
+		}
+		if (Weights.SampleRestPositions.Num() != S)
+		{
+			return RejectShape(OutError, FString::Printf(TEXT("the weights have %d sample indices and %d rest positions"), S, Weights.SampleRestPositions.Num()));
+		}
+		const int64 Entries = static_cast<int64>(S + 4) * (S + 4);
+		if (Weights.InterpolationWeights.Num() != Entries)
+		{
+			return RejectShape(OutError, FString::Printf(TEXT("the weights have %d interpolation weights; %d samples need (%d + 4)^2 = %lld"),
+				Weights.InterpolationWeights.Num(), S, S, Entries));
+		}
+		const int32 NumPositions = Positions.Num() + Extra.Num();
+		for (int32 Sample = 0; Sample < S; ++Sample)
+		{
+			const int32 Index = Weights.SampleIndices[Sample];
+			if (Index < 0 || Index >= NumPositions)
+			{
+				return RejectShape(OutError, FString::Printf(TEXT("sample %d names vertex %d, out of range for the shape's %d positions"), Sample, Index, NumPositions));
+			}
+			if (Weights.SampleRestPositions[Sample] != (Index < Positions.Num() ? Positions[Index] : Extra[Index - Positions.Num()]))
+			{
+				return RejectShape(OutError, FString::Printf(TEXT("sample %d's rest position is not the shape's vertex %d (weights made for another shape)"), Sample, Index));
+			}
+		}
+		for (const float Weight : Weights.InterpolationWeights)
+		{
+			if (!FMath::IsFinite(Weight))
+			{
+				return RejectShape(OutError, TEXT("the interpolation weights are not all finite (a singular RBF system?)"));
+			}
+		}
+		return true;
+	}
 }
 
 FMantleReferencePose FMantleReferencePose::FromReferenceSkeleton(const FReferenceSkeleton& Skeleton)
@@ -91,43 +133,7 @@ int64 FMantleBodyShape::GetWeightsBytes() const
 
 bool FMantleBodyShape::ValidateWeights(FString& OutError) const
 {
-	using namespace MantleBodyShapePrivate;
-
-	const int32 S = Weights.SampleIndices.Num();
-	if (S == 0)
-	{
-		return RejectShape(OutError, TEXT("the shape has no RBF weights"));
-	}
-	if (Weights.SampleRestPositions.Num() != S)
-	{
-		return RejectShape(OutError, FString::Printf(TEXT("the weights have %d sample indices and %d rest positions"), S, Weights.SampleRestPositions.Num()));
-	}
-	const int64 Entries = static_cast<int64>(S + 4) * (S + 4);
-	if (Weights.InterpolationWeights.Num() != Entries)
-	{
-		return RejectShape(OutError, FString::Printf(TEXT("the weights have %d interpolation weights; %d samples need (%d + 4)^2 = %lld"),
-			Weights.InterpolationWeights.Num(), S, S, Entries));
-	}
-	for (int32 Sample = 0; Sample < S; ++Sample)
-	{
-		const int32 Index = Weights.SampleIndices[Sample];
-		if (!Positions.IsValidIndex(Index))
-		{
-			return RejectShape(OutError, FString::Printf(TEXT("sample %d names vertex %d, out of range for the shape's %d positions"), Sample, Index, Positions.Num()));
-		}
-		if (Weights.SampleRestPositions[Sample] != Positions[Index])
-		{
-			return RejectShape(OutError, FString::Printf(TEXT("sample %d's rest position is not the shape's vertex %d (weights made for another shape)"), Sample, Index));
-		}
-	}
-	for (const float Weight : Weights.InterpolationWeights)
-	{
-		if (!FMath::IsFinite(Weight))
-		{
-			return RejectShape(OutError, TEXT("the interpolation weights are not all finite (a singular RBF system?)"));
-		}
-	}
-	return true;
+	return MantleBodyShapePrivate::ValidateWeightsOver(Weights, Positions, TConstArrayView<FVector3f>(), OutError);
 }
 
 int64 FMantleBodyShapeNeck::GetBytes() const
@@ -189,7 +195,7 @@ bool FMantleBodyShape::ValidateNeck(FString& OutError) const
 		}
 	}
 	FString Invalid;
-	if (!MakeNeckShape().ValidateWeights(Invalid))
+	if (!ValidateWeightsOver(Neck.Weights, Positions, Neck.Positions, Invalid))
 	{
 		return RejectShape(OutError, FString::Printf(TEXT("the neck's weights: %s"), *Invalid));
 	}

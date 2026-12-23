@@ -50,7 +50,7 @@ struct FMantleCatalogFitResult
  *       and skin transfer already assume of the source body and the wearer. Once per (garment, source shape).
  *   Fit(garment, field, wearer, authored)
  *       FitToWearer when the garment tracks the body (the cache passes the authored clearance for top, bottom and
- *       footwear), the clearance covers every LOD of the garment (A3.8: DeriveAuthoredClearance measures each LOD)
+ *       footwear), the clearance covers every LOD of the garment (DeriveAuthoredClearance measures each LOD)
  *       and the wearer's LOD0 has the triangles the clearance was measured over; otherwise the plain warp and
  *       rebind (FMantleGarmentFitter::Fit, which warps every LOD), with the reason. Hair and
  *       the face slots always take the warp: their vertices sit on the head, which the body does not have, and
@@ -72,7 +72,7 @@ struct MANTLERUNTIME_API FMantleCatalogGarmentFit
 {
 	/**
 	 * Out = Garment's authored clearance over Source's positions on Topology's LOD0 triangle list and vertex normals,
-	 * for every LOD of the garment (A3.8), and over SourceFace when given (the face the garment was authored
+	 * for every LOD of the garment, and over SourceFace when given (the face the garment was authored
 	 * with, the item's faceMeshAssetId at its FMantleFaceTopology::FitLOD; the collar's clearance, Out.Face).
 	 * Also Out.SkinMask (FMantleSkinMask::Derive on the source body; null, with a warning, when it cannot be derived). False,
 	 * with the reason, when Topology has no LOD0, its vertex count or normals do not match Source's positions, or the

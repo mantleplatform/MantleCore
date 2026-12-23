@@ -1526,8 +1526,12 @@ namespace
 			FString Problem;
 			if (!Spawn->ReadProps(Props, Problem))
 			{
+				const TCHAR* const Key = Problem.Contains(TEXT("livery")) ? TEXT("/properties/livery")
+					: Problem.Contains(TEXT("Abandoned Seconds")) ? TEXT("/properties/abandonedSeconds")
+					: Problem.Contains(TEXT("Abandoned Distance")) ? TEXT("/properties/abandonedDistance")
+					: TEXT("/properties/respawnSeconds");
 				Errors.Add(FMantleParseError{
-					Path + (Problem.Contains(TEXT("livery")) ? TEXT("/properties/livery") : TEXT("/properties/respawnSeconds")),
+					Path + Key,
 					FString::Printf(TEXT("'%s' %s"), *Entity.Name, *Problem) });
 			}
 			if (!Props.StorageItem.IsEmpty())
@@ -7821,6 +7825,15 @@ namespace
 			Writer->WriteValue(TEXT("vehicle"), P12->Vehicle);
 		}
 		Writer->WriteValue(TEXT("respawnSeconds"), P12->RespawnSeconds);
+		// Only when they differ from the schema's defaults, so an older place's file does not change.
+		if (P12->AbandonedSeconds != MANTLE_DEFAULT_VEHICLE_ABANDONED_SECONDS)
+		{
+			Writer->WriteValue(TEXT("abandonedSeconds"), P12->AbandonedSeconds);
+		}
+		if (P12->AbandonedDistance != MANTLE_DEFAULT_VEHICLE_ABANDONED_DISTANCE)
+		{
+			Writer->WriteValue(TEXT("abandonedDistance"), P12->AbandonedDistance);
+		}
 		Writer->WriteValue(TEXT("enabled"), P12->bEnabled);
 		// #488: only a picked livery; -1 (the vehicle's default) is the schema's default.
 		if (P12->Livery >= 0)
@@ -8324,6 +8337,31 @@ FString FMantlePlaceExporter::ToJson(const FMantlePlace& Place, const FMantleCel
 	{
 		Writer->WriteValue(TEXT("combat"), true);
 	}
+	// How bare hands hit: only the numbers the creator changed; clients from before settings.fists refuse the key.
+	const FMantleFistsSettings& Fists = Place.Settings.Fists;
+	const FMantleFistsSettings UsualFists;
+	if (Fists.Damage != UsualFists.Damage || Fists.Reach != UsualFists.Reach || Fists.HeavyMultiplier != UsualFists.HeavyMultiplier
+		|| Fists.ChargeSeconds != UsualFists.ChargeSeconds)
+	{
+		Writer->WriteObjectStart(TEXT("fists"));
+		if (Fists.Damage != UsualFists.Damage)
+		{
+			Writer->WriteValue(TEXT("damage"), Fists.Damage);
+		}
+		if (Fists.Reach != UsualFists.Reach)
+		{
+			Writer->WriteValue(TEXT("reach"), Fists.Reach);
+		}
+		if (Fists.HeavyMultiplier != UsualFists.HeavyMultiplier)
+		{
+			Writer->WriteValue(TEXT("heavyMultiplier"), Fists.HeavyMultiplier);
+		}
+		if (Fists.ChargeSeconds != UsualFists.ChargeSeconds)
+		{
+			Writer->WriteValue(TEXT("chargeSeconds"), Fists.ChargeSeconds);
+		}
+		Writer->WriteObjectEnd();
+	}
 	// Placing mode's settings (#184), only when the creator changed one, and only the keys changed: persistence
 	// when it is server, maxPieces when it is below the most a place may have.
 	const FMantlePlacingSettings& Placing = Place.Settings.Placing;
@@ -8478,27 +8516,11 @@ FString FMantlePlaceExporter::ToJson(const FMantlePlace& Place, const FMantleCel
 			Writer->WriteValue(TEXT("colorGradingIntensity"), *Environment.ColorGradingIntensity);
 		}
 		// The exposure and the height fog's look (#628): only the keys that differ from the game's own.
-		if (Environment.Exposure.IsSet() && (Environment.Exposure->Mode == EMantleExposureMode::Auto || Environment.Exposure->Bias != 0.0))
+		// Only the bias: the game's camera always uses its own auto exposure, so the mode and the brightness range do nothing.
+		if (Environment.Exposure.IsSet() && Environment.Exposure->Bias != 0.0)
 		{
-			const FMantleExposureSettings& Exposure = *Environment.Exposure;
 			Writer->WriteObjectStart(TEXT("exposure"));
-			if (Exposure.Mode == EMantleExposureMode::Auto)
-			{
-				Writer->WriteValue(TEXT("mode"), TEXT("auto"));
-			}
-			if (Exposure.Bias != 0.0)
-			{
-				Writer->WriteValue(TEXT("bias"), Exposure.Bias);
-			}
-			// The brightness range is read only with mode auto.
-			if (Exposure.Mode == EMantleExposureMode::Auto && Exposure.MinBrightness.IsSet())
-			{
-				Writer->WriteValue(TEXT("minBrightness"), *Exposure.MinBrightness);
-			}
-			if (Exposure.Mode == EMantleExposureMode::Auto && Exposure.MaxBrightness.IsSet())
-			{
-				Writer->WriteValue(TEXT("maxBrightness"), *Exposure.MaxBrightness);
-			}
+			Writer->WriteValue(TEXT("bias"), Environment.Exposure->Bias);
 			Writer->WriteObjectEnd();
 		}
 		if (Environment.Fog.IsSet() && !Environment.Fog->IsEmpty())

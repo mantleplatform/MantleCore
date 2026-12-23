@@ -14,12 +14,6 @@
 // Named, not anonymous: MantleRuntime builds as a unity build.
 namespace MantleReflectionProbePrivate
 {
-	TAutoConsoleVariable<int32> CVarProbes(
-		TEXT("Mantle.ReflectionProbes"),
-		1,
-		TEXT("Capture a place's reflection probes at run time (1, the default since their brightness matches the editor) or leave them out (0). Read when a place is built.\n"),
-		ECVF_Default);
-
 	/**
 	 * An int cvar of the engine's by name, or Fallback when this build does not have it. Read through IConsoleVariable,
 	 * not FindTConsoleVariableDataInt: some of these are FAutoConsoleVariableRefs, which have no TConsoleVariableData
@@ -33,11 +27,6 @@ namespace MantleReflectionProbePrivate
 }
 
 // ---- FMantleReflectionProbes -----------------------------------------------------------------------
-
-bool FMantleReflectionProbes::IsEnabled()
-{
-	return MantleReflectionProbePrivate::CVarProbes.GetValueOnGameThread() != 0;
-}
 
 bool FMantleReflectionProbes::IsRuntimeCaptureOn()
 {
@@ -83,10 +72,6 @@ FString FMantleReflectionProbes::WhyNotDrawn(const UWorld* World)
 	if (!FApp::CanEverRender())
 	{
 		return TEXT("this process does not render");
-	}
-	if (!IsEnabled())
-	{
-		return TEXT("Mantle.ReflectionProbes is 0");
 	}
 	if (!IsRuntimeCaptureOn())
 	{

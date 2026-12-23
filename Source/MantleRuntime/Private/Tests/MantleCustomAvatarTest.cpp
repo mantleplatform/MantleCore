@@ -5,6 +5,7 @@
 #include "MantleSkeletonHash.h"
 #include "MantleSlotClipAnimInstance.h"
 
+#include "Components/SkeletalMeshComponent.h"
 #include "Dom/JsonObject.h"
 #include "Misc/AutomationTest.h"
 #include "Serialization/JsonReader.h"
@@ -230,6 +231,9 @@ bool FMantleCustomAvatarClipTest::RunTest(const FString& Parameters)
 	Loop.StartOffset = 0.0;
 	Loop.LoopStart = 0.4f;
 	TestTrue(TEXT("after the first pass a loop returns to loop_start (1.25 s: 0.4 + 0.25 into the 0.6 s tail)"), FMath::IsNearlyEqual(Loop.TimeAt(11.25), 0.65f, 1.0e-4f));
+	TestTrue(TEXT("a wrap fires an event after loop_start"), MantleClipEventCrossed(0.5f, 0.9f, 0.6f, 0.4f));
+	TestFalse(TEXT("and not one before it, which the loop never plays again"), MantleClipEventCrossed(0.2f, 0.9f, 0.6f, 0.4f));
+	TestTrue(TEXT("with no loop_start a wrap covers the start"), MantleClipEventCrossed(0.2f, 0.9f, 0.6f, -1.0f));
 	FMantleSlotClipPlay Once = Loop;
 	Once.bLoop = false;
 	TestTrue(TEXT("a one-shot holds its last frame"), FMath::IsNearlyEqual(Once.TimeAt(20.0), 1.0f, 1.0e-4f));
@@ -245,6 +249,20 @@ bool FMantleCustomAvatarClipTest::RunTest(const FString& Parameters)
 	Once.StartOffset = 0.0;
 	TestTrue(TEXT("a looping clip before its start holds the first frame"), FMath::IsNearlyEqual(Loop.TimeAt(9.5), 0.0f, 1.0e-4f));
 	TestTrue(TEXT("a one-shot before its start holds the first frame"), FMath::IsNearlyEqual(Once.TimeAt(9.5), 0.0f, 1.0e-4f));
+
+	// A new clip or overlay that comes in while one is still fading goes from the pose on show, not from the outgoing clip at full weight.
+	UMantleSlotClipAnimInstance* Anim = NewObject<UMantleSlotClipAnimInstance>(NewObject<USkeletalMeshComponent>());
+	const FMantleSlotClipPlay Play = MakeSlotClipPlay(Clip, FName(TEXT("idle")), 0.0, 1.0);
+	Anim->PlayBase(Play, true);
+	Anim->PlayBase(Play, true);
+	TestFalse(TEXT("a fade from a whole clip needs no held pose"), Anim->IsBaseFadingFromHeld());
+	Anim->PlayBase(Play, true);
+	TestTrue(TEXT("one that starts mid-fade goes from the held pose"), Anim->IsBaseFadingFromHeld());
+	TestEqual(TEXT("which is asked for once"), Anim->GetBaseHoldSerial(), 1u);
+	Anim->PlayOverlay(Play, FName(TEXT("spine_01")));
+	TestEqual(TEXT("a first overlay fades in by its weight"), Anim->GetOverlayHoldSerial(), 0u);
+	Anim->PlayOverlay(Play, FName(TEXT("spine_01")));
+	TestTrue(TEXT("a second over it fades from the pose on show"), Anim->GetOverlayHoldSerial() == 1u && Anim->GetOverlayHeldAlpha() == 0.0f);
 	return true;
 }
 

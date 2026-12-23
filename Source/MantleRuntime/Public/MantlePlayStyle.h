@@ -32,9 +32,9 @@ struct FMantleTopDownOptions
 	/** The world heading screen-up points along; stored wrapped to -180..180. */
 	float Yaw = 0.0f;
 	float FieldOfView = 60.0f;
-	/** Stage 2: the middle-mouse-button walk-there. Accepted and reported now. */
+	/** The middle mouse button walks the character to the point under the cursor. */
 	bool bClickToMove = false;
-	/** Stage 2: hide what stands between the camera and the character. Accepted and reported now. */
+	/** Hides what stands between the camera and the character. */
 	bool bHideWalls = true;
 
 	bool operator==(const FMantleTopDownOptions& Other) const

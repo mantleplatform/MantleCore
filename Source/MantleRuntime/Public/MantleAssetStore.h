@@ -306,15 +306,16 @@ public:
 
 	/**
 	 * The place being played needs about this many bytes on disk (what its asset set has asked for so far). A budget sized
-	 * from the drive rises to hold it, past DiskBudgetMaxBytes if need be, while the drive keeps MinFreeDiskBytes free. It
-	 * stays until the next place says otherwise, so a rejoin finds the files. No effect on a fixed budget.
+	 * from the drive rises to hold it, past DiskBudgetMaxBytes if need be, while the drive keeps MinFreeDiskBytes free. A
+	 * bigger need replaces a smaller one, and it stays, over a restart too, until the player clears the store
+	 * (ClearUnused). No effect on a fixed budget.
 	 */
 	void SetPlaceDemand(int64 Bytes);
 
 	/** A player's own size for the store (Settings > Downloaded places), in place of the drive share; 0 for automatic. */
 	void SetChosenBudget(int64 Bytes);
 
-	/** Reads the drive's free space again and sizes the budget from it (a join calls it). Off the game thread. */
+	/** Reads the drive's free space again and sizes the budget from it (joining and leaving a place call it). Deletes nothing. Off the game thread. */
 	void RefreshBudget();
 
 	/** Deletes every stored file nothing is using (not pinned, read or downloading). OnDone gets the bytes freed, on the game thread, one Pump later. */
@@ -411,7 +412,7 @@ private:
 	/** Removes unused files, least recently used first, until StoredBytes is at most TargetBytes. Returns the bytes removed. */
 	int64 EvictDownTo(int64 TargetBytes, int32& OutFiles);
 	/** Sizes the budget again, reading the drive's free space first when asked (disk work: background only). */
-	void UpdateBudget(bool bReadDisk);
+	void UpdateBudget(bool bReadDisk, bool bEvict = true);
 	/** Lock held: the budget for this much free space on the drive (-1: not known). */
 	int64 ComputeBudgetLocked(int64 FreeBytes) const;
 	void Post(TFunction<void()>&& Completion);

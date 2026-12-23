@@ -33,14 +33,12 @@ struct MANTLEEDITOR_API FMantleSunClock
 };
 
 /**
- * What the editor's project says about exposure, which a level's post-process volume overrides (#628): whether the project's
- * default is an auto exposure (r.DefaultFeature.AutoExposure), the brightness range's units (r.DefaultFeature.AutoExposure.
- * ExtendDefaultLuminanceRange: EV100 when on, which the place does not carry) and the exposure compensation every
+ * What the editor's project says about exposure, which a level's post-process volume overrides (#628): the units its
+ * lights are in (r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange: real-world when on) and the exposure compensation every
  * post-process setting starts from (r.DefaultFeature.AutoExposure.Bias), which a place's exposure bias is relative to.
  */
 struct MANTLEEDITOR_API FMantleExposureProject
 {
-	bool bAuto = true;
 	bool bExtendedRange = false;
 	double EngineBias = 1.0;
 
@@ -62,7 +60,7 @@ struct MANTLEEDITOR_API FMantleExposureProject
  *   brightness and color, as it keeps its exposure. An interior (outdoors: false) skips all of this: no directional light is a sun there;
  * - its pitch as a clock hour and its yaw as the heading, with the clock stopped there, so the sun stands where the
  *   level's did (a level's sun does not move);
- * - the post-process volume's exposure (metering method, compensation and brightness range) and its saturation, bloom, bloom threshold
+ * - the post-process volume's exposure compensation (never its metering or brightness range: the game's camera has its own) and its saturation, bloom, bloom threshold
  *   and white balance only for an interior or a sealed level, whose lights are the creator's own and were tuned with them; any other
  *   outdoor place gets Mantle's own, or what Mantle Place Settings sets (Exposure is a bias on the game's own);
  * - never the level's height fog: Mantle's own follows the weather (an interior has none);
@@ -78,8 +76,8 @@ struct MANTLEEDITOR_API FMantleExposureProject
  * A value Mantle Place Settings sets explicitly wins over the level's actor: Place.Settings.Environment already holds
  * what the settings actor set (only what differs from the default is set), and Apply fills only the keys it left
  * unset. The sky light's color, atmosphere and the post-process's contrast and the rest have no key in the place, so they are
- * not carried; the report says so. An interior's or sealed level's exposure is written only for a level with an environment of its own (a sun,
- * sky, fog or post-process volume), as the weather is. Nothing is written for a target client that does not read
+ * not carried; the report says so. An interior's or sealed level's exposure is written only when its post-process volume has a
+ * compensation of its own. Nothing is written for a target client that does not read
  * settings.environment (FMantleTargetFeatures).
  *
  * Every actor it looks at is reported in the coverage report: Kept when Mantle's own matches it (the actor is at its
@@ -113,16 +111,12 @@ public:
 	static bool SolveSunClock(const FVector& TowardSun, double AuthoredYaw, FMantleSunClock& Out);
 
 	/**
-	 * The place's exposure that a level's post-process settings amount to (Settings null: the level has no volume, so the
-	 * project's default stands). False when there is nothing to write: a fixed exposure with no bias, which is the game's
-	 * own. Carried says what Out holds, in plain words, and Notes what of the exposure was not carried and why.
-	 *
-	 * Auto when the volume overrides the metering method (manual too: the game's auto exposure meters for a manual camera,
-	 * so only its compensation is carried), or leaves it and the project's default is auto; fixed otherwise. The bias is
-	 * the volume's compensation less the project's own (a volume that overrides none has the project's, so 0), clamped to the place's range. The brightness range is carried with auto, for each end the volume
-	 * overrides, unless the project's units are EV100.
+	 * The place's exposure that a level's post-process settings amount to: the volume's compensation less the project's own, clamped to
+	 * the place's range. False when there is nothing to write (no compensation of its own, or the project's). The game's camera always
+	 * uses its own auto exposure, so the metering method and the brightness range are never carried. Carried says what Out holds, in
+	 * plain words, and Notes what of the exposure was not carried and why.
 	 */
-	static bool ExposureFor(const FPostProcessSettings* Settings, const FMantleExposureProject& Project, FMantleExposureSettings& Out,
+	static bool ExposureFor(const FPostProcessSettings& Settings, const FMantleExposureProject& Project, FMantleExposureSettings& Out,
 		TArray<FString>& Carried, TArray<FString>& Notes);
 
 	/**

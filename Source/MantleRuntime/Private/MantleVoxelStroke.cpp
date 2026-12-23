@@ -31,7 +31,8 @@ namespace MantleVoxelStrokePrivate
 
 bool FMantleVoxelStroke::IsValid() const
 {
-	return uint8(Tool) < uint8(ETool::Count) && Radius >= MinRadius && Radius <= MaxRadius && Strength >= 1 && Strength <= 100;
+	return uint8(Tool) < uint8(ETool::Count) && Radius >= MinRadius && Radius <= MaxRadius && Strength >= 1 && Strength <= 100
+		&& Center.GetMin() >= -MaxCoord && Center.GetMax() <= MaxCoord && PlaneZ >= -MaxCoord && PlaneZ <= MaxCoord;
 }
 
 void FMantleVoxelStroke::GetBounds(FIntVector& OutMin, FIntVector& OutMax) const
@@ -83,7 +84,13 @@ namespace MantleVoxelStrokePrivate
 		int32 GetDensity(const FIntVector& P) const { return Grid.GetDensity(P); }
 		uint8 GetBlock(const FIntVector& P) const { return Grid.GetBlock(P); }
 		int32 NumTypes() const { return Grid.GetTypes().Num(); }
-		bool Set(const FIntVector& P, uint8 M, int8 D) { return Grid.SetVoxel(P, M, D) == FMantleVoxelGrid::ESetResult::Changed; }
+		bool Set(const FIntVector& P, uint8 M, int8 D)
+		{
+			const FMantleVoxelGrid::ESetResult Result = Grid.SetVoxel(P, M, D);
+			bOverCap |= Result == FMantleVoxelGrid::ESetResult::OverCap;
+			return Result == FMantleVoxelGrid::ESetResult::Changed;
+		}
+		bool bOverCap = false;
 	};
 
 	/** One section's voxels apart from a grid; a read outside it takes the nearest voxel inside. */
@@ -135,14 +142,19 @@ namespace MantleVoxelStrokePrivate
 	int32 ApplyStroke(const FMantleVoxelStroke& Stroke, TAccess& Access, FIntVector& OutMin, FIntVector& OutMax);
 }
 
-int32 FMantleVoxelStroke::Apply(FMantleVoxelGrid& Grid, FIntVector& OutMin, FIntVector& OutMax) const
+int32 FMantleVoxelStroke::Apply(FMantleVoxelGrid& Grid, FIntVector& OutMin, FIntVector& OutMax, bool* bOutOverCap) const
 {
 	if (!Grid.IsSmooth() || !IsValid())
 	{
 		return 0;
 	}
 	MantleVoxelStrokePrivate::FGridAccess Access{ Grid };
-	return MantleVoxelStrokePrivate::ApplyStroke(*this, Access, OutMin, OutMax);
+	const int32 Changed = MantleVoxelStrokePrivate::ApplyStroke(*this, Access, OutMin, OutMax);
+	if (bOutOverCap && Access.bOverCap)
+	{
+		*bOutOverCap = true;
+	}
+	return Changed;
 }
 
 int32 FMantleVoxelStroke::ApplyToSection(const FIntVector& Origin, uint8* Materials, int8* Densities, int32 TypeCount) const
@@ -207,7 +219,7 @@ int32 MantleVoxelStrokePrivate::ApplyStroke(const FMantleVoxelStroke& Stroke, TA
 					break;
 				case ETool::Flatten:
 				{
-					const int32 Target = FMath::Clamp((PlaneZ - Z * Fixed) * FloorSlope, -127, 127);
+					const int32 Target = static_cast<int32>(FMath::Clamp((int64(PlaneZ) - int64(Z) * Fixed) * FloorSlope, int64(-127), int64(127)));
 					NewD = D + (Target - D) * Amount / 25600;
 					break;
 				}

@@ -334,11 +334,17 @@ public:
 
 	/** Whether the body simulates now: false while anchored. */
 	bool IsSimulating() const;
-	/** Anchored stops simulating (the body stays where it is); un-anchored simulates again. Server only. */
+	/** Anchored stops simulating (the body stays where it is); un-anchored simulates again. Server only. While the prop still waits for its mesh or its ground, it is kept and applied when the wait ends. */
 	void SetAnchored(bool bAnchored);
+	/** Whether the prop is held in place: not simulating, or, while it waits for its mesh or its ground, not going to when the wait ends. */
+	bool IsAnchored() const;
 	/** Script API 1.55 (Entity.Grabbable): a tool that grabs (the staff's telekinesis, the gravity gun) leaves a prop alone while this is false. Server; on unless a script turns it off. */
 	bool IsGrabbable() const { return bGrabbable; }
-	void SetGrabbable(const bool bInGrabbable) { bGrabbable = bInGrabbable; }
+	void SetGrabbable(const bool bInGrabbable)
+	{
+		bGrabbable = bInGrabbable;
+		ForceNetUpdate();
+	}
 	/** kg*cm/s, world axes. Wakes the body; does nothing while anchored. */
 	void ApplyImpulse(const FVector& Impulse);
 	/** kg*cm^2/s, in degrees about the world axes. Wakes the body; does nothing while anchored. */
@@ -431,6 +437,8 @@ private:
 	bool bWaitingForMesh = false;
 	bool bBeginWhenMeshed = false;
 	bool bWaitForGroundWhenMeshed = false;
+	/** A script's SetAnchored while the prop waited (for its mesh or its ground), for when the wait ends. */
+	TOptional<bool> WantedAnchored;
 
 	/**
 	 * The collision gate (FMantleCollisionGate): a client's copy simulates only while the solid cells under it are built here. A prop is relevant across the whole
@@ -454,6 +462,8 @@ public:
 private:
 	void FollowServerPose();
 	bool bHitEventsEnabled = false;
+	/** IsGrabbable. Replicated, so a client's scripts (a pick up prompt) read what the server set, late joiners too. */
+	UPROPERTY(Replicated)
 	bool bGrabbable = true;
 	FDelegateHandle PlaceRetainedHandle;
 };

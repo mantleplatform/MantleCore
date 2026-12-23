@@ -382,6 +382,7 @@ FString FMantleSkinMask::ToString() const
 // FMantleSeeThroughAudit
 // ---------------------------------------------------------------------------------------------------------------
 
+#if !UE_BUILD_SHIPPING
 bool FMantleSeeThroughAudit::Run(const FMantleSkinnedMeshLOD& Body, TConstArrayView<uint32> KeptIndices, TConstArrayView<FMantleGarmentSurface> Garments,
 	FMantleSeeThroughAudit& Out, const int32 Directions, FString* OutError)
 {
@@ -527,3 +528,4 @@ FString FMantleSeeThroughAudit::ToString() const
 	}
 	return Text;
 }
+#endif

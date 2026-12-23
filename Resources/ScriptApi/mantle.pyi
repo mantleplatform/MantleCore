@@ -47,49 +47,93 @@ class Signal:
 
 class Entity:
     """A thing in the world: any actor in the level."""
+    # Whether every player's machine follows this entity at any distance, however far the player is (a quest target, a boss). Off by default: a large place sends a player only the entities near them. Set on the server; read on the server and on a client.
     always_relevant: bool
+    # Whether a physics entity is held where it is (true) or simulating (false); the place's physics.simulate says how it starts (a physics object Assets:Spawn makes starts simulating, an Entity:Clone as its original is). Set it on the server to drop or pin it. Every other entity is always anchored, and setting it on one errors. On a client, a physics entity far from the player's views (its prop is not sent there) reads the value it was last seen with here, the place's when it never was. While it is attached (Entity:AttachTo) it reads true and can't be set; Detach gives back what it was.
     anchored: bool
+    # How fast the entity spins, in degrees per second about the world axes (X, Y, Z). Setting it (server only) replaces a physics entity's spin; setting it on an Anchored entity, or one with no physics block, errors. Anything that isn't simulating reads (0, 0, 0).
     angular_velocity: Vector3
+    # What AttachTo stuck this entity to, or nil when it isn't attached (or, on a client, the target isn't near enough to be here yet). A player's character reads as the same Entity as Player.Character. Read on the server and on a client.
     attached_to: Optional[Entity]
+    # Whether players and objects bump into it.
     can_collide: bool
+    # How many seconds into its clip a SkeletalMesh is now, the same on every screen; nil when it plays no clip, while the clip is still downloading, and always on a dedicated server (it never loads clips). Read-only. Errors when the entity is not a SkeletalMesh.
     clip_time: Optional[float]
+    # The collision layer the object is on ("Default" until you set it). Set it to the name of a layer made with Collision:CreateLayer, or to "Default" to take it off its layer. Only the objects of your place can be put on a layer, not players, vehicles or NPCs. Server only. (server only)
     collision_layer: str
+    # A mesh's tint as "#RRGGBB", multiplied into its materials; "#FFFFFF" is none. Setting it on the server changes it for everyone, players who join later included; on a client it only changes that client's view. Only materials uploaded with the place can be tinted: errors on an entity with none of those, or that is not a mesh.
     color: str
+    # Which dimension this belongs to (see Player.Dimension). A piece of the world (a placed piece, a spawned mesh, a clone, a light) at 0 is seen from every dimension, like the map; a vehicle, an NPC or a physics object at 0 is seen only by players at 0. A person, vehicle or physics object collides only within its dimension; a piece at another dimension is hidden there but still blocks everyone, so place copies apart. Set it right after spawning, in the same frame, and no other dimension ever receives it. Setting a vehicle's dimension takes its riders and its trailer with it. A piece of a level instance follows its copy (set LevelInstance.Dimension; setting it on the piece errors). On a large place, a dimension's script spawns (clones, spawned meshes, lights) reach all its players place-wide; characters, NPCs and vehicles keep their normal distance limits. Whole numbers 0 to 2147483647; errors past 256 dimensions in use at once. Setting it is server only; on a client it reads the piece's dimension, and for a vehicle, NPC or physics object this player's own (a client only has those of its dimension).
     dimension: float
+    # False once the entity has been destroyed.
     exists: bool
+    # Whether a World:CreateText text or a UI:CreateWorldPanel panel turns to face each player's camera (upright, turning about the vertical only). Off, it faces the way the entity's Rotation says. Errors on any other entity. Replicates like WorldText.
     face_camera: bool
+    # Whether a staff's telekinesis or a gravity gun may grab a physics entity (true unless a script sets it false). Set it to false for a prop that must stay where it is; a grab already holding it drops it. An entity with no physics block is never grabbable (false), and setting it on one errors. Set it on the server. On a client, a physics entity far from the player's views (its prop is not sent there) reads the value it was last seen with here, the place's when it never was.
     grabbable: bool
+    # Whether this machine holds the entity now: on a client of a large place, true while the entity stands here (scenery built, a clone made, a physics entity's body sent) or is always relevant; on the server and in a standalone game every entity is in range. A physics entity far from the player's views is not in range: a plain stand-in shows where it was last seen, and its Position, Mass, Anchored, Grabbable and PhysicsMaterial read what it was last seen with (1.93).
     in_range: bool
+    # The light's color as "#RRGGBB", the same format as Vehicles:SetPaintColor. Replicates like LightEnabled.
     light_color: str
+    # Whether the light shines. Setting it on the server changes it for everyone, players who join later included; on a client it only changes that client's view. Errors if the entity is not a light.
     light_enabled: bool
+    # A spot light's fully lit cone, in degrees, clamped to 0..90. Errors on other lights. Replicates like LightEnabled.
     light_inner_cone: float
+    # How bright the light is, in its own units: a place light keeps the units it was made with, a Lights:Spawn light uses candelas, and a directional light is a sun in sun units (1 is 32,768 lux; 3.5, a clear noon sun, is the default sun), except in an interior place, which has no sun, where it is a lamp in lux. Clamped to 0..100000 (0..200 for a directional light). Replicates like LightEnabled.
     light_intensity: float
+    # "Point", "Spot" or "Directional" when the entity is a light, nil for anything else. Read-only.
     light_kind: Optional[str]
+    # A spot light's outer cone, where its light fades to nothing, in degrees, clamped to 0..90. Errors on other lights. Replicates like LightEnabled.
     light_outer_cone: float
+    # How far a point or spot light reaches, in centimeters, clamped to 1..100000. Errors on a directional light. Replicates like LightEnabled.
     light_range: float
+    # A physics entity's mass in kg: the place's physics.mass, else computed from its collision. 0 for an entity with no physics block. Read-only. On a client, a physics entity far from the player's views (its prop is not sent there) reads the value it was last seen with here, the place's when it never was.
     mass: float
+    # The actor's label.
     name: str
+    # A physics entity's surface: "default", "rubber" (bouncy), "ice" (slippery), "metal", "wood" or "stone"; the place's physics.material (or Assets:Spawn's PhysicsMaterial) says how it starts. Set it on the server, anchored or not, and every player sees the change. nil for an entity with no physics block, and setting it on one errors, as does any other name. On a client, a physics entity far from the player's views (its prop is not sent there) reads the value it was last seen with here, the place's when it never was.
     physics_material: Optional[str]
+    # For a piece made by placing mode (a player placing it, or Placing:PlaceAsPlayer), the placer's UserId; nil for any other entity and on a client. Read only, and it survives saves.
     placed_by: Optional[str]
+    # World location in centimeters. Setting it on the server replicates to everyone; on a client it only changes that client's view. Setting it (or Rotation or Scale) on an entity the place did not mark dynamic is a script error; clones are always dynamic.
     position: Vector3
+    # Rotation in degrees as (pitch, yaw, roll).
     rotation: Vector3
+    # Scale (1, 1, 1 is normal size).
     scale: Vector3
+    # The id of a sound emitter's sound, to pass to Sounds:Play or Sounds:PlayMusic; nil for any other entity.
     sound_id: Optional[str]
+    # Sound emitters only: the emitter's volume, 0 to 2. Setting it from a server script changes it for every player.
     sound_volume: float
+    # How see-through a mesh is, from 0 (solid) to 1 (invisible); values outside are clamped. Replicates like Color. Only materials uploaded with the place can be made see-through: errors on an entity with none of those.
     transparency: float
+    # How fast the entity moves, in cm/s. Setting it (server only) replaces a physics entity's velocity, and does nothing while it is Anchored; setting it on an entity with no physics block errors.
     velocity: Vector3
+    # Whether it is drawn. Hidden entities still collide unless CanCollide is false.
     visible: bool
+    # The UI document a UI:CreateWorldPanel panel shows ("UI/scores.rml"), nil for any other entity. Read-only.
     world_panel_document: Optional[str]
+    # The words a text shows: one World:CreateText made, or a place's Text entity. nil for an entity that is not a text, so a script can ask. Setting it errors on an entity that is not a text, and on more than 512 characters. Set on the server, it changes for every player, players who join later included; on a client it changes only that client's view.
     world_text: Optional[str]
+    # A text's color as "#RRGGBB", the format Lights use. Errors on an entity that is not a text. Replicates like WorldText.
     world_text_color: str
+    # A text's letter height in cm, clamped to 1..2000. Errors on an entity that is not a text. Replicates like WorldText.
     world_text_size: float
+    # An attribute on this entity changed.
     attribute_changed: Signal
+    # A clip this side's script started with PlayClip on this SkeletalMesh ended. clipId is the AnimClip it played and reason says how: "completed" (a clip with Loop false played to its end and now holds its last frame), "stopped" (StopClip) or "replaced" (another PlayClip, the same clip replayed included; on a client, also any update from the server to this entity, which puts the server's clip back over the one this client's script played). A looping clip never completes, nor does one at PlayRate 0. Fires once per clip, on the next frame, for the scripts on the side that played it: a server script's clip on the server ("completed" when the clip has played out by the server's clock, the same moment every screen shows it end; a dedicated server reads each clip's length for this), a client script's clip on that client (in single player and on a listen server one machine runs both sides, so every script there hears it). Never fires for the place's own clip, and not once the entity is destroyed. Example: a door that opens and then lets players through: `door:PlayClip("door_open", {Loop = false}) door.ClipEnded:Connect(function(clip, reason) if reason == "completed" then doorway.CanCollide = false end end)`.
     clip_ended: Signal
+    # A physics entity started touching something (server only): another entity, a player's character, or nil for anything else. Fires once when a contact starts, not while it lasts, and at most a few dozen times a tick across the place. Only physics entities fire it. (server only)
     collided: Signal
+    # Something EntityTouched reported stopped touching this entity (moved away, or was destroyed), 0.15 s after it was last seen touching, or its player changed (see EntityTouched): the same other and player its EntityTouched gave. Never fires once this entity is destroyed: not fired when the zone itself is destroyed.
     entity_touch_ended: Signal
+    # Something that can move started touching this entity (overlapping it, or within 4 cm of it; a mover of another dimension than this entity never does, while one at dimension 0 is everyone's: see Entity.Dimension). other is what it was: a vehicle (always as its own Entity, the one Vehicles:Spawn or GetParked hands out; a car no script held yet, such as a place's parked car, becomes a script-held Entity this way, so Vehicles members and signals work on it, without counting towards the cars Vehicles:Spawn may make), with player the player driving it, nil while no player drives it (an NPC driver is not reported); a player's character on foot, with player that player; an NPC (its Entity, the same one NPC:GetEntity() returns), a physics entity, a clone or spawned entity, a placed piece, or a place entity marked "dynamic", each with player nil. Place entities that never move (not dynamic) are never reported. A character or NPC attached to anything (sitting in a vehicle's seat) is skipped: a player in a car comes in with the car, as its driver, and a passenger is not reported. Fires once when the contact starts, and EntityTouchEnded once when it has ended for 0.15 s. When the player changes while it lasts (someone gets into or out of a car that is inside this entity), EntityTouchEnded fires with the old player and EntityTouched again with the new one, in the same frame, so each EntityTouched pairs with one EntityTouchEnded with the same other and player; a player getting out inside it also starts their character's own contact. Touched is unchanged (players on foot only), so a script listening to both hears a player on foot on both. Only an entity a script listens on (EntityTouched or EntityTouchEnded) is checked, once a frame; it needs collision (an entity with CanCollide false, or collision "none", never fires). On a client it sees what that client sees. Example: a checkpoint that counts each player once, on foot or driving: `local passed = {} gate.EntityTouched:Connect(function(other, player) if player and not passed[player] then passed[player] = true print(player.Name, "crossed") end end)`.
     entity_touched: Signal
+    # A weapon struck this entity, on the server: a gun's shot (once per pellet), an arrow, spell, round or thrown weapon or shield that struck it directly, a swing of a melee weapon, staff, bow bash or the fists, or a beam (once per damage tick). For targets, crates, switches and cars: anything that is not a player's character or an NPC (those have Player.Damaged and NPC.Damaged). attacker is the player whose weapon it was (nil for an NPC's), toolId the weapon's Tool id, damage what the hit dealt (a gun's after its weak-spot multiplier and distance falloff; the entity itself has no health, so nothing is taken away), position where it struck, and bone the bone or part name the hit named, if any. A blast's splash does not fire it (only what a projectile struck directly), nor a prop flung by the gravity gun or a staff. The entity needs collision the weapon meets: shots, projectiles and beams strike any solid entity; a melee swing strikes only what swings already strike, which today leaves out placed scenery, anchored spawns and physics props. Only an entity a script listens on is checked. Example: `target.Hit:Connect(function(player, _, _, position) if player then score[player] = (score[player] or 0) + 1 end end)`. (server only) (server only)
     hit: Signal
+    # A player's character stopped touching this entity.
     touch_ended: Signal
+    # A player's character started touching this entity (on foot only: a player driving a vehicle fires EntityTouched, with the vehicle and that player). From 1.113 only a player who can see it touches it: an entity at dimension 0 (the shared world) is everyone's, any other only its own dimension's players' (see Entity.Dimension).
     touched: Signal
     def add_tag(self, tag: str, /) -> None:
         """Give the entity a tag (fires World:OnTagged handlers)."""
@@ -130,7 +174,7 @@ class Entity:
     def has_tag(self, tag: str, /) -> bool:
         """Whether the entity has this tag."""
         ...
-    def instances_in(self, min: Vector3, max: Vector3, /) -> list[Any]:
+    def instances_in(self, min: Vector3, max: Vector3, /) -> list[dict[str, Any]]:
         """Scatters only: the instances this Scatter generates inside the world-space box from `min` to `max` (x and y; z is ignored), as a list of {Position: Vector3, Rotation: Vector3 (pitch, yaw, roll degrees), Scale: number, Mesh: string}. It is the Scatter's whole stream, the same on the server and every client, whether or not any is in range or drawn (a client draws fewer on a low Foliage setting, and one of more than 200000 instances is drawn only around each player). The box is at most 200 m by 200 m and holds at most 2000 instances, and a script may call it 10 times a second; past any of these the call fails with a message. Errors when the entity is not a Scatter."""
         ...
     def is_visible_for(self, player: Player, /) -> bool:
@@ -190,117 +234,239 @@ class Entity:
 
 class Player:
     """A connected player."""
+    # How much of every hit the character shrugs off, as a percent from 0 (none, the default) to 100 (all of it). Armor works before the Shield and health. nil while the player has no character. Setting it (server only) clamps to 0..100 and lasts for the rest of the session, through respawns.
     armor: Optional[float]
+    # The item id of the avatar (body) the player has on, or nil before their look has arrived. Read-only. (server only)
     avatar: Optional[str]
+    # The seconds of air the character has left, from 0 to MaxBreath (it counts in small steps, the same on every machine, and moves only while BreathEnabled is true); nil while the player has no character. Setting it (server only) clamps to 0..MaxBreath and restarts the wait before it refills. Every new character starts full.
     breath: Optional[float]
+    # Whether the player can run out of air underwater (false unless a script turns it on, so swimming is free in places that never use it); nil while the player has no character. With it on, Breath drains one second a second while IsUnderwater, refills at the surface after BreathRegenDelay, and once it is gone the character takes DrownDamage every second until it surfaces or dies (Died then says "Drown"). Turning it on starts the breath full. Setting it (server only) lasts for the rest of the session, through respawns.
     breath_enabled: Optional[bool]
+    # How many seconds of breath come back each second at the surface (10 unless a script changes it); nil while the player has no character. Setting it (server only) clamps to 0..10000 and lasts for the rest of the session.
     breath_regen: Optional[float]
+    # How many seconds after the head comes out of the water before breath starts coming back (0.5 unless a script changes it); nil while the player has no character. Setting it (server only) clamps to 0..60 and lasts for the rest of the session.
     breath_regen_delay: Optional[float]
+    # The player's body in the world, or nil while respawning.
     character: Optional[Entity]
+    # Whether the player can vault, mantle and climb (true unless a script changes it); nil while the player has no character. Setting it (server only) to false makes the jump key only jump at a wall or ledge, and ends a vault or climb under way. Use it for obbies and parkour courses that must be walked the intended way. It lasts for the rest of the session, through respawns.
     climb_enabled: Optional[bool]
+    # Whether this player has Mantle's built-in combat moves: fists that punch and guard, and dodge and roll. false unless the place turns it on (settings.combat in the place file) or a script does. A weapon a script or a pickup gives the player works either way. Setting it (server only) lasts for the rest of the session, through respawns, until the script that set it stops, when the player goes back to the place's setting. DodgeEnabled stays a finer switch while this is on. Readable on the server and on that player's own client.
     combat_enabled: bool
+    # Whether the player can crouch or slide (true unless a script changes it); nil while the player has no character. Setting it (server only) to false stands a crouching player up and the crouch key does nothing until it is true again. It lasts for the rest of the session, through respawns.
     crouch_enabled: Optional[bool]
+    # How fast the character moves while crouched, in centimeters per second (165 unless a script changes it; it scales with WalkSpeed until you set it). nil while the player has no character. Setting it (server only) clamps to 0..1500 and lasts for the rest of the session, through respawns.
     crouch_speed: Optional[float]
+    # Which dimension this player is in: 0 (the shared world) by default. A player sees, hears and touches only the players, NPCs, vehicles, physics objects and world items in the same dimension, plus the world's pieces at 0 and the pieces set to this dimension. Putting a player in another dimension cuts them off from everyone else entirely: players in different dimensions never hear each other, and that includes Voice audiences a script set (SetAudience, a radio or a phone). Your own Voice rules still apply on top, so a script can mute more within a dimension but never un-mute across dimensions. Pieces of another dimension are hidden but still block, so put different rooms in different places (the same shell at the same spot is fine). Kept through respawn; a player who leaves and joins again starts at 0. Setting it while seated takes the player out of the seat first (move the vehicle with Entity.Dimension to take its riders along). Whole numbers 0 to 2147483647. Errors past 256 dimensions in use at once, or when the server can't keep one more dimension apart, changing nothing. Readable on every client; setting it is server only. Example: player.Dimension = 1000 + n puts a player in a room of their own.
     dimension: float
+    # Whether the player can dodge and roll (true unless a script changes it); nil while the player has no character. Setting it (server only) to false makes the dodge key (Left Alt, gamepad B tap) do nothing; a dodge already under way plays out. It lasts for the rest of the session, through respawns.
     dodge_enabled: Optional[bool]
+    # Whether the player gets one more jump in the air (false unless a script changes it); nil while the player has no character. The extra jump comes back when they land. It works in any play style, and out of one. Setting it (server only) lasts for the rest of the session, through respawns. The server checks the jump, and jump height still comes from JumpHeight.
     double_jump: Optional[bool]
+    # How much health a character out of breath loses each second, dealt once a second and tagged "Drown" (10 unless a script changes it). It goes past Armor and Shield, and nobody is credited for the kill. 0 lets a character stay under forever once its breath is gone. nil while the player has no character. Setting it (server only) clamps to 0..10000 and lasts for the rest of the session. Only counts while BreathEnabled is true.
     drown_damage: Optional[float]
+    # How much health a hard landing costs: this much for every 100 centimeters per second the character hits the ground faster than FallDamageSpeed. 0 (the default) means falls never hurt. The hit is dealt like any other, tagged "Fall" with no attacker: Armor and Shield take their share, Players:OnDamaging can change or block it, and Damaged and Died say "Fall". Falling into water deep enough to swim in never hurts (there is no landing); shallow water does. A Teleport keeps the speed of a fall, but only the speed gained after it counts. A Launch is a fall like any other: a jump pad that throws high hurts on the way down unless FallDamageSpeed is raised. nil while the player has no character. Setting it (server only) clamps to 0..10000 and lasts for the rest of the session, through respawns.
+    # Example: player.FallDamage = 5 -- a landing at 1700 cm/s costs (1700 - 1200) / 100 * 5 = 25 health
     fall_damage: Optional[float]
+    # The landing speed in centimeters per second from which a fall starts to hurt (1200 unless a script changes it: a drop of about 7 meters at normal gravity). Only counts while FallDamage is above 0. Landed's fallSpeed is the same measure. nil while the player has no character. Setting it (server only) clamps to 0..100000 and lasts for the rest of the session, through respawns.
     fall_damage_speed: Optional[float]
+    # How many seconds this player holds the attack to charge a punch fully: the place's settings.fists chargeSeconds (1 unless the place says) until a script sets it. nil while the player has no character. Setting it (server only) clamps to 0.1..10 and lasts for the rest of the session, through respawns.
+    fist_charge_seconds: Optional[float]
+    # How much health a plain punch of this player's bare hands costs: the place's settings.fists damage (20 unless the place says) until a script sets it. nil while the player has no character. Setting it (server only) clamps to 0..1000 and lasts for the rest of the session, through respawns. The fists punch only while CombatEnabled and ToolsEnabled are true. Knuckle weapons keep their own numbers.
+    # Example: player.FistDamage = 45 -- a boxer hits harder than everyone else
+    fist_damage: Optional[float]
+    # How many times FistDamage a fully charged punch does (hold the attack, then let go): the place's settings.fists heavyMultiplier (2 unless the place says) until a script sets it. nil while the player has no character. Setting it (server only) clamps to 1..10 and lasts for the rest of the session, through respawns.
+    fist_heavy_multiplier: Optional[float]
+    # How far this player's punches hit, in centimeters: the place's settings.fists reach (100 unless the place says) until a script sets it. nil while the player has no character. Setting it (server only) clamps to 30..1000 and lasts for the rest of the session, through respawns. The arms do not stretch: a long reach hits what the punch points at.
+    fist_reach: Optional[float]
+    # The gait mode a script gave the player: "Auto" (the default), "Walk", "Jog" or "Sprint"; nil while the player has no character. It is a toggle mode: once set, the character moves in that gait until it is changed, with the same speed, pose and animations, swimming stroke, Stamina use and Player.SprintStarted / SprintStopped events as when the matching key is used, and for every way of moving, ClickToMove of the top-down play style included. "Auto" leaves the gait to the player's keys as always (the walk toggle, how far the stick is pushed, the sprint key). "Walk" and "Jog" are the gait the character moves in with no key held: the walk toggle and the stick's depth stop mattering, and the player's sprint key still sprints on top, so set SprintEnabled to false to hold them to it. "Sprint" sprints whenever the character moves forward, whatever the keys do, and the character jogs while it cannot (moving backwards or sideways, SprintEnabled false, out of Stamina). A crouched or sliding character is never sprinting, and it takes the mode up again when it stands. WalkSpeed and SprintSpeed set how fast each gait is. Setting it (server only) takes the names in any capitals, fails on any other, and lasts for the rest of the session, through respawns.
     gait: Optional[str]
+    # Whether the player's gravity gun works (true unless a script changes it); nil while the player has no character. A gun whose weapon has a gravity block grabs the physics prop under the crosshair with left mouse and launches it with the next click. Setting it (server only) to false makes the gun do nothing, and drops what it holds. A staff's telekinesis keeps StaffExtraEnabled. It lasts for the rest of the session, through respawns.
     grab_enabled: Optional[bool]
+    # How strongly gravity pulls this player, as a multiple of the place's gravity (World.Gravity): 1 unless a script changes it, 0.25 falls a quarter as hard, 0 floats. nil while the player has no character. Jumps go higher under lower gravity; a JumpHeight a script set stays that height (the jump is slower instead), except with no gravity at all, where a jump leaves at the normal speed and keeps floating up. Setting it (server only) clamps to 0..10 and lasts for the rest of the session, through respawns. The player's own machine predicts with the same value, so moving stays smooth.
     gravity_scale: Optional[float]
+    # The character's health, from 0 to MaxHealth; nil while the player has no character. Weapons and TakeDamage lower this same value. Setting it (server only) clamps to 0..MaxHealth, and 0 kills the character with no killer. Setting it on a dead player, or one driving a vehicle, does nothing: use Respawn to bring a player back. While HealthEnabled is false, setting it to 0 does nothing and prints a warning to the script output.
     health: Optional[float]
+    # Whether this player has health: damage, death, and falling out of the map killing them. false unless the place turns it on (settings.health in the place file) or a script does. Setting it (server only) lasts for the rest of the session, through respawns, until the script that set it stops, when the player goes back to the place's setting. Armor and Shield only matter while it is on. While it is off nothing hurts the player (weapons, vehicles, crashes, drowning and TakeDamage do nothing), Kill and setting Health to 0 do nothing and print a warning to the script output, and falling out of the map moves the player to a spawn point with no death. Turning it on mid-game starts the player at full health. Readable on the server and on that player's own client.
     health_enabled: bool
+    # The id of the Tool in the player's hands (the id Backpack:GetTools lists); nil with bare hands, and while the player has no character. Readable on the server and on every client.
     held_tool_id: Optional[str]
+    # How full the character's hunger pool is, from 0 (empty: it hurts) to MaxHunger (it counts in small steps, and moves only while HungerEnabled is true). nil while the player has no character, and on any machine but the server and the player's own. Setting it (server only) clamps to 0..MaxHunger: that is how a script feeds the player. Every new character starts full.
     hunger: Optional[float]
+    # How much health the character loses each second while its Hunger is empty, dealt once a second and tagged "Hunger" (1 unless a script changes it). It goes past Armor and Shield, and nobody is credited for the kill. 0: an empty pool does no harm. nil while the player has no character, and on any machine but the server and the player's own. Setting it (server only) clamps to 0..10000 and lasts for the rest of the session, through respawns.
     hunger_damage: Optional[float]
+    # How much Hunger the character loses each second while HungerEnabled is true (0.1 unless a script changes it: a full pool of 100 lasts about 17 minutes). 0 holds it where it is. nil while the player has no character, and on any machine but the server and the player's own. Setting it (server only) clamps to 0..10000 and lasts for the rest of the session, through respawns.
     hunger_drain: Optional[float]
+    # Whether the player gets hungry (false unless a script turns it on, so places that never use it play as before). With it on, Hunger drains by HungerDrain every second, and once it is empty the character takes HungerDamage every second until something fills it again (Died then says "Hunger"): a script setting Hunger, or a consumable whose effect is hunger. Turning it on starts it full. nil while the player has no character, and on any machine but the server and the player's own. Setting it (server only) lasts for the rest of the session, through respawns. Mantle draws no bar for it: show it with your own UI.
     hunger_enabled: Optional[bool]
+    # Whether the player's own controls move and act for their character (true unless a script changes it); nil while the player has no character. Setting it (server only) to false stops moving, looking around, aiming, jumping, crouching, dodging, climbing, using tools and entering or driving vehicles: the keys and the pad do nothing for the character, and a key held at the time is let go. The menu (Esc, Start), chat, push to talk, the leaderboard and script UI still work, and so do the place's own Input bindings, so a cutscene can still be skipped with a key. Scripts can still move the character (Teleport, Launch; Player:Jump is refused while it is false). A player driving a vehicle can neither drive nor get out while it is false: the controls go to rest. Turning it off (or on) mid-move can cost the player's own machine one round trip of corrected movement, as ToolsEnabled does. It lasts for the rest of the session, through respawns. Use it for cutscenes, stuns and freezes, and intro sequences.
     input_enabled: Optional[bool]
+    # Whether the character is crouched right now (by the key, a slide or ForceCrouch). nil while the player has no character. Read-only.
     is_crouched: Optional[bool]
+    # Whether the character is standing on the ground right now (walking, running or crouched; not in the air, swimming, climbing or seated). nil while the player has no character. Read-only, on the server and every client.
     is_grounded: Optional[bool]
+    # Whether the character is limp on the ground right now: from Ragdoll, or a hard hit, a blast or being thrown off a vehicle knocked it down. nil while the player has no character. Read-only.
     is_ragdolled: Optional[bool]
+    # Whether the character is sprinting right now: sprinting because the sprint key is held or because Gait is "Sprint", and moving forward fast enough. nil while the player has no character. Read-only.
     is_sprinting: Optional[bool]
+    # Whether the character is swimming in water right now (wading in the shallows is not swimming). nil while the player has no character. Read-only.
     is_swimming: Optional[bool]
+    # Whether the character is swimming with its head under the surface right now: the test breath uses. nil while the player has no character. Read-only.
     is_underwater: Optional[bool]
+    # How high the character's jump rises, in centimeters (about 90 under normal gravity unless a script changes it). nil while the player has no character. Setting it (server only) clamps to 0..1000 and lasts for the rest of the session, through respawns; 0 stops ordinary jumps.
     jump_height: Optional[float]
+    # How much stamina a jump costs (0 unless a script changes it, so jumping is free); with a cost, a character with less stamina than that cannot jump. nil while the player has no character. Setting it (server only) clamps to 0..10000 and lasts for the rest of the session. Only counts while StaminaEnabled is true.
     jump_stamina_cost: Optional[float]
+    # How many seconds the character can stay underwater on a full breath (20 unless a script changes it); nil while the player has no character. Setting it (server only) clamps to 1..3600 and lasts for the rest of the session, through respawns. Lowering it below Breath lowers Breath too; raising it does not refill.
     max_breath: Optional[float]
+    # The most health the character can have (100 unless a script changes it); nil while the player has no character. Setting it (server only) clamps to 1..10000 and lasts for the rest of the session: every respawn starts with full health at this maximum. Lowering it below Health lowers Health too; raising it does not heal.
     max_health: Optional[float]
+    # The full hunger pool (100 unless a script changes it). nil while the player has no character, and on any machine but the server and the player's own. Setting it (server only) clamps to 1..10000 and lasts for the rest of the session, through respawns. Lowering it below Hunger lowers Hunger too; raising it keeps a full pool full.
     max_hunger: Optional[float]
+    # The size of the shield pool (0, no shield, unless a script changes it); nil while the player has no character. Setting it (server only) clamps to 0..10000 and lasts for the rest of the session. A shield above the new size drops to it; raising an existing shield does not fill the pool (set Shield for that), but giving a shield to a player who had none starts it full.
     max_shield: Optional[float]
+    # The most stamina the character can have (100 unless a script changes it); nil while the player has no character. Setting it (server only) clamps to 1..10000 and lasts for the rest of the session, through respawns. Lowering it below Stamina lowers Stamina too; raising it does not refill.
     max_stamina: Optional[float]
+    # The full thirst pool (100 unless a script changes it). nil while the player has no character, and on any machine but the server and the player's own. Setting it (server only) clamps to 1..10000 and lasts for the rest of the session, through respawns. Lowering it below Thirst lowers Thirst too; raising it keeps a full pool full.
     max_thirst: Optional[float]
+    # The player's Epic display name.
     name: str
+    # The player's round-trip time to the server in milliseconds, a whole number. Read-only. Works on the server and every client, for any player. It is the average of the last few seconds, updated about once a second; on another player's client it arrives with that player's replication, in 4 ms steps and at most 1020 (about 1100 elsewhere). 0 when there is no network in between (single player, a listen server's own player) or before the first measurement, and when the player has left. Example: label.Text = player.Ping .. " ms"
     ping: float
+    # The name, in the place's avatarStorage, of the Custom avatar the player is right now (put on with SetAvatar), or nil when they are their own avatar. Read-only. Readable on the server and on every client.
     place_avatar: Optional[str]
+    # The play style this player has now, "Default", "TopDown" or "SideScroll", whether it came from the place's settings.playStyle or a script's SetPlayStyle. Read-only. Readable on the server and on that player's own client.
     play_style: str
+    # The options in effect for this player's play style, with defaults filled in, or nil for "Default", which has none. Read-only. Readable on the server and on that player's own client. TopDown fills MinDistance to HideWalls; SideScroll fills Path (when you gave none, the two points of the line through the character, 1 km apart, with Z 0), Height and LookAhead, and Bounds only when set.
     play_style_options: Optional[dict[str, Any]]
+    # Where the player's character is.
     position: Optional[Vector3]
+    # Seconds the character must go without being hurt before health and shield start coming back (5 unless a script changes it); nil while the player has no character. Setting it (server only) clamps to 0..60 and lasts for the rest of the session.
     regen_delay: Optional[float]
+    # Health the character gets back per second once RegenDelay seconds have passed since it was last hurt (0, no regeneration, unless a script changes it); nil while the player has no character. Setting it (server only) clamps to 0..1000 and lasts for the rest of the session.
     regen_rate: Optional[float]
+    # The finger the player's ring (the "acc_ring" slot) is on: "thumb_l", "index_l", "middle_l", "ring_l", "pinky_l", "thumb_r", "index_r", "middle_r", "ring_r" or "pinky_r"; nil when no ring is worn or their look has not arrived. Read-only. (server only)
     ring_finger: Optional[str]
+    # The character's shield: a pool that soaks up damage (after Armor) before health is touched. 0 to MaxShield; nil while the player has no character. Setting it (server only) changes the pool now and clamps to 0..MaxShield; every respawn starts with it full.
     shield: Optional[float]
+    # Shield the character gets back per second after the same RegenDelay (0, none, unless a script changes it); nil while the player has no character. Setting it (server only) clamps to 0..1000 and lasts for the rest of the session.
     shield_regen_rate: Optional[float]
+    # Whether the player can sprint (true unless a script changes it); nil while the player has no character. Setting it (server only) to false stops a sprint at once and the sprint key does nothing until it is true again. It lasts for the rest of the session, through respawns.
     sprint_enabled: Optional[bool]
+    # How fast the character sprints, in centimeters per second (585 unless a script changes it; it scales with WalkSpeed until you set it). nil while the player has no character. Setting it (server only) clamps to 0..1500 and lasts for the rest of the session, through respawns.
     sprint_speed: Optional[float]
+    # Whether the player's staff extra works (true unless a script changes it); nil while the player has no character. A staff whose weapon names an extra (telekinesis, blink, heal, dash or levitate) uses it on Q (gamepad D-pad up). Setting it (server only) to false makes Q do nothing, and ends an extra under way: a held prop or player is dropped, a float ends and the body falls, a dash ends, a blink or heal is canceled. Use it for a safe zone or a cutscene. It lasts for the rest of the session, through respawns.
     staff_extra_enabled: Optional[bool]
+    # The stamina the character has left, from 0 to MaxStamina (it counts in small steps, the same on every machine, and moves only while StaminaEnabled is true); nil while the player has no character. Setting it (server only) clamps to 0..MaxStamina. Every new character starts full.
     stamina: Optional[float]
+    # How much stamina sprinting uses each second (20 unless a script changes it); nil while the player has no character. Setting it (server only) clamps to 0..10000 and lasts for the rest of the session.
     stamina_drain: Optional[float]
+    # Whether the player has a stamina pool (false unless a script turns it on, so places that never use it play as before); nil while the player has no character. With it on, sprinting drains Stamina, Stamina refills after a short rest, a sprint stops at zero and cannot restart until a tenth of MaxStamina has come back, and jumping can cost JumpStaminaCost. Turning it on starts the pool full. Setting it (server only) lasts for the rest of the session, through respawns.
     stamina_enabled: Optional[bool]
+    # How much stamina comes back each second once the character has rested (15 unless a script changes it); nil while the player has no character. Setting it (server only) clamps to 0..10000 and lasts for the rest of the session.
     stamina_regen: Optional[float]
+    # How many seconds after sprinting (or a jump that cost stamina) before stamina starts coming back (1 unless a script changes it); nil while the player has no character. Setting it (server only) clamps to 0..60 and lasts for the rest of the session.
     stamina_regen_delay: Optional[float]
+    # The name of the team the player is on, or nil for none. Setting it (server only) puts the player on that team, which must exist (Teams:Create); set nil to take them off. Fires Teams.PlayerTeamChanged. Team membership replicates, so client scripts can read it, and it lasts while the player is in the session.
     team: Optional[str]
+    # How full the character's thirst pool is, from 0 (empty: it hurts) to MaxThirst (it counts in small steps, and moves only while ThirstEnabled is true). nil while the player has no character, and on any machine but the server and the player's own. Setting it (server only) clamps to 0..MaxThirst: that is how a script feeds the player. Every new character starts full.
     thirst: Optional[float]
+    # How much health the character loses each second while its Thirst is empty, dealt once a second and tagged "Thirst" (1 unless a script changes it). It goes past Armor and Shield, and nobody is credited for the kill. 0: an empty pool does no harm. nil while the player has no character, and on any machine but the server and the player's own. Setting it (server only) clamps to 0..10000 and lasts for the rest of the session, through respawns.
     thirst_damage: Optional[float]
+    # How much Thirst the character loses each second while ThirstEnabled is true (0.1 unless a script changes it: a full pool of 100 lasts about 17 minutes). 0 holds it where it is. nil while the player has no character, and on any machine but the server and the player's own. Setting it (server only) clamps to 0..10000 and lasts for the rest of the session, through respawns.
     thirst_drain: Optional[float]
+    # Whether the player gets thirsty (false unless a script turns it on, so places that never use it play as before). With it on, Thirst drains by ThirstDrain every second, and once it is empty the character takes ThirstDamage every second until something fills it again (Died then says "Thirst"): a script setting Thirst, or a consumable whose effect is thirst. Turning it on starts it full. nil while the player has no character, and on any machine but the server and the player's own. Setting it (server only) lasts for the rest of the session, through respawns. Mantle draws no bar for it: show it with your own UI.
     thirst_enabled: Optional[bool]
+    # Whether the player can use their tools (true unless a script changes it); nil while the player has no character. Setting it (server only) to false puts the tool in hand away and leaves the hands empty: no attacking, guarding, firing, reloading, using an item, drawing a tool or switching tools, the built-in fists included. The tools stay in the Backpack, and a tool a script or pickup gives meanwhile goes into the Backpack without coming to hand. Setting it back to true gives back the tool it put away (if the hands are still empty). The dodge is not a tool: DodgeEnabled and CombatEnabled keep it. The fists punch only while both CombatEnabled and ToolsEnabled are true. Use it for safe zones, lobbies and cutscenes. It lasts for the rest of the session, through respawns.
     tools_enabled: Optional[bool]
+    # Whether the player has their worn top tucked in under their bottoms (their Tuck in switch in the avatar editor, off by default). false when no top is worn or their look has not arrived. A top its creator made untuckable stays out whatever this says. Read-only. (server only)
     top_tucked: bool
+    # The player's verified Mantle account id (a plain UUID).
     user_id: str
+    # How fast the character runs, in centimeters per second (375 unless a script changes it); walking, sprinting and crouching scale with it. nil while the player has no character. Setting it (server only) clamps to 0..1500 and lasts for the rest of the session, through respawns; 0 stops the character moving.
     walk_speed: Optional[float]
+    # Whether pressing jump in the air while pushing into a wall within 50 cm bounces the player off it (false unless a script changes it); nil while the player has no character. The bounce sends them 5 m/s away from the wall and 1.4 times the jump speed up, and walking input is ignored for 0.3 s so it keeps its speed. A wall can be jumped from once until the player lands or bounces off a different one. It works in any play style, and out of one. Setting it (server only) lasts for the rest of the session, through respawns.
     wall_jump: Optional[bool]
+    # How deep the water is where the character stands: how far the water's resting surface (waves left out) is above its feet, in centimeters. 0 on dry ground, through a climb or vault, while ragdolled, and while it sits in a seat (a car or boat), however deep the water around the seat is. A swimmer reads the depth over its feet, not the depth to the bottom. nil while the player has no character. Read-only. About 100 is waist deep on a standard character.
     water_depth: Optional[float]
+    # What the player is wearing: slot name ("hair", "top", "footwear", "socks", "legwear", "outerwear", "gloves", "acc_hat", ..., "acc_eyes", "acc_ear_l", "acc_ear_r", "acc_nose", "acc_wrist_l", "acc_wrist_r", "acc_ring") to item id. Empty when nothing is worn or their look has not arrived. Read-only; a fresh table on every read. Player.TopTucked and Player.RingFinger say how the top and the ring are worn. (server only)
     wearing: dict[str, Any]
+    # The ammo state of the player's held weapon changed: a shot, a reload starting or finishing, a pickup, a different Tool in the hands, or an attachment or stat change that resized the magazine. Fires on the server and on every client, at most once per frame per player; read the numbers with Player:GetAmmo.
     ammo_changed: Signal
+    # An attribute on this player changed (value is nil when removed). Fires on the server and on every client. When the player leaves, their attributes go with them: the server doesn't fire it then, but a client may fire it with nil for each one.
     attribute_changed: Signal
+    # The character's Breath changed: holding it underwater, getting it back at the surface or a script setting it. It reports steps of about half a percent of MaxBreath, not every frame. Fires on the server and on every client while BreathEnabled is true.
     breath_changed: Signal
+    # The character's Breath is full again after it had used some. Fires on the server and on every client.
     breath_restored: Signal
+    # The player has a fresh character, ready for weapons, attributes or a teleport: the first one when they join (or when Player:Spawn gives it), and every one after a death, Player:Respawn or Player:Spawn. character is the same Entity as Player.Character. Fires on the server, the tick after the character appears and after PlayerAdded for a player who just joined. Players:OnCharacter also covers characters that already exist. (server only)
     character_added: Signal
+    # A clip PlayClip started on the player ended, on the server. clip is the name you gave. reason is "finished" (it played out), "stopped" (StopClip), "replaced" (a new PlayClip, an emote, or a change of body: another avatar, or their own again), "moved" (StopOnMove and the player moved), "action" (death, a seat or a knockdown took the body; an attack, reload or aim; a climb, vault, dodge or hit reaction ended a full-body clip), "failed" (a clip still downloading when it was played never arrived, or was made for another skeleton) or "removed" (the player left or their character was replaced). A looping clip never finishes. (server only)
     clip_ended: Signal
+    # A clip PlayClip started on the player crossed a marker its creator put in it, on the server, at the time the marker was set (a loop fires it every pass). name is the marker: "impact", the moment a swing lands. A slot, an extra, a place clip or a pack clip fires it when its creator set an "impact" marker in it (a built-in clip has none). Footstep markers stay on the player's own machine and fire nothing. (server only)
     clip_event: Signal
+    # The character crouched (the key, a slide or ForceCrouch). Fires on the server and on every client.
     crouch_started: Signal
+    # The character stood up from a crouch. Fires on the server and on every client.
     crouch_stopped: Signal
+    # The character was hurt, on the server. amount is what got through Armor (the Shield and health took it between them), so a hit the shield soaked up still counts; a killing hit fires Damaged first and then Died. damageType is the hit's tag ("Bullet", "Melee", "Explosion", ..., or your own) and attacker the player who dealt it, or nil. weapon is the Tool id of the weapon that dealt the hit and round the name of the round loaded on it when it fired (Backpack:SetRound), so a script can tell a fire arrow from a plain one; both nil for a hit that was not a weapon's, round nil for a weapon with none loaded (weapon and round: script API 1.77). bone is the bone the hit struck (a melee swing: the bone nearest where it landed) and region its body part ("Head", "Body" or "Limb"); both nil for a hit that named no bone, such as a blast, a car or a script's (script API 1.113). Not fired for a hit a held guard blocked, friendly fire that was switched off, a hit Players:OnDamaging blocked, or Health set directly. (server only)
     damaged: Signal
+    # The character's Thirst reached 0: from now on it takes ThirstDamage every second until something fills it. Fires on the server and on the player's own machine.
     dehydrated: Signal
+    # The player's character died, on the server and on every client. killer is the player whose damage finished it (a weapon, or TakeDamage with a source); nil for falling out of the world, Kill, Health set to 0, or their own damage. damageType is the tag of the killing hit ("Bullet", "Melee", "Explosion", ..., or your own); "Generic" when nothing named one.
     died: Signal
+    # The player's dimension changed (Player.Dimension, or a vehicle they ride moved with Entity.Dimension). Fires on the server and on every client; old and new are the dimensions.
     dimension_changed: Signal
+    # The player dodged (roll false: one tap of the dodge key) or rolled (roll true: a double tap), on the server, as it starts. For the first half second of it nothing hurts them. DodgeEnabled false stops the key; a firearm, or a weapon with no dodge animation, never dodges. (server only)
     dodged: Signal
+    # The player's telekinesis let go of what it lifted, on the server. how is "thrown" (left mouse threw it along the crosshair; a player or an NPC: the way the movement keys point), "slammed" (Q again drove it into the ground), "choked" (a player or an NPC only: Q held half a second) or "dropped" (the hold ran out: 5 seconds for a prop, 3 for a player or an NPC; or a stun, a knockdown, a dodge, a hit on the caster while holding a player or an NPC, putting the staff away, StaffExtraEnabled false, anchoring the prop, NPC.Liftable false, or the target's own death or knockdown ended it). target is nil once the prop, player or NPC is gone. 1.55: a gravity gun's let-go fires it too, with how "launch" (left mouse threw the prop), "drop" (right mouse let it fall) or the reason the hold ended: "timeout", "holstered", "removed", "dead", "hit", "too_far", "lost" (the prop was destroyed or anchored), "not_grabbable", "disabled" (GrabEnabled false), or the holder's stun, knockdown, swimming or seat. 1.87: physics mode's let-go fires it too (via "physics_mode"), with how "thrown" (left mouse threw the prop), "dropped" (right mouse let it fall), "forced" (PhysicsMode:ForceDrop, from any of the three), "stopped" (PhysicsMode:Stop), "physics_mode" (PhysicsMode:Start ended a gun's or staff's hold), "hit" (the holder was hit), "stood_on" (the holder stands on the prop), "too_far", "too_heavy" (a second PhysicsMode:Start lowered MaxMass below the prop's mass), "lost" (the prop was destroyed or anchored), "not_grabbable", or the holder's stun, knockdown, swimming, seat or death. via is "physics_mode", "gravity_gun" or "telekinesis" and ends the arguments; a handler that takes fewer is unchanged). (server only)
     dropped: Signal
+    # The character stepped, fell, jumped or swam into water: its feet went in (WaterDepth past 2 cm), wading included, or it started swimming. It fires again only after LeftWater. Getting out of a seat into the water fires it too, and so does a new character that spawns in water. Fires on the server and on every client (each from its own copy of the character, so a client can hear it a moment before or after the server, and rarely an extra EnteredWater and LeftWater pair at the edge of a swim). On a client, another player's signals start over when that player comes into view: one already in the water then fires EnteredWater there, and one that goes out of view fires no LeftWater. Use it for a splash, a wet look or a zone rule.
     entered_water: Signal
+    # A grab the player tried was refused, on the server: they pressed to grab (physics mode's left mouse, the gravity gun's, or a staff's Q) and nothing was lifted. target is the Entity the aim was on, nil when there was none (or it has no Entity). reason is "cooldown", "busy" (another grab of theirs already holds a prop), "no_target" (the aim is on nothing in reach), "no_aim" (there was no aim to use), "character" (a player or an NPC; physics mode and the gun refuse them), "not_a_prop" (a vehicle or anything that is not a physics prop), "anchored", "too_heavy", "too_far", "held" (another player holds it), "not_grabbable" (Entity.Grabbable is false), or the holder's own state, for example "disabled", "dead", "stunned", "knocked_down", "swimming", "seated", "sliding" or "traversing". via is "physics_mode", "gravity_gun" or "telekinesis". A press that does nothing for another reason (a swing under way, no extra) is not reported. (server only)
     grab_refused: Signal
+    # The character's health changed: damage, healing, Health set, or a respawn's refill. Fires on the server and on every client.
     health_changed: Signal
+    # The character's Hunger changed: draining, a script setting it or a consumable filling it. It reports steps of about half a percent of MaxHunger, not every frame. Fires on the server and on the player's own machine.
     hunger_changed: Signal
+    # The character jumped: the jump key, Player:Jump, a double jump or a wall jump (a Launch is not a jump). Fires on the server and on the player's own client, not on other players' clients.
     jumped: Signal
+    # The character came down onto the ground after being in the air (a jump, a fall, a Launch). fallSpeed is how fast it was falling as it hit, in centimeters per second (FallDamageSpeed is the same measure). Not fired for landing in water. Fires on the server and on the player's own client, not on other players' clients.
     landed: Signal
+    # The character's feet came out of the water (WaterDepth back to 0 and not swimming), or it sat in a seat. A climb or vault out of the water reports it when the character lands on dry ground. A character that dies in the water reports nothing more; its next one starts dry. Fires on the server and on every client.
     left_water: Signal
+    # The player's telekinesis lifted target, on the server: a physics prop that is not anchored (anchor a prop to keep it safe), another player (their character's Entity; a staff whose liftPlayers is false lifts no players), or a script NPC (its Entity: NPCs:FromEntity gives the NPC; NPC.Liftable false keeps one safe). target is nil for a prop scripts have no Entity for. Dropped follows when they let it go. 1.55: a gravity gun's grab fires it too (a physics prop only; Entity.Grabbable false keeps a prop safe from the gun and the staff alike). 1.87: via says which grab it was: "physics_mode" (PhysicsMode:Start), "gravity_gun" or "telekinesis" (a staff). A handler that takes fewer arguments is unchanged. (server only)
     lifted: Signal
+    # The character's Breath reached 0: from now on it takes DrownDamage every second until it surfaces. Fires on the server and on every client.
     out_of_breath: Signal
+    # The player's guard parried a melee hit, on the server: the hit landed in the first 0.3 seconds after they raised the guard (once per raise, and only when the guard had been down for half a second before it). The hit does no damage, and the attacker is thrown back and cannot attack, block or dodge until they recover. attacker is the player whose swing was parried, nil when it has none. Guns, spells and explosions are never parried. (server only)
     parried: Signal
+    # The character was knocked down (Ragdoll, a hard hit, a blast, or being thrown off a vehicle). Fires on the server and on every client.
     ragdolled: Signal
+    # A knocked-down character stood back up (its time ended or Recover was called). It does not fire if the character died while down: Died does. Fires on the server and on every client.
     recovered: Signal
+    # The player got a fresh character after a death or a Respawn call, on the server. Not fired for the first character a player gets when they join. (server only)
     respawned: Signal
+    # The round loaded on the player's held gun or bow changed: a script loaded or cleared it, a different Tool with another round came into the hands, or a dropped weapon was picked up with its round. Fires on the server and on every client, at most once per frame per player; read it with Player:GetRound.
     round_changed: Signal
+    # The character started sprinting. Fires on the server and on every client.
     sprint_started: Signal
+    # The character stopped sprinting: the key let go, stamina ran out, SprintEnabled turned off, or it stopped moving. Fires on the server and on every client.
     sprint_stopped: Signal
+    # The player used their staff's extra on Q (gamepad D-pad up), on the server, as it starts. extra is the weapon's extra: "telekinesis", "blink", "heal", "dash" or "levitate" (a press that ends a float fires nothing). Not fired for a press that did nothing (StaffExtraEnabled false, the cooldown, nothing to lift, nowhere to blink to, full health, stunned, knocked down, swimming, sliding, seated or in a vehicle). (server only)
     staff_extra_used: Signal
+    # The character's Stamina changed: sprinting, resting, a jump's cost or a script setting it. It reports steps of about half a percent of MaxStamina, not every frame. Fires on the server and on every client while StaminaEnabled is true.
     stamina_changed: Signal
+    # The character's Hunger reached 0: from now on it takes HungerDamage every second until something fills it. Fires on the server and on the player's own machine.
     starving: Signal
+    # The player's stun is over, on the server: it ran out, or a knockdown, a death or putting the weapon away ended it early. (server only)
     stun_ended: Signal
+    # The player's guard was broken into a stun, on the server: until StunEnded they cannot move, attack or block, but can still look around, and hits still hurt them. A weapon whose stunSeconds is 0, or a hold with no stun animation, breaks the guard without a stun and does not fire this. (server only)
     stunned: Signal
+    # The character's head came back out of the water after WentUnderwater (IsUnderwater turned false), or it left the water or sat in a seat while under. Always before LeftWater. Fires on the server and on every client.
     surfaced: Signal
+    # The character's Thirst changed: draining, a script setting it or a consumable filling it. It reports steps of about half a percent of MaxThirst, not every frame. Fires on the server and on the player's own machine.
     thirst_changed: Signal
+    # The swimming character's head went under the surface: IsUnderwater turned true, the moment Breath starts draining when BreathEnabled is on. Always after EnteredWater. Fires on the server and on every client. Use it for an underwater sound, a screen tint or a drowning timer of your own.
     went_underwater: Signal
     def fade_screen(self, options: Optional[dict[str, Any]] = ..., /) -> None:
         """Fade this player's screen to a color and back (server only), as Camera:Fade does on their own client: player:FadeScreen({To = 1, Duration = 0.4, Audio = true}), move them, then player:FadeScreen({To = 0}). options: To (how covered the screen ends, 0 clear to 1 solid color, default 1), Duration (seconds, 0 to 60, default 0.5; 0 cuts), Color ('#RRGGBB', default black), Audio (default false: true turns all in-game sound down with the picture, all the way at 1; voice chat is not faded; a later fade back toward clear brings the sound up with the picture) and Hold (default true: the screen stays at To once there; false clears it when the fade ends, for a flash). The fade runs from wherever the screen is now, so a fade back in started halfway through a fade out turns back without a jump, and a new fade replaces the last one, its color at once. A fade ending at 0 clears the screen and the sound. Only the 3D picture fades: the HUD, script UI (labels placed in the world included) and the Esc menu draw over it and stay usable. It is kept through a respawn (so a fade can cover one) and clears at once when the script that made it stops. An unknown option or a value of the wrong type is an error that names it. The player's client scripts can fade too; the last fade wins. Does nothing for a player who has left."""
@@ -361,7 +527,7 @@ Example: player:Launch(Vector3.new(0, 0, 1500), {OverrideZ = true})"""
         """Give the player the crouch key back after ForceCrouch. Returns false when the player has no character on foot."""
         ...
     def respawn(self, position: Optional[Vector3] = ..., /) -> bool:
-        """Give the player a fresh character with full health right now, alive or dead: at position when given, otherwise at the spawn point the place's respawn mode picks. The old character (or a corpse waiting for its respawn) is removed. Returns false when the player is driving a vehicle (eject them first) or cannot be spawned."""
+        """Give the player a fresh character with full health right now, alive or dead: at position when given, otherwise at the spawn point the place's respawn mode picks. The old character (or a corpse waiting for its respawn) is removed. Returns false when the player is driving a vehicle (eject them first) or cannot be spawned, and, changing nothing, when position is outside the world (below the kill floor or past its edge)."""
         ...
     def set_attribute(self, name: str, value: Any, /) -> None:
         """Store a custom value on the player (numbers, strings, booleans, Vector3, tables); nil removes it. It lasts the player's whole session, through respawns, and every client can read it, so it suits coins, level, class or a team for a HUD or nameplate. Up to 64 per player, about 2 KB each (name included), and they count toward the place's State limits. Errors on a function or anything else that can't be sent to clients, on a table nested more than 16 levels, or past a limit. Example: player:SetAttribute('coins', 10)"""
@@ -391,6 +557,7 @@ TopDown options: Distance (cm from the character, default 1400), MinDistance and
 
 class Connection:
     """Returned by Signal:Connect; call Disconnect to stop listening."""
+    # False once disconnected.
     connected: bool
     def disconnect(self) -> None:
         """Stop calling the handler."""
@@ -398,11 +565,17 @@ class Connection:
 
 class Remote:
     """A named network event between server and clients."""
+    # How many seconds InvokeServer and InvokeClient on this remote wait for an answer before raising an error: 10 unless you set it, from 0.1 to 60 (a value outside is clamped). Each machine keeps its own: a client script sets its own calls' timeout, a server script the server's.
     invoke_timeout: float
+    # The remote's name.
     name: str
+    # The function that answers the server's InvokeClient on this remote, called handler(...) with the arguments the server sent; what it returns goes back to the server. It may wait. An error it raises reaches the server as an error. One handler per remote: setting it again replaces the last one, and nil removes it. Example: Net:Remote("Ask").OnClientInvoke = function(question) return "yes" end (client only)
     on_client_invoke: Callable[..., Any]
+    # The function that answers InvokeServer on this remote, called handler(player, ...) with the arguments the client sent; what it returns goes back to the caller. It may wait (task.wait, a DataStore read), and the caller waits too, up to its timeout. An error it raises reaches the caller as an error and is reported here as well. One handler per remote: setting it again replaces the last one, and nil removes it. It stops answering when its script stops. Calls that arrive while none is set wait for one, as long as their caller waits; a handler that finishes after its caller gave up still ran. The arguments come from the player: check them. Example: Net:Remote("Shop").OnServerInvoke = function(player, item) return prices[item] end (server only)
     on_server_invoke: Callable[..., Any]
+    # The server fired this remote to this player (client only). (client only)
     on_client_event: Signal
+    # A client fired this remote (server only). (server only)
     on_server_event: Signal
     def fire_all_clients(self, *args: Any) -> None:
         """Send arguments to every player's OnClientEvent handlers."""
@@ -422,6 +595,7 @@ class Remote:
 
 class Constraint:
     """One joint between physics entities, from Constraints:Create or Constraints:FromEntity (server only)."""
+    # The joint broke: something pulled it harder than its BreakForce. Fires once, on the server; the entities move freely from then on. (server only)
     broken: Signal
     def destroy(self) -> None:
         """Remove the joint for good: the entities move freely again, and Broken never fires. A joint a script made also goes when every script restarts."""
@@ -435,19 +609,30 @@ class Constraint:
 
 class Crowd:
     """One CrowdSpawner's ambient crowd, from Crowds:Get (server only). A backdrop or cinematic crowd, not a gameplay one: use script NPCs for anything players interact with."""
+    # How much of the spawner's crowd walks, from 0 (nobody) to 1 (the full count the place set, the default). 0.5 of a crowd of 40 is 20 people. (server only)
     density: float
+    # Whether the crowd walks at all. Starts as the spawner's own enabled setting; false removes every one of its people. (server only)
     enabled: bool
+    # True freezes every one of the crowd's people where they stand, the same moment for everyone; false lets them walk on from there. (server only)
     paused: bool
+    # The whole number every player's crowd is made from, 0 to 2147483647. Starts as the spawner's own seed; another seed is another crowd: as many people, on the same lanes, but other people in other places. (server only)
     seed: float
 
 class LevelInstance:
     """A copy of one of the place's prefabs, from Assets:SpawnLevel. Its pieces are ordinary entities."""
+    # Which dimension this copy belongs to (Assets:SpawnLevel's Dimension option sets it at the start). At 0 every dimension sees it, like the map; at another number only that dimension's players get it (and inside that, For still narrows it). Every piece follows: a machine that leaves the copy's dimension takes it down, one that enters builds it. Its walls still block everyone on the server, so put copies of different dimensions apart (the same shell at the same spot is fine). Setting it is server only.
     dimension: float
+    # This copy's id, the same on every machine. Read-only.
     id: str
+    # True once every piece is built on this machine.
     is_loaded: bool
+    # The prefab's name, as passed to Assets:SpawnLevel. Read-only.
     name: str
+    # Where its pivot stands, in centimeters. Read-only.
     position: Vector3
+    # Its pivot's rotation in degrees (pitch, yaw, roll). Read-only.
     rotation: Vector3
+    # Fires once every piece is built on this machine (changes a script made to its pieces before then are in place too). Move a player in after it, or they may fall before the floor is there. It fires once: check IsLoaded before you wait for it.
     loaded: Signal
     def destroy(self) -> None:
         """Remove it and every piece of it, for everyone. Players inside are not moved: teleport them out first, or they fall. Handles to its pieces stop working."""
@@ -494,34 +679,60 @@ class Marker:
 
 class NPC:
     """A character NPCs:Spawn made. The server walks and animates it; every player sees it."""
+    # How much of every hit the NPC shrugs off, as a percent from 0 (none, the default) to 100 (all of it), as Player.Armor. Armor works before the Shield and health. Setting it (server only) clamps to 0..100 and lasts through Respawn. (server only)
     armor: float
+    # False once the NPC has been destroyed (Destroy, Entity:Destroy, or it fell out of the world). (server only)
     exists: bool
+    # The NPC's health, from 0 to MaxHealth. Weapons, TakeDamage and Heal change this same value. Setting it clamps to 0..MaxHealth, and 0 kills the NPC with no killer. Setting it on a dead NPC does nothing: use Respawn to bring it back. (server only)
     health: float
+    # Whether the water's resting surface is above the top of the NPC's head. Read-only; it looks at the water each time it is read. (server only)
     is_underwater: bool
+    # Whether a staff's telekinesis can lift the NPC (true unless a script changes it). Lifted, the NPC rises off the floor facing the caster, its walk and its Follow or Attack paused, until it is thrown, slammed, choked (never to death) or dropped; then it gets up and carries on. Set it to false for an NPC that must stay put (a shopkeeper, a boss); setting it while the NPC is held drops it onto its feet. The caster's Player.Lifted and Dropped report the NPC as its Entity (NPCs:FromEntity turns it back into the NPC). (server only)
     liftable: bool
+    # The most health the NPC can have (100 unless a script changes it). Setting it clamps to 1..10000; lowering it below Health lowers Health too, and raising it does not heal. Respawn refills health to this maximum. (server only)
     max_health: float
+    # The size of the shield pool (0, no shield, unless a script changes it), as Player.MaxShield. Setting it (server only) clamps to 0..10000. A shield above the new size drops to it; raising an existing shield does not fill the pool (set Shield for that), but giving a shield to an NPC that had none starts it full. (server only)
     max_shield: float
+    # Where the NPC stands: the middle of its body, in centimeters, as Player.Position reads a character. Read-only: use MoveTo to walk it. (server only)
     position: Vector3
+    # Which way the NPC faces, in degrees as (pitch, yaw, roll). It turns to face the way it walks. Read-only. (server only)
     rotation: Vector3
+    # The NPC's shield: a pool that soaks up damage (after Armor) before health is touched, as Player.Shield. 0 to MaxShield. Setting it (server only) changes the pool now and clamps to 0..MaxShield; Respawn refills it. (server only)
     shield: float
+    # The entity the NPC is attacking now (a player's character entity, or an NPC's entity), or nil. Read-only; set it with Attack and ClearTarget. TargetPlayer gives the player when the target is one. (server only)
     target: Optional[Entity]
+    # The player the NPC is attacking now, or nil when it has no target or the target is not a player. Read-only. (server only)
     target_player: Optional[Player]
+    # How fast the NPC walks, in centimeters per second (150 unless a script changes it; a player runs at 375). Clamped to 0..1500; 0 stops it where it is. The walk clip speeds up and slows down with it. (server only)
     walk_speed: float
+    # How deep the water is where the NPC stands: how far the water's resting surface (waves left out) is above its feet, in centimeters; 0 on dry ground. NPCs don't swim: in deep water they walk along the bottom. Read-only; it looks at the water each time it is read. (server only)
     water_depth: float
+    # The NPC swung or fired at its target. damage is the hit's damage (the projectile's, for a ranged NPC) and damageType its tag. Fires at the moment of the attack, on the server only. Use it to play an attack clip or a sound. (server only)
     attacked: Signal
+    # A clip PlayClip or PlayAssetClip started on this NPC ended. clipId is the clip it played (an NPC clip name such as "turn_left", or an AnimClip asset id) and reason says how: "completed" (a clip without Loop played to its end and the NPC went back to walking and standing on its own), "stopped" (StopClip, the NPC dying, or Respawn) or "replaced" (another PlayClip or PlayAssetClip). A looping clip never completes, nor does one at PlayRate 0. Fires once per clip, on the next frame, on the server only; Destroy ends a clip without it. "completed" needs the clip's length on the server: a dedicated server knows an AnimClip asset's but not the NPC clip names' ("walk", "idle", "turn_left", "turn_right"), whose once-only plays there end only with "stopped" or "replaced". Example: chain a wave into a bow: `npc.ClipEnded:Connect(function(clip, reason) if clip == "wave" and reason == "completed" then npc:PlayAssetClip("bow") end end)`. (server only)
     clip_ended: Signal
+    # The NPC was hurt, on the server. amount is what got through its armor (its shield and health took it between them); a killing hit fires Damaged first and then Died. damageType is the hit's tag ("Bullet", "Melee", "Explosion", ..., or your own) and attacker the player who dealt it, or nil. weapon is the Tool id of the weapon that dealt the hit and round the name of the round loaded on it when it fired (Backpack:SetRound), so a script can tell a fire arrow from a plain one; both nil for a hit that was not a weapon's, round nil for a weapon with none loaded. region is "Head" for a shot or swing that landed on the top of the NPC's capsule (its only hitbox) and "Body" for the rest, and bone is nil (both script API 1.113); a blast, a car or a script's hit has no region. Not fired for a hit a held guard blocked, a hit NPCs:OnDamaging blocked, or Health set directly. (server only)
     damaged: Signal
+    # The NPC died: its health reached 0. killer is the player whose damage finished it (a weapon, or TakeDamage with a source); nil for Kill, Health set to 0, or damage nobody is credited with. A dead NPC stops, falls limp (or plays the clip a Died handler starts with PlayClip or PlayAssetClip, holding its last frame) and stays where it fell, still counting toward the 100, until Respawn or Destroy. Fires on the server only. (server only)
     died: Signal
+    # A drive DriveTo or DriveAlong started ended: result is "arrived" when the car stopped within ArriveRadius of the last point, "stuck" when it could not get further (it reversed and tried again, then gave up), or "canceled" (StopDriving, a new drive, ExitVehicle, the NPC dying or being destroyed, or the car going away). Fires on the server only, once per drive. (server only)
     drive_finished: Signal
+    # The NPC's feet went into water (WaterDepth past 2 cm): it walked, fell or was thrown in. It fires again only after LeftWater. The NPC starts watching the water once a script first uses one of its four water signals, a few times a second, so an NPC that is already in the water then fires nothing until it leaves; read WaterDepth for where it is now. In a car's seat (DriveTo) the NPC counts as out of the water, and a dead NPC reports nothing. Fires on the server only. (server only)
     entered_water: Signal
+    # The NPC's health changed: damage, healing, Health or MaxHealth set, or a respawn's refill. Fires on the server only. (server only)
     health_changed: Signal
+    # The NPC's feet came out of the water after EnteredWater (WaterDepth back to 0). Fires on the server only. (server only)
     left_water: Signal
+    # A MoveTo walk ended: success is true when the NPC arrived, false when it could not get there. Fires on the server only, once per walk; a walk replaced by another MoveTo, ended by Stop or Destroy, or by the NPC starting to attack (watch TargetChanged), never fires. (server only)
     move_completed: Signal
+    # The NPC's head came back out of the water after WentUnderwater, or it left the water while under. Always before LeftWater. Fires on the server only. (server only)
     surfaced: Signal
+    # The NPC's attack target changed: Attack started, its aggro range picked someone, or the target died, left or was cleared. entity and player describe the new target as Raycast results do (player only when it is a player), and are both nil when the NPC no longer has one. Fires on the server only. (server only)
     target_changed: Signal
+    # The water closed over the NPC's head (IsUnderwater turned true). Always after EnteredWater. Fires on the server only. (server only)
     went_underwater: Signal
     def area_attack(self, options: dict[str, Any], /) -> list[Entity]:
-        """1.115. Hurt everything inside a shape placed on the NPC, right now, once each: a tail sweep, a frontal arc, a slam. Call it when the swing lands, for example from a ClipEvent. The shape follows the NPC's position and facing: Shape is 'sphere' (Radius, 10 to 5000 cm, 200 by default), 'box' (Size, a Vector3 of its full length forward (X), width (Y) and height (Z), 10 to 10000 cm each, turned with the NPC) or 'cone' (Range, its length, and Angle, its full opening in degrees, 1 to 360, opening along the way the NPC faces; 300 cm and 90 by default; 'arc' means the same). Offset moves the shape in the NPC's own space (X forward, Y right, Z up, up to 5000 cm). Damage (10 by default) and DamageType ('Melee' by default) go through the same path as Attack, so Armor, Shield, friendly fire, dimensions and the Damaged and Died signals apply, and the NPC is the attacker (a kill credits nobody). Each target is hit once per call; the NPC itself is never hit. Impulse (cm/s, 0 to 5000, none by default) throws props and characters away from the NPC (a player is only launched, or knocked down with Ragdoll), and Ragdoll (with RagdollSeconds) knocks a player down. LineOfSight (true by default, as Explosions:Create's) keeps a target behind a wall or a hill from being hit: the shape's centre has to see its nearest point or its middle; pass false for a hit that goes through walls. Returns the Entities it hit, nearest first, at most 64; Attacked fires for each. Fails for a dead NPC. Example: boss:AreaAttack({Shape = 'cone', Range = 500, Angle = 120, Damage = 35, Impulse = 800, Ragdoll = true})"""
+        """1.115. Hurt everything inside a shape placed on the NPC, right now, once each: a tail sweep, a frontal arc, a slam. Call it when the swing lands, for example from a task.delay timed to the clip. The shape follows the NPC's position and facing: Shape is 'sphere' (Radius, 10 to 5000 cm, 200 by default), 'box' (Size, a Vector3 of its full length forward (X), width (Y) and height (Z), 10 to 10000 cm each, turned with the NPC) or 'cone' (Range, its length, and Angle, its full opening in degrees, 1 to 360, opening along the way the NPC faces; 300 cm and 90 by default; 'arc' means the same). Offset moves the shape in the NPC's own space (X forward, Y right, Z up, up to 5000 cm). Damage (10 by default) and DamageType ('Melee' by default) go through the same path as Attack, so Armor, Shield, friendly fire, dimensions and the Damaged and Died signals apply, and the NPC is the attacker (a kill credits nobody). Each target is hit once per call; the NPC itself is never hit. Impulse (cm/s, 0 to 5000, none by default) throws props and characters away from the NPC (a player is only launched, or knocked down with Ragdoll), and Ragdoll (with RagdollSeconds) knocks a player down. LineOfSight (true by default, as Explosions:Create's) keeps a target behind a wall or a hill from being hit: the shape's centre has to see its nearest point or its middle; pass false for a hit that goes through walls. Returns the Entities it hit, nearest first, at most 64; Attacked fires for each. Fails for a dead NPC. Example: boss:AreaAttack({Shape = 'cone', Range = 500, Angle = 120, Damage = 35, Impulse = 800, Ragdoll = true})"""
         ...
     def attack(self, target: Entity | Player | NPC, options: dict[str, Any] = ..., /) -> None:
         """Make target the NPC's enemy: it walks up to it and hurts it every Interval until it dies, goes away or you call ClearTarget. TargetChanged fires now, and Attacked fires at every swing or shot. It replaces whatever the NPC was doing. Melee by default: options Range (how close it gets before it swings, centimeters, 150 by default; 50 to 500), Damage (10 by default), DamageType ('Melee' by default) and Interval (seconds between swings, 1 by default; 0.1 to 60). The damage goes through the weapons' path, so armor, shield and the Damaged and Died signals apply to a player it hits; a kill credits nobody (the NPC is not a player), and friendly fire does not protect against an NPC. Chase (true by default): false makes it stand still and attack only what comes into Range. Give Projectile (the options of Projectiles:Fire, minus Position, Velocity, Target and Attacker) to make it a ranged attacker: it stops within Range (2000 by default, up to 5000) with a clear line to the target and fires that projectile at it, aimed for gravity, every Interval; Damage and DamageType then come from the projectile. Once a player target dies the NPC stops and TargetChanged fires with no target; attack them again after they respawn, or let SetAggroRange do it. An NPC wearing a Custom avatar plays its next attack clip for each swing and the hit lands at the clip's impact marker (at the start when it has none): Clip = 2 always plays its second attack clip, Clip = 'attack:0' or an extra's name plays that clip, Clip = false plays none. Example: zombie:Attack(player, {Damage = 15, Interval = 1.2}) or turret:Attack(player, {Range = 3000, Interval = 0.5, Projectile = {Speed = 4000, Damage = 8, Look = 'Ball'}})"""
@@ -530,7 +741,7 @@ class NPC:
         """Call the NPC off: it stops attacking or following and stands where it is, and TargetChanged fires with no target. Returns false when it had nothing to stop. An aggro range (SetAggroRange) stays on and may pick a new target."""
         ...
     def destroy(self) -> None:
-        """Remove the NPC for everyone. Its walk ends without MoveCompleted, and it no longer counts toward the 50."""
+        """Remove the NPC for everyone. Its walk ends without MoveCompleted, and it no longer counts toward the 100."""
         ...
     def drive_along(self, vehicle: Entity, points: list[Vector3], options: Optional[dict[str, Any]] = ..., /) -> None:
         """As DriveTo, through points in order (one to 64 positions): the car drives each leg in turn, passing the points on the way without stopping, and ends at the last, which is where it arrives. ArriveRadius is the last point's radius."""
@@ -619,8 +830,11 @@ class SoundHandle:
 
 class UiDocument:
     """A UI document from the place's UI/ folder, open on the local player's screen (UI:OpenDocument). It belongs to the script that opened it and closes when that script stops."""
+    # True until the document closes: your Close, Esc or Start on a modal document, a budget it went over, or its script stopping. (client only)
     is_open: bool
+    # The document closed by itself: reason is "back" (the player pressed Esc, or Start on a pad, on a modal document: a document cannot refuse it), "load failed" (its markup or styles could not load), or the budget it went over ("element budget" or "layout time"). Never fires for your own Close, or when your script stops or the place unloads. (client only)
     closed: Signal
+    # The document called emit(name, ...) from a data-event-* attribute; args holds the values it passed. Example: shop.Event:Connect(function(name, args) if name == "buy" then buy(args[1]) end end) (client only)
     event: Signal
     def close(self) -> None:
         """Close the document. Closed does not fire for your own Close, and closing twice is fine. Example: shop:Close()"""
@@ -634,8 +848,11 @@ class UiDocument:
 
 class UiNode:
     """One node in a script's retained UI tree, mounted into the local player's HUD."""
+    # This node's id, stable for its lifetime.
     id: float
+    # This node's current text, after any SetLocalizedText resolution.
     text: str
+    # This node was activated: a mouse click, Enter, Space, or a focused gamepad Accept on a button, toggle or prompt. Only reaches handlers connected by the script that created this node -- nothing else ever holds its handle. (client only)
     activated: Signal
     def attach_to_world(self, target: Entity | Player | NPC, options: dict[str, Any] = ..., /) -> bool:
         """Make this top-level node float over an entity, a player or an NPC in the world, on this player's screen only: a nameplate, a health bar, a marker. Build the node and its children as usual, then attach the top one; it stops being part of the screen's layout and follows the target, bottom-center on the point above it. It is only drawn, never clicked. Attaching it again changes the options. Returns false if the node is not a top-level node of this script (call SetParent(nil) first) or the script already has 32 nodes floating; the nodes still count toward the node budget (256). If the target is destroyed, or a player has no character, the node hides. options: Bone (a bone or socket of the target's skeletal mesh, such as 'head'; without it, or when the target has no such bone, the node sits over the top of the target), Offset (a Vector3 in centimeters, in world axes, added to that point, such as Vector3.new(0, 0, 30)), ScreenOffsetX and ScreenOffsetY (pixels, x right and y down), MaxDistance (centimeters from the camera, default 3000, at most 50000: farther is hidden), FadeDistance (centimeters: it fades out over the last FadeDistance before MaxDistance; default 0 cuts off at MaxDistance), HideWhenOccluded (hide while world geometry is between the camera and the point; one cheap check a tenth of a second; default false: it draws over everything), HideForSelf (hide when the target is the local player's own character, for a nameplate you do not want over yourself), ScaleWithDistance (default false: constant size on screen; true makes it smaller with distance), MinScale and MaxScale (0.05 to 4, defaults 0.4 and 1; the limits when it scales), ScaleDistance (centimeters where it draws at scale 1, default 1000), OffScreen ('Hide', the default, or 'Clamp' to keep it on the edge of the screen pointing towards the target, for a marker). Example: nameplate:AttachToWorld(player, {Bone = 'head', Offset = Vector3.new(0, 0, 30), MaxDistance = 2500, FadeDistance = 500, HideForSelf = true})"""
@@ -668,7 +885,7 @@ class UiNode:
         """Describe this node for screen readers and controller focus order: 'none', 'heading', 'label', 'button', 'checkbox', 'image', 'list-container', 'list-item', 'dialog' or 'status'."""
         ...
     def set_style(self, style: Optional[dict[str, Any]] = ..., /) -> bool:
-        """Replace this node's style: width, height, columns, font-size; grow (0-100, share of the parent's spare height), gap (0-256, space between children), padding (0-256, space inside the node), opacity (0-1), align ('start', 'center', 'end' or 'stretch', within the parent). Returns false for an unknown key or an out-of-range value; a non-finite number is an error."""
+        """Replace this node's style: width, height, columns, font-size (numbers; the screen keeps them in range); grow (0-100, share of the parent's spare height), gap (0-256, space between children), padding (0-256, space inside the node), opacity (0-1), align ('start', 'center', 'end' or 'stretch', within the parent). Returns false for an unknown key or an out-of-range value; a non-finite number is an error."""
         ...
     def set_text(self, text: str, /) -> bool:
         """Set this node's literal text."""
@@ -740,7 +957,7 @@ class VoxelWorld:
         """Whether anything in the box (corners in blocks) may differ from the world the place was published with (whole 16-block sections are compared)."""
         ...
     def is_loaded(self, min: Vector3, max: Vector3, /) -> bool:
-        """Whether this machine holds every block of the box. The server and players hold the whole world once its own blocks are in (a moment after the place starts; before that it reads as air)."""
+        """Whether this machine holds every block of the box (corners in blocks, inclusive). The server and players hold the whole world once its own blocks are in (a moment after the place starts; before that it reads as air). On the server of a world a script generates, a box is loaded once the generator has had every section touching it, as WhenLoaded waits for."""
         ...
     def on_block_breaking(self, handler: Optional[Callable[..., Any]], /) -> Connection:
         """Called before a player's broken block goes, on the spot (the handler may not wait). Return false to keep the block."""
@@ -829,18 +1046,31 @@ class VoxelWriter:
 
 class WorldItem:
     """An item lying in the world: a small server record, not an Entity. Players and scripts pick it up; it can time out, be locked to an owner and be saved with the world. A handle stays valid after the item is gone: Exists says false and the methods error."""
+    # A bag's stacks, in order: each {Item, Count, Data}. A copy; take from the bag with TakeStack. nil for anything that is not a bag. Server only. (server only)
     contents: Optional[list[dict[str, Any]]]
+    # How many are in the stack, 1 to the item's MaxStack (a weapon is always 1).
     count: float
+    # The table carried with the stack (durability, ammo left, quality): booleans, numbers, strings and vectors, nested 2 deep, 1 KB encoded at most. nil when it has none. A copy: change it with SetData. Server only. (server only)
     data: Optional[dict[str, Any]]
+    # Which dimension it lies in (0, the shared world, by default; see Player.Dimension). Only the players in that dimension see it, get its prompt and can pick it up. Set it right after WorldItems:Spawn, in the same frame, and no other dimension ever gets it. A whole number from 0 to 2147483647; setting it is server only. On a client it reads the local player's dimension (a client only has the items of its own).
     dimension: float
+    # Seconds left before it despawns, or nil when it never does. Server only. (server only)
     expires_in: Optional[float]
+    # A stable id, "wi_" and a number, the same after a save and load.
     id: str
+    # The item it holds: an id from WorldItems:Define, or a stored weapon's id (Storage:Get).
     item: str
+    # A weapon's loadout, up to 1 KB, kept apart from Data. nil when it has none. Server only. (server only)
     loadout: Optional[dict[str, Any]]
+    # The UserId of the player it belongs to, or nil. DropFromPlayer sets it to the dropper even when it locks nothing. Server only. (server only)
     owner: Optional[str]
+    # Whether the owner's team may take it too. Server only. (server only)
     owner_team: bool
+    # Seconds the owner lock has left; -1 when it is for good; nil when nothing is locked. Server only. (server only)
     owner_until: Optional[float]
+    # Where it rests (cm). While a toss is flying, where it will land.
     position: Vector3
+    # Which way it faces, in degrees.
     yaw: float
     def destroy(self) -> None:
         """Removes the item (OnRemoved with 'script'). Does nothing if it is gone already."""
@@ -900,9 +1130,13 @@ Assets: _AssetsService
 
 class _AvatarService:
     """The local player's avatar: open the avatar editor over the place and play their equipped emotes. On the server, read a player's own look with Player.Avatar and Player.Wearing, and dress players for the visit with SetLook."""
+    # The avatar editor closed (client only), by the player or by CloseEditor. saved is true when the player saved a look while it was open; LookChanged says what changed once their account has it. (client only)
     editor_closed: Signal
+    # The avatar editor opened on this client (client only). (client only)
     editor_opened: Signal
+    # The local player's saved look changed (client only): once per slot whose item changed, when their account confirms a save, from the avatar editor or Mantle's own avatar screen. slot is "avatar" or a slot name such as "hair", "top" or "acc_hat"; oldItem and newItem are item ids, nil for nothing worn there. For effects and the place's own bookkeeping: the look is already the player's. (client only)
     look_changed: Signal
+    # A player saved a look in the avatar editor to their session look in this place (server only): a place pick, or any pick under SaveToSession. Read it with GetLook. For example so a multi-character server can keep it in the current character. It does not fire for SetLook or ResetLook. (server only)
     session_look_changed: Signal
     def allow_editor_items(self, player: Player, itemIds: list[str], /) -> bool:
         """Let a player's avatar editor put these place items on them (server only). Without it a player's editor save is refused for any item the place stores that is not already on them, so a modified client cannot dress itself in the place's items. Call it with the same list you give that player's OpenEditor as options.PlaceItems. itemIds are item ids or storage names the place stores (anything else is a script error and changes nothing). It replaces the player's earlier list: an empty list takes the grant back. What is already on the player (their account look, or a look from SetLook) needs no grant; an item the place stores needs it even when the player owns it. A player who has left is a script error; false only means this world cannot grant."""
@@ -951,10 +1185,15 @@ Avatar: _AvatarService
 
 class _BackpackService:
     """Give players weapons, take them away, and equip them (server only)."""
+    # One shot or swing of a player's weapon, on the server: each trigger pull of a gun (once for a shotgun's whole spread, once per round of a burst or an automatic), each arrow, spell, launched round or thrown weapon or shield, each swing of a melee weapon, a staff, a bow's bash or the fists, the start of a beam, and a gravity gun's launch. Fires whether or not it hits anything (Entity.Hit, Player.Damaged and NPC.Damaged report what it hit). toolId is the weapon's Tool id in the player's Backpack ("fists" for the fists). origin and direction are where the shot left from and the way it went: a gun's is the player's aim (Player:GetAim, before the spread), a projectile's is where it was launched and its launch direction (a bow's arc included), a swing's or a beam's is the player's aim when it started. Use it for accuracy stats, ammo counters of your own, or an alarm that hears gunshots. Example: `Backpack.Fired:Connect(function(player, toolId) shots[player] = (shots[player] or 0) + 1 end)`. (server only) (server only)
     fired: Signal
+    # A consumable (a potion, a medkit, food: a weapon-builder item with the Consumable hold) was used, on the server, at the moment its effect lands: halfway through its drink or use clip. It fires for every use, whether the item has a built-in effect or not, and never for a use that was canceled (sprinting, jumping or dodging first spends nothing). toolId is the item's Tool id in the player's Backpack, docName the name the creator gave it in the builder, usesLeft how many uses it has left (0: it is gone from the Backpack), and builtInEffect whether its own effect also ran: its heal, or its stamina, hunger or thirst while your script has that pool on (false for an item whose effect is "none", where your script is the whole effect, and for a pool that is off). (server only)
     item_used: Signal
+    # A weapon's attachments, stat multipliers or light changed: a script call, a pickup that brought a loadout, or the player's light key. Fires on the server, once the change has taken effect. (server only)
     loadout_changed: Signal
+    # The local player's Backpack changed: a Tool came or went, a different slot is in the hands, or a consumable's uses changed. Redraw from GetLocal. (client only)
     local_changed: Signal
+    # One use of anything a player holds, on the server, whatever it is: everything Backpack.Fired counts for a weapon (each shot, launch, swing, beam start and gravity gun launch), each consumable's use as it starts (Backpack.ItemUsed is its effect moment, which a canceled use never reaches), and each use of a usable item (hold "item", which does nothing by itself: this is where your script gives it its behavior). toolId is the Tool's id in the player's Backpack ("fists" for the fists), docName its name. Guarding, aiming, reloading and switching are not uses. Example: `Backpack.ToolUsed:Connect(function(player, toolId, name) if name == "Flashlight" then toggleLamp(player) end end)`. (server only) (server only)
     tool_used: Signal
     def apply_loadout(self, player: Player, toolId: str, loadout: dict[str, Any], /) -> dict[str, Any]:
         """Put a whole loadout on the weapon, all or nothing: the slots it does not name end up empty, the stats it does not name go back to 1, and a loadout with no round key leaves the weapon's round as it is (1.81: ClearRound takes it off). Returns { ok = true }, or { ok = false, error = ... } as SetAttachment does ('not an option' when the loadout names an option the weapon no longer has, for the script to decide what to do). A loadout that is not the right shape errors."""
@@ -1039,7 +1278,9 @@ Backpack: _BackpackService
 
 class _CameraService:
     """The local player's view (client only): first person, a fixed camera (cut to or tweened into), a camera following an entity, the field of view and a shake. All of it goes back to Mantle's own camera when the script stops or the player respawns."""
+    # How wide the view is, in degrees, clamped to 30 to 120, or nil for Mantle's own (90). Aiming down sights still zooms in from it. (client only)
     field_of_view: Optional[float]
+    # "Default" (Mantle's own camera, which the player can switch between first and third person), "TopDown" or "SideScroll" (read-only: the play style's camera is on and no script has fixed the view; see Player:SetPlayStyle), "FirstPerson" (held in first person: the player cannot switch out), "Fixed" (set by SetFixed or TweenFixed) or "Follow" (set by Follow). Set it to "Default" or "FirstPerson"; setting "Default" also ends a fixed or following camera. First person applies while on foot. (client only)
     mode: str
     def fade(self, options: Optional[dict[str, Any]] = ..., /) -> None:
         """Fade this player's screen to a color and back, for scene cuts, teleports, death and respawn, or going in and out of a building. Camera:Fade({To = 1, Duration = 0.5}) fades to black, Camera:Fade({To = 0, Duration = 0.5}) back in. options: To (how covered the screen ends, 0 clear to 1 solid color, default 1), Duration (seconds, 0 to 60, default 0.5; 0 cuts), Color ('#RRGGBB', default black), Audio (default false: true turns all in-game sound down with the picture, all the way at 1; voice chat is not faded; a later fade back toward clear brings the sound up with the picture) and Hold (default true: the screen stays at To once there; false clears it when the fade ends, for a flash). The fade runs from wherever the screen is now, so a fade back in started halfway through a fade out turns back without a jump, and a new fade replaces the last one, its color at once. A fade ending at 0 clears the screen and the sound. Only the 3D picture fades: the HUD, script UI (labels placed in the world included) and the Esc menu draw over it and stay usable. It is kept through a respawn (so a fade can cover one) and clears at once when the script that made it stops. An unknown option or a value of the wrong type is an error that names it. A server script fades one player's screen with Player:FadeScreen; the last fade from either wins."""
@@ -1070,7 +1311,9 @@ Camera: _CameraService
 
 class _ChatService:
     """React to what players say in chat, post lines from the place, and run private team chat and whispers."""
+    # A player said something in chat. text is what everyone saw: already filtered, so masked words stay masked. On the server it fires for every player's line, a second or so after it was sent; on a client, for each player line this player's chat box shows (so never for someone they blocked). Lines from Chat:SendSystemMessage never fire it.
     message_posted: Signal
+    # A player's whisper was delivered. You learn who whispered to whom, never what was said: whispers are private to their two players. Server only. Use it to log or limit whispering (Chat:SetWhisperBlocked). Example: Chat.WhisperSent:Connect(function(from, to) print(from.Name .. " whispered to " .. to.Name) end)
     whisper_sent: Signal
     def get_whisper_mode(self) -> str:
         """The whisper mode set with Chat:SetWhisperMode: 'Everyone', 'Team' or 'Nobody'."""
@@ -1129,8 +1372,11 @@ Constraints: _ConstraintsService
 
 class _CraftingService:
     """Recipes and a per-player craft queue. A server script defines recipes once, at startup; players craft them from the default screen or a script's own. It works on a player's Inventory: Craft takes a job's inputs when it is queued, then the server runs the job for its Seconds (through death, with the screen closed) and puts the outputs in the inventory. Results are 'ok' or why not: 'not_started', 'not_loaded', 'unknown_recipe', 'not_known', 'not_enough', 'unknown_item', 'queue_full', 'station', 'no_recipe', 'no_entry', 'too_large', or the text a hook gave."""
+    # A job finished and its outputs are in the player's inventory; entryIds are the entries that took them. (server only)
     crafted: Signal
+    # A player found a hidden recipe by combining items. (server only)
     discovered: Signal
+    # The local player's craft queue changed (a job was queued, started, finished or cancelled, or began waiting). The queue is the same table GetQueue returns. (client only)
     queue_changed: Signal
     def cancel(self, player: Player, jobIndex: Optional[float] = ..., /) -> str:
         """Cancels the job at jobIndex in the player's queue (from 1) and gives its inputs back, or cancels every job when jobIndex is left out. Returns 'ok' or 'no_job'."""
@@ -1176,6 +1422,7 @@ Crafting: _CraftingService
 
 class _CrowdsService:
     """Control the ambient crowds a place's CrowdSpawners walk: how many, on or off, moving or frozen (server only). Hear where their people go (client only). Crowds are for backdrops and cinematics: they run on each client, have no collision and can't be hit, talked to or possessed, so use script NPCs for anything players interact with."""
+    # One of a CrowdSpawner's people arrived at one of its points of interest and stops there a while (client only). npc says which of the crowd's people it was: the same number is the same person on every player's screen, and they all see the arrival at about the same moment. Play a greeting, open a shop's door, count visitors. Arrivals during a clock re-sync right after joining are not reported. (client only)
     point_reached: Signal
     def get(self, spawner: Entity, /) -> Crowd:
         """The crowd of a CrowdSpawner the place placed. Every player sees what you set on it. Errors if the entity is not a CrowdSpawner (a clone of one has no crowd) or no longer exists."""
@@ -1185,6 +1432,8 @@ Crowds: _CrowdsService
 
 class _DataStoreService:
     """Durable saved data for this place (server only)."""
+    # A change made with Set, SetForPlayer or Remove was not saved, and the key goes back to what is stored. reason is "conflict" (another server changed the key, or it already had a saved value that had not loaded), "quota" (the place is at its saved-data limit), "invalid" (the server refused the value) or "unknown" (no answer, so whether it was saved could not be found out). player and userId are given for a player's key; player is nil once they have left. Example: DataStore.SaveFailed:Connect(function(key, player, reason) warn(key .. " not saved: " .. reason) end) (server only)
+    save_failed: Signal
     def get(self, key: str, /) -> Any:
         """This place's saved value for key, from the local cache (nil if never set, removed, or not loaded yet: WhenDataLoaded tells which)."""
         ...
@@ -1235,7 +1484,7 @@ class _DebugService:
     def profile_begin(self, label: str, /) -> None:
         """Starts timing a section named label (1 to 64 characters) until the matching ProfileEnd. Sections can sit inside each other (up to 32 deep; opening one more drops the oldest open one untimed, as left open by an error before its ProfileEnd); an outer section's time includes its inner ones. One stack of open sections is shared by the whole script, so end a section before anything else can run. Times are wall-clock, so a wait or yield inside a section counts too: keep sections around code that runs straight through. A script can time up to 64 different labels. Errors on an empty or long label or too many labels. A module's own top-level code is not timed (its functions are, under the script that calls them). Example: Debug:ProfileBegin('pathfinding'); local path = findPath(a, b); Debug:ProfileEnd()"""
         ...
-    def profile_end(self, label: Optional[str], /) -> None:
+    def profile_end(self, label: Optional[str] = ..., /) -> None:
         """Ends the innermost open section and adds its time to its label. Pass the label to check it is the one you meant to end (an empty label checks nothing). Errors when no section is open, or when label is given and the innermost open section has another name (that section stays open)."""
         ...
     def reset_profile(self) -> None:
@@ -1246,8 +1495,9 @@ Debug: _DebugService
 
 class _DevConsoleService:
     """The developer console the place's owner opens with F8 (Test Locally, a development build, or the owner of a private server). It shows this client's script output (print, warn, error) and monitors. Mantle defines no commands: a client script adds its own here and answers them when the owner types them. Nobody else sees the console, and nothing changes for players who never open it."""
+    # The owner typed a registered command in the console. name is the command as registered; args are the words after it (double quotes keep spaces together). Every client script connected here hears every command: check name and ignore the ones that are not yours. (client only)
     command: Signal
-    def register(self, name: str, help: Optional[str], /) -> None:
+    def register(self, name: str, help: Optional[str] = ..., /) -> None:
         """Adds a console command. name is letters, digits, _, - and . (1 to 32 characters); help is one line shown in the console's command list (up to 120 characters). A place holds at most 32 commands, and a name another script already holds is refused. Registering your own name again updates its help. The command runs when the owner types it: the Command signal fires with the name and the arguments. Registered commands go away when the script stops."""
         ...
     def unregister(self, name: str, /) -> None:
@@ -1272,28 +1522,51 @@ Effects: _EffectsService
 
 class _EnvironmentService:
     """The time of day, the weather, the sky, the fog and the screen's color, the same for everyone on the server. Everyone can read them; server scripts can change them, and every player sees the change."""
+    # How strongly bright things glow, from 0 (no glow) to 4, or nil for the game's own. Set it on the server.
     bloom: Optional[float]
+    # The hour, as TimeOfDay. Set it (server) to jump the clock: 21 is night. Any number works and wraps around 24. The clock keeps running from there at TimeScale.
     clock_time: float
+    # How much of the sky is cloudy right now, from 0 to 1.
     cloud_cover: float
+    # A color-grading look for the whole picture: "Warm", "Cool", "Noir", "Sepia", "Vivid" or "Faded", or nil for none. Set it on the server; ColorGradingIntensity says how strongly it shows.
     color_grading: Optional[str]
+    # How strongly ColorGrading shows: 1 is the full look, 0 is none of it, from 0 to 1. Set it on the server.
     color_grading_intensity: float
+    # Tint the whole picture: "#RRGGBB", where "#FFFFFF" is unchanged. Set it on the server; nil sets it back to "#FFFFFF".
     color_tint: str
+    # The picture's contrast: 1 is unchanged, from 0 to 2. Set it on the server.
     contrast: float
+    # How long one day lasts, in real minutes: 30.
     day_length: float
+    # Brighten (above 0) or darken (below 0) the whole picture, in stops, from -4 to 4: 0 is the game's own exposure and +1 doubles the brightness. It adds to the game's own exposure; while set (not 0) it also replaces the place's own exposure bias. Set it on the server.
     exposure_bias: float
+    # The fog's color as "#RRGGBB", or nil for the sky's own. Set it on the server.
     fog_color: Optional[str]
+    # How thick the fog is, times the weather's own: 1 is unchanged, 0 clears it, up to 4. Set it on the server.
     fog_density: float
+    # True while the sun is below the horizon.
     is_night: bool
+    # How hard it is raining right now, from 0 (dry) to 1 (a storm).
     rain_intensity: float
+    # How colorful the picture is: 1 is unchanged, 0 is black and white, up to 2. Set it on the server.
     saturation: float
+    # true shows the stars (even by day), false hides them, nil lets them come out at night on their own. Set it on the server.
     stars_visible: Optional[bool]
+    # How bright the sun (and by night the moon) is, times its own: 1 is unchanged, 0 to 4. Set it on the server.
     sun_intensity_scale: float
+    # The hour, from 0 up to 24: 6 is sunrise, 12 is noon, 18 is sunset. Every server starts at 9.
     time_of_day: float
+    # How fast the clock runs: 1 is the normal 30-minute day, 0 stops it, 2 is twice as fast. Set it (server) from 0 to 60; the hour carries on from where it is.
     time_scale: float
+    # How dark the picture's corners are, from 0 to 1, or nil for the game's own. Set it on the server.
     vignette: Optional[float]
+    # The weather, or the weather it is changing to: Clear, PartlyCloudy, Cloudy, Overcast, Foggy, LightRain, Rain, Storm, LightSnow, Snow, Blizzard, DustCalm or DustStorm.
     weather: str
+    # Lightning flashed (client only), at the same moment for everyone. The default sky already shows the bolt and plays its thunder. (client only)
     lightning_strike: Signal
+    # A server script changed an environment property: the argument names it ("ClockTime", "TimeScale", "Weather", "CloudCover", "FogDensity", "FogColor", "StarsVisible", "SunIntensityScale", "ExposureBias", "Saturation", "Contrast", "Vignette", "ColorTint", "Bloom", "ColorGrading" or "ColorGradingIntensity"). Fires everywhere, a player who joins later included. The clock running on by itself is not a change.
     property_changed: Signal
+    # The weather started changing. The argument is the new weather, as in Environment.Weather.
     weather_changed: Signal
     def clear_local_look(self) -> None:
         """Take away this player's own look from SetLocalLook (client only): the picture follows the server's values again."""
@@ -1327,7 +1600,7 @@ Events: _EventsService
 class _ExplosionsService:
     """Blow things up from a server script: damage that fades with distance, a shove for loose props and players, and a visible, audible blast. The damage goes through the same path weapons use, so armor, the shield, team friendly fire and the Damaged and Died signals all apply (a death credits the attacker). Everything happens on the server; there is nothing for a client script here."""
     def create(self, position: Vector3, options: dict[str, Any] = ..., /) -> float:
-        """Explode at position (centimeters). Everything alive or loose within Radius is hurt and pushed, and the call returns how many things were hurt. options: Radius (centimeters, 500 by default; 10 to 5000), Damage (at the center, 100 by default; 0 to 1000000), InnerRadius (full damage out to here, 0 by default), Falloff (how damage drops from InnerRadius to 0 at Radius: 0 is full damage everywhere, 1 drops in a straight line, the default, and 2 or more drops faster), DamageType (the tag Damaged and Died report, 'Explosion' by default; your own tag works), Attacker (the Player who gets the kill, and whose team friendly fire protects; their own blast hurts them too, which makes rocket jumps; leave it out for the world), Impulse (the speed in centimeters per second a loose physics prop at the center is given, fading with distance; 800 by default, 0 for none; the weight of the prop does not matter), Ragdoll (true by default: a player in the blast is thrown down and gets up again after RagdollSeconds, 2 by default; with false only a heavy hit throws them), LineOfSight (true by default: nothing behind a wall or a hill is touched; false makes the blast reach through walls), Effect (the look of the blast: 'None', 'Small', 'Medium' (the default), 'Large' or 'Dirt') and Sound (true by default). At most 30 explosions a second. A player riding in a car is shielded by its body. NPCs take the damage like players do. Dimension (1.113, a whole number, see Player.Dimension): the only dimension it hurts, pushes and shows in; without it the Attacker's, and with no Attacker every dimension's. Example: Explosions:Create(barrel.Position, {Radius = 600, Damage = 80, Attacker = player})"""
+        """Explode at position (centimeters). Everything alive or loose within Radius is hurt and pushed, and the call returns how many things were hurt. options: Radius (centimeters, 500 by default; 10 to 5000), Damage (at the center, 100 by default; 0 to 1000000), InnerRadius (full damage out to here, 0 by default), Falloff (how damage drops from InnerRadius to 0 at Radius: 0 is full damage everywhere, 1 drops in a straight line, the default, and 2 or more drops faster), DamageType (the tag Damaged and Died report, 'Explosion' by default; your own tag works), Attacker (the Player who gets the kill, and whose team friendly fire protects; their own blast hurts them too, which makes rocket jumps; leave it out for the world), Impulse (the speed in centimeters per second a loose physics prop at the center is given, fading with distance; 800 by default, 0 for none; the weight of the prop does not matter), Ragdoll (true by default: a player in the blast is thrown down and gets up again after RagdollSeconds, 2 by default; with false only a heavy hit throws them), LineOfSight (true by default: nothing behind a wall or a hill is touched; false makes the blast reach through walls), Effect (the look of the blast: 'None', 'Small', 'Medium' (the default), 'Large' or 'Dirt') and Sound (true by default). At most 30 explosions a second, exploding projectiles counted too (past it a projectile still hurts, without the look and sound). A player riding in a car is shielded by its body. NPCs take the damage like players do. Dimension (1.113, a whole number, see Player.Dimension): the only dimension it hurts, pushes and shows in; without it the Attacker's, and with no Attacker every dimension's. Example: Explosions:Create(barrel.Position, {Radius = 600, Damage = 80, Attacker = player})"""
         ...
 
 Explosions: _ExplosionsService
@@ -1368,6 +1641,7 @@ Http: _HttpService
 
 class _InputService:
     """The local player's keys, mouse buttons and gamepad buttons, and their sticks, triggers and mouse wheel as axes (client only). Mantle's own controls (the menu, chat, voice, movement, the Backpack and Tool keys) can never be bound or read. Keys are heard during a Pointer hold and silent under a modal UI, on Mantle's own screens and while a text box has focus. BindAction's keys are fixed; for keys the player can change in Settings, use RegisterControl."""
+    # The player changed a key in Settings > Controls, or switched between keyboard and gamepad (client only). Redo any prompt you built from UI:ActionLabel. Prompt nodes with an Action redraw by themselves. Example: Input.ControlLabelsChanged:Connect(function() hint.Text = "Press " .. UI:ActionLabel("OpenPanel") end) (client only)
     control_labels_changed: Signal
     def bind_action(self, name: str, keys: list[str], callback: Callable[..., Any], /) -> None:
         """Call callback when the player presses one of keys (phase 'Began'), when they let go (phase 'Ended'), and when a hold is cut short (phase 'Canceled'); key is the name of the key that did it. keys lists 1 to 4 names such as {'Q', 'ButtonY'}: letters, '0' to '9', 'F1' to 'F10', 'Tab', 'MouseLeft', 'MouseRight', 'MouseMiddle', 'MouseButton4', 'MouseButton5', 'ButtonA', 'ButtonB', 'ButtonX', 'ButtonY', 'ButtonL1' and 'ButtonR1'. A key Mantle uses for its own controls is an error; GetBindableKeys lists the free ones. Binding a name again replaces that action. The key still does anything Mantle does with it (F and ButtonY also enter and leave cars). Nothing is heard while a modal UI is up, while one of Mantle's own screens has the player (the game menu, chat, the developer console, discovery, the default inventory screen, or an avatar editor that froze the character), or while a text box has focus. Keys are heard during a Pointer hold, so a key can turn picking off. The player closes a modal UI with Esc, with Start on a pad, or with a button in it, so a key cannot close it. 'Ended' always means the player really let go. A key held when any of these starts, when a Pointer hold starts, when the character is knocked down or dies, or when the window loses focus gets 'Canceled' instead, and its later release is not reported. So open a panel on 'Began', and stop anything you do while a key is held on 'Ended' or 'Canceled'."""
@@ -1407,11 +1681,17 @@ Input: _InputService
 
 class _InteractionService:
     """Let players walk up to an object and act on it with a key press, and hear when they do. A place can mark an object interactable itself; here a script makes one, changes what players can do to it, and reacts. The server decides everything: change things and listen to Interacted on the server. The client events are for the local player and only for effects such as a sound or a glow."""
+    # The local player let go of a hold or mash, or its progress drained away, or the part stopped being usable (client only; for effects). A hold or mash that finishes fires Interacted on the server instead. (client only)
     canceled: Signal
+    # A player used one of the entity's options (server only). part is the id of the part they used ("" for the object as a whole) and action is "Primary" or "Secondary". A hold or mash fires it once, when it is finished. This is the event that counts: it is checked on the server, so a player out of range, behind a wall or on cooldown never gets here. Connect to it, check which entity it is, and do what the use should do. (server only)
     interacted: Signal
+    # How far the local player's hold or mash has got, 0 to 1, as it changes (client only; for effects such as a rising sound). (client only)
     progress: Signal
+    # The local player's aim came onto a part of an interactable entity and its prompt appeared (client only; for effects, not for changing the game). (client only)
     selected: Signal
+    # The local player began holding or mashing an option (client only; for effects). (client only)
     started: Signal
+    # The local player's aim left a part, or it stopped being usable (client only; for effects). (client only)
     unselected: Signal
     def remove(self, entity: Entity, /) -> None:
         """Make the entity not interactable any more, for everyone: no prompt, no key. SetOptions makes it interactable again with the options you give."""
@@ -1436,16 +1716,26 @@ Interaction: _InteractionService
 
 class _InventoryService:
     """Inventories: a player's slots of stacked items, held, checked and saved by the server, with a ready-made screen or none (Screen = 'script', for a place that draws its own). Nothing is on unless a script calls Start. Results are 'ok' or why not: 'not_started', 'not_loaded', 'unknown_item', 'full', 'too_heavy', 'not_enough', 'no_entry', 'bad_slot', 'slot_taken', 'too_large', 'no_box', 'box_busy', 'save_failed', or the text a hook gave. Slots count from 1. Server calls change state; client calls only read the local player's copy or send a request the server checks."""
+    # The local player's open box closed (they closed it, walked away, or it was removed). (client only)
     box_closed: Signal
+    # The server opened a box for the local player (Inventory:OpenBox, or a bag they used): the Entity it is attached to, or the WorldItem of a bag. A "script" screen draws it from GetBox. Fires for a "default" screen too. (client only)
     box_opened: Signal
+    # A box's entity was destroyed: the box is detached and its saved key deleted, and its entries come here so the script can drop or move them. A server shutting down never fires it. (server only)
     box_removed: Signal
+    # An entry was added, resized, moved, changed or removed; entryId is its id. Fires on the server once the change has taken effect. (server only)
     changed: Signal
+    # The built-in inventory screen closed. (client only)
     closed: Signal
+    # The player's saved inventory can't be read (it is damaged, or a newer Mantle wrote it). It is kept as it was: the player starts this visit with an empty inventory that works but is not saved, moves between it and a saved box return "save_failed", and Mantle tells the player. Fires on the server just before Loaded, so a script can hold back a starter kit or anything else that counts on an empty inventory meaning a new player. Example: Inventory.LoadFailed:Connect(function(player) warn(player.Name .. "'s saved items can't be read") end) (server only)
+    load_failed: Signal
+    # The player's saved inventory is in (it arrives a moment after Start). Before it fires, changes return "not_loaded" and the screen shows "Loading...". (server only)
     loaded: Signal
+    # The local player's inventory changed (an entry, the slots or the weight), at most once a frame. Redraw from GetLocal. (client only)
     local_changed: Signal
+    # The built-in inventory screen opened for the local player (the key, a box opening, or Inventory:Open). (client only)
     opened: Signal
-    def add(self, target: Player | Entity | WorldItem, item: str, count: float, data: Optional[dict[str, Any]] = ..., loadout: Optional[dict[str, Any]] = ..., /) -> dict[str, Any]:
-        """Puts items in: fills existing stacks first (those with equal Data), then empty slots. Returns {Result, Added}: Result is 'ok' when all of count went in, otherwise why not ('full', 'too_heavy', ...) and Added is how many did go in. Data is the script's own table (booleans, numbers, strings and vectors, nested 2 deep, up to 1 KB) and a stack only merges with entries whose Data is equal. Loadout is a weapon's upgrades ({attachments, stats, color}, up to 1 KB), kept apart from Data."""
+    def add(self, target: Player | Entity | WorldItem, item: str, count: float, data: Optional[dict[str, Any]] = ..., loadout: Optional[dict[str, Any]] = ..., uses: Optional[float] = ..., /) -> dict[str, Any]:
+        """Puts items in: fills existing stacks first (those with equal Data), then empty slots. Returns {Result, Added}: Result is 'ok' when all of count went in, otherwise why not ('full', 'too_heavy', ...) and Added is how many did go in. Data is the script's own table (booleans, numbers, strings and vectors, nested 2 deep, up to 1 KB) and a stack only merges with entries whose Data is equal. Loadout is a weapon's upgrades ({attachments, stats, color}, up to 1 KB), kept apart from Data. uses is a part-used consumable's uses left, as an entry's Uses gives it (left out or 0: unused)."""
         ...
     def attach(self, entity: Entity | WorldItem, options: Optional[dict[str, Any]] = ..., /) -> None:
         """A WorldItem that is a bag (WorldItems:SpawnBag) already is a box: its stacks are the box's entries, a player who uses it opens the same screen, and the same calls and hooks work on it. Attach on a bag only sets how it looks and who may open it: Slots (up to 40, a bag starts with one per stack), MaxWeight, Name and Owner; it has no Save option, because the world save keeps a bag's stacks. A bag whose last stack is taken leaves the world. The rest of this is for an Entity. Turns an entity into a storage box: an inventory that belongs to the entity. Slots (1 to 120, default 20), MaxWeight (kg; none by default), Name (up to 32 characters, shown on the screen), Owner (a Player: only they may open it). Save is a key (1 to 64 of A-Z, a-z, 0-9, _ and -): the box's contents are then saved in the place's world DataStore under the reserved key mantle.box.<key>, shared by every server of the place, so one key is one box everywhere. A place can have 256 saved boxes (they count toward the world scope's 1024 keys) and a server 512 attached ones. Attach again from Placing:OnPiecesLoaded with the same Save key and the contents come back. If the place already has 256 saved boxes the box works for the session but is not saved (logged), and Attach itself fails when the world's data is already known to be at the limit; a box whose saved contents were written by a newer game is never written over or deleted. The saved contents arrive a moment after Attach; until then the box returns 'not_loaded'. Every inventory call takes the box's Entity where it takes a Player."""
@@ -1463,7 +1753,7 @@ class _InventoryService:
         """How many of an item the inventory holds, in all its stacks (0 when it has none or is not started)."""
         ...
     def detach(self, entity: Entity | WorldItem, /) -> list[dict[str, Any]]:
-        """Takes the box off the entity and hands its entries to the script, and deletes the box's saved key. Fails while a saved box's contents have not loaded yet. On a bag it hands the stacks over and removes the bag from the world."""
+        """Takes the box off the entity and hands its entries to the script, and deletes the box's saved key (the key is kept, holding only them, while the box has items no script has defined). Fails while a saved box's contents have not loaded yet. On a bag it hands the stacks over and removes the bag from the world."""
         ...
     def drop(self, player: Player, entryId: str, count: Optional[float] = ..., /) -> str:
         """Drops an entry, or count of it, into the world as a world item (WorldItems:DropFromPlayer): 80 cm in front of the player, with the entry's Data, Loadout and uses left, owned by the player (no lock), lasting as long as the item's Lifetime says. An equipped weapon is put away first and its entry's loadout is what lies in the world. Returns 'ok' or why not: 'no_entry', 'not_enough', 'no_character' (no body to drop from), 'drop_failed' (the drop rate, or the place holds 2,000 world items none of which has a timer), 'not_on_foot' (a driver cannot put a weapon away), 'no_world_items'. This is the script's own call: OnDropping is asked only for a player's own drop (the screen's Drop button or key, the Drop-weapon key, RequestDrop)."""
@@ -1550,7 +1840,7 @@ class _InventoryService:
         """Moves an entry, or count of it, from one inventory to another (a player's or a box's Entity), all or nothing ('full' or 'too_heavy' when the other cannot take it). Both sides are saved at once. Range and Owner are not checked here: this is the script's own call. A move between a player and a box that is saved is settled by the box's save: Transfer returns 'ok' once it has started, the items reach their new place when the backend has the box, and if the save is refused (another server changed the box, or the place is at its saved-data limit) the move is undone and Changed fires again. Until then the box returns 'box_busy' for any change. A move between two saved boxes works the same way (the first box is written without the items, then the second with them; if the second is refused the items go back into the first). Because 'ok' can still be undone, a script must not pay out, unlock or count anything on the 'ok': do it from Inventory.Changed of the box, which fires once the move has landed (a player's own side of a move into a box shows at once, and is given back if the move is undone; a shop that charges on 'ok' can be left having charged for a move that was undone). A box past the place's saved-box limit or without Save has no write to wait for: its moves are final at once."""
         ...
     def unequip(self, player: Player, entryId: str, /) -> str:
-        """Takes an equipped entry's Tool off the hotbar (Backpack:Remove). The entry keeps its slot, and what the weapon carries is read back into it first: its Loadout (attachments, stats, color, round) and a consumable's uses left. Returns 'ok', 'not_equipped', 'no_entry', 'not_on_foot' (the Tool is on a character the player is not controlling, such as one driving: nothing changes until they are back) or 'thrown' (the weapon is out of their hands), ..."""
+        """Takes an equipped entry's Tool off the hotbar (Backpack:Remove). The entry keeps its slot, and what the weapon carries is read back into it first: its Loadout (attachments, stats, color, round, and the ammo a gun or bow has left when it is not full) and a consumable's uses left. Returns 'ok', 'not_equipped', 'no_entry', 'not_on_foot' (the Tool is on a character the player is not controlling, such as one driving: nothing changes until they are back) or 'thrown' (the weapon is out of their hands), ..."""
         ...
 
 Inventory: _InventoryService
@@ -1605,11 +1895,17 @@ Lights: _LightsService
 
 class _MatchService:
     """A small round lifecycle you drive yourself: start a round, end it (by calling EndRound or when its timer runs out), and read the round number and clock. The server runs it; State, Round and TimeRemaining are readable from client scripts too, for a HUD. It does not pick winners, move players or restart anything by itself: connect to RoundStarted and RoundEnded and do what your game needs. The match is Waiting before a round and between rounds, InProgress during one, and Ended after EndMatch."""
+    # The number of the current round, or of the last one while Waiting: 0 before any round has started, 1 for the first. Reset puts it back to 0.
     round: float
+    # "Waiting" (before the first round and between rounds), "InProgress" (a round is running) or "Ended" (EndMatch was called; Reset starts over).
     state: str
+    # Seconds left in the running round, counting down to 0, or nil when no round is running or the round has no time limit. On a client this follows the server's clock, so it can be a fraction of a second off.
     time_remaining: Optional[float]
+    # A round ended, on the server. winner is what EndRound or EndMatch was given (nil for none, and always nil when the time ran out). reason is "Ended" (EndRound), "Time" (the round's timer ran out) or "MatchEnded" (EndMatch or Reset cut it short). (server only)
     round_ended: Signal
+    # A round began (StartRound), on the server. round is its number, starting at 1. (server only)
     round_started: Signal
+    # State changed, on the server. Arguments are the old state, then the new one (each "Waiting", "InProgress" or "Ended"), the same order as PlayerTeamChanged. Fires after RoundStarted or RoundEnded. (server only)
     state_changed: Signal
     def end_match(self, winner: Optional[str] = ..., /) -> bool:
         """End the whole match. A running round ends first (RoundEnded fires with reason 'MatchEnded'), then State becomes Ended. Returns false when the match has already ended."""
@@ -1628,9 +1924,13 @@ Match: _MatchService
 
 class _MinimapService:
     """The minimap and the full-screen map. A place switches the minimap on in its settings; a script can turn it on or off at any time and change how it sits and draws while playing. Mantle draws the map (a circle or a square, at the anchor, offset and size you set); put your own frame or labels around it with UI at the same anchor, offset and size, since both use dp. Add markers for what players should find: a marker follows an Entity, a Player, an NPC or a car (a Vehicle is an Entity) while this player's client has it, or sits at a Vector3. A server script adds markers for the players it chooses with AddMarker, and a client script adds ones only this player sees with AddLocalMarker. Players can hide the minimap in their settings: PlayerHidden and PlayerHiddenChanged tell your frame to step aside."""
+    # True while the player's own "Show minimap" setting (Settings > Display) is off. The minimap is not drawn then, even when it is on: hide your own frame too, and show it again when PlayerHiddenChanged says false. (client only)
     player_hidden: bool
+    # The minimap turned on (true) or off (false): the place's starting state, or Minimap:SetEnabled (client only). (client only)
     enabled_changed: Signal
+    # The full-screen map opened (true) or closed (false), however it was opened (the player's keys or OpenFullMap) (client only). A frame of yours can step aside while it is open. (client only)
     full_map_open_changed: Signal
+    # The player hid the minimap (true) or showed it again (false) in their settings (client only). Hide your own frame around it when hidden is true. Example: Minimap.PlayerHiddenChanged:Connect(function(hidden) frame:SetVisible(not hidden) end) (client only)
     player_hidden_changed: Signal
     def add_local_marker(self, target: Entity | Player | NPC | Vector3, options: Optional[dict[str, Any]] = ..., /) -> Optional[Marker]:
         """Puts a marker on this player's map that only this player sees. The target is an Entity, a Player, an NPC or a Vector3 (a Vehicle is an Entity): a marker follows its Entity, Player or NPC while this client has it, is hidden while this client does not (a player, car or NPC out of range), and is removed when its target is destroyed. Options: Icon ('dot', 'ring', 'arrow', 'star', 'flag', 'diamond', 'skull', 'home' or 'question', or the asset id of an image uploaded with the place; 'dot' by default), Color ('#RRGGBB', white by default), Label (at most 32 characters, shown on the full map only), Size (0.5 to 2, 1 by default), Visible (true by default) and OffMap ('Clamp', the default: a marker past the minimap's range is pinned to its rim as an arrow, or 'Hide'). Markers can be added while the minimap is off. A client has at most 128 local markers: past that the call returns nil and a warning says why. A marker lasts until you remove it, its target is destroyed, or the script that added it stops. Example: local m = Minimap:AddLocalMarker(Vector3.new(0, 0, 0), {Icon = 'flag', Color = '#E53935', Label = 'Base'})"""
@@ -1794,9 +2094,13 @@ Placing: _PlacingService
 
 class _PlayersService:
     """Everyone in the session."""
+    # Whether a player gets their first character by themselves when they join (true by default). Set it false at the top of a server script to hold every first spawn back: players join with no character (Player.Character is nil, the camera waits at the place's spawn point, menus and UI work) until a script calls Player:Spawn on them, for a character select, a lobby or an intro. Players who join before the scripts start wait for them, so setting it at the top is in time for everyone. Deaths are Respawn.AutoRespawn's. Setting it later applies to players who have not had a character yet. (server only)
     auto_spawn: bool
+    # The player on this machine. Always set in client scripts (they start once it exists); nil on a dedicated server.
     local_player: Player
+    # A player joined after the handler connected. Does not replay existing players; use Players:OnPlayer to handle players already present and future joins.
     player_added: Signal
+    # A player is leaving.
     player_removing: Signal
     def get_player_from_character(self, character: Entity, /) -> Optional[Player]:
         """The player whose character this entity is right now, or nil."""
@@ -1818,12 +2122,19 @@ Players: _PlayersService
 
 class _PointerService:
     """Point at, click and drag 3D objects with the mouse or a gamepad (client only, apart from CanReach). Start turns picking on for the local player for the objects you list; nothing happens until a script calls it. The plain cursor-ray reads (GetScreenPosition, GetRay, Hit) change nothing and work without Start. Screen positions run from 0, 0 (top-left of the game view) to 1, 1 (bottom-right). Clients say what they want and the server decides: send Clicked and DragEnded over a Remote, check them on the server with CanReach and your own rules, then move the real object."""
+    # A press and release on the same listed target with no drag (client only). This is the one most scripts want; send it to the server over a Remote and let the server decide. (client only)
     clicked: Signal
+    # The drag ended (client only). Position and Rotation are where the ghost was. Valid is false when SetDragHint had the ghost red, with Reason its text. DroppedOn is the listed object under the cursor at release (drop a gem on a slot). Canceled is true for Cancel, or for a release where "Surface" found nothing. Send the move to the server over a Remote when it is not canceled; the real object has not moved until the server moves it. (client only)
     drag_ended: Signal
+    # A listed object started being dragged (client only; Drag must be true). (client only)
     drag_started: Signal
+    # The ghost moved while dragging (client only), at most once a frame. Do not fire a Remote on every one. (client only)
     dragged: Signal
+    # The hovered or snapped target changed (client only). nil means nothing. Fires whether or not Mantle draws the outline, so a script that turned the outline off (Outline = false) can draw its own. (client only)
     hover_changed: Signal
+    # A pointer button went down (client only). button is "Select" or "Alt"; the target is whatever is under the cursor at that moment. (client only)
     pressed: Signal
+    # A pointer button came up (client only). button is "Select" or "Alt". (client only)
     released: Signal
     def can_reach(self, player: Player, target: Entity | Player | Vector3, options: dict[str, Any] = ..., /) -> bool:
         """Whether the player can reach the target: one distance check and one trace. MaxDistance (cm, 800 by default, at most 100,000) is measured from From (the player's eyes by default) to the target's bounds center, or the point itself. LineOfSight (true by default) also needs a clear line from there, ignoring the player's character and the target. The server never knows a client's fixed camera, so a script that showed one passes the camera spot it told the client as From. false when the player has no character and no From is given. Counts toward the 256 spatial queries a frame per script. Use it to check a Clicked or DragEnded request before acting on it."""
@@ -1857,7 +2168,9 @@ Pointer: _PointerService
 
 class _ProjectilesService:
     """Fire projectiles from a server script: a ball, rocket, arrow, cube or one of the place's own meshes that flies under gravity, hits what is in its way, hurts it, and can explode. Each flies on the server and shows on every player's screen. Fire returns an id; Hit and Expired say how it ended. A projectile never hits the player or NPC that fired it, and a hit goes through the same damage path weapons use (armor, shield, friendly fire, Damaged and Died). Weapon damage, fire rate and ammo stay the game's: this is for your own gadgets, traps and turrets. At most 64 projectiles fly at once."""
+    # A projectile's lifetime ran out without hitting anything, on the server. position is where it was (it has exploded there if it had ExplodeOnExpire). Cancel never fires this. (server only)
     expired: Signal
+    # A projectile hit something, on the server. id is what Fire returned and tag the Tag it was given (nil without one). entity is the thing it struck (an NPC's entity too; NPCs:FromEntity gives the NPC), player is set when that was a player's character, and both are nil when it hit plain ground or a wall. position is where. The damage and any explosion have already happened; the projectile is gone. (server only)
     hit: Signal
     def cancel(self, id: float, /) -> bool:
         """Take a projectile out of the air: it vanishes without Hit or Expired, and without exploding. Returns false when it has already ended."""
@@ -1881,7 +2194,11 @@ Random: _RandomService
 
 class _RespawnService:
     """How a death becomes a respawn. By default a dead player respawns on their own after a short wait at a spawn point the place picks. Change the wait, or turn automatic respawning off to run rounds where the dead stay down until you bring them back with Player:Respawn. The server decides; there is nothing for a client script here. Player.Respawned fires when a player gets a fresh character."""
+    # Whether a dead player respawns by themselves after Delay (true by default). Set it false and the dead stay dead until a script calls Player:Respawn on them. Applies to deaths from then on. (server only)
     auto_respawn: bool
+    # Seconds a dead player's body stays before it is removed (10 unless a script changes it). Setting it clamps to 0..600 (0 removes the body at once) and applies to deaths from then on, not to a body already lying there. The body stays after its player respawns by themselves, but Player:Respawn on a player who is still dead removes it at once. With AutoRespawn false it is not used: the body stays until a script respawns the player. Every body costs the server and the players about as much as a standing character, so use long times where deaths are rare. (server only)
+    body_time: float
+    # Seconds a dead player waits before the game respawns them (5 unless the place or a script changes it). Setting it clamps to 0..600 and applies to deaths from then on, not to a respawn already counting down. (server only)
     delay: float
     def set_spawn_picker(self, picker: Optional[Callable[..., Any]] = ..., /) -> None:
         """Choose where players spawn: picker(player) is asked for every spawn, the first one when they join and every one after (a death, Player:Respawn or Player:Spawn without a position), and the character appears straight there. Return a Vector3, or {Position = Vector3, Yaw = number?} to face a way too (degrees; the place's spawn point's way when left out), or nil to let the place's own spawn points pick (settings.respawnMode); a spot outside the world (below the kill floor or past its edge) is refused with a warning and the place's spawn points pick too. It runs inside the spawn, so it must answer at once: no waiting, and no Spawn or Respawn from inside it. Calling it again replaces the picker; nil removes it. Example: Respawn:SetSpawnPicker(function(player) return teamBases[player.Team] end)"""
@@ -1891,13 +2208,21 @@ Respawn: _RespawnService
 
 class _ScriptService:
     """Facts about the running script."""
+    # True when this script runs on a client.
     is_client: bool
+    # True when this script runs on the server.
     is_server: bool
+    # Display name: the script file's name without extension.
     name: str
+    # The name this place's storage gives the script package this script belongs to, or "" for one of the place's own scripts. Example: Script.Package is "KillBricks" for Packages/KillBricks/Server/Main.luau.
     package: str
+    # Path relative to the Scripts folder, e.g. "Server/Rounds.luau".
     path: str
+    # The Script Points placed for this script's package: each an entity at the point's position, tagged with the package's storage name, its parameters readable with GetAttribute (numbers and true/false already converted, as the package declares them). Points that are switched off are left out. Empty for one of the place's own scripts. A package's scripts run once, not once per point: loop over Script.Points. Example: for _, point in Script.Points do print(point:GetAttribute("speed")) end
     points: list[Entity]
+    # The settings this place gives this script's package, set once for the whole package in Place Settings > Storage: setting name to value, already converted as the package declares them (a number, true/false, or text; a choice is its text). A setting the place leaves unset has the package's default; one with no default and no value is missing (nil). Empty for one of the place's own scripts. A fresh table on every read. Example: local roundLength = Script.Settings.RoundLength
     settings: dict[str, Any]
+    # "server" or "client".
     side: str
 
 Script: _ScriptService
@@ -1905,18 +2230,21 @@ Script: _ScriptService
 class _SecretsService:
     """Read the API keys and webhook URLs you set for this place, so they never sit in your scripts. Server scripts on a hosted server only."""
     def get(self, name: str, /) -> Optional[str]:
-        """The value you set for the secret called name (in the editor plugin's place settings), or nil when this place has none by that name or secrets are not available here (see Secrets:IsAvailable). Names are upper-case letters, digits and underscores, starting with a letter: DISCORD_WEBHOOK. The server loads them once, before any script starts, so a value is there from your script's first line; one you change in the plugin reaches servers that start after the change. Never send a value to a player (in a remote event, state, an attribute, chat or UI): anything a client gets, its player can read. Use it to call a service from the server, and keep keys you can rotate. When you test locally with -MantlePlace, values come from secrets.local.json beside the place file: {'DISCORD_WEBHOOK': 'https://...'}. Keep that file out of version control. Example: local hook = Secrets:Get('DISCORD_WEBHOOK') if not hook then print('set DISCORD_WEBHOOK for this place') end"""
+        """The value you set for the secret called name (in the editor plugin's place settings), or nil when this place has none by that name or secrets are not available here (see Secrets:IsAvailable). Names are upper-case letters, digits and underscores, starting with a letter: DISCORD_WEBHOOK. The server loads them once, before any script starts, so a value is there from your script's first line (if the server can't reach Mantle for 20 seconds, the scripts start without them and they arrive later); one you change in the plugin reaches servers that start after the change. Never send a value to a player (in a remote event, state, an attribute, chat or UI): anything a client gets, its player can read. Use it to call a service from the server, and keep keys you can rotate. When you test locally with -MantlePlace, values come from secrets.local.json beside the place file: {'DISCORD_WEBHOOK': 'https://...'}. Keep that file out of version control. Example: local hook = Secrets:Get('DISCORD_WEBHOOK') if not hook then print('set DISCORD_WEBHOOK for this place') end"""
         ...
     def is_available(self) -> bool:
-        """Whether this server loaded the place's secrets, so Secrets:Get answers from them. False in standalone or listen play of a published place, on a community server, when the server could not reach Mantle, and in a place whose scriptApi is older than 1.47 (the editor records it from your scripts); Secrets:Get then reads nil for every name. True with no secrets set. Example: if not Secrets:IsAvailable() then print('no secrets here: posting to Discord is off') end"""
+        """Whether this server loaded the place's secrets, so Secrets:Get answers from them. False in standalone or listen play of a published place, on a community server, while the server has not reached Mantle yet, and in a place whose scriptApi is older than 1.47 (the editor records it from your scripts); Secrets:Get then reads nil for every name. True with no secrets set. Example: if not Secrets:IsAvailable() then print('no secrets here: posting to Discord is off') end"""
         ...
 
 Secrets: _SecretsService
 
 class _ServerService:
     """Facts about the server this session runs on (server only)."""
+    # The id of the private server this session belongs to, or nil for a public session. (server only)
     private_server_id: Optional[str]
+    # The Mantle account id (a plain UUID) of the private server's owner, or nil for a public session. (server only)
     private_server_owner_id: Optional[str]
+    # The server is shutting down: an operator's stop, the restart of an empty server, or a restart for an update (server only). Fires once, then Players.PlayerRemoving fires for every player still in, so save-on-leave code runs for them too. Save place-wide data here. After that the scripts keep running for up to 8 seconds (2 in single player): handlers that wait (task.wait, task.delay, an Http or ordered DataStore request) resume, players' attributes stay readable, and the server waits for every DataStore write (Set, SetForPlayer, Remove) until 10 seconds after Closing (3 in single player); a write still unsent then is lost and logged. It ends sooner once no script has a timed wait due in that time and no request is on its way. Nothing new starts meanwhile: no player joins, no PlayerAdded, and nothing can be spawned (the world is closing; clients see no further changes). Example: Server.Closing:Connect(function() DataStore:Set("round", round) end) (server only)
     closing: Signal
 
 Server: _ServerService
@@ -1937,6 +2265,7 @@ Sounds: _SoundsService
 
 class _StateService:
     """Shared game values the server sets and everyone can read (score, round, phase)."""
+    # A value changed (fires on the server and on every client).
     changed: Signal
     def get(self, key: str, /) -> Any:
         """The current value, or nil."""
@@ -1960,8 +2289,11 @@ Storage: _StorageService
 
 class _TeamsService:
     """Teams for a place: define them, put players on them, and decide whether teammates can hurt each other. The server decides everything; which team a player is on replicates, so client scripts and HUDs can read it. A team is named by its name (not case-sensitive) and has a color. Friendly fire is off by default: once a player is on a team, damage from a teammate is ignored until Teams.FriendlyFire is set to true."""
+    # Whether players on the same team can hurt each other (false by default). When false, damage between teammates is ignored everywhere damage goes through the health system: weapons, melee, explosions and Player:TakeDamage. Hits from nobody, and a player's own hits, still count. Setting it is server only.
     friendly_fire: bool
+    # Whether players on the same team bump into each other (true by default). Set it to false and teammates walk straight through one another -- handy for a crowded team base or a spawn room -- while enemies, players on no team and the world still collide as always. It works on whoever is on a team at the moment, so a player who changes team starts or stops colliding with their new mates at once. Setting it is server only.
     teammates_collide: bool
+    # A player joined, left or switched team, on the server and on every client. Arguments are the player, the old team, then the new team (team names; nil means no team).
     player_team_changed: Signal
     def create(self, name: str, color: Optional[str] = ..., /) -> None:
         """Define a team. name is 1 to 32 characters and must be new. color is '#RRGGBB' (white when left out), for a HUD or a nameplate to use. Up to 16 teams. Example: Teams:Create('Red', '#E53935')"""
@@ -1983,8 +2315,11 @@ Teams: _TeamsService
 
 class _TimeService:
     """Clocks for scripts."""
+    # A high-precision timer in seconds, for measuring how long something takes.
     clock: float
+    # Seconds since the game started, synced to the server's clock on every machine.
     now: float
+    # The real-world time: seconds since 1 January 1970 UTC, with fractions. It is the server's clock on every machine: a client reads the server's time synced over the network, never the player's PC clock, so changing the PC clock does nothing. Survives restarts, so it suits daily rewards, streaks and "come back in 4 hours" timers; store it with DataStore and compare later. Decide rewards on the server: a client's copy can be off by a few hundredths of a second, and only before the server's time first arrives does a joining client read its own clock. Example: local hoursLeft = (lastClaim + 4 * 3600 - Time.Unix) / 3600
     unix: float
     def date(self, unix: float = ..., /) -> dict[str, Any]:
         """The calendar date and time of a Unix time (Time.Unix when left out), in UTC. Month is 1-12, Day 1-31, Hour 0-23, Weekday 1 (Monday) to 7 (Sunday), YearDay 1-366; fractions of a second are dropped. For a time zone, add its offset first: Time:Date(Time.Unix - 5 * 3600) is New York in winter. Errors for a time before year 1 or after year 9999. Example: if Time:Date().Weekday == 6 then -- Saturday event"""
@@ -1997,11 +2332,17 @@ Time: _TimeService
 
 class _UIService:
     """The local player's on-screen UI: a simple HUD line/toast, and the retained node tree behind real widgets."""
+    # Whether the player wants captions shown.
     captions: bool
+    # Whether the player asked for a high-contrast presentation.
     high_contrast: bool
+    # The player's current locale (e.g. "fr-CA").
     locale: str
+    # Whether the player asked for reduced motion.
     reduced_motion: bool
+    # The player's platform text-scale preference (0.85-1.5).
     text_scale: float
+    # The player backed out of this place's modal UI (client only): they pressed Esc, or Start on a pad, while a modal node UI (UI:SetInputMode("modal") with a visible, enabled Button, Toggle or Prompt) was up. Mantle has already hidden every top-level node that held one, so input is back with the player; use this to tidy up, or call SetVisible(true) on a node to show it again. Documents do not fire it: UiDocument.Closed does. A third quick press (about 2 seconds) opens the game menu instead and does not fire it. Example: UI.BackedOut:Connect(function() panelOpen = false end) (client only)
     backed_out: Signal
     def action_label(self, action: str, /) -> str:
         """The key to show for an action name. For a control registered with Input:RegisterControl it is the key on the player's current device, as they set it in Settings: 'J' on a keyboard, 'Back + B' on a pad (it changes when they rebind or switch device; Input.ControlLabelsChanged fires then). Any other name returns itself. A Prompt node with that Action shows it too."""
@@ -2038,16 +2379,27 @@ UI: _UIService
 
 class _VehiclesService:
     """Spawn and seat cars: the vehicles in the place's storage (server), and read the car the local player drives (client)."""
+    # The car's driver started boosting. (server only)
     boost_started: Signal
+    # The car's driver stopped boosting: let go of the key, ran out of boost, or the car lost its fuel or health. (server only)
     boost_stopped: Signal
+    # A trailer was coupled to the vehicle, by its driver's couple key or by Couple. trailer is nil when your scripts hold no Entity for it (GetTrailer gets one). Fires only for a vehicle your scripts hold as an Entity (Vehicles:Spawn, GetParked, GetTrailer, GetTowingVehicle). (server only)
     coupled: Signal
+    # The car lost health: a crash, Damage, or SetHealth to a lower number. amount is how much it lost and health what it has left. Only fires for a car you spawned with Vehicles:Spawn, once health is on. (server only)
     damaged: Signal
+    # The car's health ran out. It cannot accelerate until it is repaired (Repair), so this is the moment to eject the driver, blow it up or remove it. (server only)
     destroyed: Signal
+    # The car's fuel changed: it burns in steps of about a hundredth of MaxFuel, not every frame, or a script set or filled it. Arguments are the car, the old fuel, then the new. (server only)
     fuel_changed: Signal
+    # The car ran out of fuel and cannot accelerate until it is refueled (Refuel). (server only)
     fuel_empty: Signal
+    # The car Vehicles:Spawn returned has been built and can be used: Seat, Lock, paint, livery, health, fuel and boost all work from here. The server builds spawned cars one per frame, so this fires a frame or more after Spawn (a burst of spawns takes that many frames). It fires once per spawn, also when the car was built at once. Connect before you Spawn or in the same script step; it only fires for a car you spawned with Vehicles:Spawn. (server only)
     ready: Signal
+    # The rider of a pedalled vehicle (a bicycle) stood up on the pedals to sprint (Shift, or B on a gamepad, while pedalling with sprint left). Only fires for a vehicle a script holds (Vehicles:Spawn or Vehicles:GetParked). (server only)
     sprint_started: Signal
+    # The rider of a pedalled vehicle (a bicycle) sat back down: they let go of the key, stopped pedalling, got off, or the sprint ran out (Vehicles:GetSprintReserve reads 0). Only fires for a vehicle a script holds (Vehicles:Spawn or Vehicles:GetParked). (server only)
     sprint_stopped: Signal
+    # A trailer came off the vehicle. reason is "player" (the driver's couple key), "script" (Uncouple), "broken" (pulled or pushed past SetCouplingBreakForce), "destroyed" (the vehicle or the trailer was removed) or "fault" (the game let go of a coupling that had come apart). trailer is nil when your scripts hold no Entity for it. Fires only for a vehicle your scripts hold as an Entity. (server only)
     uncoupled: Signal
     def couple(self, vehicle: Entity, trailer: Entity, snap: bool = ..., /) -> bool:
         """Couple a trailer to the vehicle's hitch. With snap true, the trailer is first moved straight behind the vehicle with its coupler on the hitch: use it to spawn a ready rig. Without snap the trailer is coupled where it stands and drawn onto the hitch over a moment, so put it close behind first. Returns false, changing nothing, when the vehicle has no hitch, the trailer is not a trailer, the hitch and the trailer's coupler are different kinds (a fifth wheel and a ball: see GetHitchType and GetCouplerType), either one is coupled already, or the loaded trailer weighs more than five times the vehicle. A script can couple a locked coupling (SetCouplingLocked). Fires Vehicles.Coupled."""
@@ -2107,7 +2459,7 @@ class _VehiclesService:
         """The engine's revs per minute now, or an electric car's motor's (0 at a standstill: a motor has no idle). For a rev counter."""
         ...
     def get_engine_size(self, vehicle: Entity, /) -> Optional[float]:
-        """The vehicle's engine size in cc (cubic centimeters), as its creator picked it: a motorcycle's 125, 300, 600, 1000 or 1800 cc engine. nil when the vehicle does not give one (cars, aircraft). Errors if the entity is not a vehicle or no longer exists."""
+        """The vehicle's engine size in cc (cubic centimeters), as its creator picked it: a motorcycle's 125, 300, 600, 1000 or 1800 cc engine. nil when the vehicle does not give one (cars, aircraft) and for anything that is not a vehicle. Errors if the entity no longer exists."""
         ...
     def get_flight_info(self, vehicle: Entity, /) -> Optional[dict[str, Any]]:
         """What a plane or helicopter is doing: airspeed and verticalSpeed (cm/s, up positive), altitude (its height in the world, cm: the air thins with it, from world height 0), heightAboveGround (a helicopter's rotor over the ground, cm; nil past one rotor diameter), throttle (0 to 1; a helicopter's collective), a helicopter's inGroundEffect (the ground cushion is helping lift) and inVortexRing (it is sinking into its own downwash and losing lift), and assists (a helicopter's level, heightHold and yawHold, as its creator set them). A plane's (1.104): angleOfAttack (its wing's, degrees), stalled (past its stall angle), stallWarning (past 90% of it: draw your own warning), thrust (0 to 1, what its engines make: a jet spools up behind the throttle), afterburner (a jet with one: lit) and assists stallProtection and coordinatedTurns. Nil when the entity is not a plane or a helicopter."""
@@ -2134,7 +2486,7 @@ class _VehiclesService:
         """The car's engine induction: 'turbo' (boost that builds with the revs and takes a moment to arrive), 'supercharger' (boost that follows the revs at once) or 'none'. The car's own (engine.induction in its vehicle file) unless a script changed it with SetInduction. Errors if the entity is not a vehicle."""
         ...
     def get_lean_angle(self, vehicle: Entity, /) -> Optional[float]:
-        """How far a motorcycle leans now, in degrees: positive leaning right, negative left, 0 upright. A motorcycle leans into the turn it makes, as far as its speed and the turn need, up to its max lean. nil for a vehicle that is not a motorcycle. Errors if the entity is not a vehicle or no longer exists."""
+        """How far a motorcycle leans now, in degrees: positive leaning right, negative left, 0 upright. A motorcycle leans into the turn it makes, as far as its speed and the turn need, up to its max lean. nil for anything that is not a motorcycle. Errors if the entity no longer exists."""
         ...
     def get_lights(self, vehicle: Entity, light: str, /) -> str:
         """The script's word on a light: 'on', 'off' or 'auto' (the game decides). light is 'head', 'rear', 'reverse', 'left' or 'right'. Errors if the entity is not a car or no longer exists."""
@@ -2400,6 +2752,9 @@ class _VehiclesService:
     def is_part_open(self, vehicle: Entity, part: str, /) -> Optional[bool]:
         """Whether one of the car's parts is open (see SetPartOpen). Nil when the entity is not a car or the car does not have that part."""
         ...
+    def is_repaint_allowed(self, vehicle: Entity, /) -> bool:
+        """Whether the car's driver may repaint it with the paint key: the place's rule and the car's (SetRepaintAllowed) together. Errors if the entity is not a vehicle or no longer exists."""
+        ...
     def is_tracked(self, vehicle: Entity, /) -> bool:
         """Whether the vehicle runs on tracks: true for a tank or a bulldozer, false for any other vehicle (a car, a plane, a helicopter). Errors if the entity is not a vehicle or no longer exists."""
         ...
@@ -2520,6 +2875,9 @@ class _VehiclesService:
     def set_regen_braking(self, vehicle: Entity, g: float, /) -> bool:
         """Set how hard an electric car slows itself when its driver lets off the throttle, in g, from 0 (it coasts) to 0.3 (close to one-pedal driving). The energy goes back into its battery. Returns false, and changes nothing, on a combustion car. Example: a 'Chill' mode button: Vehicles:SetRegenBraking(car, 0.1)"""
         ...
+    def set_repaint_allowed(self, allowed: bool, vehicle: Optional[Entity] = ..., /) -> bool:
+        """Let drivers repaint their car with the paint key (true, the default) or keep the colors you gave it (false). With a vehicle it is that car's rule; left out, it is the place's rule for every car, now and later. A driver may repaint only when both say so. Scripts can still paint any car. Returns false when the entity is not a vehicle."""
+        ...
     def set_rider_power_limit(self, vehicle: Entity, watts: float, /) -> bool:
         """Set the power the rider of a pedalled vehicle (a bicycle) keeps up at full effort, in watts, from 50 (a gentle ride) to 600 (a racer); a number outside that is held to it, and 0 gives the vehicle's own back. A stronger rider climbs faster and reaches a higher top speed. It stays with the vehicle, whoever rides it. Returns false when the vehicle is not pedalled. A negative number is an error."""
         ...
@@ -2552,7 +2910,9 @@ Vehicles: _VehiclesService
 
 class _VoiceService:
     """Control who hears whom on voice chat, and see who is speaking."""
+    # A player started talking on voice chat. Fires on the server (from the player's own report) and on clients (for players they can hear). Players with voice switched off never fire it.  Example: Voice.SpeakingStarted:Connect(function(p) print(p.Name .. " is talking") end)
     speaking_started: Signal
+    # A player stopped talking on voice chat. Fires wherever SpeakingStarted does.
     speaking_stopped: Signal
     def can_hear(self, listener: Player, speaker: Player, /) -> bool:
         """Whether your rules let the listener hear the speaker. It does not know the players' own mutes and blocks, so a true here can still be silent for that listener. From 1.113 it is false for two players in different dimensions (Player.Dimension): they never hear each other, whatever the rules say."""
@@ -2580,8 +2940,11 @@ Voice: _VoiceService
 
 class _WorldService:
     """Find and watch the things in the level."""
+    # The place's gravity in centimeters per second squared, pulling down: the place's settings.gravity (980, Earth, unless the place file sets another) until a script changes it. It moves everything: players, physics props, ragdolls, vehicles and projectiles. Player.GravityScale multiplies it for one player. Setting it (server only) clamps to 0..10000 (0 floats), reaches every client, players who join later included, and lasts for the rest of the session. Example: World.Gravity = 162 for the Moon.
     gravity: float
+    # Client only. An entity came into range of this player's machine: a piece of a large place's scenery was built near the player, or something a server script made in an area near the player was sent. Fires once each time, for an entity that has a tag or that a script made (a plain piece of scenery has neither, so a place with a million of them does not drown a handler; tag the ones you care about on the server). A physics entity fires it when its body is sent to this player (the player came near it), and EntityLeftRange when it stops being sent. An entity marked AlwaysRelevant is always in range: a piece of a place's scenery fires nothing when it is built or taken down; one a script made fires once, when it is first made on this machine. (client only)
     entity_entered_range: Signal
+    # Client only. An entity (one that has a tag or that a script made) went out of range of this player's machine: the player moved away from it. Its handle is still valid in the handler, but the entity may be gone from this machine for good (a clone is taken down; a piece of scenery is taken down and built again when the player returns). (client only)
     entity_left_range: Signal
     def blockcast(self, origin: Vector3, size: Vector3, direction: Vector3, params: dict[str, Any] = ..., /) -> Optional[dict[str, Any]]:
         """Sweep a box of this size (its full width, depth and height, at most 100 m on any side, kept square to the world's axes) from origin along direction and return the first thing it touches, in the same table as World:Raycast, or nil. Takes the same params as World:Raycast, and reaches scenery as far as it does on a player's machine (about 256 m)."""
@@ -2636,8 +2999,11 @@ World: _WorldService
 
 class _WorldItemsService:
     """Items that lie in the world: dropped things, pickups, loot piles. A world item is a small server record, not an Entity, so thousands are affordable (a place holds 2,000). Nothing is on unless a script calls this service."""
+    # The most world items a place holds: 2,000. Read only.
     limit: float
+    # The local player's aim came onto a world item (it is the one the pickup prompt is about). For a script's own tooltip. (client only)
     selected: Signal
+    # The local player's aim left a world item. (client only)
     unselected: Signal
     def define(self, item: str, options: dict[str, Any], /) -> None:
         """Sets how an item lies in the world and is picked up. item is an id of lowercase letters, digits and _ (1 to 48 characters; an id may not start with _, which is reserved). Model is a StaticMesh of the place it lies as; without one it shows its Icon on a card. Pickup is 'Key' (default, a tap of the Interact key), 'Hold' (hold it for HoldSeconds, 0.5 by default, 0.1 to 5) or 'Auto' (walk over it). Lifetime is how many seconds a player's drop of it lasts (600 by default, 0 = never). Name, Icon and MaxStack (1 by default, up to 9,999) are the item's name, picture and stack size; an item the place also defines with Items:Define takes them from there (what is given here for them is ignored) and this call gives the world-side settings only. An item that only Items:Define defines needs no call here at all: it lies as its Icon on a card until this gives it a Model. An item must be defined here or by Items:Define (or be a stored weapon from Storage:Get) before Spawn uses it. Defining an item again replaces its settings for items dropped afterwards."""
@@ -2676,10 +3042,10 @@ class _WorldItemsService:
         """Pauses or resumes an Item Spawn entity. A paused spawn removes its item (OnRemoved with 'script') and does not refill; resuming it refills at once. Errors for an entity that is not an Item Spawn."""
         ...
     def spawn(self, item: str, count: float, position: Vector3, options: Optional[dict[str, Any]] = ..., /) -> WorldItem:
-        """Puts count of an item in the world at position. item must be defined by WorldItems:Define or be a stored weapon (Storage:Get; always one). Options: Data (a table carried with the stack) and Loadout (a weapon's), Yaw, Lifetime (seconds it lasts; a script's spawn never times out unless you give one), Owner with OwnerSeconds (0 = no lock, the default; -1 = for good) and OwnerTeam, Merge (true by default; false for a display shelf), Save (true by default; false keeps the item out of the world save: use it for items your script spawns again at every start, or they pile up each restart) and Toss, a velocity in cm/s that makes it fly an arc and land. A resting item merges into the nearest like one within 150 cm. When the place already holds 2,000 the oldest item that has a timer is removed (OnRemoved with 'cap'); if none has, Spawn errors. The result is the item, or the stack it merged into."""
+        """Puts count of an item in the world at position. item must be defined by WorldItems:Define or be a stored weapon (Storage:Get; always one). Options: Data (a table carried with the stack), Loadout (a weapon's), Uses (a part-used consumable's uses left), Yaw, Lifetime (seconds it lasts; a script's spawn never times out unless you give one), Owner with OwnerSeconds (0 = no lock, the default; -1 = for good) and OwnerTeam, Merge (true by default; false for a display shelf), Save (true by default; false keeps the item out of the world save: use it for items your script spawns again at every start, or they pile up each restart) and Toss, a velocity in cm/s that makes it fly an arc and land. A resting item merges into the nearest like one within 150 cm. When the place already holds 2,000 the oldest item that has a timer is removed (OnRemoved with 'cap'); if none has, Spawn errors. The result is the item, or the stack it merged into."""
         ...
     def spawn_bag(self, position: Vector3, contents: list[dict[str, Any]], options: Optional[dict[str, Any]] = ..., /) -> WorldItem:
-        """Puts a bag (a loot crate, a death bag) in the world: one world item that holds several stacks. contents is a list of {Item, Count, Data}, at most 40 stacks (the bag has that many slots); every Item must be defined by WorldItems:Define (or be a stored weapon) and Count is 1 to its MaxStack. A player who uses the bag gets the inventory's container screen for it when they have an inventory (Inventory:Start; the bag is a box whose slots are its stacks, up to 40, with the same hooks and calls: Inventory:Transfer, OnMoving, GetEntries and Attach take the bag where they take an Entity), and OnBagOpened is raised too for a script that connects it (with no inventory it is the only way to open a bag): your script shows its menu and takes stacks with TakeStack. The bag lasts 600 seconds unless Lifetime says otherwise (0 = never) and removes itself when empty. Model is a StaticMesh of the place (the bag shows a plain card without one) and Name what its prompt calls it ('Bag'). Owner, OwnerTeam and OwnerSeconds lock it as for Spawn, and Save = false keeps it out of the world save (as for Spawn). A bag never merges. WorldItem.Item of a bag is '_bag'."""
+        """Puts a bag (a loot crate, a death bag) in the world: one world item that holds several stacks. contents is a list of {Item, Count, Data, Loadout, Uses} (what GetContents returns), at most 40 stacks (the bag has that many slots); every Item must be defined by WorldItems:Define (or be a stored weapon) and Count is 1 to its MaxStack. A player who uses the bag gets the inventory's container screen for it when they have an inventory (Inventory:Start; the bag is a box whose slots are its stacks, up to 40, with the same hooks and calls: Inventory:Transfer, OnMoving, GetEntries and Attach take the bag where they take an Entity), and OnBagOpened is raised too for a script that connects it (with no inventory it is the only way to open a bag): your script shows its menu and takes stacks with TakeStack. The bag lasts 600 seconds unless Lifetime says otherwise (0 = never) and removes itself when empty. Model is a StaticMesh of the place (the bag shows a plain card without one) and Name what its prompt calls it ('Bag'). Owner, OwnerTeam and OwnerSeconds lock it as for Spawn, and Save = false keeps it out of the world save (as for Spawn). A bag never merges. WorldItem.Item of a bag is '_bag'."""
         ...
 
 WorldItems: _WorldItemsService

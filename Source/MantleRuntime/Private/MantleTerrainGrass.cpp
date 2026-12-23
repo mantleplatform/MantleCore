@@ -2,6 +2,7 @@
 #include "MantleTerrainGrass.h"
 
 #include "MantleHeightfieldReader.h"
+#include "MantleLiveInstanceCap.h"
 #include "MantleRuntime.h"
 #include "MantleScatter.h"
 #include "MantleTerrainBuilder.h"
@@ -499,12 +500,17 @@ void UMantleTerrainGrassComponent::Scan(const FVector& View)
 {
 	using namespace MantleTerrainGrassPrivate;
 
+	// A scaled terrain measures the cull distance in world cm, the cells in its own space.
+	const AActor* Terrain = GetOwner();
+	const double ActorScale = Terrain ? FMath::Max(FMath::Max(FMath::Abs(Terrain->GetActorScale3D().X), FMath::Abs(Terrain->GetActorScale3D().Y)), UE_KINDA_SMALL_NUMBER) : 1.0;
+	const double LocalDistanceScale = AppliedDistanceScale / ActorScale;
+
 	// Release what the view has left, with a cell's width of hysteresis past the cull distance.
 	TArray<uint64> ToRelease;
 	for (const TPair<uint64, FCell>& Pair : Cells)
 	{
 		const FCell& Cell = Pair.Value;
-		const double Reach = Entries[Cell.Entry].CullEnd * AppliedDistanceScale + CellSizes[Cell.Entry];
+		const double Reach = Entries[Cell.Entry].CullEnd * LocalDistanceScale + CellSizes[Cell.Entry];
 		if (DistanceSquaredToCell(View, Cell.Coord, CellSizes[Cell.Entry]) > Reach * Reach)
 		{
 			ToRelease.Add(Pair.Key);
@@ -515,21 +521,40 @@ void UMantleTerrainGrassComponent::Scan(const FVector& View)
 		ReleaseCell(Key);
 	}
 
-	// A cell the live-instance cap turned away is tried again once there is room for it.
+	LastView = View;
+
+	// A cell the live-instance cap turned away is tried again, nearest first, once there is room for it or farther cells can make way.
 	const int64 MaxLive = FMath::Max(CVarGrassMaxLiveInstances.GetValueOnGameThread(), 1);
-	if (GBudget.LiveInstances * 10 < MaxLive * 9)
+	TArray<TPair<double, uint64>> Skipped;
+	for (const TPair<uint64, FCell>& Pair : Cells)
 	{
-		TArray<uint64> Skipped;
-		for (const TPair<uint64, FCell>& Pair : Cells)
+		if (Pair.Value.State == ECellState::Skipped)
 		{
-			if (Pair.Value.State == ECellState::Skipped)
-			{
-				Skipped.Add(Pair.Key);
-			}
+			Skipped.Emplace(DistanceSquaredToCell(View, Pair.Value.Coord, CellSizes[Pair.Value.Entry]), Pair.Key);
 		}
-		for (const uint64 Key : Skipped)
+	}
+	if (Skipped.Num() > 0)
+	{
+		Skipped.Sort([](const TPair<double, uint64>& A, const TPair<double, uint64>& B) { return A.Key < B.Key; });
+		TArray<MantleLiveInstanceCap::FCell> Standing;
+		TArray<uint64> StandingKeys;
+		StandingCells(View, Standing, StandingKeys);
+		int64 Total = GBudget.LiveInstances;
+		TArray<int32> Release;
+		for (const TPair<double, uint64>& Each : Skipped)
 		{
-			Cells.Remove(Key);
+			const FCell& Cell = Cells.FindChecked(Each.Value);
+			if (!MantleLiveInstanceCap::MakeRoom(Standing, FMath::Sqrt(Each.Key), Cell.Needed, Total, MaxLive, CellSizes[Cell.Entry], Release))
+			{
+				continue;
+			}
+			Total += Cell.Needed;
+			for (const int32 Index : Release)
+			{
+				Total -= Standing[Index].Instances;
+				Standing[Index].Instances = 0;
+			}
+			Cells.Remove(Each.Value);
 		}
 	}
 
@@ -541,7 +566,7 @@ void UMantleTerrainGrassComponent::Scan(const FVector& View)
 			continue;
 		}
 		const double Side = CellSizes[EntryIndex];
-		const double Reach = Entries[EntryIndex].CullEnd * AppliedDistanceScale;
+		const double Reach = Entries[EntryIndex].CullEnd * LocalDistanceScale;
 		const FIntPoint Count = FMantleTerrainGrassGenerator::CellCount(*Field, Side);
 		const int32 FirstX = FMath::Max(0, FMath::FloorToInt32((View.X - Reach) / Side));
 		const int32 LastX = FMath::Min(Count.X - 1, FMath::FloorToInt32((View.X + Reach) / Side));
@@ -625,11 +650,36 @@ void UMantleTerrainGrassComponent::Apply(FMantleGrassCellInstances&& Generated)
 	USceneComponent* Root = Owner ? Owner->GetRootComponent() : nullptr;
 	const FMantleTerrainGrass& Entry = Entries[Generated.Entry];
 	const FMantleGrassEntryAssets& Looks = Assets[Generated.Entry];
-	if (!Root || !Looks.Mesh || GBudget.LiveInstances + Count > MaxLive)
+	if (!Root || !Looks.Mesh)
 	{
 		Cell->State = ECellState::Skipped;
+		Cell->Needed = Count;
 		++SkippedSinceLog;
 		return;
+	}
+	if (GBudget.LiveInstances + Count > MaxLive)
+	{
+		WarnCapFull();
+		// A nearer cell goes before farther ones: they are taken down to make room for it.
+		TArray<MantleLiveInstanceCap::FCell> Standing;
+		TArray<uint64> StandingKeys;
+		StandingCells(LastView, Standing, StandingKeys);
+		TArray<int32> Release;
+		const double Side = CellSizes[Generated.Entry];
+		if (!MantleLiveInstanceCap::MakeRoom(Standing, FMath::Sqrt(DistanceSquaredToCell(LastView, Generated.Cell, Side)), Count, GBudget.LiveInstances,
+			MaxLive, Side, Release))
+		{
+			Cell->State = ECellState::Skipped;
+			Cell->Needed = Count;
+			++SkippedSinceLog;
+			return;
+		}
+		for (const int32 Index : Release)
+		{
+			EvictCell(StandingKeys[Index]);
+		}
+		Cell = Cells.Find(CellKey(Generated.Entry, Generated.Cell));
+		check(Cell);
 	}
 
 	UInstancedStaticMeshComponent* Ism = NewObject<UInstancedStaticMeshComponent>(Owner, NAME_None,
@@ -670,26 +720,66 @@ void UMantleTerrainGrassComponent::Apply(FMantleGrassCellInstances&& Generated)
 	++LiveCells;
 }
 
-void UMantleTerrainGrassComponent::ReleaseCell(const uint64 Key)
+void UMantleTerrainGrassComponent::TakeDownCell(FCell& Cell)
 {
-	FCell* Cell = Cells.Find(Key);
-	if (!Cell)
-	{
-		return;
-	}
-	if (UInstancedStaticMeshComponent* Ism = Cell->Component.Get())
+	if (UInstancedStaticMeshComponent* Ism = Cell.Component.Get())
 	{
 		if (AActor* Owner = GetOwner())
 		{
 			Owner->RemoveInstanceComponent(Ism);
 		}
 		Ism->DestroyComponent();
-		LiveInstances -= Cell->Instances;
-		MantleTerrainGrassPrivate::GBudget.LiveInstances -= Cell->Instances;
+		LiveInstances -= Cell.Instances;
+		MantleTerrainGrassPrivate::GBudget.LiveInstances -= Cell.Instances;
 		--LiveCells;
 		++ReleasedSinceLog;
 	}
-	Cells.Remove(Key);
+}
+
+void UMantleTerrainGrassComponent::ReleaseCell(const uint64 Key)
+{
+	if (FCell* Cell = Cells.Find(Key))
+	{
+		TakeDownCell(*Cell);
+		Cells.Remove(Key);
+	}
+}
+
+void UMantleTerrainGrassComponent::EvictCell(const uint64 Key)
+{
+	if (FCell* Cell = Cells.Find(Key))
+	{
+		TakeDownCell(*Cell);
+		Cell->State = ECellState::Skipped;
+		Cell->Needed = Cell->Instances;
+		Cell->Instances = 0;
+		Cell->Component.Reset();
+	}
+}
+
+void UMantleTerrainGrassComponent::StandingCells(const FVector& View, TArray<MantleLiveInstanceCap::FCell>& OutCells, TArray<uint64>& OutKeys) const
+{
+	using namespace MantleTerrainGrassPrivate;
+
+	for (const TPair<uint64, FCell>& Pair : Cells)
+	{
+		const FCell& Cell = Pair.Value;
+		if (Cell.State == ECellState::Live && Cell.Instances > 0)
+		{
+			OutCells.Add({ FMath::Sqrt(DistanceSquaredToCell(View, Cell.Coord, CellSizes[Cell.Entry])), Cell.Instances });
+			OutKeys.Add(Pair.Key);
+		}
+	}
+}
+
+void UMantleTerrainGrassComponent::WarnCapFull()
+{
+	if (!bCapWarned)
+	{
+		bCapWarned = true;
+		UE_LOG(LogMantle, Warning, TEXT("MANTLE_GRASS %s: the live grass limit (%d instances) is full, so the farthest grass is left out; a lower grass density or draw distance fits more of the view"),
+			*GetNameSafe(GetOwner()), MantleTerrainGrassPrivate::CVarGrassMaxLiveInstances.GetValueOnGameThread());
+	}
 }
 
 void UMantleTerrainGrassComponent::ReleaseAll()

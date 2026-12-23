@@ -1198,43 +1198,42 @@ FSoftObjectPath FMantlePlaceMaterials::PermutationPath(const EMantlePlaceAlphaMo
 
 int32 FMantlePlaceMaterials::PermutationIndexOf(const UMaterialInterface* Material)
 {
-	// Deep enough for any real chain (an instance of an uploaded material's instance of a
-	// permutation); the bound also stops at a malformed cycle.
-	for (int32 Depth = 0; Material && Depth < 8; ++Depth)
+	// Every permutation's path, made once: this is asked for every material of every mesh.
+	static const TMap<FSoftObjectPath, int32> Indices = []()
 	{
-		const FSoftObjectPath Path(Material);
+		TMap<FSoftObjectPath, int32> All;
 		for (int32 Index = 0; Index < 6; ++Index)
 		{
 			const EMantlePlaceAlphaMode Mode = Index < 2 ? EMantlePlaceAlphaMode::Opaque
 				: Index < 4 ? EMantlePlaceAlphaMode::Mask : EMantlePlaceAlphaMode::Blend;
-			if (Path == PermutationPath(Mode, (Index % 2) == 1))
-			{
-				return Index;
-			}
-			if (Path == ExtendedPermutationPath(Mode, (Index % 2) == 1))
-			{
-				return ExtendedPermutationBase + Index; // the plain Extended permutations, same order
-			}
+			const bool bTwoSided = (Index % 2) == 1;
+			All.Add(PermutationPath(Mode, bTwoSided), Index);
+			All.Add(ExtendedPermutationPath(Mode, bTwoSided), ExtendedPermutationBase + Index); // the plain Extended permutations, same order
 			for (const EMantlePlaceExtendedVariant Variant : MantlePlaceMaterialPrivate::Variants)
 			{
-				const int32 VariantIndex = ExtendedPermutationIndex(Variant, Mode, (Index % 2) == 1);
-				if (VariantIndex != INDEX_NONE && Path == ExtendedPermutationPath(Variant, Mode, (Index % 2) == 1))
+				const int32 VariantIndex = ExtendedPermutationIndex(Variant, Mode, bTwoSided);
+				if (VariantIndex != INDEX_NONE)
 				{
-					return VariantIndex; // the wind, worldAligned and layerBlend permutations
+					All.Add(ExtendedPermutationPath(Variant, Mode, bTwoSided), VariantIndex); // the wind, worldAligned and layerBlend permutations
 				}
 			}
 		}
 		for (int32 Side = 0; Side < 2; ++Side)
 		{
 			// The Additive permutations are named for their variant alone, so the loop above does not reach them.
-			if (Path == ExtendedPermutationPath(EMantlePlaceExtendedVariant::Additive, EMantlePlaceAlphaMode::Additive, Side == 1))
-			{
-				return AdditivePermutationBase + Side;
-			}
+			All.Add(ExtendedPermutationPath(EMantlePlaceExtendedVariant::Additive, EMantlePlaceAlphaMode::Additive, Side == 1), AdditivePermutationBase + Side);
 		}
-		if (Path == CarPaintPermutationPath())
+		All.Add(CarPaintPermutationPath(), CarPaintPermutationIndex);
+		return All;
+	}();
+
+	// Deep enough for any real chain (an instance of an uploaded material's instance of a
+	// permutation); the bound also stops at a malformed cycle.
+	for (int32 Depth = 0; Material && Depth < 8; ++Depth)
+	{
+		if (const int32* Found = Indices.Find(FSoftObjectPath(Material)))
 		{
-			return CarPaintPermutationIndex;
+			return *Found;
 		}
 		const UMaterialInstance* Instance = Cast<UMaterialInstance>(Material);
 		Material = Instance ? Instance->Parent.Get() : nullptr;

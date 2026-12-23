@@ -75,7 +75,7 @@ struct FMantleAssetUploadOptions
 	/** "face" for an avatar's face; empty (the body) otherwise. */
 	FString Part;
 
-	/** color, normal or data for a texture a material samples (cooked to MTX1); empty for images the UI shows. */
+	/** color, normal or data for a texture a material samples (cooked to MTX3); empty for images the UI shows. */
 	FString Role;
 
 	/** A skinnedmesh's body shape: the ast_u id of the approved bodyshape it was authored on. */
@@ -342,13 +342,8 @@ struct FMantleLibraryQuery
 class MANTLERUNTIME_API FMantleApiClient
 {
 public:
-	/** True when both an address and a token are available. */
+	/** True when a sign-in token is available; otherwise says what is missing (FMantleConnection::IsConfigured). */
 	static bool IsConfigured(FString& OutWhyNot);
-
-	static FMantleApiResult Publish(const FString& PlaceId, const FString& Notes);
-
-	/** Fetches the published place file players receive; returns immediately and calls back on the game thread. */
-	static void GetLiveAsync(const FString& PlaceId, FMantleApiCallback OnDone);
 
 	/**
 	 * Fetches one numbered revision — live or archived, never a draft — and calls back on the game thread. Never
@@ -358,9 +353,6 @@ public:
 	static void GetRevisionAsync(const FString& PlaceId, int32 RevisionNumber, FMantleApiCallback OnDone);
 
 	static FMantleApiResult ListMine();
-
-	/** Uploads raw Luau source and returns its content-addressed src_ record. */
-	static FMantleApiResult UploadScript(const FString& Source, const FString& Language = TEXT("luau"));
 
 	/** Fetches approved raw source by src_ id. */
 	static FMantleApiResult GetScriptSource(const FString& SourceId);

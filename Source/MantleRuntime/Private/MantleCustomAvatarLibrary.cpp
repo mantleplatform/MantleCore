@@ -8,6 +8,7 @@
 #include "MantleAssetStore.h"
 #include "MantlePlaceAssets.h"
 #include "MantleRuntime.h"
+#include "UObject/UObjectGlobals.h"
 
 float FMantleLoadedCustomAvatar::MarkerTime(const FMantleAnimClip& Clip, const FName Name)
 {
@@ -95,7 +96,12 @@ TSharedRef<FMantleCustomAvatarFacts> FMantleLoadedCustomAvatar::ToFacts() const
 FMantleCustomAvatarLibrary& FMantleCustomAvatarLibrary::Get()
 {
 	// Never destroyed: its asset sets must not tear down during static destruction at exit.
-	static FMantleCustomAvatarLibrary* Instance = new FMantleCustomAvatarLibrary();
+	static FMantleCustomAvatarLibrary* Instance = []
+	{
+		// What one place loaded is let go when the next map loads; a request there loads it again.
+		FCoreUObjectDelegates::PreLoadMap.AddLambda([](const FString&) { Get().Reset(); });
+		return new FMantleCustomAvatarLibrary();
+	}();
 	return *Instance;
 }
 
@@ -116,6 +122,12 @@ bool FMantleCustomAvatarLibrary::HasFailed(const FString& DocumentId, FString* O
 	return false;
 }
 
+double FMantleCustomAvatarLibrary::SecondsUntilRetry(const FString& DocumentId) const
+{
+	const FEntry* Entry = Entries.Find(DocumentId);
+	return Entry && Entry->bDone && !Entry->Loaded.IsValid() ? FMath::Max(Entry->RetryAt - FPlatformTime::Seconds(), 0.0) : 0.0;
+}
+
 void FMantleCustomAvatarLibrary::SetSettingsProvider(TFunction<bool(FMantlePlaceAssetSettings&, FString&)> Provider)
 {
 	SettingsProvider = MoveTemp(Provider);
@@ -129,7 +141,8 @@ void FMantleCustomAvatarLibrary::Reset()
 void FMantleCustomAvatarLibrary::Finish(const FString& DocumentId, TSharedPtr<FMantleLoadedCustomAvatar> Loaded, const FString& Error)
 {
 	FEntry* Entry = Entries.Find(DocumentId);
-	if (!Entry)
+	// Gone (a Reset), or answered already by a load begun before that Reset.
+	if (!Entry || Entry->bDone)
 	{
 		return;
 	}
@@ -143,8 +156,9 @@ void FMantleCustomAvatarLibrary::Finish(const FString& DocumentId, TSharedPtr<FM
 	TArray<TFunction<void(TSharedPtr<const FMantleLoadedCustomAvatar>)>> Waiters = MoveTemp(Entry->Waiters);
 	if (!Loaded.IsValid())
 	{
-		// A failed load is forgotten, so the next request tries again (a passing network error must not last the whole run).
-		Entries.Remove(DocumentId);
+		// Kept so HasFailed can say why; a request after RetryAt loads again (a passing network error must not last the whole run).
+		++Entry->Failures;
+		Entry->RetryAt = FPlatformTime::Seconds() + FMath::Min(5.0 * FMath::Pow(2.0, FMath::Min(Entry->Failures - 1, 10)), 300.0);
 	}
 	for (const TFunction<void(TSharedPtr<const FMantleLoadedCustomAvatar>)>& Waiter : Waiters)
 	{
@@ -157,17 +171,22 @@ void FMantleCustomAvatarLibrary::Request(const FString& DocumentId, TFunction<vo
 	check(IsInGameThread());
 	if (FEntry* Existing = Entries.Find(DocumentId))
 	{
-		if (Existing->bDone)
+		const bool bRetry = Existing->bDone && !Existing->Loaded.IsValid() && FPlatformTime::Seconds() >= Existing->RetryAt;
+		if (!bRetry)
 		{
-			OnReady(Existing->Loaded);
+			if (Existing->bDone)
+			{
+				OnReady(Existing->Loaded);
+			}
+			else
+			{
+				Existing->Waiters.Add(MoveTemp(OnReady));
+			}
+			return;
 		}
-		else
-		{
-			Existing->Waiters.Add(MoveTemp(OnReady));
-		}
-		return;
+		Existing->bDone = false;
 	}
-	FEntry& Entry = Entries.Add(DocumentId);
+	FEntry& Entry = Entries.FindOrAdd(DocumentId);
 	Entry.Waiters.Add(MoveTemp(OnReady));
 
 	FMantlePlaceAssetSettings Settings = FMantlePlaceAssetSettings::ForThisProcess();
@@ -234,6 +253,11 @@ void FMantleCustomAvatarLibrary::StartParts(const FString& DocumentId, TSharedPt
 	// The entry holds it while it loads (Find answers only once it is done); the callback holds it weakly, since it holds the set.
 	if (FEntry* Entry = Entries.Find(DocumentId))
 	{
+		// A load begun before a Reset can answer the entry made after it; this one then has nothing to add.
+		if (Entry->bDone)
+		{
+			return;
+		}
 		Entry->Loaded = Loaded;
 	}
 	// Weakly: the loaded avatar holds the set, and the set holds this callback.

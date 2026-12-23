@@ -13,8 +13,8 @@ class USkeletalMeshComponent;
 
 /**
  * Where a creator weapon waits to be picked up: the WeaponSpawn place entity. It only holds data:
- * which uploaded weapon, how soon it comes back, whether it is on. MantleGameplay owns the pickup (a later
- * stage); this actor is hidden in game, never replicated, and carries nothing a client draws.
+ * which uploaded weapon, how soon it comes back, whether it is on. MantleGameplay owns the pickup
+ * (UMantlePlaceWeaponBridge); this actor is hidden in game, never replicated, and carries nothing a client draws.
  *
  * In the editor a creator picks one of the weapons they built with Tools > Mantle > Build a weapon (Weapon), and the
  * gun shows on the spawn so the level reads at a glance. Publishing uploads that weapon with the place.

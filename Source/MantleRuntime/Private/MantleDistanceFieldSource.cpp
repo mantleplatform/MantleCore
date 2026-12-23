@@ -13,6 +13,7 @@
 #include "HAL/PlatformTime.h"
 #include "IO/IoDispatcher.h"
 #include "IO/IoDispatcherBackend.h"
+#include "MantleChunkId.h"
 #include "MantleDistanceFieldRefresh.h"
 #include "Misc/DefinePrivateMemberPtr.h"
 #include "Misc/ScopeLock.h"
@@ -51,25 +52,6 @@ namespace MantleDistanceFieldSourcePrivate
 	constexpr uint32 ChunkMagic = 0x46444E4D;
 	constexpr float PruneSeconds = 5.0f;
 	constexpr float RefreshSeconds = 0.25f;
-
-	FIoChunkId MakeChunkId(const uint32 Counter)
-	{
-		uint8 Id[12] = {};
-		FMemory::Memcpy(Id, &ChunkMagic, sizeof(uint32));
-		FMemory::Memcpy(Id + 4, &Counter, sizeof(uint32));
-		Id[11] = static_cast<uint8>(EIoChunkType::BulkData);
-		FIoChunkId ChunkId;
-		ChunkId.Set(Id, sizeof(Id));
-		return ChunkId;
-	}
-
-	bool TryGetCounter(const FIoChunkId& ChunkId, uint32& OutCounter)
-	{
-		uint32 Magic = 0;
-		FMemory::Memcpy(&Magic, ChunkId.GetData(), sizeof(uint32));
-		FMemory::Memcpy(&OutCounter, ChunkId.GetData() + 4, sizeof(uint32));
-		return Magic == ChunkMagic && ChunkId.GetChunkType() == EIoChunkType::BulkData;
-	}
 
 	/** Has the global distance field made anew once the finer mips around a camera that jumped are in (FMantleDistanceFieldRefresh). */
 	void RefreshAfterJump(FMantleDistanceFieldRefresh& Refresh, const int64 Served)
@@ -113,7 +95,7 @@ namespace MantleDistanceFieldSourcePrivate
 			while (FIoRequestImpl* Request = Requests.PopHead())
 			{
 				uint32 Counter = 0;
-				if (!TryGetCounter(Request->ChunkId, Counter))
+				if (!MantleChunkId::TryGetCounter(ChunkMagic, Request->ChunkId, Counter))
 				{
 					OutUnresolved.AddTail(Request);
 					continue;
@@ -175,7 +157,7 @@ namespace MantleDistanceFieldSourcePrivate
 		TSharedPtr<const TArray<uint8>, ESPMode::ThreadSafe> Find(const FIoChunkId& ChunkId) const
 		{
 			uint32 Counter = 0;
-			if (!TryGetCounter(ChunkId, Counter))
+			if (!MantleChunkId::TryGetCounter(ChunkMagic, ChunkId, Counter))
 			{
 				return nullptr;
 			}
@@ -290,7 +272,7 @@ FIoChunkId FMantleDistanceFieldSource::Register(const FBytes& Bytes, UStaticMesh
 			return true;
 		});
 	}
-	return MakeChunkId(Counter);
+	return MantleChunkId::Make(ChunkMagic, Counter);
 }
 
 int32 FMantleDistanceFieldSource::Prune()

@@ -781,32 +781,6 @@ bool FMantlePlaceCells::Merge(FMantlePlace& Place, const FMantleCellIndex& Index
 	return true;
 }
 
-bool FMantlePlaceCells::AssembleForAssets(const FMantlePlace& Root, const FMantleCellIndex& Index, const TArray<FMantleCellContent>& Contents, FMantlePlace& OutPlace, TArray<FMantleParseError>& OutErrors)
-{
-	if (Root.bCellsMerged || Root.bCellsStreamed)
-	{
-		OutErrors.Add(FMantleParseError{ TEXT("/cells"), TEXT("the cells were already added to this place") });
-		return false;
-	}
-	if (!Validate(Root, Index, Contents, OutErrors))
-	{
-		return false;
-	}
-	int32 Added = 0;
-	for (const FMantleCellContent& Content : Contents)
-	{
-		Added += Content.Entities.Num();
-	}
-	OutPlace = Root;
-	OutPlace.Entities.Reserve(Root.Entities.Num() + Added);
-	for (const FMantleCellContent& Content : Contents)
-	{
-		OutPlace.Entities.Append(Content.Entities);
-	}
-	OutPlace.bCellsMerged = true;
-	return true;
-}
-
 void FMantlePlaceCells::SceneryRecords(const TArray<FMantleCellContent>& Contents, TArray<FMantleEntity>& OutEntities)
 {
 	OutEntities.Reset();

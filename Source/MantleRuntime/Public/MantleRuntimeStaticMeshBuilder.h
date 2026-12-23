@@ -4,6 +4,7 @@
 #include "CoreMinimal.h"
 #include "HAL/ThreadSafeBool.h"
 #include "MantleNaniteSideFile.h"
+#include "Templates/Function.h"
 
 struct FMeshDescription;
 class FMantleAssetStore;
@@ -12,8 +13,8 @@ class UMaterialInterface;
 class UObject;
 class UStaticMesh;
 struct FMantleMeshLumenData;
-struct FMantleRuntimeMesh;
 struct FStaticMeshVertexBuffers;
+class FStaticMeshRenderData;
 struct FMantleStaticMeshData;
 
 /** One slot per entry of SlotNames, in slot order. */
@@ -93,9 +94,6 @@ struct FMantleStaticMeshBuildParams
 {
 	/** The material every slot starts with; the engine's default material when null. Place meshes get theirs per slot from the place file. */
 	UMaterialInterface* Material = nullptr;
-
-	/** MRM1's one material slot's name. MRM2 names each slot after its section's material. */
-	FName MaterialSlotName = TEXT("Material");
 
 	/** Keep CPU copies of the index buffer (collision or authority on a server reads them). */
 	bool bAllowCPUAccess = false;
@@ -187,11 +185,6 @@ struct FMantleStaticMeshBuildParams
  * runtime path: UStaticMesh::BuildFromMeshDescriptions with the fast build a non-editor client
  * requires. No editor code.
  *
- * MRM1 (FMantleRuntimeMeshReader): rigid avatar accessories cooked before F2, and place meshes cooked
- * before MRM2. One section, optional normals and optional UVs: missing normals are computed (smooth,
- * area and angle weighted), tangents are always computed from the UVs, positions and winding are used
- * as the worker wrote them (MRM1's own axis convention).
- *
  * MRM2 (FMantleStaticMeshReader): uploaded place meshes and rigid accessories. Every
  * attribute is taken as cooked: positions, normals, tangents with their binormal sign, UVs and vertex
  * colors; nothing is recomputed. Indices keep glTF's order, which in Epic's axis convention is
@@ -203,7 +196,7 @@ struct FMantleStaticMeshBuildParams
  * (FStaticMeshRenderData::ScreenSize); and the file's simple collision in the body setup
  * (bUseSimpleCollision).
  *
- * Either way, triangles naming a vertex twice are dropped (the mesh description refuses them).
+ * Triangles naming a vertex twice are dropped (the mesh description refuses them).
  *
  * Game thread (creates a UObject and its render resources). Under -NullRHI the mesh builds with its
  * CPU data and no GPU resources.
@@ -232,6 +225,14 @@ public:
 	static void SetVertexCPUAccess(FStaticMeshVertexBuffers& Buffers, int32 AuthoredChannels, bool bNeedsCPUAccess);
 
 	/**
+	 * The one build of a new, transient mesh's render data from its LODs' descriptions (models, terrain, water): the engine's fast build of each LOD, its UVs cut to AuthoredChannels
+	 * (1 where the list is short), BeforeInit, then, when the mesh gets render resources, ray tracing and InitResources; bounds, the engine's default screen sizes and an empty body.
+	 * The mesh's slots, bAllowCPUAccess and bSupportRayTracing are set before. False when there are no LODs or too many, the mesh is already built, or no body was made. Game thread.
+	 */
+	static bool BuildRenderData(UStaticMesh& Mesh, TConstArrayView<const FMeshDescription*> Descriptions, TConstArrayView<int32> AuthoredChannels, bool bFullPrecisionUVs,
+		bool bInitRenderResources, TFunctionRef<void(FStaticMeshRenderData&)> BeforeInit);
+
+	/**
 	 * #189: each slot's UV density (FMantleStaticMeshSlots::UVDensities) from every LOD's triangles, as the engine computes it in the editor (UVChannelDensity.h
 	 * FUVDensityAccumulator, StaticMesh.cpp FStaticMeshRenderData::ComputeUVDensities and UStaticMesh::UpdateUVChannelData, all editor-only):
 	 * - per polygon group and UV channel, each triangle with area weighs sqrt(area) and has density sqrt(area / UV area);
@@ -245,11 +246,9 @@ public:
 	/**
 	 * Null, with the reason logged as "MANTLE_STATICMESH FAIL ..." and returned in OutError, when the
 	 * mesh is empty, its arrays disagree, an index is out of range, a position is not finite, no
-	 * triangle survives, or it is called off the game thread.
+	 * triangle survives, or it is called off the game thread (FMantleStaticMeshReader's output is never
+	 * inconsistent). Prepare and BuildPrepared in one call.
 	 */
-	static UStaticMesh* Build(const FMantleRuntimeMesh& Mesh, const FMantleStaticMeshBuildParams& Params, FString* OutError = nullptr);
-
-	/** MRM2, as above. Null, with the same logging, on anything inconsistent (FMantleStaticMeshReader's output never is). Prepare and BuildPrepared in one call. */
 	static UStaticMesh* Build(const FMantleStaticMeshData& Mesh, const FMantleStaticMeshBuildParams& Params, FString* OutError = nullptr);
 
 	/**

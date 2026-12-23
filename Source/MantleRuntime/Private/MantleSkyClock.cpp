@@ -20,7 +20,7 @@ namespace
 
 double FMantleSkyClock::HoursPerSecond() const
 {
-	return DayLengthSeconds > 0.0 ? 24.0 / DayLengthSeconds * TimeScale : 0.0;
+	return DayLengthSeconds > 0.0 ? 24.0 / DayLengthSeconds : 0.0;
 }
 
 double FMantleSkyClock::Wrap24(double Hour)

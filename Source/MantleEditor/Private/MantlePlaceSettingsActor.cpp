@@ -93,6 +93,33 @@ void AMantlePlaceSettingsActor::UseAutomaticView()
 	ThumbnailChoice.Mode = EMantleThumbnailMode::Automatic;
 }
 
+FMantleFistsSettings AMantlePlaceSettingsActor::MakeFistsSettings() const
+{
+	using FLimits = FMantlePlaceLimits;
+	FMantleFistsSettings Out;
+	// A field left at its usual number keeps the exact default, so nothing is published for it.
+	const auto Take = [](const float Field, const double Min, const double Max, double& Number)
+	{
+		if (Field != static_cast<float>(Number))
+		{
+			Number = FMath::Clamp(static_cast<double>(Field), Min, Max);
+		}
+	};
+	Take(FistDamage, 0.0, FLimits::MaxFistDamage, Out.Damage);
+	Take(FistReach, FLimits::MinFistReach, FLimits::MaxFistReach, Out.Reach);
+	Take(FistHeavyMultiplier, FLimits::MinFistHeavyMultiplier, FLimits::MaxFistHeavyMultiplier, Out.HeavyMultiplier);
+	Take(FistChargeSeconds, FLimits::MinFistChargeSeconds, FLimits::MaxFistChargeSeconds, Out.ChargeSeconds);
+	return Out;
+}
+
+void AMantlePlaceSettingsActor::SetFistsFrom(const FMantleFistsSettings& Fists)
+{
+	FistDamage = static_cast<float>(Fists.Damage);
+	FistReach = static_cast<float>(Fists.Reach);
+	FistHeavyMultiplier = static_cast<float>(Fists.HeavyMultiplier);
+	FistChargeSeconds = static_cast<float>(Fists.ChargeSeconds);
+}
+
 void AMantlePlaceSettingsActor::ApplyTo(UWorld* World, FMantleSettings& Out)
 {
 	if (const AMantlePlaceSettingsActor* Settings = Find(World))
@@ -105,6 +132,7 @@ void AMantlePlaceSettingsActor::ApplyTo(UWorld* World, FMantleSettings& Out)
 		Out.bCarjacking = Settings->bCarjacking;
 		Out.bHealth = Settings->bHealth;
 		Out.bCombat = Settings->bCombat;
+		Out.Fists = Settings->MakeFistsSettings();
 		Out.Environment = Settings->MakeEnvironmentSettings();
 		Out.Placing = Settings->MakePlacingSettings();
 		Out.PlayStyle = Settings->MakePlayStyle();
@@ -439,8 +467,8 @@ void AMantlePlaceSettingsActor::SetEnvironmentFrom(const FMantleEnvironmentSetti
 	Saturation = Environment.Saturation.Get(1.0);
 	bSetBloom = Environment.Bloom.IsSet();
 	Bloom = Environment.Bloom.Get(1.0);
-	// Only a bias on the game's own fixed exposure has a field here; an auto one is a script's or a file's.
-	bSetExposure = Environment.Exposure.IsSet() && Environment.Exposure->Mode == EMantleExposureMode::Fixed;
+	// The bias is all the game uses; an older file's mode and brightness range do nothing.
+	bSetExposure = Environment.Exposure.IsSet() && Environment.Exposure->Bias != 0.0;
 	Exposure = bSetExposure ? Environment.Exposure->Bias : 0.0;
 	const uint8 Preset = Environment.ColorGrading.Get(MantleEnvironmentOverrideValues::ColorGradingNone);
 	ColorGrading = Preset <= MantleEnvironmentOverrideValues::ColorGradingLast
@@ -476,6 +504,7 @@ void AMantlePlaceSettingsActor::SetFrom(UWorld* World, const FMantleSettings& Se
 		Actor->bCarjacking = Settings.bCarjacking;
 		Actor->bHealth = Settings.bHealth;
 		Actor->bCombat = Settings.bCombat;
+		Actor->SetFistsFrom(Settings.Fists);
 		Actor->SetEnvironmentFrom(Settings.Environment);
 		Actor->SetPlacingFrom(Settings.Placing);
 		Actor->SetPlayStyleFrom(Settings.PlayStyle);

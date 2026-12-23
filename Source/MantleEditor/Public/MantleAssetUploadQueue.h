@@ -218,6 +218,9 @@ public:
 	/** Why the run stopped (Failed), for the creator. */
 	const FString& GetFailure() const { return Failure; }
 
+	/** The run stopped because the creator's Mantle storage is full. */
+	bool IsStorageFull() const { return bStorageFull; }
+
 	const TArray<FMantleQueuedUploadStatus>& GetStatuses() const { return Statuses; }
 	const FMantleQueuedUploadStatus* FindStatus(const FString& Key) const;
 	const FMantleUploadQueueProgress& GetProgress() const { return Progress; }
@@ -338,5 +341,6 @@ private:
 	FMantleUploadQueueProgress LastEmitted;
 	bool bProgressEmitted = false;
 	FString Failure;
+	bool bStorageFull = false;
 	TArray<FString> Log;
 };

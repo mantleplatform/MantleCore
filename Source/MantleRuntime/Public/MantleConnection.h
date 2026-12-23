@@ -40,9 +40,16 @@ struct MANTLERUNTIME_API FMantleConnection
 	 * Resolution order, most explicit first: the -MantleApi= command line, the
 	 * MANTLE_API_URL environment variable, the caller's Fallback, then the default. The
 	 * editor passes its Project Settings value as the Fallback so that setting still works,
-	 * while a client launched from a shortcut needs neither.
+	 * while a client launched from a shortcut needs neither. In a shipped player game the
+	 * first two are ignored (MayOverrideApiAddress): the sign-in token goes wherever this points.
 	 */
 	static FString ResolveApiBaseUrl(const FString& Fallback = FString());
+
+	/**
+	 * Whether the command line or environment may name another API: always outside Shipping,
+	 * and in Shipping only for a dedicated server or the plugin's offline preview. Pure.
+	 */
+	static bool MayOverrideApiAddress(bool bShipping, bool bDedicatedServer, bool bPreview);
 
 	/**
 	 * The bearer token. MANTLE_AUTH_TOKEN is the override, honored only in non-Shipping builds
@@ -148,6 +155,6 @@ struct MANTLERUNTIME_API FMantleConnection
 	 */
 	static bool ParseRfc3339Utc(const FString& Value, FDateTime& OutUtc);
 
-	/** True when both an address and a token are available; otherwise says what is missing. */
-	static bool IsConfigured(FString& OutWhyNot, const FString& FallbackBaseUrl = FString());
+	/** True when a sign-in token is available; otherwise says what is missing. The address always has a default. */
+	static bool IsConfigured(FString& OutWhyNot);
 };

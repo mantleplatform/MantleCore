@@ -8,7 +8,9 @@
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
 #include "MantleAnimClip.h"
-#include "ReferenceSkeleton.h"
+#include "MantleClipSampling.h"
+#include "MantleCustomAvatarLibrary.h"
+#include "MantleSlotClipAnimInstance.h"
 
 // Named, not anonymous: MantleRuntime builds as a unity build.
 namespace MantleClipAnimInstancePrivate
@@ -41,121 +43,30 @@ namespace MantleClipAnimInstancePrivate
 			{
 				return true;
 			}
-			const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
-			Bind(Bones);
-			const int32 NumPoseBones = Output.Pose.GetNumBones();
-			FMantleAnimClipSampleOptions Options;
-			Options.bLoop = false; // Time is already wrapped or clamped (FMantleClipPlayback::TimeAt).
-			for (int32 TrackIndex = 0; TrackIndex < TrackToCompact.Num(); ++TrackIndex)
-			{
-				const FCompactPoseBoneIndex BoneIndex = TrackToCompact[TrackIndex];
-				if (BoneIndex.GetInt() == INDEX_NONE || BoneIndex.GetInt() >= NumPoseBones)
-				{
-					continue;
-				}
-				FQuat4f Rotation = FQuat4f::Identity;
-				FVector3f Translation = FVector3f::ZeroVector;
-				bool bHasTranslation = false;
-				if (!Clip->SampleTrack(TrackIndex, Time, Rotation, Translation, bHasTranslation, Options))
-				{
-					continue;
-				}
-				FTransform& Bone = Output.Pose[BoneIndex];
-				Bone.SetRotation(FQuat(Rotation).GetNormalized());
-				if (bHasTranslation && (TrackIndex != RootTrack || bApplyRootTranslation))
-				{
-					Bone.SetTranslation(FVector(Translation));
-				}
-			}
+			Bound.Bind(Clip, Output.Pose.GetBoneContainer());
+			MantleClipSampling::SampleInto(Bound, Time, Output.Pose, 1.0f, nullptr, bApplyRootTranslation);
 			return true;
 		}
 
 	private:
-		/** Binds Clip's tracks to Bones' compact indices unless they already are (same clip, same container). */
-		void Bind(const FBoneContainer& Bones)
-		{
-			const int32 NumTracks = Clip->Tracks.Num();
-			if (BoundClip == Clip && BoundSerial == Bones.GetSerialNumber() && BoundBoneCount == Bones.GetCompactPoseNumBones()
-				&& TrackToCompact.Num() == NumTracks)
-			{
-				return;
-			}
-			BoundClip = Clip;
-			BoundSerial = Bones.GetSerialNumber();
-			BoundBoneCount = Bones.GetCompactPoseNumBones();
-			TrackToCompact.Init(FCompactPoseBoneIndex(INDEX_NONE), NumTracks);
-			RootTrack = INDEX_NONE;
-			if (!Bones.IsValid())
-			{
-				return;
-			}
-			// Names to the mesh's bone indices, then those to compact indices through the required-bone list.
-			const FReferenceSkeleton& RefSkeleton = Bones.GetReferenceSkeleton();
-			const FMantleAnimClipBinding Binding = Clip->Bind(RefSkeleton);
-			RootTrack = Binding.RootTrack;
-			TArray<int32> MeshToCompact;
-			MeshToCompact.Init(INDEX_NONE, RefSkeleton.GetNum());
-			const TArray<FBoneIndexType>& Required = Bones.GetBoneIndicesArray();
-			for (int32 CompactIndex = 0; CompactIndex < Required.Num(); ++CompactIndex)
-			{
-				const int32 MeshIndex = static_cast<int32>(Required[CompactIndex]);
-				if (MeshToCompact.IsValidIndex(MeshIndex))
-				{
-					MeshToCompact[MeshIndex] = CompactIndex;
-				}
-			}
-			for (int32 TrackIndex = 0; TrackIndex < NumTracks && TrackIndex < Binding.TrackToBone.Num(); ++TrackIndex)
-			{
-				const int32 MeshIndex = Binding.TrackToBone[TrackIndex];
-				if (MeshToCompact.IsValidIndex(MeshIndex) && MeshToCompact[MeshIndex] != INDEX_NONE)
-				{
-					TrackToCompact[TrackIndex] = FCompactPoseBoneIndex(MeshToCompact[MeshIndex]);
-				}
-			}
-		}
-
 		TSharedPtr<const FMantleAnimClip> Clip;
 		float Time = 0.0f;
 		/** Copied from the instance each update (an NPC's body keeps its root on the capsule). */
 		bool bApplyRootTranslation = true;
-		/** The track bound to the skeleton's root bone (INDEX_NONE: none), set with the binding. */
-		int32 RootTrack = INDEX_NONE;
-
-		/** Held, not only compared, so a new clip can never reuse the address of the one bound. */
-		TSharedPtr<const FMantleAnimClip> BoundClip;
-		uint16 BoundSerial = 0;
-		int32 BoundBoneCount = INDEX_NONE;
-		TArray<FCompactPoseBoneIndex> TrackToCompact;
+		MantleClipSampling::FBoundTracks Bound;
 	};
 }
 
 float FMantleClipPlayback::TimeAt(const double ServerSeconds, const float Duration) const
 {
-	if (!(Duration > 0.0f) || !FMath::IsFinite(ServerSeconds))
-	{
-		return 0.0f;
-	}
-	const double Length = static_cast<double>(Duration);
-	double Time = StartOffset + (ServerSeconds - StartServerSeconds) * PlayRate;
-	if (bLoop)
-	{
-		Time = FMath::Fmod(Time, Length);
-		if (Time < 0.0)
-		{
-			Time += Length;
-		}
-	}
-	else
-	{
-		Time = FMath::Clamp(Time, 0.0, Length);
-	}
-	return static_cast<float>(Time);
+	return MantleClipSecondsAt(ServerSeconds, Duration, StartServerSeconds, StartOffset, PlayRate, bLoop, LoopStart);
 }
 
 void UMantleClipAnimInstance::SetClip(TSharedPtr<const FMantleAnimClip> InClip, const FMantleClipPlayback& InPlayback)
 {
 	Clip = MoveTemp(InClip);
 	Playback = InPlayback;
+	Playback.LoopStart = Clip.IsValid() ? FMantleLoadedCustomAvatar::MarkerTime(*Clip, FName(TEXT("loop_start"))) : -1.0f;
 }
 
 double UMantleClipAnimInstance::GetServerSeconds() const

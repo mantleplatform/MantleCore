@@ -169,6 +169,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 bool FMantleAssetStorePlaceDemandTest::RunTest(const FString& Parameters)
 {
 	using namespace MantleAssetStoreBudgetTestPrivate;
+	// A pinned file outlasting Clear leaves the store over its budget on purpose.
+	AddExpectedError(TEXT("nothing more can be evicted"), EAutomationExpectedErrorFlags::Contains, 0);
 	const FString Root = FPaths::AutomationTransientDir() / TEXT("AssetStoreDemand") / FGuid::NewGuid().ToString();
 	// Sized from the drive, but held to 1 MiB so the numbers do not depend on this PC's free space.
 	auto Small = [](FMantleAssetStoreSettings& S)
@@ -177,6 +179,11 @@ bool FMantleAssetStorePlaceDemandTest::RunTest(const FString& Parameters)
 		S.DiskBudgetMaxBytes = 1 * MiB;
 		S.MinFreeDiskBytes = 0;
 	};
+	const FString Sources = Root + TEXT("Sources");
+	IFileManager::Get().MakeDirectory(*Sources, true);
+	FString BigPath, NextPath;
+	const FMantleStoredAssetRef Big = WriteSource(Sources, 6, 3 * 1024 * 1024, BigPath);
+	const FMantleStoredAssetRef Next = WriteSource(Sources, 7, 100, NextPath);
 	{
 		const TSharedRef<FMantleAssetStore> Store = MakeStore(Root, Small);
 		TestEqual(TEXT("the drive's size, held to 1 MiB"), Store->GetBudgetBytes(), 1 * MiB);
@@ -200,6 +207,43 @@ bool FMantleAssetStorePlaceDemandTest::RunTest(const FString& Parameters)
 		Store->SetChosenBudget(2 * MiB);
 		Store->WaitUntilIdle(30.0f);
 		TestEqual(TEXT("a player's size replaces the drive's"), Store->GetBudgetBytes(), 2 * MiB);
+		Store->SetPlaceDemand(300 * MiB);
+		Store->WaitUntilIdle(30.0f);
+		TestEqual(TEXT("a big place raises it past that"), Store->GetBudgetBytes(), 300 * MiB);
+		TestTrue(TEXT("the big place's file is stored"), SeedAndWait(*Store, Big, BigPath));
+		// Leaving a place and joining one both size the budget again, and the extra room stays.
+		Store->RefreshBudget();
+		Store->WaitUntilIdle(30.0f);
+		TestEqual(TEXT("leaving keeps the extra room"), Store->GetBudgetBytes(), 300 * MiB);
+		TestTrue(TEXT("a new file is stored"), SeedAndWait(*Store, Next, NextPath));
+		TestTrue(TEXT("and the big place's file did not have to make room for it"), Store->Contains(Big.Hash));
+		Store->SetChosenBudget(1 * MiB);
+		Store->WaitUntilIdle(30.0f);
+		TestEqual(TEXT("picking a smaller size keeps the extra room too"), Store->GetBudgetBytes(), 300 * MiB);
+
+		// The last part of a growing need is smaller than the step that sizes the budget; leaving counts it.
+		Store->SetPlaceDemand(310 * MiB);
+		Store->RefreshBudget();
+		Store->WaitUntilIdle(30.0f);
+		TestEqual(TEXT("leaving counts all the place needed"), Store->GetBudgetBytes(), 310 * MiB);
+	}
+	{
+		const TSharedRef<FMantleAssetStore> Store = MakeStore(Root, Small);
+		TestEqual(TEXT("and it survives a restart"), Store->GetBudgetBytes(), 310 * MiB);
+		TestTrue(TEXT("with the big place's file"), Store->Contains(Big.Hash));
+
+		// Clear ends the extra room. Big is in use, so it outlasts Clear and leaves the store over its budget.
+		Store->Pin(Big.Hash);
+		Store->ClearUnused(nullptr);
+		Store->WaitUntilIdle(30.0f);
+		TestEqual(TEXT("Clear ends the extra room"), Store->GetBudgetBytes(), 1 * MiB);
+		TestTrue(TEXT("and keeps the file in use"), Store->Contains(Big.Hash));
+		Store->Unpin(Big.Hash);
+		Store->RefreshBudget();
+		Store->WaitUntilIdle(30.0f);
+		TestTrue(TEXT("over the budget, joining or leaving still deletes nothing"), Store->Contains(Big.Hash));
+		TestTrue(TEXT("a new file is stored after Clear"), SeedAndWait(*Store, Next, NextPath));
+		TestFalse(TEXT("and only that makes the big place's file go"), Store->Contains(Big.Hash));
 	}
 	return true;
 }

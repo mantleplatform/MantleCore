@@ -23,6 +23,7 @@
 #include "MantlePreviewClient.h"
 #include "SMantlePreviewPanel.h"
 #include "MantleLibraryPanel.h"
+#include "SMantleStoragePanel.h"
 #include "MantlePlaceAssetConverter.h"
 #include "MantlePlaceAssets.h"
 #include "MantleSettings.h"
@@ -560,6 +561,8 @@ void FMantleEditorModule::StartupModule()
 	SMantleVehicleBuilder::RegisterTab();
 	// #614 stage 6: Tools > Mantle > Library..., browse vehicles and weapons and add them to the place's storage.
 	SMantleLibraryPanel::RegisterTab();
+	// Tools > Mantle > My storage..., what the creator's uploads take up, and removing the unused ones.
+	SMantleStoragePanel::RegisterTab();
 	// #729: Tools > Mantle > Build an item..., the guided item builder.
 	FMantleWeaponBuilderPanel::RegisterTab();
 	// #563 stage 3: the Mantle Preview panel that Test Locally opens.
@@ -659,6 +662,7 @@ void FMantleEditorModule::ShutdownModule()
 	SMantleCosmeticPanel::UnregisterTab();
 	SMantleVehicleBuilder::UnregisterTab();
 	SMantleLibraryPanel::UnregisterTab();
+	SMantleStoragePanel::UnregisterTab();
 	FMantleWeaponBuilderPanel::UnregisterTab();
 	SMantlePreviewPanel::UnregisterTab();
 	SMantlePublishPanel::UnregisterTab();
@@ -846,6 +850,13 @@ void FillMantleSection(FToolMenuSection& Section)
 			"storage. Nothing of another creator's is saved into your project."),
 		FSlateIcon(),
 		FUIAction(FExecuteAction::CreateStatic(&SMantleLibraryPanel::OpenTab)));
+
+	Section.AddMenuEntry(
+		TEXT("MantleMyStorage"),
+		LOCTEXT("MyStorageLabel", "My storage..."),
+		LOCTEXT("MyStorageTooltip", "See what your uploads take up on Mantle, and remove the ones nothing uses."),
+		FSlateIcon(),
+		FUIAction(FExecuteAction::CreateStatic(&SMantleStoragePanel::OpenTab)));
 
 	Section.AddMenuEntry(
 		TEXT("MantleBuildWeapon"),

@@ -90,6 +90,15 @@ namespace MantleWeaponBuilderExportPrivate
 		}
 	}
 
+	/** Writes a number only when the creator changed it from the document's usual value. */
+	void SetIfChanged(TMantleWeaponDocValue<double>& Field, const float Chosen, const double Min, const double Max)
+	{
+		if (Chosen != static_cast<float>(Field.Value))
+		{
+			Field.Set(FMath::Clamp(static_cast<double>(Chosen), Min, Max));
+		}
+	}
+
 	/** Preserve existing files before any generated asset is replaced. Failed multi-asset builds remain recoverable. */
 	struct FOutputBackup
 	{
@@ -407,6 +416,16 @@ bool FMantleWeaponBuilderExport::BuildDocument(const UMantleWeaponSource& Source
 			}
 		}
 	}
+	// The strike on the Melee key: only what the creator changed is written.
+	if (HasStrike(Source))
+	{
+		const FMantleWeaponDocStrike Defaults;
+		FMantleWeaponDocStrike Strike;
+		if (Source.StrikeDamage != static_cast<float>(Defaults.Damage.Value)) Strike.Damage.Set(Source.StrikeDamage);
+		if (Source.StrikeReach != static_cast<float>(Defaults.Reach.Value)) Strike.Reach.Set(Source.StrikeReach);
+		if (Source.StrikeLaunch != static_cast<float>(Defaults.Launch.Value)) Strike.Launch.Set(Source.StrikeLaunch);
+		if (Strike.Damage.bSet || Strike.Reach.bSet || Strike.Launch.bSet) Desc.Strike.Set(Strike);
+	}
 	if (FMantleWeaponDocument::IsUsedNotFired(Desc.GetDelivery()))
 	{
 		// #1025, #333: a consumable and a usable item are used, never fired: no attack, spread, recoil, parts, attachments or sounds. A
@@ -504,6 +523,9 @@ bool FMantleWeaponBuilderExport::BuildDocument(const UMantleWeaponSource& Source
 	if (T.bBurstMode) Modes.Add(EMantleWeaponDocFireMode::Burst);
 	if (T.bAutomatic) Modes.Add(EMantleWeaponDocFireMode::Auto);
 	Desc.Fire.Modes.Set(Modes);
+	if (T.bBurstMode && T.BurstShots != Desc.Fire.BurstShots.Value) Desc.Fire.BurstShots.Set(T.BurstShots);
+	// Written only when the creator chose them: an empty list is no headshots, and on a bow or staff any list turns them on.
+	if (Source.bOverrideWeakSpots && CanHeadshot(Source)) Desc.Fire.WeakSpotBones.Set(Source.WeakSpotBones);
 	Desc.Fire.Damage.Set(T.Damage);
 	const bool bPistol = Info.bHasEffects && Info.Effects == EMantleWeaponDocEffects::Pistol;
 	Desc.Fire.MaxRange.Set(T.MaxRange == 0.f ? (bPistol ? 15000.0 : 25000.0) : static_cast<double>(T.MaxRange));
@@ -533,7 +555,48 @@ bool FMantleWeaponBuilderExport::BuildDocument(const UMantleWeaponSource& Source
 		Block.bEnabled.Set(true);
 		Block.bBreakOnHeavy.Set(Source.bBreakOnHeavy);
 		Block.StunSeconds = Source.StunSeconds;
+		if (!Source.bParry)
+		{
+			Block.bParry.Set(false);
+		}
+		else
+		{
+			SetIfChanged(Block.ParrySeconds, Source.ParrySeconds, 0.0, 5.0);
+			SetIfChanged(Block.ParryDownSeconds, Source.ParryDownSeconds, 0.0, 10.0);
+			if (Desc.GetHold() == EMantleWeaponDocHold::Shield)
+			{
+				SetIfChanged(Block.CounterSeconds, Source.CounterSeconds, 0.0, 10.0);
+			}
+		}
 		Desc.Block.Set(Block);
+	}
+	// The plunging attack and the power move: on with the usual numbers unless the creator changed them.
+	if (Info.bHasPlunge)
+	{
+		FMantleWeaponDocPlunge Plunge;
+		if (!Source.bPlunge)
+		{
+			Plunge.bEnabled.Set(false);
+		}
+		else
+		{
+			SetIfChanged(Plunge.MinHeight, Source.PlungeMinHeight, 0.0, 5000.0);
+			SetIfChanged(Plunge.Radius, Source.PlungeRadius, 50.0, 2000.0);
+		}
+		if (Plunge.bEnabled.bSet || Plunge.MinHeight.bSet || Plunge.Radius.bSet) Desc.Plunge.Set(Plunge);
+	}
+	if (HasPowerMove(Source))
+	{
+		FMantleWeaponDocPower Power;
+		if (!Source.bPowerMove)
+		{
+			Power.bEnabled.Set(false);
+		}
+		else
+		{
+			SetIfChanged(Power.CooldownSeconds, Source.PowerCooldownSeconds, 0.0, 60.0);
+		}
+		if (Power.bEnabled.bSet || Power.CooldownSeconds.bSet) Desc.Power.Set(Power);
 	}
 	// Round 3: a bow's bash is on by default (20 damage); only a creator's change is written.
 	if (Info.bHasBash && (!Source.bBash || !FMath::IsNearlyEqual(Source.BashDamage, 20.0f)))
@@ -597,6 +660,16 @@ bool FMantleWeaponBuilderExport::BuildDocument(const UMantleWeaponSource& Source
 			{
 				Extra.bLiftPlayers.Set(false);
 			}
+			SetIfChanged(Extra.LiftRange, Source.Telekinesis.LiftRange, 100.0, 10000.0);
+			SetIfChanged(Extra.HoldSeconds, Source.Telekinesis.HoldSeconds, 1.0, 60.0);
+			SetIfChanged(Extra.PlayerHoldSeconds, Source.Telekinesis.PlayerHoldSeconds, 1.0, 60.0);
+			SetIfChanged(Extra.ThrowSpeed, Source.Telekinesis.ThrowSpeed, 100.0, 10000.0);
+			SetIfChanged(Extra.SlamSpeed, Source.Telekinesis.SlamSpeed, 100.0, 10000.0);
+			SetIfChanged(Extra.ThrowDamage, Source.Telekinesis.ThrowDamage, 0.0, 1000.0);
+			SetIfChanged(Extra.SlamDamage, Source.Telekinesis.SlamDamage, 0.0, 1000.0);
+			SetIfChanged(Extra.PlayerThrowDamage, Source.Telekinesis.PlayerThrowDamage, 0.0, 1000.0);
+			SetIfChanged(Extra.PlayerSlamDamage, Source.Telekinesis.PlayerSlamDamage, 0.0, 1000.0);
+			SetIfChanged(Extra.ChokeDamage, Source.Telekinesis.ChokeDamage, 0.0, 1000.0);
 		}
 		else if (Picked == EMantleWeaponDocExtra::Blink)
 		{
@@ -807,6 +880,32 @@ bool FMantleWeaponBuilderExport::BuildDocument(const UMantleWeaponSource& Source
 			Attachments.Add(Attachment);
 		}
 		Desc.Attachments.Set(Attachments);
+	}
+	// A bolt sniper's bipod: the fixed detail marked as each half, by name.
+	if (FMantleWeaponDocument::GetHoldInfo(ToDocHold(Source.Hold)).bHasBipod)
+	{
+		TArray<FString> Folded;
+		TArray<FString> Deployed;
+		for (const FMantleWeaponSourceAttachment& In : Source.Attachments)
+		{
+			if (In.Slot != EMantleWeaponSourceSlot::Fixed) continue;
+			if (In.BipodPart == EMantleWeaponSourceBipodPart::Folded) Folded.Add(In.Name);
+			if (In.BipodPart == EMantleWeaponSourceBipodPart::Deployed) Deployed.Add(In.Name);
+		}
+		if (Folded.Num() > 0 || Deployed.Num() > 0)
+		{
+			if (Folded.Num() != 1 || Deployed.Num() != 1)
+			{
+				OutMessages.Add(LOCTEXT("BipodHalves", "A bipod needs one detail marked as the folded bipod and one as the deployed bipod. Mark both, or neither."));
+				return false;
+			}
+			FMantleWeaponDocBipod Bipod;
+			Bipod.Folded = Folded[0];
+			Bipod.Deployed = Deployed[0];
+			if (Source.BipodSwayScale != static_cast<float>(Bipod.SwayScale.Value)) Bipod.SwayScale.Set(Source.BipodSwayScale);
+			if (Source.BipodRecoilScale != static_cast<float>(Bipod.RecoilScale.Value)) Bipod.RecoilScale.Set(Source.BipodRecoilScale);
+			Desc.Bipod.Set(Bipod);
+		}
 	}
 	if (!Source.FireSound.IsNull() || !Source.FireSuppressedSound.IsNull() || Source.bSuppressed || !Source.FireSoundTrigger.IsEmpty())
 	{

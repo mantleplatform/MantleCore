@@ -57,6 +57,8 @@ bool FMantleAssetUploadQueue::IsRunLevelFailure(const FMantleApiResult& Result)
 	return Result.StatusCode == 401
 		|| Result.Code == TEXT("creator_token_scope")
 		|| Result.Code == TEXT("not_configured")
+		|| Result.Code == TEXT("account_suspended")
+		|| Result.Code == TEXT("storage_full")
 		|| ((Result.StatusCode == 404 || Result.StatusCode == 405) && Result.Code.IsEmpty());
 }
 
@@ -70,6 +72,11 @@ FString FMantleAssetUploadQueue::DescribeRunFailure(const FMantleApiResult& Resu
 	if (Result.StatusCode == 401)
 	{
 		return FMantlePublisher::DescribeApiFailure(Result);
+	}
+	if ((Result.Code == TEXT("account_suspended") || Result.Code == TEXT("storage_full")) && !Result.Message.IsEmpty())
+	{
+		// Mantle's own words say until when and why, or where to make room.
+		return Result.Message;
 	}
 	if (Result.StatusCode == 0)
 	{
@@ -134,6 +141,10 @@ FString FMantleAssetUploadQueue::DescribeRefusal(const FMantleApiResult& Result,
 	if (Code == TEXT("assets_not_owned"))
 	{
 		return FString::Printf(TEXT("'%s' uses a texture your account holds no claim on (a moderator removed it). Replace that texture, then Publish again."), *Name);
+	}
+	if (Code == TEXT("assets_freed"))
+	{
+		return FString::Printf(TEXT("'%s' uses a file that was removed in My storage while this was running. Publish again: it uploads that file again."), *Name);
 	}
 	if (Code == TEXT("invalid_options") || Code == TEXT("unsupported_kind") || Code == TEXT("empty_upload") || Code == TEXT("invalid_request")
 		|| Code == TEXT("source_not_ready") || Code == TEXT("wrong_asset_kind") || Code == TEXT("invalid_asset_id"))
@@ -818,6 +829,7 @@ void FMantleAssetUploadQueue::HandleUpload(int32 Index, const FMantleApiResult& 
 	{
 		if (IsRunLevelFailure(Result))
 		{
+			bStorageFull = Result.Code == TEXT("storage_full");
 			Fail(DescribeRunFailure(Result, FString::Printf(TEXT("sending '%s'"), *Item.Upload.Name)));
 			return;
 		}

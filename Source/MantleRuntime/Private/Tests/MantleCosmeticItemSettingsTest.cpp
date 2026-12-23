@@ -124,4 +124,27 @@ bool FMantleCosmeticItemSettingsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// One item this version cannot read is left out and named; the rest of the answer still loads.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleCosmeticUnreadableItemTest,
+	"Mantle.Cosmetic.UnreadableItem",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleCosmeticUnreadableItemTest::RunTest(const FString& Parameters)
+{
+	const FString Json = TEXT(R"({"items":[{"id":"itm_u00000000000000000000000000000001","slot":"top","kind":"skinned","version":"two"},)"
+		R"({"id":"itm_u00000000000000000000000000000002","slot":"top","kind":"skinned","version":1}]})");
+	TArray<FMantleCosmeticItem> Items;
+	TArray<FString> Missing;
+	TArray<FString> Unreadable;
+	FString WhyNot;
+	TestFalse(TEXT("without the list the answer fails, as before"), MantleCosmetic::ParseItemBatch(Json, Items, Missing, WhyNot));
+	AddExpectedError(TEXT("MANTLE_COSMETIC unreadable item"), EAutomationExpectedErrorFlags::Contains, 1);
+	TestTrue(TEXT("with it the answer reads"), MantleCosmetic::ParseItemBatch(Json, Items, Missing, WhyNot, &Unreadable));
+	TestTrue(TEXT("the good item"), Items.Num() == 1 && Items[0].Id == TEXT("itm_u00000000000000000000000000000002"));
+	TestTrue(TEXT("the bad one is unreadable"), Unreadable.Num() == 1 && Unreadable[0] == TEXT("itm_u00000000000000000000000000000001"));
+	TestEqual(TEXT("not missing, which would read as taken down"), Missing.Num(), 0);
+	return true;
+}
+
 #endif

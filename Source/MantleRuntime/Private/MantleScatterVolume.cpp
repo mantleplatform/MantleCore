@@ -3,6 +3,7 @@
 
 #include "MantleAssetLibrary.h"
 #include "MantleHeightfieldReader.h"
+#include "MantleInstanceSetup.h"
 #include "MantlePlaceLimits.h"
 #include "MantleRuntime.h"
 #include "MantleScatterCells.h"
@@ -41,9 +42,6 @@ static_assert(FMantlePlaceLimits::MaxScatterPathWidth == 100000.0 && FMantlePlac
 // Named, not anonymous: MantleRuntime builds as a unity build.
 namespace MantleScatterVolumePrivate
 {
-	/** The share of a drawDistance at which instances start to fade out: the last fifth, as an InstancedMesh's (MantlePlaceBuilder.cpp). */
-	constexpr double ScatterFadeStartShare = 0.8;
-
 	/**
 	 * The weight, 0 to 255, of paint layer Layer on Surface at (U, V) (0 to 1 across the terrain), nearest texel (#187). A layer the
 	 * Terrain does not have weighs 0; no weightmap at all is layer 0 everywhere (the Terrain's own rule); a weightmap that did not load
@@ -372,6 +370,11 @@ bool AMantleScatterVolume::RefreshScatter(FString& OutError)
 	{
 		BindScalability();
 	}
+	else
+	{
+		// Turned solid since it last bound: a graphics change has nothing to rebuild.
+		UnbindScalability();
+	}
 	BuiltFoliageQuality = FoliageQuality;
 
 	FMantleScatterGenerateOptions Options;
@@ -458,41 +461,7 @@ bool AMantleScatterVolume::RefreshScatter(FString& OutError)
 		Ism->bIsEditorOnly = bPreview;
 		Ism->SetupAttachment(ScatterRoot);
 		Ism->SetMobility(Mobility);
-		Ism->SetStaticMesh(Entry.Mesh);
-		if (DrawDistanceCm > 0.0)
-		{
-			const int32 CullEnd = FMath::Max(FMath::RoundToInt32(DrawDistanceCm), 1);
-			const int32 CullStart = FMath::Min(FMath::RoundToInt32(DrawDistanceCm * MantleScatterVolumePrivate::ScatterFadeStartShare), CullEnd);
-			Ism->SetCullDistances(CullStart, CullEnd);
-			if (Shadows)
-			{
-				Shadows->Track(Ism, DrawDistanceCm);
-			}
-		}
-		for (int32 Slot = 0; Slot < Entry.Materials.Num(); ++Slot)
-		{
-			if (Entry.Materials[Slot])
-			{
-				Ism->SetMaterial(Slot, Entry.Materials[Slot]);
-			}
-		}
-		if (Params.bCollision)
-		{
-			// Opt-in (#169): a blocking body per instance, as an InstancedMesh's, and a source for the NPC navigation mesh.
-			Ism->SetCollisionProfileName(UCollisionProfile::CustomCollisionProfileName);
-			Ism->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
-			Ism->SetCollisionResponseToAllChannels(ECR_Block);
-			Ism->SetGenerateOverlapEvents(false);
-			Ism->SetCanEverAffectNavigation(true);
-		}
-		else
-		{
-			// Visual only: no physics bodies, no overlaps, nothing for navigation.
-			Ism->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
-			Ism->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-			Ism->SetGenerateOverlapEvents(false);
-			Ism->SetCanEverAffectNavigation(false);
-		}
+		MantleInstanceSetup::SetUpScatter(*Ism, Entry.Mesh, Entry.Materials, DrawDistanceCm, Shadows, Params.bCollision);
 		// Instances go in before the component registers, so its render state is built once for all
 		// of them, as the place builder does for an InstancedMesh.
 		Ism->PreAllocateInstancesMemory(Buckets[MeshIndex].Num());
@@ -744,17 +713,6 @@ FMantleScatterGroundFn AMantleScatterVolume::MakeGround() const
 	};
 }
 
-bool AMantleScatterVolume::GenerateFull(TArray<FMantleScatterInstance>& OutInstances, FString& OutError) const
-{
-	const TArray<FMantleScatterInstance>* Cached = GenerateFullCached(OutError);
-	if (!Cached)
-	{
-		return false;
-	}
-	OutInstances = *Cached;
-	return true;
-}
-
 const TArray<FMantleScatterInstance>* AMantleScatterVolume::GenerateFullCached(FString& OutError) const
 {
 	// Cached under everything the instances depend on: the settings, the Terrains below and where this volume stands.
@@ -895,7 +853,7 @@ bool AMantleScatterVolume::UsesCells() const
 }
 
 bool AMantleScatterVolume::GenerateInArea(const double MinXCm, const double MinYCm, const double MaxXCm, const double MaxYCm,
-	TArray<FMantleScatterInstance>& OutInstances, FString& OutError) const
+	TArray<FMantleScatterInstance>& OutInstances, FString& OutError, TFunction<bool(const FMantleScatterInstance&)> StopAfter) const
 {
 	// Bounded: a box that fits the fixed point (2147 km); anything bigger is every instance.
 	constexpr double Limit = 2.0e8;
@@ -908,6 +866,7 @@ bool AMantleScatterVolume::GenerateInArea(const double MinXCm, const double MinY
 		{
 			Options.Ground = MakeGround();
 		}
+		Options.StopAfter = MoveTemp(StopAfter);
 		const FMantleScatterCellIndex* Index = GetQueryIndex(Params, OutError);
 		if (!Index)
 		{

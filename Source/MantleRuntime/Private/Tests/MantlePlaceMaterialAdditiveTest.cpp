@@ -315,7 +315,7 @@ bool FMantlePlaceMaterialAdditiveRimContentTest::RunTest(const FString& Paramete
 	// The MantleCore plugin keeps a copy of this test, in projects that have no client content: there is nothing to check.
 	if (!FPackageName::DoesPackageExist(FSoftObjectPath(FM::ExtendedMasterMaterialPath).GetLongPackageName()))
 	{
-		AddInfo(TEXT("M_MantlePlace_Extended is not in this project (the plugin's copy of the test): nothing to check."));
+		AddInfo(TEXT("[MantleSkip] M_MantlePlace_Extended is not in this project (the plugin's copy of the test): nothing to check."));
 		return true;
 	}
 

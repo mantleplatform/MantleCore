@@ -3,6 +3,7 @@
 
 #include "MantleAccessoryPlacement.h"
 #include "MantleHairHatFit.h"
+#include "MantleTestMesh.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -72,32 +73,13 @@ namespace MantleHairHatSourceTestPrivate
 		return FVector3f(0.0f, 0.0f, HeadZ + 9.0f - FMantleHairHatFit::HeadCentreBelowTopCm);
 	}
 
-	/** The hat as MRM1 bytes: a dome of radius 10 about its own origin (the hat pivot). */
+	/** The hat as MRM4 bytes: a dome of radius 10 about its own origin (the hat pivot). */
 	TSharedPtr<const TArray<uint8>, ESPMode::ThreadSafe> MakeHatBytes()
 	{
 		TArray<FVector3f> P;
 		TArray<uint32> I;
 		Dome(10.0f, 110.0f, FVector3f::ZeroVector, P, I);
-		TSharedRef<TArray<uint8>, ESPMode::ThreadSafe> Bytes = MakeShared<TArray<uint8>, ESPMode::ThreadSafe>();
-		const auto PutU32 = [&Bytes](const uint32 Value) { Bytes->Append(reinterpret_cast<const uint8*>(&Value), 4); };
-		const auto PutF32 = [&Bytes](const float Value) { Bytes->Append(reinterpret_cast<const uint8*>(&Value), 4); };
-		Bytes->Append(reinterpret_cast<const uint8*>("MRM1"), 4);
-		PutU32(1);
-		PutU32(0);
-		PutU32(static_cast<uint32>(P.Num()));
-		PutU32(static_cast<uint32>(I.Num()));
-		const FBox3f Box(P.GetData(), P.Num());
-		PutF32(Box.Min.X); PutF32(Box.Min.Y); PutF32(Box.Min.Z);
-		PutF32(Box.Max.X); PutF32(Box.Max.Y); PutF32(Box.Max.Z);
-		for (const FVector3f& Point : P)
-		{
-			PutF32(Point.X); PutF32(Point.Y); PutF32(Point.Z);
-		}
-		for (const uint32 Index : I)
-		{
-			PutU32(Index);
-		}
-		return Bytes;
+		return MakeShared<TArray<uint8>, ESPMode::ThreadSafe>(MantleTestMesh::Pack(MantleTestMesh::MakeMesh(P, I)));
 	}
 
 	FMantleHairHatSource MakeSource()
@@ -263,13 +245,6 @@ bool FMantleHairHatSourceKeyTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the key names the rule version"), BaseKey.Contains(FString::Printf(TEXT("hathair-v%d"), FMantleHairHatSource::RuleVersion)));
 	TestTrue(TEXT("the key names the slot and the mesh"), BaseKey.Contains(TEXT("acc_hat=hat-a")));
 	TestEqual(TEXT("the same hat is the same key"), FMantleHairHatSource::KeyFor(MakeArrayView(&Base, 1)), BaseKey);
-	// The dev comparison's rule b is a fit of its own; rule a keeps the key fits have always had.
-	TestEqual(TEXT("rule a is the default key"), FMantleHairHatSource::KeyFor(MakeArrayView(&Base, 1), EMantleHairHatAim::PokingThrough), BaseKey);
-	const FString CardsKey = FMantleHairHatSource::KeyFor(MakeArrayView(&Base, 1), EMantleHairHatAim::UnderHatCards);
-	TestNotEqual(TEXT("rule b is another key"), CardsKey, BaseKey);
-	TestTrue(TEXT("rule b's key says so"), CardsKey.Contains(FString::Printf(TEXT("hathair-v%d-cards["), FMantleHairHatSource::RuleVersion)));
-	TestTrue(TEXT("no hat, no key piece under rule b either"),
-		FMantleHairHatSource::KeyFor(TConstArrayView<FMantleHairHatSource>(), EMantleHairHatAim::UnderHatCards).IsEmpty());
 
 	const auto KeyOf = [](const FMantleHairHatSource& Source) { return FMantleHairHatSource::KeyFor(MakeArrayView(&Source, 1)); };
 
@@ -540,6 +515,11 @@ bool FMantleHairHatSourceApplyTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("with a reason"), Stats.Error.IsEmpty());
 		TestFalse(TEXT("and did not apply"), Stats.bApplied);
 		TestTrue(TEXT("the hair is as it was"), Fitted.LODs[0].Positions == Hair.LODs[0].Positions && Fitted.LODs[0].Indices == Hair.LODs[0].Indices);
+
+		Broken = Source;
+		Broken.MeshBytes = MakeShared<TArray<uint8>, ESPMode::ThreadSafe>(MantleTestMesh::MakeMrm1File());
+		TestFalse(TEXT("a hat in the first cooked format: the step reports it"), FMantleHairHatSource::Apply(MakeArrayView(&Broken, 1), Body, Face, false, Fitted, Stats, Error));
+		TestTrue(*FString::Printf(TEXT("as one to publish again (%s)"), *Stats.Error), Stats.Error.Contains(TEXT("published again")));
 
 		Broken = Source;
 		Broken.BoneName = FName(TEXT("tail"));

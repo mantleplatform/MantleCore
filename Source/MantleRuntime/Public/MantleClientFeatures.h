@@ -4,16 +4,12 @@
 #include "CoreMinimal.h"
 
 /**
- * The gated features this client build reads. Each is one of the backend's release flags
- * (backend/internal/compatibility/compatibility.go) under a stable lowercase name: content a place or an
- * asset can carry that an older released client cannot read. The preview client lists them in its
- * -MantlePreviewCapabilities answer ("features") so Test Locally can export and cook for it: the cook tool lets
- * their gated keys past the release check, and the editor leaves out what a target does not read. An older
- * client's answer has no such key, which means it reads none.
+ * The place and asset features this client build reads, each under a stable lowercase name. The preview client
+ * lists them in its -MantlePreviewCapabilities answer ("features") so Test Locally can export for it: the editor
+ * leaves out what a target does not read. An older client's answer has no such key, which means it reads none.
  *
- * A build reads every feature it names, so the list is a constant, not a probe. A feature stays in it once its
- * flag is released. A test (compatibility.TestClientFeaturesHeaderMatchesTheRegistry) holds these names to the
- * backend's, one for one: add a flag there and its name here, in the constants and in All().
+ * A build reads every feature it names, so the list is a constant, not a probe. Never remove a name: the editor
+ * plugin looks for it. Add a new one in the constants and in All().
  */
 namespace MantleClientFeatures
 {

@@ -30,6 +30,9 @@ struct FMantlePublishResult
 	 */
 	FString ServerMemory;
 
+	/** Stopped because the creator's Mantle storage is full: My storage is where to make room. */
+	bool bStorageFull = false;
+
 	/**
 	 * Uploaded assets that need the creator, one row each, naming the Unreal asset and
 	 * the fix: errors stopped the publish (rejected in screening, removed by a moderator, too

@@ -310,10 +310,16 @@ bool FMantleEnvironmentInteriorTest::RunTest(const FString& Parameters)
 				TestFalse(TEXT("so the subsystem has nothing to tick"), Subsystem->IsTickable());
 				TestEqual(TEXT("its natural weather is held at Clear"), static_cast<int32>(Subsystem->GetWeather().State), static_cast<int32>(EMantleWeatherState::Clear));
 				Subsystem->Tick(0.016f);
+				// A script's storm still strikes indoors, so it has to tick.
+				Subsystem->SetOverride(Subsystem->MakeForcedWeatherOverride(EMantleWeatherState::Storm, 0.0));
+				TestTrue(TEXT("a script's storm makes an interior tick"), Subsystem->IsTickable());
 			}
 			else
 			{
 				TestFalse(TEXT("an outdoor place is not an interior"), Subsystem->IsInterior());
+				const bool bHadNightSky = Subsystem->HasNightSky();
+				TestEqual(TEXT("releasing the night sky destroys what was bound"), Subsystem->ReleaseNightSky() > 0, bHadNightSky);
+				TestFalse(TEXT("and leaves none"), Subsystem->HasNightSky());
 			}
 		}
 		OutSuns = 0;
@@ -483,6 +489,47 @@ bool FMantleSkyLightStateOrderTest::RunTest(const FString& Parameters)
 	Subsystem->Tick(0.016f);
 	TestFalse(TEXT("and switches it back on"), LocalExposureOverridden());
 
+	World->DestroyWorld(/*bInformEngineOfWorld*/ false);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleEnvironmentInteriorExposureTest,
+	"Mantle.Runtime.Environment.InteriorExposureFloor",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleEnvironmentInteriorExposureTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleEnvironmentLookTestPrivate;
+
+	// A windowless room gets the same auto exposure floor at any hour: there is no sun in it.
+	const FMantleParseResult Indoor = FMantlePlaceParser::ParseFromString(PlaceJson(TEXT("\"outdoors\":false")));
+	if (!TestTrue(TEXT("an interior parses"), Indoor.bSuccess))
+	{
+		AddError(Indoor.ErrorSummary());
+		return false;
+	}
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, /*bInformEngineOfWorld*/ false, TEXT("MantleInteriorExposureTestWorld"));
+	if (!TestNotNull(TEXT("a world"), World))
+	{
+		return false;
+	}
+	FMantleBuildResult Result;
+	FMantleEnvironment::Apply(World, Indoor.Place, Result);
+	if (UMantleEnvironmentSubsystem* Subsystem = World->GetSubsystem<UMantleEnvironmentSubsystem>())
+	{
+		Subsystem->UpdatePostProcess();
+	}
+	int32 Volumes = 0;
+	for (TActorIterator<APostProcessVolume> It(World); It; ++It)
+	{
+		if (It->Settings.bOverride_AutoExposureMinBrightness)
+		{
+			++Volumes;
+			TestEqual(TEXT("the night floor, whatever the hour"), It->Settings.AutoExposureMinBrightness, MantleEnvironmentDefaults::NightExposureFloor);
+		}
+	}
+	TestTrue(TEXT("a volume carries the exposure"), Volumes > 0);
 	World->DestroyWorld(/*bInformEngineOfWorld*/ false);
 	return true;
 }

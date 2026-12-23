@@ -193,9 +193,6 @@ struct MANTLERUNTIME_API FMantleEnvironmentOverride
 	 */
 	void Sanitize();
 
-	/** True while the post-process values change nothing, so no volume is needed. */
-	bool IsPostProcessNeutral() const;
-
 	/** True while WeatherMode is WeatherForced. */
 	bool IsWeatherForced() const { return WeatherMode == MantleEnvironmentOverrideValues::WeatherForced; }
 

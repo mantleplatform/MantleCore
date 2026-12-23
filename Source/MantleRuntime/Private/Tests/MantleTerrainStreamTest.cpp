@@ -787,4 +787,33 @@ bool FMantleTerrainStreamMeshSlotTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleTerrainChunkBuffersTest,
+	"Mantle.Runtime.TerrainStream.ChunksCarryOneUVSet",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleTerrainChunkBuffersTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleTerrainStreamTestPrivate;
+
+	// The engine's build hands every mesh eight texture coordinate sets; terrain keeps the one it authors, at full precision.
+	const TSharedRef<FMantleHeightfield> Field = MakeField();
+	int64 Vertices = 0;
+	FMantleTerrainChunk Chunk;
+	bool bEmpty = false;
+	FString Error;
+	if (!TestTrue(TEXT("a chunk builds"), FMantleTerrainBuilder::BuildOneChunk(*Field, MakeParams(), 0, 0, Vertices, Chunk, bEmpty, &Error))
+		|| !TestNotNull(TEXT("its mesh"), Chunk.Mesh))
+	{
+		AddError(Error);
+		return false;
+	}
+	for (const FStaticMeshLODResources& LOD : Chunk.Mesh->GetRenderData()->LODResources)
+	{
+		TestEqual(TEXT("one texture coordinate set"), static_cast<int32>(LOD.VertexBuffers.StaticMeshVertexBuffer.GetNumTexCoords()), 1);
+		TestTrue(TEXT("at full precision"), LOD.VertexBuffers.StaticMeshVertexBuffer.GetUseFullPrecisionUVs());
+	}
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

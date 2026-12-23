@@ -145,7 +145,7 @@ bool FMantleStreamedTextureTest::RunTest(const FString& Parameters)
 	using namespace MantleStreamedTextureTestPrivate;
 	if (IsRunningDedicatedServer())
 	{
-		AddInfo(TEXT("A dedicated server builds no textures."));
+		AddInfo(TEXT("[MantleSkip] A dedicated server builds no textures."));
 		return true;
 	}
 
@@ -181,7 +181,7 @@ bool FMantleStreamedTextureTest::RunTest(const FString& Parameters)
 
 	if (!FApp::CanEverRender())
 	{
-		AddInfo(TEXT("No renderer (-nullrhi): only the build is checked."));
+		AddInfo(TEXT("[MantleSkip] No renderer (-nullrhi): only the build is checked."));
 		IFileManager::Get().Delete(*Path);
 		return true;
 	}
@@ -237,7 +237,7 @@ bool FMantleStreamedTextureTest::RunTest(const FString& Parameters)
 	TStrongObjectPtr<UMaterialInstanceDynamic> Material(FMantlePlaceMaterials::Build(FMantlePlaceMaterialDesc(), Slots, nullptr, NAME_None, &Error));
 	if (!Material.IsValid())
 	{
-		AddWarning(FString::Printf(TEXT("No place material (%s): the streamer part is skipped."), *Error));
+		AddWarning(FString::Printf(TEXT("[MantleSkip] No place material (%s): the streamer part is skipped."), *Error));
 		return true;
 	}
 

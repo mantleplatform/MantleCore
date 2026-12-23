@@ -11,6 +11,7 @@
 #include "IO/IoDispatcher.h"
 #include "IO/IoDispatcherBackend.h"
 #include "MantleAssetStore.h"
+#include "MantleChunkId.h"
 #include "MantleNaniteSideFile.h"
 #include "Misc/ScopeLock.h"
 #include "Rendering/NaniteResources.h"
@@ -39,30 +40,6 @@ namespace MantleNanitePageSourcePrivate
 #else
 		2 * 64 * 1024;
 #endif
-
-	FIoChunkId MakeChunkId(const uint32 Counter)
-	{
-		uint8 Id[12] = {};
-		FMemory::Memcpy(Id, &ChunkMagic, sizeof(uint32));
-		FMemory::Memcpy(Id + 4, &Counter, sizeof(uint32));
-		Id[11] = static_cast<uint8>(EIoChunkType::BulkData);
-		FIoChunkId ChunkId;
-		ChunkId.Set(Id, sizeof(Id));
-		return ChunkId;
-	}
-
-	bool TryGetCounter(const FIoChunkId& ChunkId, uint32& OutCounter)
-	{
-		const uint8* Id = ChunkId.GetData();
-		uint32 Magic = 0;
-		FMemory::Memcpy(&Magic, Id, sizeof(uint32));
-		if (Magic != ChunkMagic || ChunkId.GetChunkType() != EIoChunkType::BulkData)
-		{
-			return false;
-		}
-		FMemory::Memcpy(&OutCounter, Id + 4, sizeof(uint32));
-		return true;
-	}
 
 	void UpdateMax(TAtomic<int64>& Max, const int64 Value)
 	{
@@ -393,7 +370,7 @@ namespace MantleNanitePageSourcePrivate
 		}
 	}
 
-	/** The dispatcher's side: claims a read and queues it; the workers answer. Modeled on the engine's FPackageResourceIoBackend, with the rules of gates\fable-nanite-residency-3.check.md. */
+	/** The dispatcher's side: claims a read and queues it; the workers answer. Modeled on the engine's FPackageResourceIoBackend, with the rules on FMantleNanitePageSource. */
 	class FPageBackend final : public IIoDispatcherBackend
 	{
 	public:
@@ -515,7 +492,7 @@ namespace MantleNanitePageSourcePrivate
 		int64 FindSize(const FIoChunkId& ChunkId) const
 		{
 			uint32 Counter = 0;
-			if (!TryGetCounter(ChunkId, Counter))
+			if (!MantleChunkId::TryGetCounter(ChunkMagic, ChunkId, Counter))
 			{
 				return -1;
 			}
@@ -539,7 +516,7 @@ namespace MantleNanitePageSourcePrivate
 		bool Resolve(FIoRequestImpl* Request)
 		{
 			uint32 Counter = 0;
-			if (!TryGetCounter(Request->ChunkId, Counter))
+			if (!MantleChunkId::TryGetCounter(ChunkMagic, Request->ChunkId, Counter))
 			{
 				return false;
 			}
@@ -683,7 +660,7 @@ FMantleNanitePageSource& FMantleNanitePageSource::Get()
 bool FMantleNanitePageSource::IsMantleChunk(const FIoChunkId& ChunkId)
 {
 	uint32 Counter = 0;
-	return MantleNanitePageSourcePrivate::TryGetCounter(ChunkId, Counter);
+	return MantleChunkId::TryGetCounter(MantleNanitePageSourcePrivate::ChunkMagic, ChunkId, Counter);
 }
 
 int64 FMantleNanitePageSource::MaxStreamedPageBytes()
@@ -732,7 +709,7 @@ FIoChunkId FMantleNanitePageSource::Register(const FString& Path, const TSharedR
 		Core->Hash = Hash;
 		const uint32 Counter = State->NextCounter++;
 		State->Stores.Add(Counter, FState::FStore{ Core.ToSharedRef(), TWeakObjectPtr<UStaticMesh>(Mesh) });
-		ChunkId = MakeChunkId(Counter);
+		ChunkId = MantleChunkId::Make(ChunkMagic, Counter);
 		bMountNow = !State->bMounted;
 		State->bMounted = true;
 	}
@@ -859,7 +836,7 @@ void FMantleNanitePageSource::ResetStats()
 int64 FMantleNanitePageSource::GetStoreSize(const FIoChunkId& ChunkId) const
 {
 	uint32 Counter = 0;
-	if (!MantleNanitePageSourcePrivate::TryGetCounter(ChunkId, Counter))
+	if (!MantleChunkId::TryGetCounter(MantleNanitePageSourcePrivate::ChunkMagic, ChunkId, Counter))
 	{
 		return -1;
 	}

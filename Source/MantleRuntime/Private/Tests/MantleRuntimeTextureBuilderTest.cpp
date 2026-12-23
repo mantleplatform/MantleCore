@@ -46,7 +46,7 @@ bool FMantleTextureBuilderFreesCpuMipsTest::RunTest(const FString& Parameters)
 	using namespace MantleRuntimeTextureBuilderTestPrivate;
 	if (IsRunningDedicatedServer())
 	{
-		AddInfo(TEXT("A dedicated server builds no textures."));
+		AddInfo(TEXT("[MantleSkip] A dedicated server builds no textures."));
 		return true;
 	}
 
@@ -80,7 +80,7 @@ bool FMantleTextureBuilderFreesCpuMipsTest::RunTest(const FString& Parameters)
 	if (!FApp::CanEverRender())
 	{
 		// UTexture::UpdateResource creates no resource without a renderer, so nothing takes the bytes; the marking is all there is to see.
-		AddInfo(TEXT("No renderer (-nullrhi): only the single-use marking is checked."));
+		AddInfo(TEXT("[MantleSkip] No renderer (-nullrhi): only the single-use marking is checked."));
 		return true;
 	}
 

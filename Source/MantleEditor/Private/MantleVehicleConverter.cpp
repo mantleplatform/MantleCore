@@ -4856,6 +4856,16 @@ void FMantleVehicleConverter::CheckSource(const UMantleVehicleSource* Authored, 
 					TEXT("Keep every Torque Curve point at or below Max RPM."));
 			}
 		}
+		if (T.TorqueCurve.Num() > 0 && !T.TorqueCurve.ContainsByPredicate([](const auto& Point) { return Point.Y != 0.0; }))
+		{
+			AddError(TEXT("has a torque curve that is zero everywhere, so the engine would push nothing."), TEXT("Give Torque Curve some torque, up to 1 at its peak."));
+		}
+	}
+	const TArray<FMantleVehicleSourceLightBeam>& Beams = Source->Lights.Beams;
+	if (Beams.Num() > FMantleVehicleLimits::MaxLightBeams)
+	{
+		AddError(FString::Printf(TEXT("has %d headlight beams; a vehicle has at most %d."), Beams.Num(), FMantleVehicleLimits::MaxLightBeams),
+			TEXT("Remove beams on the vehicle builder's Lights step."));
 	}
 	// #821: the steering's speed curve, when it has one, has 1 to 8 points rising in speed.
 	if (T.SteeringSpeedCurve.Num() > FMantleVehicleLimits::MaxSteeringCurvePoints)

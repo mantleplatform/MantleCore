@@ -53,10 +53,14 @@ public:
 	/** The loaded avatar for a document id, or null while it loads or after it failed. */
 	TSharedPtr<const FMantleLoadedCustomAvatar> Find(const FString& DocumentId) const;
 
-	/** True when a load of this document failed (OutError says why). */
+	/** Seconds until a failed load may be tried again: 0 when it may now (or nothing failed). The wait doubles with each failure, 5 s to 5 minutes. */
+	double SecondsUntilRetry(const FString& DocumentId) const;
+
+	/** True when the last load of this document failed (OutError says why). */
 	bool HasFailed(const FString& DocumentId, FString* OutError = nullptr) const;
 
-	/** Starts the load when none is running; OnReady runs once on the game thread with the avatar, or null on failure. */
+	/** Starts the load when none is running; OnReady runs once on the game thread with the avatar, or null on failure (at once
+	 *  while a failure's wait is still on). */
 	void Request(const FString& DocumentId, TFunction<void(TSharedPtr<const FMantleLoadedCustomAvatar>)> OnReady);
 
 	/** The settings a load uses; the default is this process's. Returns false (the load fails) when they cannot be had. */
@@ -71,6 +75,8 @@ private:
 		TSharedPtr<FMantleLoadedCustomAvatar> Loaded;
 		FString Error;
 		bool bDone = false;
+		int32 Failures = 0;
+		double RetryAt = 0.0;
 		TArray<TFunction<void(TSharedPtr<const FMantleLoadedCustomAvatar>)>> Waiters;
 	};
 

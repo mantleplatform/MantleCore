@@ -9,9 +9,9 @@ namespace Nanite
 }
 
 /**
- * The game's reader for a place mesh's Nanite file: the full-detail Nanite data the plugin bakes at publish (layout MND1 version 2: BP\contracts\nanite-v2.md,
- * written by the plugin's FMantleMeshNaniteFile) and uploads as an asset of kind "nanite", cut into pieces in an MNZ2 container (BP\contracts\nanite-v2.md,
- * "The container: MNZ2"). A mesh's manifest entry names it (FMantleAssetRef::Nanite); FMantlePlaceAssets downloads it only where it can be used, reads its head off the
+ * The game's reader for a place mesh's Nanite file: the full-detail Nanite data the plugin bakes at publish (layout MND1 version 2,
+ * written by the plugin's FMantleMeshNaniteFile and read field by field in MantleNaniteSideFile.cpp) and uploads as an asset of kind "nanite", cut into pieces in an MNZ2 container (its
+ * layout and the header checks: backend/internal/cook/nanite.go). A mesh's manifest entry names it (FMantleAssetRef::Nanite); FMantlePlaceAssets downloads it only where it can be used, reads its head off the
  * game thread and the mesh builder attaches it. The streamed pages stay in the downloaded file on disk and are read from it one by one when the engine asks (FMantleNanitePageSource).
  *
  * Called the "side file" here, not the plugin's class name, because the editor target holds both modules.
@@ -60,7 +60,7 @@ struct FMantleNaniteStreamedBlock
 class MANTLERUNTIME_API FMantleNaniteSideFile
 {
 public:
-	/** The only MND1 version this reads: 2 (BP\contracts\nanite-v2.md). The head is the file up to the end of field 25; the streamed pages are the container's other pieces. */
+	/** The only MND1 version this reads: 2. The head is the file up to the end of field 25; the streamed pages are the container's other pieces. */
 	static constexpr uint32 FormatVersion = 2;
 
 	/** The MNZ2 container's header: "MNZ2" and the uint32 piece count N; then 8 bytes (packed, raw) for each of the N pieces. */

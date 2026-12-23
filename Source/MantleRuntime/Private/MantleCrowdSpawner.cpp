@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleCrowdSpawner.h"
+#include "MantleCrowdWornSlots.h"
 #include "MantlePlaceLimits.h"
 
 #include "Algo/Sort.h"
@@ -18,32 +19,10 @@ static_assert(FMantlePlaceLimits::MinCrowdPointLingerSeconds == 1.0 && FMantlePl
 // Named, not anonymous: MantleRuntime builds as a unity build.
 namespace MantleCrowdSpawnerPrivate
 {
-	/** Avatar descriptor v2's wear- and accessory-group slots, the parser's and the schema's list (place.schema.json
-	 *  crowdLook wearing[].slot): not nails, and not acc_ring, whose worn entry needs a finger a crowd entry cannot carry. */
-	const TCHAR* const CrowdWornSlots[] = {
-		TEXT("hair"), TEXT("eyebrows"), TEXT("eyelashes"), TEXT("facial_hair"), TEXT("top"), TEXT("bottom"),
-		TEXT("footwear"), TEXT("socks"), TEXT("legwear"), TEXT("outerwear"), TEXT("gloves"),
-		TEXT("acc_hat"), TEXT("acc_face"), TEXT("acc_neck"),
-		TEXT("acc_shoulder_l"), TEXT("acc_shoulder_r"), TEXT("acc_front"), TEXT("acc_back"), TEXT("acc_waist"),
-		TEXT("acc_eyes"), TEXT("acc_ear_l"), TEXT("acc_ear_r"), TEXT("acc_nose"), TEXT("acc_wrist_l"), TEXT("acc_wrist_r")
-	};
-
-	bool IsCrowdWornSlotName(const FString& Slot)
-	{
-		for (const TCHAR* Known : CrowdWornSlots)
-		{
-			if (Slot.Equals(Known, ESearchCase::CaseSensitive))
-			{
-				return true;
-			}
-		}
-		return false;
-	}
-
 	FString CrowdWornSlotList()
 	{
 		TArray<FString> Names;
-		for (const TCHAR* Known : CrowdWornSlots)
+		for (const TCHAR* Known : MantleCrowdWornSlots::Names)
 		{
 			Names.Add(Known);
 		}
@@ -213,7 +192,6 @@ bool AMantleCrowdSpawner::ReadProps(FMantleCrowdSpawnerProps& Out, FString& OutP
 	Out = FMantleCrowdSpawnerProps();
 	OutProblem.Reset();
 	// The first problem wins: one sentence the creator can act on, like the other readers.
-	// Not "Fail": MantleRuntimeMesh.cpp has an anonymous-namespace Fail() in the same unity build.
 	auto NoteProblem = [&OutProblem](const FString& Problem)
 	{
 		if (OutProblem.IsEmpty())
@@ -338,7 +316,7 @@ bool AMantleCrowdSpawner::ReadProps(FMantleCrowdSpawnerProps& Out, FString& OutP
 		{
 			bool bSlotUsed = false;
 			SlotsUsed.Add(Worn.Slot, &bSlotUsed);
-			if (!IsCrowdWornSlotName(Worn.Slot))
+			if (!MantleCrowdWornSlots::IsKnown(Worn.Slot))
 			{
 				NoteProblem(FString::Printf(TEXT("has Looks[%d] wearing an item in slot '%s', which is not a wear or accessory slot. Use one of: %s."),
 					i, *Worn.Slot, *CrowdWornSlotList()));

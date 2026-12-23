@@ -66,11 +66,6 @@ namespace MantlePlaceStoragePrivate
 		return FString();
 	}
 
-	FString WhyNotAVehicle(const FMantleResolvedStorageEntry& Resolved)
-	{
-		return WhyNotKind(Resolved, TEXT("vehicle"));
-	}
-
 	void TurnOff(FMantleVehicleSpawnProps& Spawn)
 	{
 		Spawn.Vehicle.Reset();
@@ -814,6 +809,36 @@ int32 FMantleStorage::Apply(FMantlePlace& Place, const FMantleStorageExpansion& 
 	using namespace MantlePlaceStoragePrivate;
 	RetainResolved(Place, Expansion);
 	int32 TurnedOff = 0;
+	// The item a storage name resolves to when it can be used as KindName (a name for people, and the backend's); null, with OutWhy, when it cannot.
+	const auto FindUsable = [&Place, &Expansion](const FString& Name, const TCHAR* KindName, FString& OutWhy) -> const FMantleResolvedStorageEntry*
+	{
+		const FMantleStorageEntry* Stored = FindEntryByName(Place.Storage, Name);
+		if (!Stored)
+		{
+			OutWhy = FString::Printf(TEXT("names storage '%s', which the place does not declare"), *Name);
+			return nullptr;
+		}
+		FString Problem;
+		if (Expansion.IsMissing(Stored->Item, Stored->Version))
+		{
+			Problem = TEXT("is missing or not usable by this place");
+		}
+		else if (const FMantleResolvedStorageEntry* Resolved = Expansion.Find(Stored->Item, Stored->Version))
+		{
+			// A script package has no primary asset, so it has a check of its own.
+			Problem = IsScriptKind(KindName) ? WhyNotAScript(*Resolved) : WhyNotKind(*Resolved, KindName);
+			if (Problem.IsEmpty())
+			{
+				return Resolved;
+			}
+		}
+		else
+		{
+			Problem = TEXT("the API did not answer for");
+		}
+		OutWhy = FString::Printf(TEXT("names storage '%s' (%s version %d), which %s"), *Name, *Stored->Item, Stored->Version, *Problem);
+		return nullptr;
+	};
 	for (FMantleEntity& Entity : Place.Entities)
 	{
 		if (FMantleScriptPointProps* Point = Entity.Props.TryGet<FMantleScriptPointProps>())
@@ -824,33 +849,15 @@ int32 FMantleStorage::Apply(FMantlePlace& Place, const FMantleStorageExpansion& 
 				continue;
 			}
 			FString PointWhy;
-			const FMantleStorageEntry* PointStored = FindEntryByName(Place.Storage, Point->StorageItem);
-			if (!PointStored)
+			if (FindUsable(Point->StorageItem, FMantleStorage::KindScript, PointWhy))
 			{
-				PointWhy = FString::Printf(TEXT("names storage '%s', which the place does not declare"), *Point->StorageItem);
-			}
-			else if (Expansion.IsMissing(PointStored->Item, PointStored->Version))
-			{
-				PointWhy = FString::Printf(TEXT("names storage '%s' (%s version %d), which is missing or not usable by this place"),
-					*Point->StorageItem, *PointStored->Item, PointStored->Version);
-			}
-			else if (const FMantleResolvedStorageEntry* PointResolved = Expansion.Find(PointStored->Item, PointStored->Version))
-			{
-				const FString NotAScript = WhyNotAScript(*PointResolved);
-				if (NotAScript.IsEmpty())
-				{
-					continue;
-				}
-				PointWhy = FString::Printf(TEXT("names storage '%s' (%s version %d), which %s"),
-					*Point->StorageItem, *PointStored->Item, PointStored->Version, *NotAScript);
-			}
-			else
-			{
-				PointWhy = FString::Printf(TEXT("names storage '%s' (%s version %d), which the API did not answer for"),
-					*Point->StorageItem, *PointStored->Item, PointStored->Version);
+				continue;
 			}
 			TurnOff(*Point);
 			++TurnedOff;
+			Place.StorageSpawnProblems.Add(FString::Printf(
+				TEXT("The script point '%s' is turned off, so its script does not run there: it %s. Check that the script is still in your library and in the place's Storage, then publish the place again."),
+				*Entity.Name, *PointWhy));
 			UE_LOG(LogMantle, Warning, TEXT("MANTLE_STORAGE script point '%s' in place %s %s; the point is turned off"),
 				*Entity.Name, *Place.PlaceId, *PointWhy);
 			continue;
@@ -862,34 +869,16 @@ int32 FMantleStorage::Apply(FMantlePlace& Place, const FMantleStorageExpansion& 
 				continue;
 			}
 			FString WeaponWhy;
-			const FMantleStorageEntry* WeaponStored = FindEntryByName(Place.Storage, WeaponSpawn->StorageItem);
-			if (!WeaponStored)
+			if (const FMantleResolvedStorageEntry* WeaponResolved = FindUsable(WeaponSpawn->StorageItem, TEXT("weapon"), WeaponWhy))
 			{
-				WeaponWhy = FString::Printf(TEXT("names storage '%s', which the place does not declare"), *WeaponSpawn->StorageItem);
-			}
-			else if (Expansion.IsMissing(WeaponStored->Item, WeaponStored->Version))
-			{
-				WeaponWhy = FString::Printf(TEXT("names storage '%s' (%s version %d), which is missing or not usable by this place"),
-					*WeaponSpawn->StorageItem, *WeaponStored->Item, WeaponStored->Version);
-			}
-			else if (const FMantleResolvedStorageEntry* WeaponResolved = Expansion.Find(WeaponStored->Item, WeaponStored->Version))
-			{
-				const FString NotAWeapon = WhyNotKind(*WeaponResolved, TEXT("weapon"));
-				if (NotAWeapon.IsEmpty())
-				{
-					WeaponSpawn->Weapon = WeaponResolved->PrimaryAssetId;
-					continue;
-				}
-				WeaponWhy = FString::Printf(TEXT("names storage '%s' (%s version %d), which %s"),
-					*WeaponSpawn->StorageItem, *WeaponStored->Item, WeaponStored->Version, *NotAWeapon);
-			}
-			else
-			{
-				WeaponWhy = FString::Printf(TEXT("names storage '%s' (%s version %d), which the API did not answer for"),
-					*WeaponSpawn->StorageItem, *WeaponStored->Item, WeaponStored->Version);
+				WeaponSpawn->Weapon = WeaponResolved->PrimaryAssetId;
+				continue;
 			}
 			TurnOff(*WeaponSpawn);
 			++TurnedOff;
+			Place.StorageSpawnProblems.Add(FString::Printf(
+				TEXT("The weapon spawn '%s' is turned off, so no weapon appears there: it %s. Check that the weapon is still in your library and in the place's Storage, then publish the place again."),
+				*Entity.Name, *WeaponWhy));
 			UE_LOG(LogMantle, Warning, TEXT("MANTLE_STORAGE weapon spawn '%s' in place %s %s; the spawn is turned off"),
 				*Entity.Name, *Place.PlaceId, *WeaponWhy);
 			continue;
@@ -900,32 +889,11 @@ int32 FMantleStorage::Apply(FMantlePlace& Place, const FMantleStorageExpansion& 
 			continue;
 		}
 		FString Why;
-		const FMantleStorageEntry* Stored = FindEntryByName(Place.Storage, Spawn->StorageItem);
-		if (!Stored)
+		if (const FMantleResolvedStorageEntry* Resolved = FindUsable(Spawn->StorageItem, TEXT("vehicle"), Why))
 		{
-			Why = FString::Printf(TEXT("names storage '%s', which the place does not declare"), *Spawn->StorageItem);
-		}
-		else if (Expansion.IsMissing(Stored->Item, Stored->Version))
-		{
-			Why = FString::Printf(TEXT("names storage '%s' (%s version %d), which is missing or not usable by this place"),
-				*Spawn->StorageItem, *Stored->Item, Stored->Version);
-		}
-		else if (const FMantleResolvedStorageEntry* Resolved = Expansion.Find(Stored->Item, Stored->Version))
-		{
-			const FString NotAVehicle = WhyNotAVehicle(*Resolved);
-			if (NotAVehicle.IsEmpty())
-			{
-				// The one place a stored vehicle becomes a plain uploaded one.
-				Spawn->Vehicle = Resolved->PrimaryAssetId;
-				continue;
-			}
-			Why = FString::Printf(TEXT("names storage '%s' (%s version %d), which %s"),
-				*Spawn->StorageItem, *Stored->Item, Stored->Version, *NotAVehicle);
-		}
-		else
-		{
-			Why = FString::Printf(TEXT("names storage '%s' (%s version %d), which the API did not answer for"),
-				*Spawn->StorageItem, *Stored->Item, Stored->Version);
+			// The one place a stored vehicle becomes a plain uploaded one.
+			Spawn->Vehicle = Resolved->PrimaryAssetId;
+			continue;
 		}
 		TurnOff(*Spawn);
 		++TurnedOff;

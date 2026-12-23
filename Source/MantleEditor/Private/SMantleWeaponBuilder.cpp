@@ -671,6 +671,62 @@ namespace MantleWeaponBuilderPanelPrivate
 						}
 					}))
 		];
+		if (HoldInfo(Hold).bHasBipod)
+		{
+			const TArray<TPair<EMantleWeaponSourceBipodPart, FText>> BipodParts = {
+				{ EMantleWeaponSourceBipodPart::None, LOCTEXT("BipodPartNone", "Not part of a bipod") },
+				{ EMantleWeaponSourceBipodPart::Folded, LOCTEXT("BipodPartFolded", "The folded bipod") },
+				{ EMantleWeaponSourceBipodPart::Deployed, LOCTEXT("BipodPartDeployed", "The deployed bipod") } };
+			Box->AddSlot().AutoHeight().Padding(0.f, 4.f)
+			[
+				SNew(SBox).Visibility(ShownWhen([Slot] { return Slot() == EMantleWeaponSourceSlot::Fixed; }))
+				[
+					MakeRow(LOCTEXT("BipodPart", "Bipod"),
+						LOCTEXT("BipodPartTip", "For a rifle with a bipod, mark one detail as the folded bipod and one as the deployed bipod. The game shows the right one, and the rifle is steadier while the bipod is down."),
+						MakeChoiceControl<EMantleWeaponSourceBipodPart>(BipodParts,
+							[Attachment] { const FMantleWeaponSourceAttachment* A = Attachment(); return A ? A->BipodPart : EMantleWeaponSourceBipodPart::None; },
+							[Attachment, Weak](EMantleWeaponSourceBipodPart Value)
+							{
+								FMantleWeaponSourceAttachment* A = Attachment();
+								if (!A) return;
+								// One detail of each half: marking this one unmarks another.
+								for (FMantleWeaponSourceAttachment& Other : Weak->Attachments)
+								{
+									if (Other.BipodPart == Value) Other.BipodPart = EMantleWeaponSourceBipodPart::None;
+								}
+								A->BipodPart = Value;
+							}))
+				]
+			];
+			// The weapon's own two numbers, shown on the detail that is the deployed half.
+			const auto IsDeployed = [Attachment, Slot]
+			{
+				const FMantleWeaponSourceAttachment* A = Attachment();
+				return A && Slot() == EMantleWeaponSourceSlot::Fixed && A->BipodPart == EMantleWeaponSourceBipodPart::Deployed;
+			};
+			Box->AddSlot().AutoHeight().Padding(0.f, 2.f)
+			[
+				SNew(SBox).Visibility(ShownWhen(IsDeployed))
+				[
+					MakeRow(LOCTEXT("BipodSway", "Sway left on the bipod (0–1)"),
+						LOCTEXT("BipodSwayTip", "How much of the usual sway is left while the bipod is down: 0 is perfectly steady, 1 is no help. 0.25 is the usual."),
+						MakeFloatSpin(0.f, 1.f, 0.05f,
+							[Weak] { const UMantleWeaponSource* Source = Weak.Get(); return Source ? Source->BipodSwayScale : 0.f; },
+							[Weak](float Value) { if (UMantleWeaponSource* Source = Weak.Get()) Source->BipodSwayScale = FMath::Clamp(Value, 0.f, 1.f); }))
+				]
+			];
+			Box->AddSlot().AutoHeight().Padding(0.f, 2.f)
+			[
+				SNew(SBox).Visibility(ShownWhen(IsDeployed))
+				[
+					MakeRow(LOCTEXT("BipodRecoil", "Recoil left on the bipod (0–1)"),
+						LOCTEXT("BipodRecoilTip", "How much of the usual recoil is left while the bipod is down: 0 is none, 1 is no help. 0.5 is the usual."),
+						MakeFloatSpin(0.f, 1.f, 0.05f,
+							[Weak] { const UMantleWeaponSource* Source = Weak.Get(); return Source ? Source->BipodRecoilScale : 0.f; },
+							[Weak](float Value) { if (UMantleWeaponSource* Source = Weak.Get()) Source->BipodRecoilScale = FMath::Clamp(Value, 0.f, 1.f); }))
+				]
+			];
+		}
 		Box->AddSlot().AutoHeight().Padding(0.f, 3.f)
 		[
 			SNew(SBox).Visibility(ShownWhen(IsOption))
@@ -1058,8 +1114,24 @@ void SMantleWeaponBuilder::SetHold(EMantleWeaponHold Hold)
 	Working->bBlock = HoldInfo(Hold).BlockRule == EMantleWeaponDocBlockRule::Required;
 	Working->bBreakOnHeavy = true;
 	Working->StunSeconds = 1.5f;
+	Working->bParry = true;
+	Working->ParrySeconds = 0.3f;
+	Working->ParryDownSeconds = 0.5f;
+	Working->CounterSeconds = 1.f;
+	Working->bPlunge = true;
+	Working->PlungeMinHeight = 200.f;
+	Working->PlungeRadius = 200.f;
+	Working->bPowerMove = true;
+	Working->PowerCooldownSeconds = 3.f;
 	Working->bBash = true;
 	Working->BashDamage = 20.f;
+	Working->StrikeDamage = 100.f;
+	Working->StrikeReach = 350.f;
+	Working->StrikeLaunch = 2200.f;
+	Working->bOverrideWeakSpots = false;
+	Working->WeakSpotBones = { TEXT("head"), TEXT("neck_01"), TEXT("neck_02") };
+	Working->BipodSwayScale = 0.25f;
+	Working->BipodRecoilScale = 0.5f;
 	Working->bShieldThrow = false;
 	Working->ShieldThrowRange = 1000.f;
 	Working->ShieldThrowDamage = 25.f;
@@ -1068,6 +1140,7 @@ void SMantleWeaponBuilder::SetHold(EMantleWeaponHold Hold)
 	Working->ExtraCooldownSeconds = -1.f;
 	Working->ExtraMaxMass = 300.f;
 	Working->bExtraLiftPlayers = true;
+	Working->Telekinesis = FMantleWeaponSourceTelekinesis();
 	Working->ExtraMaxHeight = 500.f;
 	Working->ExtraDurationSeconds = 6.f;
 	Working->ExtraRange = 1500.f;
@@ -1399,11 +1472,15 @@ FText SMantleWeaponBuilder::SummaryText() const
 		{
 			Lines.Add(Working->StunSeconds > 0.f ? FString::Printf(TEXT("Broken guard: stuns for %.1f seconds"), Working->StunSeconds) : FString(TEXT("Broken guard: no stun")));
 		}
+		if (!Working->bParry) Lines.Add(TEXT("Parry: off"));
 	}
 	if (Working->bOverrideStyle) Lines.Add(FString::Printf(TEXT("Effect style: %s"), *StyleLabel(Working->Style).ToString()));
 	if (!Working->DodgeStyle.IsNone()) Lines.Add(FString::Printf(TEXT("Dodge: %s"), *DodgeStyleLabel(Working->DodgeStyle.ToString()).ToString()));
 	if (!Working->ComboSet.IsNone()) Lines.Add(FString::Printf(TEXT("Combo: %s"), *ComboSetLabel(Working->ComboSet.ToString()).ToString()));
+	if (HoldInfo(Working->Hold).bHasPlunge && !Working->bPlunge) Lines.Add(TEXT("Plunging attack: off"));
+	if (MantleWeaponBuilderLogic::HasPowerMove(*Working) && !Working->bPowerMove) Lines.Add(TEXT("Power move: off"));
 	if (HoldInfo(Working->Hold).bHasBash && !Working->bBash) Lines.Add(TEXT("Bash: off"));
+	if (Working->bOverrideWeakSpots && MantleWeaponBuilderLogic::CanHeadshot(*Working)) Lines.Add(Working->WeakSpotBones.IsEmpty() ? TEXT("Headshots: off") : TEXT("Headshots: your own choice"));
 	if (HoldInfo(Working->Hold).bHasShieldThrow && Working->bShieldThrow) Lines.Add(TEXT("Throw: on"));
 	if (HoldInfo(Working->Hold).bHasStaffMelee && Working->bStaffMelee && !MantleWeaponBuilderLogic::IsBattleMage(*Working)) Lines.Add(TEXT("Staff melee: on"));
 	if (HoldInfo(Working->Hold).bHasExtra && !Working->Extra.IsNone()) Lines.Add(FString::Printf(TEXT("Extra on Q: %s"), *Working->Extra.ToString()));
@@ -1413,6 +1490,13 @@ FText SMantleWeaponBuilder::SummaryText() const
 	if (!Working->HoldLook.IsNone()) Lines.Add(FString::Printf(TEXT("Hold: %s"), *HoldLookLabel(Working->HoldLook.ToString()).ToString()));
 	if (!Working->Stance.IsNone()) Lines.Add(FString::Printf(TEXT("Stance: %s"), *StanceLabel(Working->Stance.ToString()).ToString()));
 	if (Working->Parts.Num() > 0) Lines.Add(FString::Printf(TEXT("Moving parts: %d"), Working->Parts.Num()));
+	if (HoldInfo(Working->Hold).bHasBipod && Working->Attachments.ContainsByPredicate([](const FMantleWeaponSourceAttachment& A)
+	{
+		return A.Slot == EMantleWeaponSourceSlot::Fixed && A.BipodPart == EMantleWeaponSourceBipodPart::Deployed;
+	}))
+	{
+		Lines.Add(TEXT("Bipod: on"));
+	}
 	if (Working->Attachments.Num() > 0) Lines.Add(FString::Printf(TEXT("Fixed details: %d"), Working->Attachments.Num()));
 	if (!Working->FireSound.IsNull() || !Working->FireSuppressedSound.IsNull()) Lines.Add(TEXT("Custom sound: set"));
 	return FText::FromString(FString::Join(Lines, TEXT("\n")));
@@ -2526,7 +2610,24 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeTuningStep()
 	AddToggleWhen(LOCTEXT("BurstMode", "Fire a short burst per click"), LOCTEXT("BurstModeTip", "Use the hold's burst mode instead of its usual firing mode."),
 		[this] { return Working->Tuning.bBurstMode; }, [this](bool V) { Working->Tuning.bBurstMode = V; },
 		[this] { return IsFirearm(Working->Hold) ? EVisibility::Visible : EVisibility::Collapsed; }, [] { return true; });
-
+	AddIntWhen(LOCTEXT("BurstShots", "Shots in a burst (2–10)"), LOCTEXT("BurstShotsTip", "How many shots one click fires in burst mode. 3 is the usual."), 2, 10,
+		[this] { return Working->Tuning.BurstShots; },
+		[this](int32 V) { Working->Tuning.BurstShots = V; Working->Tuning = ClampTuning(Working->Tuning); },
+		[this] { return IsFirearm(Working->Hold) && Working->Tuning.bBurstMode ? EVisibility::Visible : EVisibility::Collapsed; });
+	AddToggleWhen(LOCTEXT("OverrideWeakSpots", "Choose what counts as a headshot"),
+		LOCTEXT("OverrideWeakSpotsTip", "Off, a gun's instant shots do extra damage on the head and neck, and arrows, launched rounds and spells do not. On, hits on the parts you tick below do."),
+		[this] { return Working->bOverrideWeakSpots; }, [this](bool V) { Working->bOverrideWeakSpots = V; },
+		[this] { return MantleWeaponBuilderLogic::CanHeadshot(*Working) ? EVisibility::Visible : EVisibility::Collapsed; }, [] { return true; });
+	const FText WeakSpotLabels[] = { LOCTEXT("WeakSpotHead", "Head"), LOCTEXT("WeakSpotNeck", "Neck"), LOCTEXT("WeakSpotChest", "Chest and shoulders"),
+		LOCTEXT("WeakSpotBelly", "Belly and hips"), LOCTEXT("WeakSpotArms", "Arms"), LOCTEXT("WeakSpotHands", "Hands"), LOCTEXT("WeakSpotLegs", "Legs"), LOCTEXT("WeakSpotFeet", "Feet") };
+	for (int32 Group = 0; Group < MantleWeaponBuilderLogic::WeakSpotGroups().Num() && Group < static_cast<int32>(UE_ARRAY_COUNT(WeakSpotLabels)); ++Group)
+	{
+		AddToggleWhen(FText::Format(LOCTEXT("WeakSpotPart", "Headshot: {0}"), WeakSpotLabels[Group]),
+			LOCTEXT("WeakSpotPartTip", "A hit here does the weapon's headshot damage. With nothing ticked, no hit does."),
+			[this, Group] { return MantleWeaponBuilderLogic::HasWeakSpotGroup(*Working, Group); },
+			[this, Group](bool V) { MantleWeaponBuilderLogic::SetWeakSpotGroup(*Working, Group, V); },
+			[this] { return Working->bOverrideWeakSpots && MantleWeaponBuilderLogic::CanHeadshot(*Working) ? EVisibility::Visible : EVisibility::Collapsed; }, [] { return true; });
+	}
 	const TFunction<EVisibility()> HasCharge = [this]
 	{
 		// Round 4 step 8: a Battle Mage never charges (the reader refuses its charge).
@@ -2578,6 +2679,34 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeTuningStep()
 		LOCTEXT("StunSecondsTip", "How long a player whose guard is broken is stunned: they cannot move, attack or block, and hits still hurt. 0 gives the short guard break with no stun."),
 		0.f, 5.f, 0.1f, [this] { return Working->StunSeconds; }, [this](float V) { Working->StunSeconds = FMath::Clamp(V, 0.f, 5.f); },
 		[this, CanBlock] { return CanBlock() && Working->bBlock && Working->bBreakOnHeavy ? EVisibility::Visible : EVisibility::Collapsed; });
+	AddToggleWhen(LOCTEXT("Parry", "Can parry"),
+		LOCTEXT("ParryTip", "Raising the guard just before a melee hit lands parries it. Off, the guard only blocks."),
+		[this] { return Working->bParry; }, [this](bool V) { Working->bParry = V; },
+		[this, CanBlock] { return CanBlock() && Working->bBlock ? EVisibility::Visible : EVisibility::Collapsed; }, [] { return true; });
+	AddFloatWhen(LOCTEXT("ParrySeconds", "Parry time (0–5 seconds)"),
+		LOCTEXT("ParrySecondsTip", "How long after the guard is raised it still parries. 0.3 is the usual."),
+		0.f, 5.f, 0.05f, [this] { return Working->ParrySeconds; }, [this](float V) { Working->ParrySeconds = FMath::Clamp(V, 0.f, 5.f); },
+		[this, CanBlock] { return CanBlock() && Working->bBlock && Working->bParry ? EVisibility::Visible : EVisibility::Collapsed; });
+	AddFloatWhen(LOCTEXT("ParryDownSeconds", "Guard down before a parry (0–10 seconds)"),
+		LOCTEXT("ParryDownSecondsTip", "How long the guard must have been down before raising it can parry again. 0.5 is the usual."),
+		0.f, 10.f, 0.05f, [this] { return Working->ParryDownSeconds; }, [this](float V) { Working->ParryDownSeconds = FMath::Clamp(V, 0.f, 10.f); },
+		[this, CanBlock] { return CanBlock() && Working->bBlock && Working->bParry ? EVisibility::Visible : EVisibility::Collapsed; });
+	AddFloatWhen(LOCTEXT("CounterSeconds", "Counter time after a parry (0–10 seconds)"),
+		LOCTEXT("CounterSecondsTip", "How long after a parry the next attack is the stronger guard counter. 1 is the usual; 0 gives no counter."),
+		0.f, 10.f, 0.1f, [this] { return Working->CounterSeconds; }, [this](float V) { Working->CounterSeconds = FMath::Clamp(V, 0.f, 10.f); },
+		[this, CanBlock] { return CanBlock() && Working->bBlock && Working->bParry && Working->Hold == EMantleWeaponHold::Shield ? EVisibility::Visible : EVisibility::Collapsed; });
+	AddToggleWhen(LOCTEXT("Plunge", "Plunging attack"),
+		LOCTEXT("PlungeTip", "Attacking while falling from high enough dives down and hits everyone near the landing."),
+		[this] { return Working->bPlunge; }, [this](bool V) { Working->bPlunge = V; },
+		[this] { return HoldInfo(Working->Hold).bHasPlunge ? EVisibility::Visible : EVisibility::Collapsed; }, [] { return true; });
+	AddFloatWhen(LOCTEXT("PlungeMinHeight", "Plunge from at least (0–5000 cm)"),
+		LOCTEXT("PlungeMinHeightTip", "How high over the ground the player must be to plunge. 200 is the usual."),
+		0.f, 5000.f, 10.f, [this] { return Working->PlungeMinHeight; }, [this](float V) { Working->PlungeMinHeight = FMath::Clamp(V, 0.f, 5000.f); },
+		[this] { return HoldInfo(Working->Hold).bHasPlunge && Working->bPlunge ? EVisibility::Visible : EVisibility::Collapsed; });
+	AddFloatWhen(LOCTEXT("PlungeRadius", "Plunge hits within (50–2000 cm)"),
+		LOCTEXT("PlungeRadiusTip", "How far from the landing the plunge hits. 200 is the usual."),
+		50.f, 2000.f, 10.f, [this] { return Working->PlungeRadius; }, [this](float V) { Working->PlungeRadius = FMath::Clamp(V, 50.f, 2000.f); },
+		[this] { return HoldInfo(Working->Hold).bHasPlunge && Working->bPlunge ? EVisibility::Visible : EVisibility::Collapsed; });
 	// Round 3: a bow swings itself on the Melee key (a three-hit bash), on by default.
 	const TFunction<bool()> CanBash = [this] { return HoldInfo(Working->Hold).bHasBash; };
 	AddToggleWhen(LOCTEXT("Bash", "Bash with the Melee key"),
@@ -2609,6 +2738,25 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeTuningStep()
 		LOCTEXT("StaffMeleeTip", "Tapping the Melee key swings the staff in a three-hit combo; holding it leaps forward and slams the staff down. Each hit does the weapon's damage (the leap twice it), and can be blocked and parried like a sword's. Off, the Melee key does a plain weapon strike."),
 		[this] { return Working->bStaffMelee; }, [this](bool V) { Working->bStaffMelee = V; },
 		[CanStaffMelee] { return CanStaffMelee() ? EVisibility::Visible : EVisibility::Collapsed; }, [] { return true; });
+	AddToggleWhen(LOCTEXT("PowerMove", "Power move"),
+		LOCTEXT("PowerMoveTip", "Holding the Melee key makes the strong attack of this hold."),
+		[this] { return Working->bPowerMove; }, [this](bool V) { Working->bPowerMove = V; },
+		[this] { return MantleWeaponBuilderLogic::HasPowerMove(*Working) ? EVisibility::Visible : EVisibility::Collapsed; }, [] { return true; });
+	AddFloatWhen(LOCTEXT("PowerCooldown", "Wait between power moves (0–60 seconds)"),
+		LOCTEXT("PowerCooldownTip", "How long after one power move the next can start. 3 is the usual."),
+		0.f, 60.f, 0.1f, [this] { return Working->PowerCooldownSeconds; }, [this](float V) { Working->PowerCooldownSeconds = FMath::Clamp(V, 0.f, 60.f); },
+		[this] { return MantleWeaponBuilderLogic::HasPowerMove(*Working) && Working->bPowerMove ? EVisibility::Visible : EVisibility::Collapsed; });
+	// The plain strike on the Melee key, of a weapon with no melee of its own.
+	const TFunction<EVisibility()> StrikeRows = [this] { return MantleWeaponBuilderLogic::HasStrike(*Working) ? EVisibility::Visible : EVisibility::Collapsed; };
+	AddFloatWhen(LOCTEXT("StrikeDamage", "Melee strike damage (0–1000)"),
+		LOCTEXT("StrikeDamageTip", "How much a strike with the Melee key hurts. 100 is the usual."),
+		0.f, 1000.f, 1.f, [this] { return Working->StrikeDamage; }, [this](float V) { Working->StrikeDamage = FMath::Clamp(V, 0.f, 1000.f); }, StrikeRows);
+	AddFloatWhen(LOCTEXT("StrikeReach", "Melee strike reach (50–1000 cm)"),
+		LOCTEXT("StrikeReachTip", "How far a strike with the Melee key reaches. 350 is the usual."),
+		50.f, 1000.f, 10.f, [this] { return Working->StrikeReach; }, [this](float V) { Working->StrikeReach = FMath::Clamp(V, 50.f, 1000.f); }, StrikeRows);
+	AddFloatWhen(LOCTEXT("StrikeLaunch", "Melee strike knockback (0–5000 cm/s)"),
+		LOCTEXT("StrikeLaunchTip", "How hard a strike throws the character it hurts. 2200 is the usual; 0 throws no one."),
+		0.f, 5000.f, 50.f, [this] { return Working->StrikeLaunch; }, [this](float V) { Working->StrikeLaunch = FMath::Clamp(V, 0.f, 5000.f); }, StrikeRows);
 	// Round 5 step 0: a staff's one extra on Q (gamepad D-pad up), none by default. All five are offered: telekinesis, blink, heal, the dash and
 	// levitate.
 	if (HoldInfo(Working->Hold).bHasExtra)
@@ -2650,9 +2798,49 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeTuningStep()
 			[this] { return Working->Extra == Telekinesis ? EVisibility::Visible : EVisibility::Collapsed; });
 		// Round 5 step 2: telekinesis on players, on by default.
 		AddToggleWhen(LOCTEXT("ExtraLiftPlayers", "Lift players too"),
-			LOCTEXT("ExtraLiftPlayersTip", "Telekinesis can lift other players (only ones you could hurt) for up to 3 seconds: left mouse throws them the way your movement keys point, a tap of Q slams them down, holding Q chokes them (it never kills). Off, it lifts only props."),
+			LOCTEXT("ExtraLiftPlayersTip", "Telekinesis can lift other players (only ones you could hurt) for a few seconds: left mouse throws them the way your movement keys point, a tap of Q slams them down, holding Q chokes them (it never kills). Off, it lifts only props."),
 			[this] { return Working->bExtraLiftPlayers; }, [this](bool V) { Working->bExtraLiftPlayers = V; },
 			[this] { return Working->Extra == Telekinesis ? EVisibility::Visible : EVisibility::Collapsed; }, [] { return true; });
+		AddFloatWhen(LOCTEXT("TelekinesisLiftRange", "Lift reach (100–10000 cm)"),
+			LOCTEXT("TelekinesisLiftRangeTip", "How far away a prop or a player can be lifted from. 2000 is the usual."),
+			100.f, 10000.f, 10.f, [this] { return Working->Telekinesis.LiftRange; }, [this](float V) { Working->Telekinesis.LiftRange = FMath::Clamp(V, 100.f, 10000.f); },
+			[this] { return Working->Extra == Telekinesis ? EVisibility::Visible : EVisibility::Collapsed; });
+		AddFloatWhen(LOCTEXT("TelekinesisHoldSeconds", "Holds a prop for (1–60 seconds)"),
+			LOCTEXT("TelekinesisHoldSecondsTip", "How long a lifted prop is held before it drops by itself. 5 is the usual."),
+			1.f, 60.f, 0.1f, [this] { return Working->Telekinesis.HoldSeconds; }, [this](float V) { Working->Telekinesis.HoldSeconds = FMath::Clamp(V, 1.f, 60.f); },
+			[this] { return Working->Extra == Telekinesis ? EVisibility::Visible : EVisibility::Collapsed; });
+		AddFloatWhen(LOCTEXT("TelekinesisThrowSpeed", "Prop throw speed (100–10000 cm/s)"),
+			LOCTEXT("TelekinesisThrowSpeedTip", "How fast a thrown prop flies. 2500 is the usual."),
+			100.f, 10000.f, 50.f, [this] { return Working->Telekinesis.ThrowSpeed; }, [this](float V) { Working->Telekinesis.ThrowSpeed = FMath::Clamp(V, 100.f, 10000.f); },
+			[this] { return Working->Extra == Telekinesis ? EVisibility::Visible : EVisibility::Collapsed; });
+		AddFloatWhen(LOCTEXT("TelekinesisSlamSpeed", "Prop slam speed (100–10000 cm/s)"),
+			LOCTEXT("TelekinesisSlamSpeedTip", "How fast a slammed prop goes down. 3000 is the usual."),
+			100.f, 10000.f, 50.f, [this] { return Working->Telekinesis.SlamSpeed; }, [this](float V) { Working->Telekinesis.SlamSpeed = FMath::Clamp(V, 100.f, 10000.f); },
+			[this] { return Working->Extra == Telekinesis ? EVisibility::Visible : EVisibility::Collapsed; });
+		AddFloatWhen(LOCTEXT("TelekinesisThrowDamage", "Thrown prop damage (0–1000)"),
+			LOCTEXT("TelekinesisThrowDamageTip", "How much a thrown prop hurts the first player or NPC it hits. 25 is the usual."),
+			0.f, 1000.f, 1.f, [this] { return Working->Telekinesis.ThrowDamage; }, [this](float V) { Working->Telekinesis.ThrowDamage = FMath::Clamp(V, 0.f, 1000.f); },
+			[this] { return Working->Extra == Telekinesis ? EVisibility::Visible : EVisibility::Collapsed; });
+		AddFloatWhen(LOCTEXT("TelekinesisSlamDamage", "Slammed prop damage (0–1000)"),
+			LOCTEXT("TelekinesisSlamDamageTip", "How much a slammed prop hurts everyone where it lands. 25 is the usual."),
+			0.f, 1000.f, 1.f, [this] { return Working->Telekinesis.SlamDamage; }, [this](float V) { Working->Telekinesis.SlamDamage = FMath::Clamp(V, 0.f, 1000.f); },
+			[this] { return Working->Extra == Telekinesis ? EVisibility::Visible : EVisibility::Collapsed; });
+		AddFloatWhen(LOCTEXT("TelekinesisPlayerHoldSeconds", "Holds a player for (1–60 seconds)"),
+			LOCTEXT("TelekinesisPlayerHoldSecondsTip", "How long a lifted player or NPC is held before they drop by themselves. 3 is the usual."),
+			1.f, 60.f, 0.1f, [this] { return Working->Telekinesis.PlayerHoldSeconds; }, [this](float V) { Working->Telekinesis.PlayerHoldSeconds = FMath::Clamp(V, 1.f, 60.f); },
+			[this] { return Working->Extra == Telekinesis && Working->bExtraLiftPlayers ? EVisibility::Visible : EVisibility::Collapsed; });
+		AddFloatWhen(LOCTEXT("TelekinesisPlayerThrowDamage", "Thrown player damage (0–1000)"),
+			LOCTEXT("TelekinesisPlayerThrowDamageTip", "How much being thrown hurts the player. 20 is the usual."),
+			0.f, 1000.f, 1.f, [this] { return Working->Telekinesis.PlayerThrowDamage; }, [this](float V) { Working->Telekinesis.PlayerThrowDamage = FMath::Clamp(V, 0.f, 1000.f); },
+			[this] { return Working->Extra == Telekinesis && Working->bExtraLiftPlayers ? EVisibility::Visible : EVisibility::Collapsed; });
+		AddFloatWhen(LOCTEXT("TelekinesisPlayerSlamDamage", "Slammed player damage (0–1000)"),
+			LOCTEXT("TelekinesisPlayerSlamDamageTip", "How much being slammed down hurts the player. 25 is the usual."),
+			0.f, 1000.f, 1.f, [this] { return Working->Telekinesis.PlayerSlamDamage; }, [this](float V) { Working->Telekinesis.PlayerSlamDamage = FMath::Clamp(V, 0.f, 1000.f); },
+			[this] { return Working->Extra == Telekinesis && Working->bExtraLiftPlayers ? EVisibility::Visible : EVisibility::Collapsed; });
+		AddFloatWhen(LOCTEXT("TelekinesisChokeDamage", "Choke damage (0–1000)"),
+			LOCTEXT("TelekinesisChokeDamageTip", "How much the choke hurts the player. 20 is the usual."),
+			0.f, 1000.f, 1.f, [this] { return Working->Telekinesis.ChokeDamage; }, [this](float V) { Working->Telekinesis.ChokeDamage = FMath::Clamp(V, 0.f, 1000.f); },
+			[this] { return Working->Extra == Telekinesis && Working->bExtraLiftPlayers ? EVisibility::Visible : EVisibility::Collapsed; });
 		// Round 5 step 6: levitate's cap over the floor and its time.
 		AddFloatWhen(LOCTEXT("ExtraMaxHeight", "Highest it floats (100–2000 cm)"),
 			LOCTEXT("ExtraMaxHeightTip", "Levitate never floats higher than this over the floor (or water) below."),

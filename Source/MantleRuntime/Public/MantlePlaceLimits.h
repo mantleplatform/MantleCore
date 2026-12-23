@@ -20,6 +20,14 @@ struct MANTLERUNTIME_API FMantlePlaceLimits
 	/** revision.notes. */
 	static constexpr int32 MaxRevisionNotesLength = 2000;
 
+	/** settings.maxPlayers. */
+	static constexpr int32 MaxPlayersPerServer = 100;
+
+	/** localization.translations: the languages, the strings in one language, and the characters in one string. */
+	static constexpr int32 MaxLocales = 32;
+	static constexpr int32 MaxLocaleStrings = 4096;
+	static constexpr int32 MaxLocaleStringLength = 2048;
+
 	/** entities[].name. */
 	static constexpr int32 MaxEntityNameLength = 80;
 
@@ -156,6 +164,18 @@ struct MANTLERUNTIME_API FMantlePlaceLimits
 	/** How far from a point of interest NPCs stand, 0 to this many cm. */
 	static constexpr double MaxCrowdPointRadius = 1000.0;
 
+	/**
+	 * The furthest a transform's location (and an instance's) may be from the origin on each axis, cm (1000 km): far past any
+	 * place, and low enough that nested values stay finite. The schema, the backend and validate.py apply the same numbers.
+	 */
+	static constexpr double MaxWorldCoordinate = 100000000.0;
+	/** The largest scale a transform or an instance may have on any axis. */
+	static constexpr double MaxTransformScale = 10000.0;
+	/** The largest trigger extent or decal size on any axis, cm. */
+	static constexpr double MaxVolumeExtent = 100000000.0;
+	/** settings.gravity, either direction, cm/s^2. */
+	static constexpr double MaxSettingsGravity = 100000.0;
+
 	/** A StaticMesh's physics.mass, this many kg to MaxPhysicsMass. The exporter clamps the editor's mass into range. */
 	static constexpr double MinPhysicsMass = 0.1;
 	static constexpr double MaxPhysicsMass = 100000.0;
@@ -167,7 +187,7 @@ struct MANTLERUNTIME_API FMantlePlaceLimits
 	 * StaticMesh entities with a physics block in one place. Each is a server-simulated
 	 * replicated actor, so this bounds server physics (the server simulates every one, wherever the players are)
 	 * and the worst case a player's connection carries (every prop near one player, all awake): a place with cells
-	 * sends a player only the props near their views (stage 6, AMantleScriptReplicator), so a place's total does not
+	 * sends a player only the props near their views (AMantleScriptReplicator), so a place's total does not
 	 * cost every player.
 	 * Cross-entity: not in the schema itself; validate.py's MAX_PHYSICS_OBJECTS_PER_PLACE and the
 	 * backend state it too. "Check this place" warns past WarnPhysicsObjectsPerPlace.
@@ -185,7 +205,7 @@ struct MANTLERUNTIME_API FMantlePlaceLimits
 	static constexpr int32 MaxTerrainsPerPlace = 64;
 
 	/**
-	 * Heightfield samples (width x height) summed over every Terrain in one place: 16 x 2049 x 2049 (the largest place the stage 4 proof ran: 67.2 km2). The place file
+	 * Heightfield samples (width x height) summed over every Terrain in one place: 16 x 2049 x 2049 (the largest place tested: 67.2 km2). The place file
 	 * carries no grid size, so the sum reads each Terrain's heightfield bytes in the manifest (an MHF1 is a
 	 * 36-byte header and 16-bit samples). Cross-entity: validate.py's MAX_TERRAIN_SAMPLES_PER_PLACE and the backend state it too.
 	 */
@@ -205,6 +225,15 @@ struct MANTLERUNTIME_API FMantlePlaceLimits
 
 	/** Placed pieces a place may hold at once, and so the most settings.placing.maxPieces may say. The schema and the backend state it too. */
 	static constexpr int32 MaxPlacedPieces = 2000;
+
+	/** settings.fists: the limits of the bare hands' numbers, wide only so nothing breaks. The schema and the backend state them too. */
+	static constexpr double MaxFistDamage = 1000.0;
+	static constexpr double MinFistReach = 30.0;
+	static constexpr double MaxFistReach = 1000.0;
+	static constexpr double MinFistHeavyMultiplier = 1.0;
+	static constexpr double MaxFistHeavyMultiplier = 10.0;
+	static constexpr double MinFistChargeSeconds = 0.1;
+	static constexpr double MaxFistChargeSeconds = 10.0;
 
 	/** settings.minimap.size, dp across: MinMinimapSize to MaxMinimapSize. The schema and the backend state it too. */
 	static constexpr double MinMinimapSize = 96.0;
@@ -264,6 +293,9 @@ struct MANTLERUNTIME_API FMantlePlaceLimits
 
 	/** VehicleSpawn respawnSeconds, 0 to this. */
 	static constexpr double MaxVehicleRespawnSeconds = 600.0;
+	/** A VehicleSpawn's abandonedSeconds and abandonedDistance (cm). */
+	static constexpr double MaxVehicleAbandonedSeconds = 86400.0;
+	static constexpr double MaxVehicleAbandonedDistance = 1000000.0;
 
 	/** VehicleSpawn entities in one place: each is a simulated vehicle everywhere. Cross-entity: not in the schema itself. */
 	static constexpr int32 MaxVehicleSpawnsPerPlace = 32;

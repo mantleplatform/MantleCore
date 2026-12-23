@@ -278,6 +278,28 @@ bool FMantleVehicleLightsDocumentTest::RunTest(const FString& Parameters)
 		}
 	}
 
+	// Past the most beams a vehicle may have, the check says so (the backend refuses the upload).
+	const auto HasIssue = [Lit](const TCHAR* Words)
+	{
+		TArray<FMantleValidationIssue> Issues;
+		FMantleVehicleConverter::CheckSource(Lit, FString(), Issues);
+		return Issues.ContainsByPredicate([Words](const FMantleValidationIssue& Issue) { return Issue.Severity == EMantleIssueSeverity::Error && Issue.Problem.Contains(Words); });
+	};
+	const TArray<FMantleVehicleSourceLightBeam> Pair = Lit->Lights.Beams;
+	Lit->Lights.Beams.Init(Left, FMantleVehicleLimits::MaxLightBeams);
+	TestFalse(TEXT("the most beams pass"), HasIssue(TEXT("headlight beams")));
+	Lit->Lights.Beams.Add(Left);
+	TestTrue(TEXT("one more is an error"), HasIssue(TEXT("headlight beams")));
+	Lit->Lights.Beams = Pair;
+	const TArray<FVector2D> Curve = Lit->Tuning.TorqueCurve;
+	TestFalse(TEXT("its torque curve passes"), HasIssue(TEXT("zero everywhere")));
+	for (FVector2D& Point : Lit->Tuning.TorqueCurve)
+	{
+		Point.Y = 0.0;
+	}
+	TestTrue(TEXT("a curve with no torque is an error"), HasIssue(TEXT("zero everywhere")));
+	Lit->Tuning.TorqueCurve = Curve;
+
 	// A vehicle at Size 2 has its beams twice as far out, as its seat is.
 	Lit->FitScale = 2.f;
 	const TSharedRef<FJsonObject> Sized = FMantleVehicleConverter::MakeDocument(*Lit, TMap<FString, FString>());

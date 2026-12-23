@@ -11,6 +11,7 @@
 #include "MantleEnvironment.h"
 #include "MantleEnvironmentDefaults.h"
 #include "MantleHoverChannel.h"
+#include "MantleInstanceSetup.h"
 #include "MantleItemSpawnPoint.h"
 #include "MantleMergedInstancesComponent.h"
 #include "MantlePhysicsProp.h"
@@ -334,12 +335,6 @@ namespace
 	}
 
 	/**
-	 * The share of an InstancedMesh's drawDistance at which its instances start to fade (dithered, per instance,
-	 * as terrain grass does): they fade over the last fifth and are gone past the whole.
-	 */
-	constexpr double InstanceFadeStartShare = 0.8;
-
-	/**
 	 * A mesh with a drawDistance that casts shadows stops casting them past a share of it, decided per view by
 	 * UMantleShadowDistanceSubsystem, which exists only where something draws in a played world.
 	 */
@@ -538,9 +533,7 @@ namespace
 		// imported place exports them again.
 		if (Props.Mesh.DrawDistance > 0.0)
 		{
-			const int32 CullEnd = FMath::Max(FMath::RoundToInt32(Props.Mesh.DrawDistance), 1);
-			const int32 CullStart = FMath::Min(FMath::RoundToInt32(Props.Mesh.DrawDistance * InstanceFadeStartShare), CullEnd);
-			Instances->SetCullDistances(CullStart, CullEnd);
+			MantleInstanceSetup::SetDrawDistance(*Instances, Props.Mesh.DrawDistance);
 			TrackShadowDistance(World, Instances, Props.Mesh);
 		}
 
@@ -1639,7 +1632,7 @@ namespace
 		{
 			Errors.Add(FMantleParseError{ PropsPath + LoadError.Path, LoadError.Message });
 		}
-		// One placed on terrain waits: it needs the terrains' transforms, which pass 3 applies (FinishTerrainScatter).
+		// One placed on terrain waits: it needs the terrains' transforms, which pass 3 applies (EPhase::TerrainScatters builds it after that).
 		if (Props.Placement == EMantleScatterPlacement::Terrain)
 		{
 			return Actor;

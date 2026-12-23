@@ -92,7 +92,7 @@ void FMantleApiUploadTransport::Send(const FMantleUploadCallRequest& Request, FM
 		return;
 	case EMantleUploadCall::UploadScript:
 		{
-			// Raw UTF-8 text, as FMantleApiClient::UploadScript sends it.
+			// The API takes the script as raw UTF-8 text.
 			const FTCHARToUTF8 Utf8(*Request.Json);
 			const TArray<uint8> Source(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
 			FMantleApiClient::SendBytesAsync(TEXT("POST"), TEXT("/scripts?language=") + FGenericPlatformHttp::UrlEncode(Request.Language),
@@ -204,6 +204,14 @@ FString FMantleCosmeticUploadSession::DescribeFailure(const FMantleApiResult& Re
 	if (Result.StatusCode == 0)
 	{
 		return FString::Printf(TEXT("Could not reach Mantle while sending %s. Check your connection; choosing Upload again resumes where this stopped."), *What);
+	}
+	if ((Code == TEXT("account_suspended") || Code == TEXT("storage_full")) && !ApiMessage.IsEmpty())
+	{
+		return ApiMessage;
+	}
+	if (Code == TEXT("assets_freed"))
+	{
+		return FString::Printf(TEXT("%s uses a file that was removed in My storage while this was running. Choose Upload again: it uploads that file again."), *What);
 	}
 	if (Code == TEXT("creator_token_scope"))
 	{

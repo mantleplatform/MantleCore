@@ -70,8 +70,6 @@ struct MANTLERUNTIME_API FMantleReflectionProbes
 	 */
 	static bool WantsRecapture(const TSet<int32>& Seen, const FMantleCellAreaState& Now);
 
-	/** "Mantle.ReflectionProbes" is not 0 (an A/B switch for looking at a place with and without its probes). */
-	static bool IsEnabled();
 
 	/** r.ReflectionCapture.Runtime is not 0: the renderer only gives a runtime capture a proxy then. */
 	static bool IsRuntimeCaptureOn();
@@ -183,9 +181,6 @@ public:
 
 	/** Probes registered and not yet captured (waiting for the build to end, or for the cells around them). */
 	int32 NumPending() const { return Pending.Num(); }
-
-	/** Probes that have a capture. */
-	int32 NumCaptured() const { return Live.Num(); }
 
 private:
 	/** A probe waiting for its first capture. */

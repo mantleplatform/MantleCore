@@ -5,7 +5,7 @@
 // __mantleKitExtend is deleted from the global object right after this file finishes running.
 //
 // Reference copy for tooling (type generation, docs) -- the actual runtime never reads this
-// file. MantleQuickJS.cpp embeds an identical copy directly (GPreludeSource), the same reason
+// file. MantleQuickJSPrelude.cpp embeds an identical copy directly, the same reason
 // MantleLuau.cpp embeds its own Luau prelude: no filesystem read needed to execute it, Shipping
 // or otherwise. Keep the two in sync by hand.
 
@@ -41,7 +41,7 @@ extend("State", "observe", function (key, fn) {
 	});
 });
 
-// Exports.get(package) -> an object whose members call that package's exports (#135). Looked up at each call, so a
+// Exports.get(package) -> an object whose members call that package's exports. Looked up at each call, so a
 // held object keeps working across the package's reloads. Export names are exact, not camelCased.
 function exportTable(pkg) {
 	const cache = new Map();
@@ -90,4 +90,64 @@ extend("Entity", "observeAttribute", function (name, fn) {
 			fn(value);
 		}
 	});
+});
+
+// Player.prototype.observeAttribute(name, fn) -> Connection (1.113). The same as Entity's.
+extend("Player", "observeAttribute", function (name, fn) {
+	const self = this;
+	task.spawn(fn, self.getAttribute(name));
+	return self.attributeChanged.connect(function (changed, value) {
+		if (changed === name) {
+			fn(value);
+		}
+	});
+});
+
+// Remote.prototype.invokeServer(...args) / invokeClient(player, ...args) -> Promise (1.113). Resolves with the handler's
+// answer (an array when it gave several) or rejects with an Error carrying its message.
+function invokeAnswer(signal) {
+	return new Promise(function (resolve, reject) {
+		signal.once(function (r) {
+			if (!r.ok) {
+				reject(new Error(r.error));
+				return;
+			}
+			const n = r.count || 0;
+			const values = r.values || [];
+			resolve(n === 0 ? undefined : n === 1 ? values[0] : values.slice(0, n));
+		});
+	});
+}
+extend("Remote", "invokeServer", function (...args) {
+	try {
+		return invokeAnswer(this.invokeServerAsync(...args));
+	} catch (e) {
+		return Promise.reject(e);
+	}
+});
+extend("Remote", "invokeClient", function (player, ...args) {
+	try {
+		return invokeAnswer(this.invokeClientAsync(player, ...args));
+	} catch (e) {
+		return Promise.reject(e);
+	}
+});
+// Remote.runInvoke(handler, token, ...args): the host runs an onServerInvoke/onClientInvoke handler through this and
+// gets its answer back, after awaiting it when the handler is async or returns a promise.
+extend("Remote", "runInvoke", function (fn, token, ...args) {
+	const fail = function (e) {
+		Net.invokeReply(token, false, e instanceof Error ? e.message : String(e));
+	};
+	let answer;
+	try {
+		answer = fn(...args);
+	} catch (e) {
+		fail(e);
+		return;
+	}
+	if (answer !== null && typeof answer === "object" && typeof answer.then === "function") {
+		answer.then(function (value) { Net.invokeReply(token, true, value); }, fail);
+	} else {
+		Net.invokeReply(token, true, answer);
+	}
 });

@@ -133,60 +133,6 @@ namespace MantleTerrainBuilderPrivate
 			FHashedMaterialParameterInfo(FName(MantlePlaceMaterialParameters::BaseColor)), Unused);
 	}
 
-	/**
-	 * UStaticMesh::BuildFromMeshDescriptions' fast path (UE 5.8 StaticMesh.cpp, a mesh with no render resources
-	 * yet, no simple collision), step for step, minus the ray tracing representation and InitResources: the
-	 * engine's fast build ends in InitResources, which asserts in a cooked run that can never render. What
-	 * is left is what collision reads, the CPU buffers, the bounds and the body setup. Every LOD in Descriptions
-	 * is built, so a build with render LODs would also work; the dedicated server builds one. Mesh must be new, with
-	 * bAllowCPUAccess already set as the caller wants it.
-	 */
-	bool BuildTerrainMeshCpuOnly(UStaticMesh& Mesh, const TArray<const FMeshDescription*>& Descriptions, const UStaticMesh::FBuildMeshDescriptionsParams& BuildParams)
-	{
-		// The CPU-only path supports only what the terrain passes.
-		check(!BuildParams.bBuildSimpleCollision && BuildParams.bFastBuild);
-		const int32 NumLODs = FMath::Min(Descriptions.Num(), MAX_STATIC_MESH_LODS);
-		if (NumLODs < 1 || Mesh.AreRenderingResourcesInitialized())
-		{
-			return false;
-		}
-		Mesh.NeverStream = true;
-		Mesh.bDoFastBuild = true;
-		Mesh.SetRenderData(MakeUnique<FStaticMeshRenderData>());
-		FStaticMeshRenderData* RenderData = Mesh.GetRenderData();
-		RenderData->AllocateLODResources(NumLODs);
-		for (int32 LODIndex = 0; LODIndex < NumLODs; ++LODIndex)
-		{
-			FStaticMeshLODResources& LODResources = RenderData->LODResources[LODIndex];
-			LODResources.IndexBuffer.TrySetAllowCPUAccess(Mesh.bAllowCPUAccess || BuildParams.bAllowCpuAccess);
-			if (BuildParams.PerLODOverrides.IsValidIndex(LODIndex))
-			{
-				const UStaticMesh::FBuildMeshDescriptionsLODParams& LODParams = BuildParams.PerLODOverrides[LODIndex];
-				LODResources.VertexBuffers.StaticMeshVertexBuffer.SetUseHighPrecisionTangentBasis(LODParams.bUseHighPrecisionTangentBasis);
-				LODResources.VertexBuffers.StaticMeshVertexBuffer.SetUseFullPrecisionUVs(LODParams.bUseFullPrecisionUVs);
-			}
-		}
-		for (int32 LODIndex = 0; LODIndex < NumLODs; ++LODIndex)
-		{
-			check(Descriptions[LODIndex] != nullptr);
-			Mesh.BuildFromMeshDescription(*Descriptions[LODIndex], RenderData->LODResources[LODIndex]);
-		}
-		RenderData->Bounds = Descriptions[0]->GetBounds();
-		Mesh.CalculateExtendedBounds();
-		for (int32 LODIndex = 0; LODIndex < NumLODs; ++LODIndex)
-		{
-			// The engine's own default; the caller replaces it with the terrain's.
-			RenderData->ScreenSize[LODIndex].Default = FMath::Pow(0.75f, static_cast<float>(LODIndex));
-		}
-		Mesh.CreateBodySetup();
-		if (!Mesh.GetBodySetup())
-		{
-			return false;
-		}
-		Mesh.GetBodySetup()->InvalidatePhysicsData();
-		return true;
-	}
-
 	/** #189: the chunk's one slot's UV density, by the static mesh builder's rule (on the worker that prepared it). */
 	void MeasureUVDensity(FMantleTerrainPreparedChunk& Chunk)
 	{
@@ -470,56 +416,6 @@ bool FMantleTerrainBuilder::IsUsableHeightfield(const FMantleHeightfield& Field)
 		|| !FMath::IsFinite(Field.HeightScale) || !FMath::IsFinite(Field.HeightOffset));
 }
 
-bool FMantleTerrainBuilder::BuildChunks(const FMantleHeightfield& Field, const FMantleTerrainBuildParams& Params,
-	TArray<FMantleTerrainChunk>& Out, FString* OutError)
-{
-	using namespace MantleTerrainBuilderPrivate;
-
-	Out.Reset();
-	if (!IsInGameThread())
-	{
-		return FailTerrain(OutError, TEXT("terrain meshes are built on the game thread"));
-	}
-	if (!IsUsableHeightfield(Field))
-	{
-		return FailTerrain(OutError, FString::Printf(TEXT("the heightfield is not usable (%d x %d, %d samples, spacing %g x %g)"),
-			Field.Width, Field.Height, Field.Heights.Num(), Field.SpacingX, Field.SpacingY));
-	}
-
-	const double StartSeconds = FPlatformTime::Seconds();
-	const int32 ChunkQuads = FMath::Max(Params.ChunkQuads, 1);
-	const int32 LODs = Params.bRenderLODs ? LODCount(ChunkQuads, FMath::Max(Params.MaxLODs, 1)) : 1;
-	const int32 ChunksX = ChunkCount(Field.Width, ChunkQuads);
-	const int32 ChunksY = ChunkCount(Field.Height, ChunkQuads);
-
-	TArray<FMantleTerrainChunk> Built;
-	Built.Reserve(ChunksX * ChunksY);
-	int64 Vertices = 0;
-	for (int32 ChunkY = 0; ChunkY < ChunksY; ++ChunkY)
-	{
-		for (int32 ChunkX = 0; ChunkX < ChunksX; ++ChunkX)
-		{
-			FMantleTerrainChunk Chunk;
-			bool bEmpty = false;
-			if (!BuildOneChunk(Field, Params, ChunkX, ChunkY, Vertices, Chunk, bEmpty, OutError))
-			{
-				return false;
-			}
-			if (!bEmpty)
-			{
-				Built.Add(Chunk);
-			}
-		}
-	}
-
-
-	UE_LOG(LogMantle, Log, TEXT("MANTLE_TERRAIN built %d x %d samples as %d x %d chunks of %d quads, %d LODs, %lld LOD 0 vertices, collision %s, in %.1f ms"),
-		Field.Width, Field.Height, ChunksX, ChunksY, ChunkQuads, LODs, Vertices, Params.bCollision ? TEXT("height field") : TEXT("none"),
-		(FPlatformTime::Seconds() - StartSeconds) * 1000.0);
-	Out = MoveTemp(Built);
-	return true;
-}
-
 void FMantleTerrainBuilder::PrepareChunk(const FMantleHeightfield& Field, const FMantleTerrainBuildParams& Params, const int32 ChunkX, const int32 ChunkY,
 	const EMantleTerrainChunkDetail Detail, FMantleTerrainPreparedChunk& Out)
 {
@@ -638,27 +534,13 @@ bool FMantleTerrainBuilder::FinishChunk(const FMantleTerrainBuildParams& Params,
 	// A picture only: the ground's collision is the height field (FMantleTerrainCollision), so no CPU copy of the triangles is kept and no body is made.
 	Mesh->bAllowCPUAccess = false;
 
-	UStaticMesh::FBuildMeshDescriptionsParams BuildParams;
-	BuildParams.bMarkPackageDirty = false;
-	BuildParams.bBuildSimpleCollision = false;
-	BuildParams.bCommitMeshDescription = false;
-	BuildParams.bFastBuild = true;
-	BuildParams.bAllowCpuAccess = false;
 	// UV0 spans the whole terrain and each layer repeats hundreds of times over it: half floats
 	// would step visibly, so every LOD keeps full-precision UVs.
-	BuildParams.PerLODOverrides.SetNum(ChunkLODs);
-	for (UStaticMesh::FBuildMeshDescriptionsLODParams& LODParams : BuildParams.PerLODOverrides)
-	{
-		LODParams.bUseFullPrecisionUVs = true;
-	}
-	// The engine's build always ends in InitResources, which asserts on a dedicated server: there
-	// the same mesh is built without render resources.
 	bool bBuilt = false;
 	{
 		TRACE_CPUPROFILER_EVENT_SCOPE(MantleTerrain_BuildFromMeshDescriptions);
-		bBuilt = FMantleRuntimeStaticMeshBuilder::ShouldInitRenderResources(Params.bInitRenderResources)
-			? Mesh->BuildFromMeshDescriptions(DescriptionPointers, BuildParams)
-			: BuildTerrainMeshCpuOnly(*Mesh, DescriptionPointers, BuildParams);
+		bBuilt = FMantleRuntimeStaticMeshBuilder::BuildRenderData(*Mesh, DescriptionPointers, /*AuthoredChannels*/ {}, /*bFullPrecisionUVs*/ true,
+			Params.bInitRenderResources, [](FStaticMeshRenderData&) {});
 	}
 	if (!bBuilt)
 	{

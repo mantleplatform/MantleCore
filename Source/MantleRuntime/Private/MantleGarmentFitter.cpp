@@ -585,6 +585,9 @@ namespace MantleGarmentFitterPrivate
 		// 3. The face clearance restore: the collar keeps its AUTHORED clearance to the wearer's face.
 		// Each vertex within reach of this face is tracked to its true nearest face triangle here (faces
 		// differ in vertices) and restored to what it was authored with on the source face.
+		// The restored garment's clearance to the face, measured once for the report here and the skin transfer below.
+		FMantleGarmentClearance FaceNow;
+		bool bFaceNow = false;
 		if (!Field.bIdentity && WearerFace && Authored.HasFace())
 		{
 			FMantleGarmentClearance FaceTarget;
@@ -621,16 +624,16 @@ namespace MantleGarmentFitterPrivate
 				FMantleFaceFlips::Measure(Authored0, Fitted, Report.FlipsFaceRestore);
 				// The invariant re-measured on the restored garment: a vertex the flip limiter zeroed, or the
 				// smoothing left short, is still below its authored face clearance.
-				FMantleGarmentClearance After;
-				if (FMantleGarmentClearance::Compute(Fitted.Positions, *WearerFace, After, FMantleGarmentClearance::FaceSearchCm))
+				bFaceNow = FMantleGarmentClearance::Compute(Fitted.Positions, *WearerFace, FaceNow, FMantleGarmentClearance::FaceSearchCm);
+				if (bFaceNow)
 				{
 					for (int32 Vertex = 0; Vertex < N; ++Vertex)
 					{
-						if (!FaceTarget.IsTracked(Vertex) || !After.IsTracked(Vertex))
+						if (!FaceTarget.IsTracked(Vertex) || !FaceNow.IsTracked(Vertex))
 						{
 							continue;
 						}
-						const float Short = FaceTarget.ClearanceCm[Vertex] - After.ClearanceCm[Vertex];
+						const float Short = FaceTarget.ClearanceCm[Vertex] - FaceNow.ClearanceCm[Vertex];
 						if (Short > FMantleGarmentClearance::DefaultSlackCm)
 						{
 							++Report.FaceStillBelow;
@@ -649,9 +652,9 @@ namespace MantleGarmentFitterPrivate
 		// chest and opens a gap at the back of the neck once the head tips forward. The face's share is smooth
 		// around the collar and the smoothing covers the vertices that took it, even snug ones, or the rim goes
 		// wavy as the neck bends.
-		FMantleGarmentClearance FaceNow;
 		FMantleSkinTransferFace TransferFace;
-		if (WearerFace && WearerFaceBones.Num() > 0 && FMantleGarmentClearance::Compute(Fitted.Positions, *WearerFace, FaceNow, FMantleGarmentClearance::FaceSearchCm))
+		if (WearerFace && WearerFaceBones.Num() > 0
+			&& (bFaceNow || FMantleGarmentClearance::Compute(Fitted.Positions, *WearerFace, FaceNow, FMantleGarmentClearance::FaceSearchCm)))
 		{
 			FaceNow.UntrackBoundary(*WearerFace);
 			TransferFace.Surface = WearerFace;

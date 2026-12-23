@@ -938,6 +938,8 @@ struct MANTLERUNTIME_API FMantleVehicleLimits
 	static constexpr int32 MinWheels = 2;
 	static constexpr int32 MaxWheels = 8;
 	static constexpr int32 MaxTorqueCurvePoints = 16;
+	/** placeAssets.vehicle.maxLightBeams: real lights on every machine. A car published before the limit keeps its first ones. */
+	static constexpr int32 MaxLightBeams = 8;
 	static constexpr int32 MaxGears = 8;
 	static constexpr int32 MaxCollisionBoxes = 8;
 	/** placeAssets.vehicle.body.maxSections: one material per section at most. */
@@ -974,9 +976,6 @@ struct MANTLERUNTIME_API FMantleVehicleLimits
 	static constexpr int32 MaxRotors = 4;
 	static constexpr int32 MinHoverPads = 3;
 	static constexpr int32 MaxHoverPads = 8;
-	/** placeAssets.vehicle minBoatPoints to maxBoatPoints: a boat hull's points along each row. */
-	static constexpr int32 MinBoatPoints = 3;
-	static constexpr int32 MaxBoatPoints = 8;
 	/** placeAssets.vehicle.maxSteeringCurvePoints: the points of steering.speedCurve. */
 	static constexpr int32 MaxSteeringCurvePoints = 8;
 	/**
@@ -1002,10 +1001,13 @@ struct MANTLERUNTIME_API FMantleVehicleLimits
 	 * for any array item). False when this build has no such range.
 	 */
 	static bool GetRange(const FString& Path, double& OutMin, double& OutMax);
+
+	/** Every path this build has a range for. */
+	static TArray<FString> GetRangePaths();
 };
 
 /**
- * Reads MVH1, a creator vehicle the cook wrote (backend/internal/cook/vehicle.go): "MVH1", version 1 or 2,
+ * Reads MVH1, a creator vehicle the cook wrote (backend/internal/cook/vehicle_format.go): "MVH1", version 1 or 2,
  * the resolved document (length-prefixed UTF-8 JSON), then the body as MSK1 role 4 on skeleton
  * "vehicle" (length-prefixed). Version 2 has one section more, the attached parts' collision triangles
  * (length-prefixed: uint32 vertexCount, uint32 indexCount, float32 x3 per vertex, uint32 per index). Nothing else may follow.

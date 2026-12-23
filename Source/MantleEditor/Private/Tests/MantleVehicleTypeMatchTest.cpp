@@ -294,7 +294,7 @@ bool FMantleVehicleTypeMatchFabPackTest::RunTest(const FString& Parameters)
 	}
 	if (Found == 0)
 	{
-		AddInfo(TEXT("The Fab pack car, bike and plane are not in this project (run this in the MantleVehicles project), so nothing was checked."));
+		AddWarning(TEXT("SKIPPED, not passed: the Fab pack car, bike and plane are not in this project (run this in the MantleVehicles project)."));
 	}
 	return true;
 }

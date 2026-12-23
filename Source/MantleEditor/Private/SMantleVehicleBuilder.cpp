@@ -1777,7 +1777,8 @@ TSharedRef<SWidget> SMantleVehicleBuilder::MakeSeatsAndPaintStep()
 		[
 			SNew(SButton)
 				.Text(LOCTEXT("AddBeam", "Add a beam"))
-				.IsEnabled_Lambda([this] { return Preview.bOk; })
+				.ToolTipText(FText::Format(LOCTEXT("AddBeamTip", "A vehicle has at most {0} beams."), FText::AsNumber(FMantleVehicleLimits::MaxLightBeams)))
+				.IsEnabled_Lambda([this] { return Preview.bOk && Lights.Beams.Num() < FMantleVehicleLimits::MaxLightBeams; })
 				.OnClicked(this, &SMantleVehicleBuilder::OnAddBeam)
 		]
 		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)

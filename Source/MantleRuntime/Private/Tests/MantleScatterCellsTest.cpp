@@ -1,4 +1,5 @@
 // Copyright Joshua Eger. All Rights Reserved.
+#include "MantleLiveInstanceCap.h"
 #include "MantleRuntime.h"
 #include "MantlePlaceLimits.h"
 #include "MantleScatter.h"
@@ -424,6 +425,14 @@ bool FMantleScatterCellsQueriesTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("the box reads"), FMantleScatter::GenerateInBox(P, *Index, Box.MinX, Box.MinY, Box.MaxX, Box.MaxY, Got, Error, OnGround));
 			TestTrue(*FString::Printf(TEXT("box %d (spacing %d) is the whole build's instances in it (%d)"), BoxIndex, bSpacing ? 1 : 0, Expected.Num()), Got == Expected);
 		}
+
+		// A caller that lists only so many ends the read there.
+		int32 Seen = 0;
+		FMantleScatterGenerateOptions Few = OnGround;
+		Few.StopAfter = [&Seen](const FMantleScatterInstance&) { return ++Seen > 3; };
+		TArray<FMantleScatterInstance> First;
+		TestTrue(TEXT("a limited box reads"), FMantleScatter::GenerateInBox(P, *Index, -3000000000ll, -3000000000ll, 3000000000ll, 3000000000ll, First, Error, Few));
+		TestEqual(TEXT("and stops at one past the limit"), First.Num(), FMath::Min(All.Num(), 4));
 	}
 	return true;
 }
@@ -494,8 +503,56 @@ bool FMantleScatterCellsLimitsTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleScatterCellsClusterThinningTest,
+	"Mantle.Runtime.Scatter.Cells.ClumpsAreThinnedByTheirOwnDensity",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleScatterCellsClusterThinningTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleScatterCellsTestPrivate;
+
+	// 250,000 in one 5 m clump is over 3,000 a square metre, though the area's average is 25: the thinning (64 a spacing square) goes by the clump.
+	FMantleScatterParams P = CellParams();
+	P.HalfExtent = FVector(5000.0, 5000.0, 0.0);
+	P.Density = 25.0;
+	P.DrawDistance = 3000.0;
+	P.ClusterCount = 1;
+	P.ClusterRadius = 500.0;
+	P.MinSpacing = 100.0;
+	FMantleScatterGenerateOptions Prefix;
+	Prefix.MaxCandidates = 500;
+	TArray<FMantleScatterInstance> Instances;
+	FString Error;
+	TestTrue(TEXT("it generates"), FMantleScatter::Generate(P, Instances, Error, Prefix));
+	// About 2% of the first 500 candidates pass the thinning (about 10); without it some 60 of them stand a metre apart in the clump.
+	TestTrue(TEXT("most of a clump's candidates are thinned away"), Instances.Num() > 0 && Instances.Num() < 30);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleLiveInstanceCapTest,
+	"Mantle.Runtime.Scatter.Cells.TheLiveLimitKeepsTheNearest",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleLiveInstanceCapTest::RunTest(const FString& Parameters)
+{
+	using MantleLiveInstanceCap::MakeRoom;
+
+	// Three cells of 40 standing at 0, 100 and 200 m, under a limit of 130.
+	const TArray<MantleLiveInstanceCap::FCell> Live = { { 0.0, 40 }, { 10000.0, 40 }, { 20000.0, 40 } };
+	TArray<int32> Release;
+	TestTrue(TEXT("room for 10 with nothing released"), MakeRoom(Live, 5000.0, 10, 120, 130, 1000.0, Release) && Release.IsEmpty());
+	TestTrue(TEXT("40 more at 50 m: the farthest makes way"), MakeRoom(Live, 5000.0, 40, 120, 130, 1000.0, Release) && Release == TArray<int32>({ 2 }));
+	TestTrue(TEXT("80 more: the two farther"), MakeRoom(Live, 5000.0, 80, 120, 130, 1000.0, Release) && Release == TArray<int32>({ 2, 1 }));
+	TestFalse(TEXT("120 more would need a nearer cell: refused"), MakeRoom(Live, 5000.0, 120, 120, 130, 1000.0, Release));
+	TestTrue(TEXT("and nothing is released for it"), Release.IsEmpty());
+	TestFalse(TEXT("a cell no nearer than the farthest by the margin does not trade places with it"), MakeRoom(Live, 19500.0, 40, 120, 130, 1000.0, Release));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FMantleScatterCellsMeasureTest,
-	"Mantle.Runtime.Scatter.Cells.Measure",
+	"MantleMeasure.Runtime.Scatter.Cells",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
 
 bool FMantleScatterCellsMeasureTest::RunTest(const FString& Parameters)

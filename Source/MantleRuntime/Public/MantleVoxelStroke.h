@@ -31,6 +31,8 @@ struct MANTLERUNTIME_API FMantleVoxelStroke
 	/** Brush radius: 0.5 m to 8 m, at 50 cm voxels 1 to 16 voxels. */
 	static constexpr int32 MinRadius = 1 * Fixed;
 	static constexpr int32 MaxRadius = 16 * Fixed;
+	/** Center and PlaneZ lie within this either way (fixed point): far past any world, and no sum on them can overflow. */
+	static constexpr int32 MaxCoord = 1 << 28;
 	static constexpr int32 EncodedBytes = 21;
 
 	ETool Tool = ETool::Dig;
@@ -52,8 +54,11 @@ struct MANTLERUNTIME_API FMantleVoxelStroke
 	/** Reads one stroke at Offset (moving it on). False when the bytes run out or it is not valid. */
 	static bool Decode(TConstArrayView<uint8> Bytes, int32& Offset, FMantleVoxelStroke& Out);
 
-	/** Applies it to a smooth grid. Returns the voxels changed; the box they lie in goes to OutMin / OutMax (unset when none). */
-	int32 Apply(FMantleVoxelGrid& Grid, FIntVector& OutMin, FIntVector& OutMax) const;
+	/**
+	 * Applies it to a smooth grid. Returns the voxels changed; the box they lie in goes to OutMin / OutMax (unset when none). bOutOverCap, when
+	 * given, is set true when the grid refused a voxel because the world is at its size limit (and is left alone otherwise).
+	 */
+	int32 Apply(FMantleVoxelGrid& Grid, FIntVector& OutMin, FIntVector& OutMax, bool* bOutOverCap = nullptr) const;
 
 	/**
 	 * Applies it to one 16 x 16 x 16 section held apart from a grid (a generator's writer, script API 1.59) with the same maths: Origin is

@@ -46,12 +46,4 @@ namespace MantleClothingColor
 	/** Declared is the item's logical region IDs, combined across sections. */
 	MANTLERUNTIME_API bool ValidateColors(TConstArrayView<FMantleClothingColor> Colors,
 		TConstArrayView<FString> Declared, FString& OutError);
-
-	/**
-	 * CPU reference for the fixed dye shader. Unchanged without an override; unmasked pixels retain
-	 * their authored color. Only color is remapped: normal and surface textures are independent.
-	 * Overlapping active mask channels are normalized to keep the result independent of region order.
-	 */
-	MANTLERUNTIME_API FLinearColor Apply(const FLinearColor& Albedo, const FVector3f& Mask,
-		TConstArrayView<FMantleClothingColorRegion> Regions, TConstArrayView<FMantleClothingColor> Colors);
 }

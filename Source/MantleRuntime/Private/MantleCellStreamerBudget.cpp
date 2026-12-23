@@ -1,6 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 // Live budgets: the part of FMantleCellStreamer that counts what its cells hold and loads less far when that is over the limits for the graphics setting (stage 8 of large places).
-// The numbers and their basis: BP\gates\S8-A.budgets.md. Nothing here refuses anything: the ladder only shortens how far cells are wanted from.
+// The numbers are FMantleStreamBudget's. Nothing here refuses anything: the ladder only shortens how far cells are wanted from.
 #include "MantleCellStreamer.h"
 
 #include "MantleRuntime.h"
@@ -67,12 +67,10 @@ FMantleBudgetUse FMantleCellStreamer::MeasureBudgetUse() const
 	{
 		for (const FFarEntity& Far : Pair.Value.Entities)
 		{
-			if (!Far.Actor.IsValid())
+			if (Far.Actor.IsValid())
 			{
-				continue;
+				Use.FarInstances += Far.Instances;
 			}
-			const FMantleInstancedMeshProps* Instanced = Far.Twin.Props.TryGet<FMantleInstancedMeshProps>();
-			Use.FarInstances += Instanced ? Instanced->Instances.Num() : 1;
 		}
 	}
 	if (CellAssets.IsValid())

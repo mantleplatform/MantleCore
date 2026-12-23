@@ -11,7 +11,6 @@
 #include "MantleNaniteSideFile.h"
 #include "MantlePlaceMaterial.h"
 #include "MantlePlaceTypes.h"
-#include "MantleRuntimeMesh.h"
 
 #include "Algo/StableSort.h"
 #include "MantleRuntimeTextureBuilder.h"
@@ -289,7 +288,7 @@ DECLARE_DELEGATE_OneParam(FMantlePlaceAssetsDone, const FMantlePlaceAssetsResult
  *             again from its document, which is the truth.
  *   fetch     Through FMantleAssetStore: content-addressed, verified against the cooked BLAKE3,
  *             coalesced per hash, cached across joins, pinned while this set lives.
- *   decode    On background tasks: MRM2 (or MRM1) meshes, material documents, textures (with the
+ *   decode    On background tasks: MRM4 meshes, material documents, textures (with the
  *             material-slot fix-ups: normal green flipped to Unreal's, a BC4 ORM expanded).
  *   build     On the game thread in time slices: UStaticMesh with complex-as-simple collision
  *             cooked on a worker, UTexture2D, and a UMaterialInstanceDynamic of M_MantlePlace once
@@ -318,7 +317,7 @@ DECLARE_DELEGATE_OneParam(FMantlePlaceAssetsDone, const FMantlePlaceAssetsResult
  * meshes: an MSK1 place skeletal mesh (role 3) is read on a background task and built on the game thread
  * as a USkeletalMesh on a transient skeleton of its own bones; a MAN1 place clip is read on a background
  * task and its decoded keys are the build (nothing is made on the game thread; each entity samples the
- * shared clip). A dedicated server resolves neither: nothing renders there.
+ * shared clip). A dedicated server resolves no skeletal mesh, and reads a clip only for its length (ClipEnded).
  *
  * A Terrain adds three uses: its heightfield (MHF1, read on a background task; the decoded
  * grid is the build, as a sound's samples are, and the place builder turns it into chunk meshes),
@@ -548,7 +547,6 @@ public:
 	 * with no low companion on the server is cut on the client from its full file (FMantleTextureBuildParams::LowTopDimension), so this works on every place.
 	 */
 	void SetTextureDetailReach(double NearCm);
-	double GetTextureDetailReach() const { return TextureNearCm; }
 	/** The low copy's largest side: the server's companion (cook.LowTextureMaxDimension) and the client's cut alike. */
 	static constexpr int32 LowTextureMaxDimension = 512;
 
@@ -647,7 +645,7 @@ public:
 	static TSharedPtr<const FMantleHeightfield> FindLiveHeightfield(const FString& Id, FString& OutError);
 
 	/**
-	 * A VoxelWorld's starting blocks (an MBW1 file) or one of its tile textures (the uploaded texture's file, MTX1 or an
+	 * A VoxelWorld's starting blocks (an MBW1 file) or one of its tile textures (the uploaded texture's file, MTX3 or an
 	 * image), as downloaded, from the newest live set that prepared it; null with OutError otherwise. Game thread.
 	 */
 	static TSharedPtr<const TArray<uint8>, ESPMode::ThreadSafe> FindLiveVoxelFile(const FString& Id, bool bTile, FString& OutError);
@@ -685,12 +683,10 @@ public:
 	int64 GetNaniteRootPagesAttached() const { return NaniteRootPagesAttached; }
 
 	/**
-	 * #189: the video memory of the textures this set has built and still holds (their resident mips; a build erased takes its share
-	 * out). The cell streamer's budget counts it against FMantleBudgetLimits::TextureBytes.
+	 * #189: the video memory of the textures every live set has built and still holds (their resident mips; a build erased takes its
+	 * share out). A place's cells, its root and its terrain each have a set. The cell streamer's budget counts it against
+	 * FMantleBudgetLimits::TextureBytes. Game thread.
 	 */
-	int64 GetHeldTextureBytes() const { return HeldTextureBytes; }
-
-	/** The same over every live set (a place's cells, its root and its terrain each have one). Game thread. */
 	static int64 GetLiveTextureBytes();
 
 	/** The store this set loads from (tests read its pins). */
@@ -844,7 +840,6 @@ private:
 
 		/** A built texture's video memory (counted in HeldTextureBytes, taken out when the build is erased). */
 		int64 TextureBytes = 0;
-		TSharedPtr<FMantleRuntimeMesh> MeshV1;
 		TSharedPtr<FMantleDecodedTexture> Texture;
 
 		/**
@@ -1024,6 +1019,9 @@ private:
 
 	bool bStreaming = false;
 
+	/** The place has scripts (or storage items that bring them), which may spawn any of its meshes solid: meshes are built with collision. */
+	bool bScriptsMaySpawn = false;
+
 	/** Records (by key) that nobody wants any more and that are waiting for a build in flight to settle before they are dropped. */
 	TSet<FString> PendingDrops;
 
@@ -1184,10 +1182,24 @@ private:
 	void StartFetches();
 	void OnFetched(const FBuildKey& Key, const FMantleAssetResult& Fetched);
 	void StartDecodes();
-	void OnDecoded(const FBuildKey& Key, TSharedPtr<FMantleStaticMeshData> MeshV2, TSharedPtr<FMantlePreparedStaticMesh> Prepared, TSharedPtr<FMantleRuntimeMesh> MeshV1,
-		TSharedPtr<FMantleDecodedTexture> Texture, TSharedPtr<FMantlePlaceMaterialDesc> Material, TSharedPtr<const FMantleSoundData> Sound,
-		TSharedPtr<FMantleSkinnedMesh> Skinned, TSharedPtr<const FMantleAnimClip> Clip, TSharedPtr<const FMantleHeightfield> Heightfield,
-		TSharedPtr<const FMantleTerrainWeights> TerrainWeights, TSharedPtr<FMantleVehicleAsset> Vehicle, TSharedPtr<FMantleWeaponAsset> Weapon, TSharedPtr<FMantleWheelAsset> Wheel, const FString& Error);
+	/** What a decode task hands back: the one its kind of asset fills, or why it could not be read. */
+	struct FDecodedAsset
+	{
+		TSharedPtr<FMantleStaticMeshData> MeshV2;
+		TSharedPtr<FMantlePreparedStaticMesh> Prepared;
+		TSharedPtr<FMantleDecodedTexture> Texture;
+		TSharedPtr<FMantlePlaceMaterialDesc> Material;
+		TSharedPtr<const FMantleSoundData> Sound;
+		TSharedPtr<FMantleSkinnedMesh> Skinned;
+		TSharedPtr<const FMantleAnimClip> Clip;
+		TSharedPtr<const FMantleHeightfield> Heightfield;
+		TSharedPtr<const FMantleTerrainWeights> TerrainWeights;
+		TSharedPtr<FMantleVehicleAsset> Vehicle;
+		TSharedPtr<FMantleWeaponAsset> Weapon;
+		TSharedPtr<FMantleWheelAsset> Wheel;
+		FString Error;
+	};
+	void OnDecoded(const FBuildKey& Key, const FDecodedAsset& Asset);
 	/** A vehicle's materials, from its document, as material records (off a dedicated server). */
 	void QueueMaterialsOf(const FString& VehicleId, const TArray<FString>& MaterialIds);
 	/** A vehicle's liveries, from its document, as color texture records (off a dedicated server). */
@@ -1252,6 +1264,9 @@ private:
 	FMantlePlaceAssetsDone OnDone;
 
 	TMap<FString, FRecord> Records;
+
+	/** Keys of the records not yet looked up (added, or sent back to be asked for again); FlushResolves drops the settled ones. */
+	TSet<FString> ResolveWaiting;
 	TMap<FBuildKey, FBuild> Builds;
 
 	/**

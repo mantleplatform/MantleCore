@@ -62,14 +62,13 @@ struct FMantleSkinnedMeshBuildParams
 	TArray<TBitArray<>> LowerLODHiddenVertices;
 
 	/**
-	 * A3.8: FSkeletalMeshLODInfo::ScreenSize per built LOD, LOD0 first; a missing entry takes
+	 * FSkeletalMeshLODInfo::ScreenSize per built LOD, LOD0 first; a missing entry takes
 	 * FMantleRuntimeSkeletalMeshBuilder::DefaultLODScreenSize (limits.json lods.screenSizes).
 	 */
 	TArray<float> LODScreenSizes;
 
 	/**
-	 * The most LODs to build (1 builds LOD0 alone); 0 takes the console variable
-	 * Mantle.Avatar.MaxBuiltLODs (default 3, every LOD the mesh has). A5.1's harness runs LODs on and off with it.
+	 * The most LODs to build (1 builds LOD0 alone); 0 builds every LOD the mesh has, up to MaxLODCount.
 	 */
 	int32 MaxLODs = 0;
 
@@ -141,7 +140,7 @@ public:
 	static float DefaultLODScreenSize(int32 LODIndex);
 
 	/**
-	 * Hidden bits for a lower LOD (A3.8): each vertex of To takes the bit of its nearest vertex of From
+	 * Hidden bits for a lower LOD: each vertex of To takes the bit of its nearest vertex of From
 	 * (by position, a uniform grid searched ring by ring), since a reduced LOD has its own vertices and
 	 * the coverage is measured on LOD0. Out gets one bit per To vertex. False, with the reason, when
 	 * Hidden is not one bit per From vertex.

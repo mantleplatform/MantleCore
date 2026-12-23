@@ -448,7 +448,7 @@ namespace MantlePlaceMaterialParameters
 	constexpr const TCHAR* LiveryOpacity = TEXT("LiveryOpacity");
 	constexpr const TCHAR* LiveryUV1 = TEXT("LiveryUV1");
 	/**
-	 * How much the livery glows: its own color x alpha x LiveryOpacity x this, added to the emission (tools/materials/add_livery_glow.py).
+	 * How much the livery glows: its own color x alpha x LiveryOpacity x this, added to the emission (built into the master materials).
 	 * 0 (the default) is no glow; AMantleVehicle::UpdateLiveryGlow sets the worn livery's strength x its light's level.
 	 */
 	constexpr const TCHAR* LiveryGlow = TEXT("LiveryGlow");
@@ -506,14 +506,6 @@ namespace MantlePlaceMaterialParameters
 	constexpr const TCHAR* Normal2UVPanning = TEXT("Normal2UVPanning");
 
 	/**
-	 * Static switches, each true only on its own permutation instances (a dynamic instance cannot change a
-	 * static switch, so the permutation is the switch).
-	 */
-	constexpr const TCHAR* WindSwitch = TEXT("Wind");
-	constexpr const TCHAR* WorldAlignedSwitch = TEXT("WorldAligned");
-	constexpr const TCHAR* LayerBlendSwitch = TEXT("LayerBlend");
-
-	/**
 	 * Foliage: SubsurfaceTint is a linear RGB vector; SubsurfaceStrength and SubsurfaceVertexColorWeight are
 	 * scalars. The foliage permutations are instances with the Two Sided Foliage shading model, so they have no switch.
 	 */
@@ -565,9 +557,6 @@ namespace MantlePlaceMaterialParameters
 class MANTLERUNTIME_API FMantlePlaceMaterials
 {
 public:
-	/** Where the master material and its permutations live. */
-	static constexpr const TCHAR* MasterMaterialPath = TEXT("/Game/Mantle/Materials/M_MantlePlace.M_MantlePlace");
-
 	/** Largest material document accepted (the worker's MaxMaterialBytes). */
 	static constexpr int32 MaxDocumentBytes = 16 * 1024;
 
@@ -774,7 +763,7 @@ public:
 	/**
 	 * Makes a decoded texture fit its material slot, between FMantleRuntimeTextureBuilder::Decode and
 	 * Build. Any thread.
-	 * - Every slot: the texture's role must be the slot's (an MTX1 file carries its own role; the
+	 * - Every slot: the texture's role must be the slot's (an MTX3 file carries its own role; the
 	 *   worker checks it at material cook, this catches the rest).
 	 * - Normal: creators upload glTF's (OpenGL, green up) normal maps and Unreal samples DirectX
 	 *   (green down). The cook flips green when it encodes role=normal to BC5 (texturecook.go
