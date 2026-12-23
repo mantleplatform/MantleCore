@@ -55,6 +55,23 @@ def _entity_observe_attribute(self, name, fn):
 __mantle_extend("Entity", "observe_attribute", _entity_observe_attribute)
 
 
+def _player_observe_attribute(self, name, fn):
+    if not isinstance(name, str):
+        raise TypeError("Player.observe_attribute: argument 1 (name) must be a string")
+    if not callable(fn):
+        raise TypeError("Player.observe_attribute: argument 2 (handler) must be a function")
+    task.spawn(fn, self.get_attribute(name))
+
+    def _relay(changed_name, value):
+        if changed_name == name:
+            fn(value)
+
+    return self.attribute_changed.connect(_relay)
+
+
+__mantle_extend("Player", "observe_attribute", _player_observe_attribute)
+
+
 def _export_function(package, name):
     def _call(*args):
         r = Exports.call(package, name, *args)
@@ -89,3 +106,58 @@ def _exports_get(self, package):
 
 __mantle_extend("Exports", "get", _exports_get)
 __mantle_extend("Exports", "get_place", lambda self: _export_table(""))
+
+
+# Remote.invoke_server(*args) / invoke_client(player, *args) (1.113): generators, so a script writes
+# answer = yield from remote.invoke_server(...). The answer is the handler's value (a tuple when it gave several);
+# a failure raises RuntimeError with its message.
+def _invoke_answer(r):
+    if not r["ok"]:
+        raise RuntimeError(r["error"])
+    n = r.get("count") or 0
+    values = r.get("values") or []
+    if n == 0:
+        return None
+    if n == 1:
+        return values[0]
+    return tuple(values[:n])
+
+
+def _remote_invoke_server(self, *args):
+    token = self.invoke_server_async(*args).wait()
+    yield token
+    return _invoke_answer(token.result[0])
+
+
+def _remote_invoke_client(self, player, *args):
+    token = self.invoke_client_async(player, *args).wait()
+    yield token
+    return _invoke_answer(token.result[0])
+
+
+def _generator_sample():
+    yield None
+
+
+_GeneratorType = type(_generator_sample())
+
+
+# Remote.run_invoke(handler, token, *args): the host runs an on_server_invoke/on_client_invoke handler through this and
+# gets its answer back. A handler that waits is a generator; its return value is the answer.
+def _remote_run_invoke(fn, token, *args):
+    try:
+        answer = fn(*args)
+        if type(answer) is _GeneratorType:
+            answer = yield from answer
+    except Exception as e:
+        Net.invoke_reply(token, False, str(e))
+        return
+    if type(answer) is tuple:
+        Net.invoke_reply(token, True, *answer)
+    else:
+        Net.invoke_reply(token, True, answer)
+
+
+__mantle_extend("Remote", "invoke_server", _remote_invoke_server)
+__mantle_extend("Remote", "invoke_client", _remote_invoke_client)
+__mantle_extend("Remote", "run_invoke", _remote_run_invoke)
