@@ -3136,6 +3136,12 @@ namespace MantleLumenDecodeTestPrivate
 		FCardRepresentationData Cards;
 		Cards.MeshCardsBuildData.Bounds = FBox(FVector(-50.0), FVector(50.0));
 		Cards.MeshCardsBuildData.CardBuildData.AddDefaulted(2);
+		for (FLumenCardBuildData& Card : Cards.MeshCardsBuildData.CardBuildData)
+		{
+			// The engine leaves a default card's box unset, and the reader refuses one that holds NaN.
+			Card.OBB.Reset();
+			Card.AxisAlignedDirectionIndex = 0;
+		}
 		return FMantleMeshLumenFile::Write(MeshTag, Field, Cards);
 	}
 
