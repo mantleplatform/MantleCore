@@ -105,6 +105,17 @@ namespace MantleWeaponBuilderLogic
 	 *  consumable or a usable item. */
 	MANTLEEDITOR_API bool HasStrike(const UMantleWeaponSource& Source);
 
+	/** A hit of the source can be a headshot (the document's fire.weakSpotBones does something): a gun's shots, a bow's arrows and a staff's launched
+	 *  spells, never a beam. */
+	MANTLEEDITOR_API bool CanHeadshot(const UMantleWeaponSource& Source);
+
+	/** The body parts the panel offers as headshots, each as the character's bones it stands for: head, neck, chest, belly, arms, hands, legs, feet. */
+	MANTLEEDITOR_API const TArray<TArray<FString>>& WeakSpotGroups();
+
+	/** Every bone of the group is one of the source's WeakSpotBones; and adding or removing them all. */
+	MANTLEEDITOR_API bool HasWeakSpotGroup(const UMantleWeaponSource& Source, int32 Group);
+	MANTLEEDITOR_API void SetWeakSpotGroup(UMantleWeaponSource& Source, int32 Group, bool bOn);
+
 	/** Round 4 step 6: the draw styles and the dodge styles the panel offers the source now, the default first: the hold's x-equipStyles / x-dodgeStyles,
 	 *  except that a hold which ties them to a stance (x-withStance: a two-handed sword's, to the longsword) offers none until the source is in it. */
 	MANTLEEDITOR_API TArray<FString> OfferedEquipStyles(const UMantleWeaponSource& Source);

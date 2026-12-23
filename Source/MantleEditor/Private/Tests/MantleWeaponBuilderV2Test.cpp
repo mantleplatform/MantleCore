@@ -852,6 +852,73 @@ bool FMantleWeaponBuilderV2StrikeTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// Burst size, headshot bones and the bipod: nothing is written until the creator changes it, an empty headshot list is written as one, and a bipod needs both halves.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleWeaponBuilderV2BurstHeadshotBipodTest, "Mantle.Editor.WeaponBuilderV2.BurstHeadshotBipod", EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+bool FMantleWeaponBuilderV2BurstHeadshotBipodTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleWeaponBuilderV2TestPrivate;
+	const auto Build = [](const UMantleWeaponSource& Input, FMantleWeaponDesc& Desc)
+	{
+		TArray<FText> Messages;
+		Desc = FMantleWeaponDesc();
+		return FMantleWeaponBuilderExport::BuildDocument(Input, RequiredPoints(Input.Hold), TEXT("FixtureMesh"), Desc, Messages);
+	};
+	FMantleWeaponDesc Desc;
+	FMantleWeaponDesc Again;
+	FString Error;
+
+	UMantleWeaponSource* Rifle = Source(EMantleWeaponHold::Rifle, TEXT("Burst"), nullptr);
+	Rifle->Tuning.BurstShots = 5;
+	if (TestTrue(TEXT("a rifle builds"), Build(*Rifle, Desc)))
+	{
+		TestFalse(TEXT("with no burst mode it writes no burst size"), Desc.Fire.BurstShots.bSet);
+		TestFalse(TEXT("nor headshots"), Desc.Fire.WeakSpotBones.bSet);
+	}
+	Rifle->Tuning.bBurstMode = true;
+	Rifle->bOverrideWeakSpots = true;
+	TestTrue(TEXT("the usual headshots are the head"), MantleWeaponBuilderLogic::HasWeakSpotGroup(*Rifle, 0));
+	TestFalse(TEXT("not the hands"), MantleWeaponBuilderLogic::HasWeakSpotGroup(*Rifle, 5));
+	MantleWeaponBuilderLogic::SetWeakSpotGroup(*Rifle, 5, true);
+	if (TestTrue(TEXT("a burst rifle builds"), Build(*Rifle, Desc)) && TestTrue(TEXT("and reads again"), FMantleWeaponDocument::Parse(FMantleWeaponDocument::Write(Desc), Again, Error)))
+	{
+		TestTrue(TEXT("with its burst size"), Again.Fire.BurstShots.bSet && Again.Fire.BurstShots.Value == 5);
+		TestTrue(TEXT("and its headshot bones"), Again.Fire.WeakSpotBones.bSet && Again.Fire.WeakSpotBones.Value.Contains(TEXT("head")) && Again.Fire.WeakSpotBones.Value.Contains(TEXT("hand_r")));
+	}
+	for (int32 Group = 0; Group < MantleWeaponBuilderLogic::WeakSpotGroups().Num(); ++Group)
+	{
+		MantleWeaponBuilderLogic::SetWeakSpotGroup(*Rifle, Group, true);
+	}
+	TestTrue(TEXT("every part at once still fits the file"), Build(*Rifle, Desc) && FMantleWeaponDocument::Parse(FMantleWeaponDocument::Write(Desc), Again, Error));
+	Rifle->WeakSpotBones.Reset();
+	if (TestTrue(TEXT("a rifle with no headshots builds"), Build(*Rifle, Desc)) && TestTrue(TEXT("and reads again"), FMantleWeaponDocument::Parse(FMantleWeaponDocument::Write(Desc), Again, Error)))
+	{
+		TestTrue(TEXT("with an empty list, not a missing one"), Again.Fire.WeakSpotBones.bSet && Again.Fire.WeakSpotBones.Value.IsEmpty());
+	}
+	UMantleWeaponSource* Sword = Source(EMantleWeaponHold::Melee1h, TEXT("NoHeadshots"), nullptr);
+	Sword->bOverrideWeakSpots = true;
+	TestTrue(TEXT("a sword writes no headshots"), Build(*Sword, Desc) && !Desc.Fire.WeakSpotBones.bSet);
+
+	UMantleWeaponSource* Sniper = Source(EMantleWeaponHold::BoltSniper, TEXT("Bipod"), nullptr);
+	for (const TCHAR* Name : { TEXT("BipodUp"), TEXT("BipodDown") })
+	{
+		FMantleWeaponSourceAttachment& Detail = Sniper->Attachments.AddDefaulted_GetRef();
+		Detail.Name = Name;
+		Detail.bEffect = true;
+	}
+	TestTrue(TEXT("a sniper with unmarked details has no bipod"), Build(*Sniper, Desc) && !Desc.Bipod.bSet);
+	Sniper->Attachments[0].BipodPart = EMantleWeaponSourceBipodPart::Folded;
+	TestFalse(TEXT("one half alone is refused"), Build(*Sniper, Desc));
+	Sniper->Attachments[1].BipodPart = EMantleWeaponSourceBipodPart::Deployed;
+	Sniper->BipodSwayScale = 0.0f;
+	if (TestTrue(TEXT("both halves build"), Build(*Sniper, Desc)) && TestTrue(TEXT("and read again"), FMantleWeaponDocument::Parse(FMantleWeaponDocument::Write(Desc), Again, Error)))
+	{
+		TestTrue(TEXT("as the bipod"), Again.Bipod.bSet && Again.Bipod.Value.Folded == TEXT("BipodUp") && Again.Bipod.Value.Deployed == TEXT("BipodDown"));
+		TestTrue(TEXT("with the changed sway"), Again.Bipod.Value.SwayScale.bSet && Again.Bipod.Value.SwayScale.Value == 0.0);
+		TestFalse(TEXT("and not the usual recoil"), Again.Bipod.Value.RecoilScale.bSet);
+	}
+	return true;
+}
+
 // Round 3 step 12: a shield's throw is off by default and writes nothing; turned on it writes its range and damage and reads again; no other hold
 // has one.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleWeaponBuilderV2ShieldThrowTest, "Mantle.Editor.WeaponBuilderV2.ShieldThrow", EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
@@ -1358,6 +1425,10 @@ bool FMantleWeaponBuilderV2SignatureTest::RunTest(const FString& Parameters)
 	Input->StrikeDamage = 50.0f; Changed(TEXT("strike damage changes signature")); Input->StrikeDamage = 100.0f;
 	Input->StrikeReach = 200.0f; Changed(TEXT("strike reach changes signature")); Input->StrikeReach = 350.0f;
 	Input->StrikeLaunch = 0.0f; Changed(TEXT("strike launch changes signature")); Input->StrikeLaunch = 2200.0f;
+	Input->Tuning.BurstShots = 5; Changed(TEXT("burst shots change signature")); Input->Tuning.BurstShots = 3;
+	Input->bOverrideWeakSpots = true; Changed(TEXT("headshot choice changes signature")); Input->bOverrideWeakSpots = false;
+	Input->BipodSwayScale = 0.0f; Changed(TEXT("bipod sway changes signature")); Input->BipodSwayScale = 0.25f;
+	Input->BipodRecoilScale = 0.0f; Changed(TEXT("bipod recoil changes signature")); Input->BipodRecoilScale = 0.5f;
 	Input->bShieldThrow = true; Changed(TEXT("shield throw changes signature")); Input->bShieldThrow = false;
 	Input->ShieldThrowRange = 1500.0f; Changed(TEXT("shield throw range changes signature")); Input->ShieldThrowRange = 1000.0f;
 	Input->ShieldThrowDamage = 40.0f; Changed(TEXT("shield throw damage changes signature")); Input->ShieldThrowDamage = 25.0f;

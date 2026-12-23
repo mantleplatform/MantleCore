@@ -514,6 +514,9 @@ bool FMantleWeaponBuilderExport::BuildDocument(const UMantleWeaponSource& Source
 	if (T.bBurstMode) Modes.Add(EMantleWeaponDocFireMode::Burst);
 	if (T.bAutomatic) Modes.Add(EMantleWeaponDocFireMode::Auto);
 	Desc.Fire.Modes.Set(Modes);
+	if (T.bBurstMode && T.BurstShots != Desc.Fire.BurstShots.Value) Desc.Fire.BurstShots.Set(T.BurstShots);
+	// Written only when the creator chose them: an empty list is no headshots, and on a bow or staff any list turns them on.
+	if (Source.bOverrideWeakSpots && CanHeadshot(Source)) Desc.Fire.WeakSpotBones.Set(Source.WeakSpotBones);
 	Desc.Fire.Damage.Set(T.Damage);
 	const bool bPistol = Info.bHasEffects && Info.Effects == EMantleWeaponDocEffects::Pistol;
 	Desc.Fire.MaxRange.Set(T.MaxRange == 0.f ? (bPistol ? 15000.0 : 25000.0) : static_cast<double>(T.MaxRange));
@@ -817,6 +820,32 @@ bool FMantleWeaponBuilderExport::BuildDocument(const UMantleWeaponSource& Source
 			Attachments.Add(Attachment);
 		}
 		Desc.Attachments.Set(Attachments);
+	}
+	// A bolt sniper's bipod: the fixed detail marked as each half, by name.
+	if (FMantleWeaponDocument::GetHoldInfo(ToDocHold(Source.Hold)).bHasBipod)
+	{
+		TArray<FString> Folded;
+		TArray<FString> Deployed;
+		for (const FMantleWeaponSourceAttachment& In : Source.Attachments)
+		{
+			if (In.Slot != EMantleWeaponSourceSlot::Fixed) continue;
+			if (In.BipodPart == EMantleWeaponSourceBipodPart::Folded) Folded.Add(In.Name);
+			if (In.BipodPart == EMantleWeaponSourceBipodPart::Deployed) Deployed.Add(In.Name);
+		}
+		if (Folded.Num() > 0 || Deployed.Num() > 0)
+		{
+			if (Folded.Num() != 1 || Deployed.Num() != 1)
+			{
+				OutMessages.Add(LOCTEXT("BipodHalves", "A bipod needs one detail marked as the folded bipod and one as the deployed bipod. Mark both, or neither."));
+				return false;
+			}
+			FMantleWeaponDocBipod Bipod;
+			Bipod.Folded = Folded[0];
+			Bipod.Deployed = Deployed[0];
+			if (Source.BipodSwayScale != static_cast<float>(Bipod.SwayScale.Value)) Bipod.SwayScale.Set(Source.BipodSwayScale);
+			if (Source.BipodRecoilScale != static_cast<float>(Bipod.RecoilScale.Value)) Bipod.RecoilScale.Set(Source.BipodRecoilScale);
+			Desc.Bipod.Set(Bipod);
+		}
 	}
 	if (!Source.FireSound.IsNull() || !Source.FireSuppressedSound.IsNull() || Source.bSuppressed || !Source.FireSoundTrigger.IsEmpty())
 	{

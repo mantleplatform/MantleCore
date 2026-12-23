@@ -671,6 +671,34 @@ namespace MantleWeaponBuilderPanelPrivate
 						}
 					}))
 		];
+		if (HoldInfo(Hold).bHasBipod)
+		{
+			const TArray<TPair<EMantleWeaponSourceBipodPart, FText>> BipodParts = {
+				{ EMantleWeaponSourceBipodPart::None, LOCTEXT("BipodPartNone", "Not part of a bipod") },
+				{ EMantleWeaponSourceBipodPart::Folded, LOCTEXT("BipodPartFolded", "The folded bipod") },
+				{ EMantleWeaponSourceBipodPart::Deployed, LOCTEXT("BipodPartDeployed", "The deployed bipod") } };
+			Box->AddSlot().AutoHeight().Padding(0.f, 4.f)
+			[
+				SNew(SBox).Visibility(ShownWhen([Slot] { return Slot() == EMantleWeaponSourceSlot::Fixed; }))
+				[
+					MakeRow(LOCTEXT("BipodPart", "Bipod"),
+						LOCTEXT("BipodPartTip", "For a rifle with a bipod, mark one detail as the folded bipod and one as the deployed bipod. The game shows the right one, and the rifle is steadier while the bipod is down."),
+						MakeChoiceControl<EMantleWeaponSourceBipodPart>(BipodParts,
+							[Attachment] { const FMantleWeaponSourceAttachment* A = Attachment(); return A ? A->BipodPart : EMantleWeaponSourceBipodPart::None; },
+							[Attachment, Weak](EMantleWeaponSourceBipodPart Value)
+							{
+								FMantleWeaponSourceAttachment* A = Attachment();
+								if (!A) return;
+								// One detail of each half: marking this one unmarks another.
+								for (FMantleWeaponSourceAttachment& Other : Weak->Attachments)
+								{
+									if (Other.BipodPart == Value) Other.BipodPart = EMantleWeaponSourceBipodPart::None;
+								}
+								A->BipodPart = Value;
+							}))
+				]
+			];
+		}
 		Box->AddSlot().AutoHeight().Padding(0.f, 3.f)
 		[
 			SNew(SBox).Visibility(ShownWhen(IsOption))
@@ -1063,6 +1091,10 @@ void SMantleWeaponBuilder::SetHold(EMantleWeaponHold Hold)
 	Working->StrikeDamage = 100.f;
 	Working->StrikeReach = 350.f;
 	Working->StrikeLaunch = 2200.f;
+	Working->bOverrideWeakSpots = false;
+	Working->WeakSpotBones = { TEXT("head"), TEXT("neck_01"), TEXT("neck_02") };
+	Working->BipodSwayScale = 0.25f;
+	Working->BipodRecoilScale = 0.5f;
 	Working->bShieldThrow = false;
 	Working->ShieldThrowRange = 1000.f;
 	Working->ShieldThrowDamage = 25.f;
@@ -1407,6 +1439,7 @@ FText SMantleWeaponBuilder::SummaryText() const
 	if (!Working->DodgeStyle.IsNone()) Lines.Add(FString::Printf(TEXT("Dodge: %s"), *DodgeStyleLabel(Working->DodgeStyle.ToString()).ToString()));
 	if (!Working->ComboSet.IsNone()) Lines.Add(FString::Printf(TEXT("Combo: %s"), *ComboSetLabel(Working->ComboSet.ToString()).ToString()));
 	if (HoldInfo(Working->Hold).bHasBash && !Working->bBash) Lines.Add(TEXT("Bash: off"));
+	if (Working->bOverrideWeakSpots && MantleWeaponBuilderLogic::CanHeadshot(*Working)) Lines.Add(Working->WeakSpotBones.IsEmpty() ? TEXT("Headshots: off") : TEXT("Headshots: your own choice"));
 	if (HoldInfo(Working->Hold).bHasShieldThrow && Working->bShieldThrow) Lines.Add(TEXT("Throw: on"));
 	if (HoldInfo(Working->Hold).bHasStaffMelee && Working->bStaffMelee && !MantleWeaponBuilderLogic::IsBattleMage(*Working)) Lines.Add(TEXT("Staff melee: on"));
 	if (HoldInfo(Working->Hold).bHasExtra && !Working->Extra.IsNone()) Lines.Add(FString::Printf(TEXT("Extra on Q: %s"), *Working->Extra.ToString()));
@@ -2529,6 +2562,37 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeTuningStep()
 	AddToggleWhen(LOCTEXT("BurstMode", "Fire a short burst per click"), LOCTEXT("BurstModeTip", "Use the hold's burst mode instead of its usual firing mode."),
 		[this] { return Working->Tuning.bBurstMode; }, [this](bool V) { Working->Tuning.bBurstMode = V; },
 		[this] { return IsFirearm(Working->Hold) ? EVisibility::Visible : EVisibility::Collapsed; }, [] { return true; });
+	AddIntWhen(LOCTEXT("BurstShots", "Shots in a burst (2–10)"), LOCTEXT("BurstShotsTip", "How many shots one click fires in burst mode. 3 is the usual."), 2, 10,
+		[this] { return Working->Tuning.BurstShots; },
+		[this](int32 V) { Working->Tuning.BurstShots = V; Working->Tuning = ClampTuning(Working->Tuning); },
+		[this] { return IsFirearm(Working->Hold) && Working->Tuning.bBurstMode ? EVisibility::Visible : EVisibility::Collapsed; });
+	AddToggleWhen(LOCTEXT("OverrideWeakSpots", "Choose what counts as a headshot"),
+		LOCTEXT("OverrideWeakSpotsTip", "Off, a gun's instant shots do extra damage on the head and neck, and arrows, launched rounds and spells do not. On, hits on the parts you tick below do."),
+		[this] { return Working->bOverrideWeakSpots; }, [this](bool V) { Working->bOverrideWeakSpots = V; },
+		[this] { return MantleWeaponBuilderLogic::CanHeadshot(*Working) ? EVisibility::Visible : EVisibility::Collapsed; }, [] { return true; });
+	const FText WeakSpotLabels[] = { LOCTEXT("WeakSpotHead", "Head"), LOCTEXT("WeakSpotNeck", "Neck"), LOCTEXT("WeakSpotChest", "Chest and shoulders"),
+		LOCTEXT("WeakSpotBelly", "Belly and hips"), LOCTEXT("WeakSpotArms", "Arms"), LOCTEXT("WeakSpotHands", "Hands"), LOCTEXT("WeakSpotLegs", "Legs"), LOCTEXT("WeakSpotFeet", "Feet") };
+	for (int32 Group = 0; Group < MantleWeaponBuilderLogic::WeakSpotGroups().Num() && Group < static_cast<int32>(UE_ARRAY_COUNT(WeakSpotLabels)); ++Group)
+	{
+		AddToggleWhen(FText::Format(LOCTEXT("WeakSpotPart", "Headshot: {0}"), WeakSpotLabels[Group]),
+			LOCTEXT("WeakSpotPartTip", "A hit here does the weapon's headshot damage. With nothing ticked, no hit does."),
+			[this, Group] { return MantleWeaponBuilderLogic::HasWeakSpotGroup(*Working, Group); },
+			[this, Group](bool V) { MantleWeaponBuilderLogic::SetWeakSpotGroup(*Working, Group, V); },
+			[this] { return Working->bOverrideWeakSpots && MantleWeaponBuilderLogic::CanHeadshot(*Working) ? EVisibility::Visible : EVisibility::Collapsed; }, [] { return true; });
+	}
+	const TFunction<EVisibility()> BipodRows = [this]
+	{
+		return HoldInfo(Working->Hold).bHasBipod && Working->Attachments.ContainsByPredicate([](const FMantleWeaponSourceAttachment& A)
+		{
+			return A.Slot == EMantleWeaponSourceSlot::Fixed && A.BipodPart != EMantleWeaponSourceBipodPart::None;
+		}) ? EVisibility::Visible : EVisibility::Collapsed;
+	};
+	AddFloatWhen(LOCTEXT("BipodSway", "Sway left on the bipod (0–1)"),
+		LOCTEXT("BipodSwayTip", "How much of the usual sway is left while the bipod is down: 0 is perfectly steady, 1 is no help. 0.25 is the usual."),
+		0.f, 1.f, 0.05f, [this] { return Working->BipodSwayScale; }, [this](float V) { Working->BipodSwayScale = FMath::Clamp(V, 0.f, 1.f); }, BipodRows);
+	AddFloatWhen(LOCTEXT("BipodRecoil", "Recoil left on the bipod (0–1)"),
+		LOCTEXT("BipodRecoilTip", "How much of the usual recoil is left while the bipod is down: 0 is none, 1 is no help. 0.5 is the usual."),
+		0.f, 1.f, 0.05f, [this] { return Working->BipodRecoilScale; }, [this](float V) { Working->BipodRecoilScale = FMath::Clamp(V, 0.f, 1.f); }, BipodRows);
 
 	const TFunction<EVisibility()> HasCharge = [this]
 	{

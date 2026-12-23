@@ -156,6 +156,10 @@ struct MANTLERUNTIME_API FMantleWeaponSourcePart
 	UPROPERTY(EditAnywhere, Category = "Mantle") TArray<EMantleWeaponSourceAction> ShownDuring;
 };
 
+/** Which half of a bolt sniper's bipod a fixed attachment is: shown while the bipod is folded, or while it is deployed (the document's bipod names both). */
+UENUM()
+enum class EMantleWeaponSourceBipodPart : uint8 { None, Folded, Deployed };
+
 /** The slot an attachment option fills (the weapon file's attachment.slot); Fixed is a part that is always there. */
 UENUM()
 enum class EMantleWeaponSourceSlot : uint8
@@ -195,6 +199,8 @@ struct MANTLERUNTIME_API FMantleWeaponSourceAttachment
 	UPROPERTY(EditAnywhere, Category = "Mantle") FName Socket;
 	UPROPERTY(EditAnywhere, Category = "Mantle") FTransform RelativeTransform = FTransform::Identity;
 	UPROPERTY(EditAnywhere, Category = "Mantle") bool bHidden = false;
+	/** A bolt sniper's bipod is one fixed attachment of each half; with only one of them there is no bipod. */
+	UPROPERTY(EditAnywhere, Category = "Mantle") EMantleWeaponSourceBipodPart BipodPart = EMantleWeaponSourceBipodPart::None;
 
 	/** Fixed, or the slot this attachment is an option of. */
 	UPROPERTY(EditAnywhere, Category = "Mantle") EMantleWeaponSourceSlot Slot = EMantleWeaponSourceSlot::Fixed;
@@ -254,6 +260,8 @@ struct MANTLERUNTIME_API FMantleWeaponTuning
 	UPROPERTY(EditAnywhere, Category = "Mantle") float PelletSpread = 1.f;
 	UPROPERTY(EditAnywhere, Category = "Mantle") float PlainRecoil = -1.f;
 	UPROPERTY(EditAnywhere, Category = "Mantle") bool bBurstMode = false;
+	/** Shots one pull fires in burst mode (2 to 10). */
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 2, ClampMax = 10)) int32 BurstShots = 3;
 };
 
 /**
@@ -330,6 +338,13 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Mantle")
 	FMantleWeaponTuning Tuning;
 
+	/** Off keeps the hold's usual headshots (an instant shot: the head and neck; an arrow, launched round or spell: none) and writes nothing; on, only a hit on WeakSpotBones is one. */
+	UPROPERTY(EditAnywhere, Category = "Mantle") bool bOverrideWeakSpots = false;
+	/** With bOverrideWeakSpots: the character's bones a hit on which counts as a headshot; empty is none. */
+	UPROPERTY(EditAnywhere, Category = "Mantle") TArray<FString> WeakSpotBones = { TEXT("head"), TEXT("neck_01"), TEXT("neck_02") };
+	/** How much of the sway and of the kick is left while a bolt sniper's bipod is deployed (0 to 1). */
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 0.0, ClampMax = 1.0)) float BipodSwayScale = 0.25f;
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 0.0, ClampMax = 1.0)) float BipodRecoilScale = 0.5f;
 	UPROPERTY(EditAnywhere, Category = "Mantle") EMantleWeaponSourceDelivery Delivery = EMantleWeaponSourceDelivery::Default;
 	UPROPERTY(EditAnywhere, Category = "Mantle") EMantleWeaponSourceResource Resource = EMantleWeaponSourceResource::Default;
 	UPROPERTY(EditAnywhere, Category = "Mantle") bool bOverrideTwoHanded = false;
