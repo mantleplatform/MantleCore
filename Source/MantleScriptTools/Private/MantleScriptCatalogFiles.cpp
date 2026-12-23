@@ -237,6 +237,7 @@ void FMantleDiskScriptCatalogSource::Discover()
 {
 	Entries.Reset();
 	PackageManifests.Reset();
+	Unreadable.Reset();
 	if (!IsAvailable())
 	{
 		return;
@@ -276,6 +277,7 @@ void FMantleDiskScriptCatalogSource::Discover()
 		if (!FFileHelper::LoadFileToString(Entry.Source, *File.FullPath))
 		{
 			UE_LOG(LogMantleScriptTools, Warning, TEXT("Could not read %s%s"), File.bPackage ? TEXT("") : TEXT("Scripts/"), *Relative);
+			Unreadable.Add(Relative);
 			continue;
 		}
 		Entry.bGraphAuthored = MantleParseGraphSourceMap(Entry.Source, Entry.GraphSourceMap);
@@ -342,14 +344,24 @@ bool FMantleDiskScriptCatalogSource::Poll(TArray<int32>& OutChangedIds, bool& bO
 	{
 		EMantleSide UnusedSide = EMantleSide::Both;
 		bool bUnusedModuleOnly = false;
-		if (File.bPackage && !ClassifyFile(File, UnusedSide, bUnusedModuleOnly))
+		if (!ClassifyFile(File, UnusedSide, bUnusedModuleOnly))
 		{
-			// A package file Discover skips is never an entry, so it must not read as a structure change on every
-			// poll. (A place file outside Server/, Client/ and Shared/ keeps its old behavior.)
+			// A file Discover skips is never an entry, so it must not read as a structure change on every poll.
 			continue;
 		}
-		++SeenCount;
 		const FString& Relative = File.CatalogPath;
+		if (Unreadable.Contains(Relative))
+		{
+			// Not an entry either, until it can be read.
+			FString Unused;
+			if (!FFileHelper::LoadFileToString(Unused, *File.FullPath))
+			{
+				continue;
+			}
+			bOutStructureChanged = true;
+			break;
+		}
+		++SeenCount;
 
 		const FMantleScriptCatalogEntry* Existing = Entries.FindByPredicate(
 			[&Relative](const FMantleScriptCatalogEntry& E) { return E.Path.Equals(Relative, ESearchCase::CaseSensitive); });

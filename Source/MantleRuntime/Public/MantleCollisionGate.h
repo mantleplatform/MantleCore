@@ -16,13 +16,12 @@ class UWorld;
  * streamer keeps every solid thing) never close the gate.
  *
  * Each body that is simulated locally holds one of these and asks it every frame (Update). One question beside the streamer (FMantleCellArea) serves every body type.
- * Log: MANTLE_COL_GATE (once per change of one body) and MANTLE_COL_GATE_STATS (once a second: bodies, how many are closed, what asking cost).
+ * Log: MANTLE_COL_GATE (once per change of one body).
  */
 class MANTLERUNTIME_API FMantleCollisionGate
 {
 public:
 	FMantleCollisionGate() = default;
-	~FMantleCollisionGate();
 	UE_NONCOPYABLE(FMantleCollisionGate);
 
 	/**
@@ -57,9 +56,6 @@ public:
 	 */
 	bool Update(UWorld* World, const FVector& Point, double BodyRadiusCm, double SpeedCmPerSecond, const TCHAR* Kind, const FString& Name);
 
-	/** The same as Update (it is kept for the tests that name it). */
-	bool UpdateWhenClient(UWorld* World, const FVector& Point, double BodyRadiusCm, double SpeedCmPerSecond, const TCHAR* Kind, const FString& Name);
-
 	bool IsClosed() const { return bClosed; }
 
 	/**
@@ -73,8 +69,6 @@ private:
 	/** UpdateSimulatedCharacter set ACharacter::bSimGravityDisabled (so it clears it, and only then). */
 	bool bOwnsSimGravityFlag = false;
 	bool bClosed = false;
-	/** The body was counted in the stats (so its end counts it out). */
-	bool bCounted = false;
 	double StandingSince = -1.0;
 	double LastAskSeconds = -1.0e9;
 	uint64 LastTakeDownSerial = 0;

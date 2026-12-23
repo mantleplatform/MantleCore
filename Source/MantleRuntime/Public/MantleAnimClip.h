@@ -109,7 +109,7 @@ struct MANTLERUNTIME_API FMantleAnimClip
 	 * track, tracks with a unique non-None bone, 1 or FrameCount rotation keys (unit, finite), 0, 1 or
 	 * FrameCount translation keys (finite), events with a name inside the clip. A place clip's skeleton:
 	 * a parent-first table with one root and unique names, its hash the one it names, every track
-	 * on one of its bones, and no events. False with the first problem in OutError.
+	 * on one of its bones, and at most 64 events, each a marker (footstep_l, footstep_r, impact, loop_start). False with the first problem in OutError.
 	 */
 	bool Validate(FString& OutError) const;
 };

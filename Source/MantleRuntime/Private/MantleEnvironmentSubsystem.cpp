@@ -149,6 +149,7 @@ void UMantleEnvironmentSubsystem::Initialize(FSubsystemCollectionBase& Collectio
 
 void UMantleEnvironmentSubsystem::Deinitialize()
 {
+	StopClockJumpRelight();
 	TimeSource.Reset();
 	bClockStarted = false;
 	Weather.Reset();
@@ -176,9 +177,9 @@ void UMantleEnvironmentSubsystem::Deinitialize()
 
 void UMantleEnvironmentSubsystem::Tick(float DeltaTime)
 {
-	// IsTickable already says this, unless the engine ever ticks unconditionally: a world with
-	// no sky (a dedicated server) has nothing to flash, aim or fade.
-	if (SunLight.IsValid() || GetLiveCloudMaterial())
+	// IsTickable already says this, unless the engine ever ticks unconditionally: a dedicated server has nothing to flash, aim
+	// or fade. A script's storm strikes on a client with no sun too (an interior).
+	if (SunLight.IsValid() || GetLiveCloudMaterial() || HasScriptWeather())
 	{
 		UpdateLightning();
 	}
@@ -192,7 +193,7 @@ void UMantleEnvironmentSubsystem::Tick(float DeltaTime)
 	RefreshSkyLightState();
 	UpdateClockJumpRelight();
 	if (!bPostProcessSkyLightStateKnown || PostProcessSkyLightState != SkyLightState
-		|| FMath::Abs(MantleEnvironmentDefaults::ExposureFloorFor(FMantleSkyClock::SunElevationDegrees(GetTimeOfDay())) - AppliedExposureFloor) > 0.1f)
+		|| FMath::Abs(CurrentExposureFloor() - AppliedExposureFloor) > 0.1f)
 	{
 		UpdatePostProcess();
 	}
@@ -202,8 +203,14 @@ void UMantleEnvironmentSubsystem::Tick(float DeltaTime)
 
 bool UMantleEnvironmentSubsystem::IsTickable() const
 {
-	// Only a client with a live sky has anything to drive; the clock itself is computed on demand.
-	return SunLight.IsValid() || HasNightSky() || HasWeatherSky();
+	// Only a client with a live sky or a script's weather has anything to drive; the clock itself is computed on demand.
+	return SunLight.IsValid() || HasNightSky() || HasWeatherSky() || HasScriptWeather();
+}
+
+bool UMantleEnvironmentSubsystem::HasScriptWeather() const
+{
+	const UWorld* World = GetWorld();
+	return Override.WeatherRevision != 0 && World && World->GetNetMode() != NM_DedicatedServer;
 }
 
 void UMantleEnvironmentSubsystem::StartClock()
@@ -212,12 +219,11 @@ void UMantleEnvironmentSubsystem::StartClock()
 
 	const UWorld* World = GetWorld();
 	UE_LOG(LogMantle, Log,
-		TEXT("MANTLE_ENV_CLOCK net_mode=%d server_seconds=%.3f hour=%.4f start_hour=%.4f time_scale=%.4f day_seconds=%.1f"),
+		TEXT("MANTLE_ENV_CLOCK net_mode=%d server_seconds=%.3f hour=%.4f start_hour=%.4f day_seconds=%.1f"),
 		World ? static_cast<int32>(World->GetNetMode()) : -1,
 		GetServerSeconds(),
 		GetTimeOfDay(),
 		Clock.StartHour,
-		Clock.TimeScale,
 		Clock.DayLengthSeconds);
 }
 
@@ -274,6 +280,8 @@ bool UMantleEnvironmentSubsystem::IsNight() const
 
 void UMantleEnvironmentSubsystem::BindSky(const FMantleSkyBinding& Binding)
 {
+	// The old sky is gone: a relight it asked for ends with it, and its hour is not one the new sky jumps from.
+	StopClockJumpRelight();
 	SunLight = Binding.Sun ? Cast<UDirectionalLightComponent>(Binding.Sun->GetLightComponent()) : nullptr;
 	SkyLightComponent = Binding.SkyLight ? Binding.SkyLight->GetLightComponent() : nullptr;
 	FogComponent = Binding.Fog ? Binding.Fog->GetComponent() : nullptr;
@@ -363,6 +371,24 @@ void UMantleEnvironmentSubsystem::BindSky(const FMantleSkyBinding& Binding)
 		StarDomeMesh.IsValid() ? 1 : 0, MoonMesh.IsValid() ? 1 : 0,
 		FMath::Max(AppliedStarFade, 0.0f), FMath::Max(AppliedMoonFade, 0.0f),
 		FMantleSkyClock::MoonLunationAtTotalHours(GetTotalHours()), GetTimeOfDay());
+}
+
+int32 UMantleEnvironmentSubsystem::ReleaseNightSky()
+{
+	int32 Released = 0;
+	for (const TWeakObjectPtr<UStaticMeshComponent>& Body : { StarDomeMesh, MoonMesh })
+	{
+		if (AActor* Actor = Body.IsValid() ? Body->GetOwner() : nullptr)
+		{
+			Actor->Destroy();
+			++Released;
+		}
+	}
+	StarDomeMesh.Reset();
+	StarDomeMaterial.Reset();
+	MoonMesh.Reset();
+	MoonMaterial.Reset();
+	return Released;
 }
 
 bool UMantleEnvironmentSubsystem::HasNightSky() const
@@ -750,7 +776,7 @@ void UMantleEnvironmentSubsystem::UpdateSky(bool bForce)
 
 double UMantleEnvironmentSubsystem::GetWeatherSeconds() const
 {
-	return GetServerSeconds() * Clock.TimeScale;
+	return GetServerSeconds();
 }
 
 void UMantleEnvironmentSubsystem::SetWeatherSeed(int32 Seed)
@@ -832,8 +858,8 @@ double UMantleEnvironmentSubsystem::OverrideWeatherAlpha(double ServerSeconds) c
 	{
 		return 1.0;
 	}
-	// Weather time, as the seeded blend runs in: the test-only time scale speeds both up.
-	const double Elapsed = (ServerSeconds - Override.WeatherChangeServerSeconds) * Clock.TimeScale;
+	// Weather time, as the seeded blend runs in.
+	const double Elapsed = ServerSeconds - Override.WeatherChangeServerSeconds;
 	return FMath::SmoothStep(0.0, static_cast<double>(Override.WeatherBlendSeconds), Elapsed);
 }
 
@@ -853,7 +879,7 @@ void UMantleEnvironmentSubsystem::CollectStrikes(double FromSeconds, double ToSe
 	}
 
 	// The last script weather write, in weather time, and the end of its blend.
-	const double ChangeSeconds = Override.WeatherChangeServerSeconds * Clock.TimeScale;
+	const double ChangeSeconds = Override.WeatherChangeServerSeconds;
 	const double BlendSeconds = static_cast<double>(Override.WeatherBlendSeconds);
 	const double BlendEnd = ChangeSeconds + BlendSeconds;
 	const bool bForced = Override.IsWeatherForced();
@@ -928,14 +954,11 @@ void UMantleEnvironmentSubsystem::UpdateLightning()
 	// Otherwise the clock stood still or stepped back (a better server-time estimate arrived).
 	// LastLightningSeconds stays a high-water mark, so no strike ever fires twice.
 
-	// Flashes last real seconds, not environment seconds, so a sped-up test day still flashes
-	// the way a real one does.
-	const double TimeScale = FMath::Max(Clock.TimeScale, UE_DOUBLE_SMALL_NUMBER);
 	LightningFlash = 0.0;
 	double NewestSeconds = -UE_DOUBLE_BIG_NUMBER;
 	for (int32 Index = LiveFlashes.Num() - 1; Index >= 0; --Index)
 	{
-		const double RealAge = (Now - LiveFlashes[Index].Seconds) / TimeScale;
+		const double RealAge = Now - LiveFlashes[Index].Seconds;
 		if (RealAge >= MantleEnvironmentDefaults::LightningFlashSeconds || RealAge < 0.0)
 		{
 			LiveFlashes.RemoveAtSwap(Index);
@@ -960,24 +983,29 @@ void UMantleEnvironmentSubsystem::SetOverride(const FMantleEnvironmentOverride& 
 	{
 		return;
 	}
+	const bool bWeatherChanged = Next.WeatherRevision != Override.WeatherRevision;
 	Override = Next;
 
-	const FMantleWeatherSample Sample = GetWeather();
-	const UWorld* World = GetWorld();
-	UE_LOG(LogMantle, Log,
-		TEXT("MANTLE_ENV_OVERRIDE net_mode=%d hour=%.4f time_scale=%.3f weather=%s forced=%d weather_revision=%d blend=%.3f cloud_cover=%.3f ")
-		TEXT("fog_density=%.3f fog_color=%s stars=%d sun_scale=%.3f exposure=%.3f saturation=%.3f contrast=%.3f vignette=%.3f tint=%s ")
-		TEXT("bloom=%.3f grading=%s grading_intensity=%.3f"),
-		World ? static_cast<int32>(World->GetNetMode()) : -1,
-		GetTimeOfDay(), Override.TimeScale, MantleWeatherStateName(Sample.State), Override.IsWeatherForced() ? 1 : 0,
-		Override.WeatherRevision, Sample.Blend, Sample.Values.CloudCover,
-		Override.FogDensity, Override.bFogColorSet ? *FMantleEnvironmentOverride::RgbToHex(Override.FogColor) : TEXT("none"),
-		static_cast<int32>(Override.Stars), Override.SunIntensityScale,
-		Override.ExposureBias, Override.Saturation, Override.Contrast, Override.Vignette,
-		*FMantleEnvironmentOverride::RgbToHex(Override.ColorTint),
-		Override.Bloom, FMantleEnvironmentOverride::ColorGradingName(Override.ColorGrading)
-			? FMantleEnvironmentOverride::ColorGradingName(Override.ColorGrading) : TEXT("none"),
-		Override.ColorGradingIntensity);
+	// Only a weather write is logged by default: a script may fade the fog, a colour or the clock every frame.
+	if (bWeatherChanged || UE_LOG_ACTIVE(LogMantle, Verbose))
+	{
+		const FMantleWeatherSample Sample = GetWeather();
+		const UWorld* World = GetWorld();
+		UE_LOG(LogMantle, Log,
+			TEXT("MANTLE_ENV_OVERRIDE net_mode=%d hour=%.4f time_scale=%.3f weather=%s forced=%d weather_revision=%d blend=%.3f cloud_cover=%.3f ")
+			TEXT("fog_density=%.3f fog_color=%s stars=%d sun_scale=%.3f exposure=%.3f saturation=%.3f contrast=%.3f vignette=%.3f tint=%s ")
+			TEXT("bloom=%.3f grading=%s grading_intensity=%.3f"),
+			World ? static_cast<int32>(World->GetNetMode()) : -1,
+			GetTimeOfDay(), Override.TimeScale, MantleWeatherStateName(Sample.State), Override.IsWeatherForced() ? 1 : 0,
+			Override.WeatherRevision, Sample.Blend, Sample.Values.CloudCover,
+			Override.FogDensity, Override.bFogColorSet ? *FMantleEnvironmentOverride::RgbToHex(Override.FogColor) : TEXT("none"),
+			static_cast<int32>(Override.Stars), Override.SunIntensityScale,
+			Override.ExposureBias, Override.Saturation, Override.Contrast, Override.Vignette,
+			*FMantleEnvironmentOverride::RgbToHex(Override.ColorTint),
+			Override.Bloom, FMantleEnvironmentOverride::ColorGradingName(Override.ColorGrading)
+				? FMantleEnvironmentOverride::ColorGradingName(Override.ColorGrading) : TEXT("none"),
+			Override.ColorGradingIntensity);
+	}
 
 	// The bound sky catches up now, not on its next step; each update still writes only what moved.
 	if (SunLight.IsValid())
@@ -1150,7 +1178,7 @@ void UMantleEnvironmentSubsystem::SetLocalLook(const FMantleEnvironmentLocalLook
 		? FMantleEnvironmentOverride::ColorGradingName(LocalLook.ColorGrading.GetValue())
 		: nullptr;
 	const UWorld* World = GetWorld();
-	UE_LOG(LogMantle, Log,
+	UE_LOG(LogMantle, Verbose,
 		TEXT("MANTLE_ENV_LOCAL_LOOK net_mode=%d %s exposure=%s saturation=%s contrast=%s vignette=%s tint=%s bloom=%s grading=%s grading_intensity=%s"),
 		World ? static_cast<int32>(World->GetNetMode()) : -1,
 		LocalLook.IsEmpty() ? TEXT("cleared") : TEXT("set"),
@@ -1210,7 +1238,7 @@ void UMantleEnvironmentSubsystem::UpdatePostProcess()
 
 	// The exposure always; of the look, only what a script moved off neutral is overridden.
 	FPostProcessSettings& Settings = Volume->Settings;
-	AppliedExposureFloor = MantleEnvironmentDefaults::ExposureFloorFor(FMantleSkyClock::SunElevationDegrees(GetTimeOfDay()));
+	AppliedExposureFloor = CurrentExposureFloor();
 	ApplyExposureSettings(Settings, Look.ExposureBias, PlaceExposure, AppliedExposureFloor);
 	ApplyLocalExposureSettings(Settings, bLocalExposureOff);
 	Settings.bOverride_ColorSaturation = Look.Saturation != 1.0f;
@@ -1321,6 +1349,32 @@ void UMantleEnvironmentSubsystem::UpdateClockJumpRelight()
 		LumenRelightUntilSeconds = 0.0;
 		if (SceneLighting) { SceneLighting->Set(0, ECVF_SetByCode); }
 		if (RadianceCache) { RadianceCache->Set(0, ECVF_SetByCode); }
+	}
+}
+
+float UMantleEnvironmentSubsystem::CurrentExposureFloor() const
+{
+	// An interior has no sun, so the hour must not move its floor: it is the fixed night one.
+	return bInterior ? MantleEnvironmentDefaults::NightExposureFloor
+		: MantleEnvironmentDefaults::ExposureFloorFor(FMantleSkyClock::SunElevationDegrees(GetTimeOfDay()));
+}
+
+void UMantleEnvironmentSubsystem::StopClockJumpRelight()
+{
+	LastTickHour = -1.0;
+	if (LumenRelightUntilSeconds <= 0.0)
+	{
+		return;
+	}
+	// The two variables are the process's: left on, every later world would do the extra graphics work.
+	LumenRelightUntilSeconds = 0.0;
+	if (IConsoleVariable* SceneLighting = IConsoleManager::Get().FindConsoleVariable(TEXT("r.LumenScene.Lighting.ForceLightingUpdate")))
+	{
+		SceneLighting->Set(0, ECVF_SetByCode);
+	}
+	if (IConsoleVariable* RadianceCache = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Lumen.RadianceCache.ForceFullUpdate")))
+	{
+		RadianceCache->Set(0, ECVF_SetByCode);
 	}
 }
 

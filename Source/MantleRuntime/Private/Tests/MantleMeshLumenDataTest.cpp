@@ -325,6 +325,12 @@ bool FMantleMeshLumenFileTest::RunTest(const FString& Parameters)
 	FCardRepresentationData Cards;
 	Cards.MeshCardsBuildData.Bounds = FBox(FVector(-50.0), FVector(50.0));
 	Cards.MeshCardsBuildData.CardBuildData.AddDefaulted(2);
+	for (FLumenCardBuildData& Card : Cards.MeshCardsBuildData.CardBuildData)
+	{
+		// The engine leaves a default card's box unset.
+		Card.OBB.Reset();
+		Card.AxisAlignedDirectionIndex = 0;
+	}
 
 	const TArray<uint8> File = FMantleMeshLumenFile::Write(Mesh, Field, Cards);
 	TestTrue(TEXT("a valid field writes a file"), File.Num() > 0);
@@ -385,6 +391,18 @@ bool FMantleMeshLumenFileTest::RunTest(const FString& Parameters)
 		&& Read.DistanceField->AlwaysLoadedMip.Num() == static_cast<int32>(Odd.Mips[0].BulkSize));
 	Odd.Mips[0].NumDistanceFieldBricks += 1;
 	TestFalse(TEXT("one whose bricks do not add up is not present"), FMantleMeshLumenFile::Read(FMantleMeshLumenFile::Write(Mesh, Odd, Cards), Mesh, Read, &Reason));
+
+	// A card count the file cannot hold is refused before anything is allocated for it: with no cards, the count is the last 4 bytes.
+	const FCardRepresentationData NoCards;
+	TArray<uint8> Huge = FMantleMeshLumenFile::Write(Mesh, Field, NoCards);
+	const int32 HugeCount = MAX_int32;
+	FMemory::Memcpy(Huge.GetData() + Huge.Num() - sizeof(int32), &HugeCount, sizeof(int32));
+	TestFalse(TEXT("a huge card count is not present"), FMantleMeshLumenFile::Read(Huge, Mesh, Read, &Reason));
+
+	FCardRepresentationData BadCards;
+	BadCards.MeshCardsBuildData = Cards.MeshCardsBuildData;
+	BadCards.MeshCardsBuildData.Bounds.Max.X = FMath::Sqrt(-1.0f);
+	TestFalse(TEXT("card bounds that are not numbers are not present"), FMantleMeshLumenFile::Read(FMantleMeshLumenFile::Write(Mesh, Field, BadCards), Mesh, Read, &Reason));
 
 	FDistanceFieldVolumeData Empty;
 	TestEqual(TEXT("a mesh with no field gets no file"), FMantleMeshLumenFile::Write(Mesh, Empty, Cards).Num(), 0);

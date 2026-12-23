@@ -198,31 +198,31 @@ bool FMantleCollisionGateWorldTest::RunTest(const FString& Parameters)
 	// As a client: ground standing keeps it open; the ground going closes it on the next ask (0.1 s on), at once and once.
 	Fixture.World->TimeSeconds = 10.0;
 	Fixture.bStands = true;
-	TestFalse(TEXT("ground stands: open, no change"), Gate.UpdateWhenClient(Fixture.World, At, 100.0, 0.0, TEXT("prop"), TEXT("p")));
+	TestFalse(TEXT("ground stands: open, no change"), Gate.Update(Fixture.World, At, 100.0, 0.0, TEXT("prop"), TEXT("p")));
 	TestEqual(TEXT("asked once"), Fixture.Asks, 1);
 	Fixture.bStands = false;
-	TestFalse(TEXT("the ground went but the last ask is under 0.1 s old: not asked again"), Gate.UpdateWhenClient(Fixture.World, At, 100.0, 0.0, TEXT("prop"), TEXT("p")));
+	TestFalse(TEXT("the ground went but the last ask is under 0.1 s old: not asked again"), Gate.Update(Fixture.World, At, 100.0, 0.0, TEXT("prop"), TEXT("p")));
 	TestEqual(TEXT("so one ask"), Fixture.Asks, 1);
 	Fixture.World->TimeSeconds = 10.11;
-	TestTrue(TEXT("0.11 s on: asked, closed, changed"), Gate.UpdateWhenClient(Fixture.World, At, 100.0, 0.0, TEXT("prop"), TEXT("p")));
+	TestTrue(TEXT("0.11 s on: asked, closed, changed"), Gate.Update(Fixture.World, At, 100.0, 0.0, TEXT("prop"), TEXT("p")));
 	TestTrue(TEXT("closed"), Gate.IsClosed());
 	Fixture.World->TimeSeconds = 10.22;
-	TestFalse(TEXT("still no ground: no change"), Gate.UpdateWhenClient(Fixture.World, At, 100.0, 0.0, TEXT("prop"), TEXT("p")));
+	TestFalse(TEXT("still no ground: no change"), Gate.Update(Fixture.World, At, 100.0, 0.0, TEXT("prop"), TEXT("p")));
 
 	// A body that moved 2 m is asked at once, even inside the interval.
 	const int32 AsksBefore = Fixture.Asks;
-	Gate.UpdateWhenClient(Fixture.World, At + FVector(250.0, 0.0, 0.0), 100.0, 0.0, TEXT("prop"), TEXT("p"));
+	Gate.Update(Fixture.World, At + FVector(250.0, 0.0, 0.0), 100.0, 0.0, TEXT("prop"), TEXT("p"));
 	TestEqual(TEXT("it moved 250 cm: asked again in the same instant"), Fixture.Asks, AsksBefore + 1);
 
 	// The ground is back at 10.3; it stays closed until it has stood for 0.5 s of asks, then opens, changed once.
 	Fixture.bStands = true;
 	Fixture.World->TimeSeconds = 10.33;
-	TestFalse(TEXT("ground back: closed still (the run of standing begins)"), Gate.UpdateWhenClient(Fixture.World, At, 100.0, 0.0, TEXT("prop"), TEXT("p")));
+	TestFalse(TEXT("ground back: closed still (the run of standing begins)"), Gate.Update(Fixture.World, At, 100.0, 0.0, TEXT("prop"), TEXT("p")));
 	TestTrue(TEXT("closed"), Gate.IsClosed());
 	Fixture.World->TimeSeconds = 10.6;
-	TestFalse(TEXT("0.27 s of ground: closed"), Gate.UpdateWhenClient(Fixture.World, At, 100.0, 0.0, TEXT("prop"), TEXT("p")));
+	TestFalse(TEXT("0.27 s of ground: closed"), Gate.Update(Fixture.World, At, 100.0, 0.0, TEXT("prop"), TEXT("p")));
 	Fixture.World->TimeSeconds = 10.84;
-	TestTrue(TEXT("0.51 s of ground: opens"), Gate.UpdateWhenClient(Fixture.World, At, 100.0, 0.0, TEXT("prop"), TEXT("p")));
+	TestTrue(TEXT("0.51 s of ground: opens"), Gate.Update(Fixture.World, At, 100.0, 0.0, TEXT("prop"), TEXT("p")));
 	TestFalse(TEXT("open"), Gate.IsClosed());
 	return true;
 }

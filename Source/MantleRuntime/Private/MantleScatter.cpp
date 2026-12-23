@@ -921,6 +921,7 @@ namespace MantleScatterPrivate
 
 			SpacingMm = Params.MinSpacing > 0.0 ? FMath::Max<int64>(ScatterHalfMillimeters(Params.MinSpacing), 1) : 0;
 			StepMm = Params.Shape == EMantleScatterShape::Path && Params.PathStep > 0.0 ? FMath::Max<int64>(ScatterHalfMillimeters(Params.PathStep), 1) : 0;
+			ClusterRadiusMm = ScatterHalfMillimeters(Params.ClusterRadius);
 			if (SpacingMm > 0)
 			{
 				FString Ignored;
@@ -929,7 +930,17 @@ namespace MantleScatterPrivate
 					// Each step is its own statement and IEEE operation, so every machine rounds the share the same.
 					const double SpacingM = static_cast<double>(SpacingMm) / 1000.0;
 					const double SquareM2 = SpacingM * SpacingM;
-					const double PerSquare = Params.Density * SquareM2;
+					// Clusters pile the candidates up: the thinning goes by the densest ground (one cluster's share over its own disc), not the average.
+					double Density = Params.Density;
+					if (Params.ClusterCount > 0 && ClusterRadiusMm > 0)
+					{
+						const double RadiusM = static_cast<double>(ClusterRadiusMm) / 1000.0;
+						const double RadiusSquaredM2 = RadiusM * RadiusM;
+						const double DiscM2 = 3.141592653589793 * RadiusSquaredM2;
+						const double PerCluster = static_cast<double>(FMantleScatter::CountFor(Params, Ignored)) / static_cast<double>(Params.ClusterCount);
+						Density = FMath::Max(Density, PerCluster / DiscM2);
+					}
+					const double PerSquare = Density * SquareM2;
 					const double Target = static_cast<double>(FMantlePlaceLimits::ScatterSpacingCandidates);
 					if (PerSquare > Target)
 					{
@@ -940,7 +951,6 @@ namespace MantleScatterPrivate
 				}
 			}
 
-			ClusterRadiusMm = ScatterHalfMillimeters(Params.ClusterRadius);
 			for (int32 Cluster = 0; Cluster < Params.ClusterCount; ++Cluster)
 			{
 				FScatterStream Stream(Params.Seed, 0x80000000u + static_cast<uint32>(Cluster));
@@ -1385,8 +1395,11 @@ namespace MantleScatterPrivate
 			}
 		}
 
-		/** The slots of lower-numbered candidates closer than the spacing to Slot's, loading the cells they might be in. */
-		void EarlierNeighbors(const uint32 Slot, TArray<uint32, TInlineAllocator<16>>& Out)
+		/**
+		 * The slots of lower-numbered candidates closer than the spacing to Slot's that may yet be kept, loading the cells they might be in.
+		 * True, stopping at once, when one of them is already kept.
+		 */
+		bool EarlierNeighbors(const uint32 Slot, TArray<uint32, TInlineAllocator<16>>& Out)
 		{
 			Out.Reset();
 			const int64 Spacing = Pipeline.SpacingMm;
@@ -1427,11 +1440,20 @@ namespace MantleScatterPrivate
 						const int64 Dy = FMath::Abs(Y - Index.Y[Other]);
 						if (Dx < Spacing && Dy < Spacing && Dx * Dx + Dy * Dy < Spacing * Spacing)
 						{
-							Out.Add(Other);
+							const FEntry* Known = Entries.Find(Other);
+							if (Known && Known->State == Kept)
+							{
+								return true;
+							}
+							if (!Known || Known->State == Passed)
+							{
+								Out.Add(Other);
+							}
 						}
 					}
 				}
 			}
+			return false;
 		}
 
 		/** Whether the candidate at Slot is a kept instance of the stream, and that instance. */
@@ -1464,18 +1486,11 @@ namespace MantleScatterPrivate
 						continue;
 					}
 				}
-				EarlierNeighbors(Top, Neighbors);
-				bool bBlocked = false;
+				const bool bBlocked = EarlierNeighbors(Top, Neighbors);
 				const int32 StackBefore = Stack.Num();
-				for (const uint32 Other : Neighbors)
+				if (!bBlocked)
 				{
-					const FEntry* Known = Entries.Find(Other);
-					if (Known && Known->State == Kept)
-					{
-						bBlocked = true;
-						break;
-					}
-					if (!Known || Known->State == Passed)
+					for (const uint32 Other : Neighbors)
 					{
 						Stack.Add(Other);
 					}
@@ -1484,7 +1499,6 @@ namespace MantleScatterPrivate
 				Entry = Entries.Find(Top);
 				if (bBlocked)
 				{
-					Stack.SetNum(StackBefore, EAllowShrinking::No);
 					Entry->State = Dropped;
 					Stack.Pop(EAllowShrinking::No);
 				}
@@ -1509,12 +1523,17 @@ namespace MantleScatterPrivate
 	 * prefix) are not there; one that is never depends on a later one, so the prefix is a subset of the whole.
 	 */
 	void ScatterReadSlots(const FScatterPipeline& Pipeline, const FMantleScatterCellIndex& Index, TConstArrayView<uint32> Slots, const int64 MaxCandidates,
-		TArray<FMantleScatterInstance>& OutInstances, TArray<uint32>* OutCandidates)
+		TArray<FMantleScatterInstance>& OutInstances, TArray<uint32>* OutCandidates, const std::atomic<bool>* Canceled = nullptr,
+		const TFunction<bool(const FMantleScatterInstance&)>* StopAfter = nullptr)
 	{
 		FScatterCellReader Reader(Pipeline, Index);
 		for (const uint32 Slot : Slots)
 		{
 			if (MaxCandidates >= 0 && static_cast<int64>(Index.Candidate[Slot]) >= MaxCandidates)
+			{
+				break;
+			}
+			if (Canceled && Canceled->load(std::memory_order_relaxed))
 			{
 				break;
 			}
@@ -1525,6 +1544,10 @@ namespace MantleScatterPrivate
 				if (OutCandidates)
 				{
 					OutCandidates->Add(Index.Candidate[Slot]);
+				}
+				if (StopAfter && *StopAfter && (*StopAfter)(Instance))
+				{
+					break;
 				}
 			}
 		}
@@ -1706,7 +1729,7 @@ bool FMantleScatter::GenerateCell(const FMantleScatterParams& Params, const FMan
 	}
 	const FScatterPipeline Pipeline(Params, Options);
 	const TArray<uint32> Slots = ScatterCellSlots(Index, Cell);
-	ScatterReadSlots(Pipeline, Index, Slots, Options.MaxCandidates, OutInstances, nullptr);
+	ScatterReadSlots(Pipeline, Index, Slots, Options.MaxCandidates, OutInstances, nullptr, Options.Canceled);
 	return true;
 }
 
@@ -1745,7 +1768,7 @@ bool FMantleScatter::GenerateInBox(const FMantleScatterParams& Params, const FMa
 		}
 	}
 	Slots.Sort([&Index](const uint32 A, const uint32 B) { return Index.Candidate[A] < Index.Candidate[B]; });
-	ScatterReadSlots(Pipeline, Index, Slots, Options.MaxCandidates, OutInstances, nullptr);
+	ScatterReadSlots(Pipeline, Index, Slots, Options.MaxCandidates, OutInstances, nullptr, Options.Canceled, &Options.StopAfter);
 	return true;
 }
 

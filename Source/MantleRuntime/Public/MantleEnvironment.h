@@ -13,8 +13,8 @@ struct FMantleBuildResult;
 /**
  * Gives every place a sky.
  *
- * FMantlePlaceBuilder spawns exactly the eight schema entity types, so a place with no
- * creator-authored sky content rendered against a black void. This adds the same
+ * FMantlePlaceBuilder spawns only what the place file holds, so a place with no
+ * creator-authored sky content would render against a black void. This adds the same
  * SkyAtmosphere/SkyLight/VolumetricCloud/ExponentialHeightFog cluster UE's Default level
  * template ships, purely as a runtime default — never serialized, never part of the schema.
  * `settings.skybox` stays reserved for a future creator-configurable sky; until then a place

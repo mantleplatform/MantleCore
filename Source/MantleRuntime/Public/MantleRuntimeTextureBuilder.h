@@ -138,7 +138,7 @@ struct MANTLERUNTIME_API FMantleDecodedTexture
 	TArray<FMantleTextureMip> Mips;
 
 	/**
-	 * The uploaded image's size before the cook worker padded it to whole 4 x 4 blocks (MTX1: mip 0 is
+	 * The uploaded image's size before the cook worker padded it to whole 4 x 4 blocks (MTX3: mip 0 is
 	 * up to 3 texels wider and taller; UVs span the padded size). Mip 0's size for PNG and JPEG.
 	 */
 	int32 SourceWidth = 0;
@@ -178,7 +178,7 @@ struct MANTLERUNTIME_API FMantleDecodedTexture
 class MANTLERUNTIME_API FMantleRuntimeTextureBuilder
 {
 public:
-	/** Pixel formats Build uploads: BGRA8 today, the BC formats the MTX1 container carries. */
+	/** Pixel formats Build uploads: BGRA8 today, the BC formats the MTX3 container carries. */
 	static bool IsSupportedFormat(EPixelFormat Format);
 
 	/** Bytes of one mip of Format at Width x Height (block formats round up to whole blocks); -1 for an unsupported format. */

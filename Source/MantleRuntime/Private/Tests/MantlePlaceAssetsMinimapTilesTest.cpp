@@ -251,7 +251,7 @@ bool FMantlePlaceAssetsMinimapTilesTest::RunTest(const FString& Parameters)
 
 	if (IsRunningDedicatedServer())
 	{
-		AddInfo(TEXT("A dedicated server builds no textures: the on-demand request is not run."));
+		AddInfo(TEXT("[MantleSkip] A dedicated server builds no textures: the on-demand request is not run."));
 		return true;
 	}
 

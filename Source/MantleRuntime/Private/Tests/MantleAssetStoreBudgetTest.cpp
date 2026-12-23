@@ -200,6 +200,36 @@ bool FMantleAssetStorePlaceDemandTest::RunTest(const FString& Parameters)
 		Store->SetChosenBudget(2 * MiB);
 		Store->WaitUntilIdle(30.0f);
 		TestEqual(TEXT("a player's size replaces the drive's"), Store->GetBudgetBytes(), 2 * MiB);
+		Store->SetPlaceDemand(300 * MiB);
+		Store->WaitUntilIdle(30.0f);
+		TestEqual(TEXT("a big place raises it while played"), Store->GetBudgetBytes(), 300 * MiB);
+		const FString Sources = Root + TEXT("Sources");
+		IFileManager::Get().MakeDirectory(*Sources, true);
+		FString BigPath, NextPath;
+		const FMantleStoredAssetRef Big = WriteSource(Sources, 6, 3 * 1024 * 1024, BigPath);
+		const FMantleStoredAssetRef Next = WriteSource(Sources, 7, 100, NextPath);
+		TestTrue(TEXT("the big place's file is stored"), SeedAndWait(*Store, Big, BigPath));
+		Store->EndPlaceDemand();
+		Store->WaitUntilIdle(30.0f);
+		TestEqual(TEXT("and leaving goes back to the player's size"), Store->GetBudgetBytes(), 2 * MiB);
+		Store->RefreshBudget();
+		Store->WaitUntilIdle(30.0f);
+		TestTrue(TEXT("neither leaving nor joining again deletes its files"), Store->Contains(Big.Hash));
+
+		// The next place's need, set before the store has caught up with the last one's end, stands.
+		Store->SetPlaceDemand(300 * MiB);
+		Store->EndPlaceDemand();
+		Store->SetPlaceDemand(290 * MiB);
+		Store->WaitUntilIdle(30.0f);
+		TestEqual(TEXT("a place joined right after leaving keeps its own size"), Store->GetBudgetBytes(), 290 * MiB);
+		Store->EndPlaceDemand(50 * MiB);
+		Store->WaitUntilIdle(30.0f);
+		TestEqual(TEXT("a place still being played keeps what it needs"), Store->GetBudgetBytes(), 50 * MiB);
+
+		Store->EndPlaceDemand();
+		Store->WaitUntilIdle(30.0f);
+		TestTrue(TEXT("a new file is stored"), SeedAndWait(*Store, Next, NextPath));
+		TestFalse(TEXT("and the big place's file makes room for it"), Store->Contains(Big.Hash));
 	}
 	return true;
 }

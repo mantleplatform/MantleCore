@@ -4,15 +4,15 @@
 #include "CoreMinimal.h"
 
 /**
- * What a player's machine may hold of a place's cells at once (stage 8 of large places). The numbers are the S0-M2 / S0-M34 measurements on Epic and quarter steps down for the other graphics
- * settings (BP\gates\S8-A.budgets.md has the basis of each). They are limits on loading, never on publishing: a place over them loads less far, and is never refused.
+ * What a player's machine may hold of a place's cells at once (large places). The numbers are measurements on Epic and quarter steps down for the other graphics
+ * settings. They are limits on loading, never on publishing: a place over them loads less far, and is never refused.
  */
 struct MANTLERUNTIME_API FMantleBudgetLimits
 {
-	/** Every instance of every InstancedMesh in the cells that stand or are being built (about 0.8 KB of RAM and 0.3 KB of video memory each, S0-M34 N11). */
+	/** Every instance of every InstancedMesh in the cells that stand or are being built (about 0.8 KB of RAM and 0.3 KB of video memory each). */
 	int64 Instances = MAX_int64;
 
-	/** Solid models plus solid instances in those cells (about 20 to 25 KB of RAM each, S0-M2 and S0-M34 N11). */
+	/** Solid models plus solid instances in those cells (about 20 to 25 KB of RAM each). */
 	int64 SolidThings = MAX_int64;
 
 	/** Instances standing in far sets (about 1 KB each, S3-B). */
@@ -321,4 +321,7 @@ public:
 
 	/** Sets r.Streaming.PoolSize to Bytes (in MB, as code, over the graphics setting's value) when it differs from what this last set. Game thread. */
 	static void ApplyTexturePool(int64 Bytes);
+
+	/** Takes back what ApplyTexturePool set, so the player's own graphics setting applies again (a big map's streamer stopping). Game thread. */
+	static void ReleaseTexturePool();
 };

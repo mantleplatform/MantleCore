@@ -548,6 +548,9 @@ bool FMantleTerrainGrassMapSamplingTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	TestTrue(TEXT("and keeps its pixels"), Map.HasPixels());
+	TestTrue(TEXT("and nothing else, four bytes a texel"), Map.Dominant.IsEmpty() && Map.DominantWeight.IsEmpty() && Map.Rgba.Num() == 8);
+	TestEqual(TEXT("its dominant layer comes from them"), Map.DominantLayerAt(0.1, 0.5), 1);
+	TestEqual(TEXT("and that layer's weight"), Map.DominantWeightAt(0.1, 0.5), 10);
 	TestEqual(TEXT("left of the first center clamps"), Map.SampleChannel(0, 0.0, 0.5), 0.0);
 	TestEqual(TEXT("at the first center"), Map.SampleChannel(0, 0.25, 0.5), 0.0);
 	TestTrue(TEXT("halfway is half"), FMath::IsNearlyEqual(Map.SampleChannel(0, 0.5, 0.5), 0.5, 1.0e-9));

@@ -125,7 +125,7 @@ enum class EMantleWeaponDocChargeRule : uint8
 /** schema x-holds block: whether a hold's clips block. */
 enum class EMantleWeaponDocBlockRule : uint8
 {
-	/** No block (the firearms, staff, bow): a document's block is refused. */
+	/** No block (the firearms, throwables and items): a document's block is refused. */
 	None,
 	/** The melee holds and unarmed: a document may have block. */
 	Optional,
@@ -554,6 +554,16 @@ struct FMantleWeaponDocBlock
 	TMantleWeaponDocValue<bool> bEnabled{ true };
 	TMantleWeaponDocValue<bool> bBreakOnHeavy{ true };
 	double StunSeconds = 1.5;
+};
+
+/** schema strike: the weapon-butt strike on the Melee key, on a weapon with no melee of its own. */
+struct FMantleWeaponDocStrike
+{
+	TMantleWeaponDocValue<double> Damage{ 100.0 };
+	/** How far it reaches, cm. */
+	TMantleWeaponDocValue<double> Reach{ 350.0 };
+	/** How hard it throws the character it hurts, cm/s. */
+	TMantleWeaponDocValue<double> Launch{ 2200.0 };
 };
 
 /** schema bash: a bow's bash on the Melee key. On unless enabled is false. */
@@ -1010,6 +1020,8 @@ struct MANTLERUNTIME_API FMantleWeaponDesc
 	TMantleWeaponDocValue<FMantleWeaponDocBlock> Block;
 	/** A bow's bash; unset is on with 20 damage. */
 	TMantleWeaponDocValue<FMantleWeaponDocBash> Bash;
+	/** The weapon-butt strike's numbers; unset is 100 damage, 350 cm and a 2200 cm/s launch. */
+	TMantleWeaponDocValue<FMantleWeaponDocStrike> Strike;
 	/** A shield's throw (the document's throw); unset is off. */
 	TMantleWeaponDocValue<FMantleWeaponDocShieldThrow> ShieldThrow;
 	/** A staff's extra on Q (the document's extra); unset is none. */

@@ -22,7 +22,6 @@ namespace MantleEnvironmentDefaults
 
 	/** The sun crosses the horizon at these hours; the moon crosses it twelve hours apart. */
 	constexpr double SunriseHour = 6.0;
-	constexpr double SunsetHour = 18.0;
 
 	/** The sun's elevation at noon, and the moon's at midnight. */
 	constexpr double PeakElevationDegrees = 60.0;
@@ -214,7 +213,7 @@ namespace MantleEnvironmentDefaults
 	 *   Lumen        Lumen's bounce light is on with the screen probe gather (r.Lumen.FinalGatherMethod 1) and no ray tracing:
 	 *                High as the game sets it. Without ray tracing Lumen cannot see what blocks the sky around a character, so
 	 *                the sky leaks and it needs less fill: 2.5 at 2 degrees, 1.75 halfway (between that and 1.0 at 6 degrees),
-	 *                1.0 from 12 degrees. Joshua's pick (2026-11-13) from Fable's A3s16 numbers (High held at x3: ground within
+	 *                1.0 from 12 degrees. Joshua's pick (2026-11-13) from measured numbers (High held at x3: ground within
 	 *                4.4 of Epic's, the character's shaded side about twice Epic's at dusk; at x2: the ground 6.9 under at twilight):
 	 *                x2.5 keeps the ground within 4.5 at every hour (worked out 0.0, -3.5, -2.0) and pulls the character back.
 	 *   LumenLight   Lumen's bounce light is on with the lighter irradiance field gather (FinalGatherMethod 0: the row at

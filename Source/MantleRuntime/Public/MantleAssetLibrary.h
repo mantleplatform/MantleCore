@@ -20,9 +20,8 @@ struct FMantleAssetEntry
 /**
  * Resolves place-file asset IDs to loadable objects.
  *
- * Today every ID maps to content shipped with the build. This class is deliberately the
- * only place that knows that: when assets begin streaming from the CDN, the lookup is
- * replaced here and nothing else in the runtime changes.
+ * An ID is either content shipped with the build or an upload that FMantlePlaceAssets has
+ * downloaded and built for the place. This class is the only place that knows which.
  *
  * Unknown IDs are an error, never a silent fallback — a place referencing something that
  * cannot be resolved is broken, and saying so plainly is more useful than quietly

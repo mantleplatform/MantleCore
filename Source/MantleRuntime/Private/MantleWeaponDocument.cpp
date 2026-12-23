@@ -46,7 +46,7 @@ namespace MantleWeaponDocumentPrivate
 	const TCHAR* const GWeaponDocV2Fields[] = {
 		TEXT("hold"), TEXT("delivery"), TEXT("charge"), TEXT("block"), TEXT("resource"), TEXT("charges"), TEXT("projectile"), TEXT("sweep"),
 		TEXT("beam"), TEXT("effectsColor"), TEXT("consumable"), TEXT("equipStyle"), TEXT("dodgeStyle"), TEXT("comboSet"), TEXT("quiver"), TEXT("style"), TEXT("bash"),
-		TEXT("throw"), TEXT("tapLook"), TEXT("holdLook"), TEXT("stance"), TEXT("staffMelee"), TEXT("clips"), TEXT("useEffectSeconds"), TEXT("extra"), TEXT("gravity"), TEXT("suppressor"), TEXT("bipod"), TEXT("paintSlots")
+		TEXT("throw"), TEXT("tapLook"), TEXT("holdLook"), TEXT("stance"), TEXT("staffMelee"), TEXT("clips"), TEXT("useEffectSeconds"), TEXT("extra"), TEXT("gravity"), TEXT("suppressor"), TEXT("bipod"), TEXT("paintSlots"), TEXT("strike")
 	};
 	// consumable.style, and what a consumable (delivery use) and a usable item (delivery signal) refuse: a weapon's numbers, and attachments (its mesh shows alone).
 	const TCHAR* const GWeaponDocUseStyleNames[] = { TEXT("eatDrink"), TEXT("use") };
@@ -559,6 +559,12 @@ namespace MantleWeaponDocumentPrivate
 
 		void Add(const FString& Path, const TCHAR* Keyword, const FString& Message)
 		{
+			// One error refuses the document; past this many, more say nothing new.
+			constexpr int32 MaxErrors = 200;
+			if (Errors.Num() >= MaxErrors)
+			{
+				return;
+			}
 			FMantleWeaponDocError& Error = Errors.AddDefaulted_GetRef();
 			Error.Path = Path;
 			Error.Keyword = Keyword;
@@ -787,6 +793,7 @@ namespace MantleWeaponDocumentPrivate
 			if (List.Num() > Max)
 			{
 				Add(Path, TEXT("maxItems"), FString::Printf(TEXT("has %d entries: give it at most %d"), List.Num(), Max));
+				return nullptr; // refused already: a huge list is not worked through entry by entry
 			}
 			return &List;
 		}
@@ -1652,6 +1659,14 @@ namespace MantleWeaponDocumentPrivate
 			Out.StunSeconds = Stun.Value;
 		}
 
+		void ReadStrike(const TSharedPtr<FJsonObject>& Obj, const FString& Path, FMantleWeaponDocStrike& Out)
+		{
+			Keys(Obj, Path, { TEXT("damage"), TEXT("reach"), TEXT("launch") });
+			OptNumber(Obj, Path, TEXT("damage"), 0.0, 1000.0, Out.Damage);
+			OptNumber(Obj, Path, TEXT("reach"), 50.0, 1000.0, Out.Reach);
+			OptNumber(Obj, Path, TEXT("launch"), 0.0, 5000.0, Out.Launch);
+		}
+
 		void ReadBash(const TSharedPtr<FJsonObject>& Obj, const FString& Path, FMantleWeaponDocBash& Out)
 		{
 			Keys(Obj, Path, { TEXT("enabled"), TEXT("damage") });
@@ -1852,7 +1867,7 @@ namespace MantleWeaponDocumentPrivate
 				{ TEXT("schemaVersion"), TEXT("name"), TEXT("archetype"), TEXT("hold"), TEXT("delivery"), TEXT("twoHanded"), TEXT("effects"),
 				  TEXT("equipStyle"), TEXT("dodgeStyle"), TEXT("comboSet"), TEXT("quiver"), TEXT("style"), TEXT("suppressor"), TEXT("tapLook"), TEXT("holdLook"), TEXT("stance"), TEXT("staffMelee"), TEXT("clips"), TEXT("useEffectSeconds"), TEXT("color"), TEXT("effectsColor"), TEXT("mesh"), TEXT("materials"), TEXT("paintSlots"), TEXT("icon"), TEXT("sockets"), TEXT("parts"), TEXT("attachments"), TEXT("fire"),
 				  TEXT("charge"), TEXT("magazine"), TEXT("reload"), TEXT("resource"), TEXT("charges"), TEXT("projectile"), TEXT("sweep"), TEXT("beam"),
-				  TEXT("consumable"), TEXT("block"), TEXT("bash"), TEXT("bipod"), TEXT("throw"), TEXT("extra"), TEXT("gravity"), TEXT("sounds"), TEXT("firstPerson"), TEXT("spread"), TEXT("sway"), TEXT("recoil") },
+				  TEXT("consumable"), TEXT("block"), TEXT("bash"), TEXT("bipod"), TEXT("throw"), TEXT("extra"), TEXT("gravity"), TEXT("sounds"), TEXT("firstPerson"), TEXT("spread"), TEXT("sway"), TEXT("recoil"), TEXT("strike") },
 				{ TEXT("schemaVersion"), TEXT("name") });
 			// 1 is the firearm document (archetype), 2 names the hold and the delivery; each requires its own fields.
 			int32 Version = 0;
@@ -1999,6 +2014,7 @@ namespace MantleWeaponDocumentPrivate
 			OptBlock(Root, Path, TEXT("consumable"), Out.Consumable, &FWeaponDocReader::ReadConsumable);
 			OptBlock(Root, Path, TEXT("block"), Out.Block, &FWeaponDocReader::ReadBlock);
 			OptBlock(Root, Path, TEXT("bash"), Out.Bash, &FWeaponDocReader::ReadBash);
+			OptBlock(Root, Path, TEXT("strike"), Out.Strike, &FWeaponDocReader::ReadStrike);
 			OptBlock(Root, Path, TEXT("bipod"), Out.Bipod, &FWeaponDocReader::ReadBipod);
 			OptBlock(Root, Path, TEXT("throw"), Out.ShieldThrow, &FWeaponDocReader::ReadShieldThrow);
 			OptBlock(Root, Path, TEXT("extra"), Out.Extra, &FWeaponDocReader::ReadExtra);
@@ -2626,6 +2642,15 @@ namespace MantleWeaponDocumentPrivate
 			return Node;
 		}
 
+		static FWeaponDocNodePtr StrikeSettings(const FMantleWeaponDocStrike& In)
+		{
+			FWeaponDocNodePtr Node = WeaponDocObjectNode();
+			Number(Node, TEXT("damage"), In.Damage);
+			Number(Node, TEXT("reach"), In.Reach);
+			Number(Node, TEXT("launch"), In.Launch);
+			return Node;
+		}
+
 		static FWeaponDocNodePtr GravitySettings(const FMantleWeaponDocGravity& In)
 		{
 			FWeaponDocNodePtr Node = WeaponDocObjectNode();
@@ -2977,6 +3002,7 @@ namespace MantleWeaponDocumentPrivate
 			Block(Node, TEXT("consumable"), D.Consumable, &FWeaponDocWriter::Consumable);
 			Block(Node, TEXT("block"), D.Block, &FWeaponDocWriter::BlockSettings);
 			Block(Node, TEXT("bash"), D.Bash, &FWeaponDocWriter::BashSettings);
+			Block(Node, TEXT("strike"), D.Strike, &FWeaponDocWriter::StrikeSettings);
 			Block(Node, TEXT("bipod"), D.Bipod, &FWeaponDocWriter::BipodSettings);
 			Block(Node, TEXT("throw"), D.ShieldThrow, &FWeaponDocWriter::ShieldThrowSettings);
 			Block(Node, TEXT("extra"), D.Extra, &FWeaponDocWriter::ExtraSettings);
@@ -3549,16 +3575,7 @@ void FMantleWeaponDocument::CheckRules(const FMantleWeaponDesc& D, TArray<FMantl
 	if (D.EquipStyle.bSet)
 	{
 		const FString& Style = D.EquipStyle.Value;
-		bool bKnownStyle = false;
-		for (const TCHAR* Name : GWeaponDocEquipStyleNames)
-		{
-			if (Style == Name)
-			{
-				bKnownStyle = true;
-				break;
-			}
-		}
-		if (!bKnownStyle)
+		if (!WeaponDocNameIn(GWeaponDocEquipStyleNames, Style))
 		{
 			TArray<FString> KnownStyles;
 			for (const TCHAR* Name : GWeaponDocEquipStyleNames)
@@ -3567,7 +3584,7 @@ void FMantleWeaponDocument::CheckRules(const FMantleWeaponDesc& D, TArray<FMantl
 			}
 			R.Add(TEXT("equipStyle"), TEXT("enum"), FString::Printf(TEXT("is %s: use one of %s"), *Style, *FString::Join(KnownStyles, TEXT(", "))));
 		}
-		else if (!Info.EquipStyles.Contains(Style))
+		else if (!WeaponDocHasName(Info.EquipStyles, Style))
 		{
 			R.Add(TEXT("equipStyle"), TEXT("mantle"), Info.EquipStyles.IsEmpty()
 				? FString::Printf(TEXT("a %s has no equip styles: drop equipStyle"), Hold)
@@ -3590,11 +3607,11 @@ void FMantleWeaponDocument::CheckRules(const FMantleWeaponDesc& D, TArray<FMantl
 		{
 			KnownStyles.Add(Name);
 		}
-		if (!KnownStyles.Contains(Style))
+		if (!WeaponDocHasName(KnownStyles, Style))
 		{
 			R.Add(TEXT("dodgeStyle"), TEXT("enum"), FString::Printf(TEXT("is %s: use one of %s"), *Style, *FString::Join(KnownStyles, TEXT(", "))));
 		}
-		else if (!Info.DodgeStyles.Contains(Style))
+		else if (!WeaponDocHasName(Info.DodgeStyles, Style))
 		{
 			R.Add(TEXT("dodgeStyle"), TEXT("mantle"), Info.DodgeStyles.IsEmpty()
 				? FString::Printf(TEXT("a %s has one dodge: drop dodgeStyle"), Hold)

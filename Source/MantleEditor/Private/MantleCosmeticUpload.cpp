@@ -92,7 +92,7 @@ void FMantleApiUploadTransport::Send(const FMantleUploadCallRequest& Request, FM
 		return;
 	case EMantleUploadCall::UploadScript:
 		{
-			// Raw UTF-8 text, as FMantleApiClient::UploadScript sends it.
+			// The API takes the script as raw UTF-8 text.
 			const FTCHARToUTF8 Utf8(*Request.Json);
 			const TArray<uint8> Source(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
 			FMantleApiClient::SendBytesAsync(TEXT("POST"), TEXT("/scripts?language=") + FGenericPlatformHttp::UrlEncode(Request.Language),

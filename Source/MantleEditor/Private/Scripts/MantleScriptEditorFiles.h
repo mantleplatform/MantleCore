@@ -12,9 +12,14 @@ public:
 	/**
 	 * Refreshes <ProjectDir>/ScriptTypes/{mantle.d.luau, mantle.d.ts, mantle.pyi,
 	 * mantle_api.json} from the plugin's copies (FMantleApiManifest::ResourceDirectory), and writes
-	 * <ProjectDir>/tsconfig.json if it doesn't exist yet. Returns the ScriptTypes directory written to.
+	 * <ProjectDir>/tsconfig.json when it doesn't exist yet or is still exactly what an older plugin wrote (TsConfigFor).
+	 * Returns the ScriptTypes directory written to.
 	 */
 	static FString RegenerateTypes();
+
+	/** The tsconfig.json a project should have: Mantle's own for an empty Existing or the unchanged file an older plugin wrote;
+	 *  otherwise Existing, which the creator edited. */
+	static FString TsConfigFor(const FString& Existing, const FString& TypesDirRelativeToProject);
 
 	/** Writes ScriptsRoot/.luaurc (strict mode, @Shared/@Server/@Client aliases) if it doesn't
 	 *  already exist. A creator's own .luaurc, once they have one, is never overwritten. */

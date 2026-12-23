@@ -95,7 +95,7 @@ namespace MantleStreamBudgetPrivate
 	}
 #endif
 
-	/** One row of the table in BP\gates\S8-A.budgets.md: Epic is what S0-M2 and S0-M34 measured, the rest are quarter steps. */
+	/** One graphics level's limits: Epic is what was measured, the rest are quarter steps. */
 	struct FLevelRow
 	{
 		int64 Instances;
@@ -445,6 +445,7 @@ FMantleBudgetMachine FMantleStreamBudget::CurrentMachine()
 		RHIGetTextureMemoryStats(Stats);
 		Machine.VideoBytes = Stats.DedicatedVideoMemory > 0 ? Stats.DedicatedVideoMemory : Stats.TotalGraphicsMemory;
 	}
+#if !UE_BUILD_SHIPPING
 	// A measuring aid, like -MantleBudgetScale: -MantleBudgetRamGB=16 -MantleBudgetVideoGB=8 runs the budget as Joshua's minimum PC would, on a bigger one.
 	double PretendGB = 0.0;
 	if (FParse::Value(FCommandLine::Get(), TEXT("MantleBudgetRamGB="), PretendGB) && PretendGB > 0.0)
@@ -456,6 +457,7 @@ FMantleBudgetMachine FMantleStreamBudget::CurrentMachine()
 	{
 		Machine.VideoBytes = static_cast<int64>(PretendGB * MantleStreamBudgetPrivate::GiB);
 	}
+#endif
 	Cached = Machine;
 	return Cached;
 }
@@ -466,7 +468,9 @@ FMantleBudgetLimits FMantleStreamBudget::CurrentLimits()
 	static const double CommandScale = []()
 	{
 		double Scale = 1.0;
+#if !UE_BUILD_SHIPPING
 		FParse::Value(FCommandLine::Get(), TEXT("MantleBudgetScale="), Scale);
+#endif
 		return FMath::Clamp(Scale, 0.001, 1.0);
 	}();
 	return LimitsFor(CurrentLevels(), CurrentMachine(), CommandScale);
@@ -503,10 +507,16 @@ int64 FMantleStreamBudget::NextTexturePool(const int64 Current, const int64 Want
 	return FMath::Max(MinTexturePoolBytes, Next / Step * Step);
 }
 
+namespace MantleStreamBudgetPrivate
+{
+	/** The pool size ApplyTexturePool last set, MB; -1 while the player's setting stands. Game thread. */
+	int32 GLastSetPoolMB = -1;
+}
+
 void FMantleStreamBudget::ApplyTexturePool(const int64 Bytes)
 {
 	check(IsInGameThread());
-	static int32 LastSetMB = -1;
+	int32& LastSetMB = MantleStreamBudgetPrivate::GLastSetPoolMB;
 	const int32 MB = static_cast<int32>(FMath::Clamp<int64>(Bytes / (1024 * 1024), 0, MAX_int32));
 	if (MB <= 0 || MB == LastSetMB)
 	{
@@ -519,6 +529,20 @@ void FMantleStreamBudget::ApplyTexturePool(const int64 Bytes)
 		PoolSize->Set(MB, ECVF_SetByCode);
 		LastSetMB = MB;
 	}
+}
+
+void FMantleStreamBudget::ReleaseTexturePool()
+{
+	check(IsInGameThread());
+	if (MantleStreamBudgetPrivate::GLastSetPoolMB < 0)
+	{
+		return;
+	}
+	if (IConsoleVariable* PoolSize = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Streaming.PoolSize")))
+	{
+		PoolSize->Unset(ECVF_SetByCode);
+	}
+	MantleStreamBudgetPrivate::GLastSetPoolMB = -1;
 }
 
 void FMantleStreamBudget::CurrentVideoMemory(int64& OutUsedBytes, int64& OutBudgetBytes)
@@ -544,6 +568,7 @@ void FMantleStreamBudget::CurrentVideoMemory(int64& OutUsedBytes, int64& OutBudg
 		OutUsedBytes = static_cast<int64>(Stats.UsedLocal);
 		OutBudgetBytes = static_cast<int64>(Stats.BudgetLocal);
 	}
+#if !UE_BUILD_SHIPPING
 	// -MantleBudgetVideoGB (CurrentMachine): a smaller card than this one, so its budget is no more than that.
 	const int64 Pretend = CurrentMachine().VideoBytes;
 	double PretendGB = 0.0;
@@ -551,6 +576,7 @@ void FMantleStreamBudget::CurrentVideoMemory(int64& OutUsedBytes, int64& OutBudg
 	{
 		OutBudgetBytes = FMath::Min(OutBudgetBytes, Pretend);
 	}
+#endif
 }
 
 double FMantleStreamBudget::CurrentProcessMemoryShare()

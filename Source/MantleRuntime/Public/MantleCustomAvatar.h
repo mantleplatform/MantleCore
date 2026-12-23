@@ -51,7 +51,7 @@ struct MANTLERUNTIME_API FMantleCustomCapsule
 
 	bool IsValid() const { return HalfHeight > 0.0f && Radius > 0.0f; }
 
-	/** half-height = height / 2, radius = narrower side / 2 capped at the half-height, both at least 15 cm (Fable, step 1). */
+	/** half-height = height / 2, radius = narrower side / 2 capped at the half-height, both at least 15 cm. */
 	static FMantleCustomCapsule Fit(const FVector3f& Min, const FVector3f& Max, float DriverHangs);
 
 	/**

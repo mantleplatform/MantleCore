@@ -441,7 +441,7 @@ bool FMantleUvBakeRenderTest::RunTest(const FString& Parameters)
 	FMantleGltfMaterialFlattener Flattener;
 	if (!Flattener.CanBakeTextures())
 	{
-		AddInfo(TEXT("No renderer (-nullrhi): the bake itself is not run."));
+		AddWarning(TEXT("SKIPPED, not passed: no renderer (-nullrhi), so the bake itself is not run."));
 		return true;
 	}
 	const FMantleGlbMesh Mesh = NewTwoSectionMesh();

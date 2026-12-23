@@ -518,13 +518,8 @@ bool FMantleEnvironmentReportsActorsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("held at partly cloudy, never left to change on its own"),
 		Place.Settings.Environment.Weather.IsSet() && *Place.Settings.Environment.Weather == EMantleWeatherState::PartlyCloudy);
 	TestTrue(TEXT("and the report says how to choose another"), DetailsOf(Coverage, MantleCoverageCategory::Sky, EOutcome::Approximated).Contains(TEXT("Mantle Place Settings")));
-	// A project whose default is an auto exposure shows the level that way, but an outdoor place (this level has a cloud) does not
-	// carry it: it is reported as dropped.
-	const bool bAutoProject = FMantleExposureProject::Current().bAuto;
-	TestEqual(TEXT("a volume that overrides nothing changes nothing, in a project with fixed exposure"),
-		CountOf(Coverage, MantleCoverageCategory::PostProcess, EOutcome::Info), static_cast<int64>(bAutoProject ? 0 : 1));
-	TestEqual(TEXT("and drops the default auto exposure in one with auto"),
-		CountOf(Coverage, MantleCoverageCategory::PostProcess, EOutcome::Dropped), static_cast<int64>(bAutoProject ? 1 : 0));
+	TestEqual(TEXT("a volume that overrides nothing changes nothing"), CountOf(Coverage, MantleCoverageCategory::PostProcess, EOutcome::Info), static_cast<int64>(1));
+	TestEqual(TEXT("and drops nothing"), CountOf(Coverage, MantleCoverageCategory::PostProcess, EOutcome::Dropped), static_cast<int64>(0));
 	TestEqual(TEXT("nothing of the volume is carried"), CountOf(Coverage, MantleCoverageCategory::PostProcess, EOutcome::Approximated), static_cast<int64>(0));
 	TestFalse(TEXT("so no exposure is written for an outdoor place, whatever the project"), Place.Settings.Environment.Exposure.IsSet());
 	TestFalse(TEXT("and it writes no saturation, bloom or tint"),
@@ -586,113 +581,56 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FMantleEnvironmentExposureForTest::RunTest(const FString& Parameters)
 {
-	// An auto-exposure project with the engine's own compensation of 1, and its legacy luminance range.
-	FMantleExposureProject Auto;
-	Auto.bAuto = true;
-	Auto.bExtendedRange = false;
-	Auto.EngineBias = 1.0;
-	FMantleExposureProject Fixed = Auto;
-	Fixed.bAuto = false;
-
+	// A project with the engine's own compensation of 1.
+	FMantleExposureProject Project;
+	Project.EngineBias = 1.0;
 	FMantleExposureSettings Out;
 	TArray<FString> Carried;
 	TArray<FString> Notes;
 
-	// No volume: the project's default.
-	TestTrue(TEXT("no volume in an auto project is an auto exposure"), FMantleEnvironmentExport::ExposureFor(nullptr, Auto, Out, Carried, Notes));
-	TestTrue(TEXT("auto"), Out.Mode == EMantleExposureMode::Auto);
-	TestEqual(TEXT("with no bias"), Out.Bias, 0.0);
-	TestFalse(TEXT("and no range"), Out.MinBrightness.IsSet() || Out.MaxBrightness.IsSet());
-	Carried.Reset();
-	TestFalse(TEXT("none in a fixed project is the game's own: nothing to write"), FMantleEnvironmentExport::ExposureFor(nullptr, Fixed, Out, Carried, Notes));
-	TestEqual(TEXT("and nothing carried"), Carried.Num(), 0);
+	FPostProcessSettings Settings;
+	TestFalse(TEXT("a volume that overrides nothing writes nothing"), FMantleEnvironmentExport::ExposureFor(Settings, Project, Out, Carried, Notes));
+	TestTrue(TEXT("and says nothing"), Carried.IsEmpty() && Notes.IsEmpty());
 
-	// The demo level's volume: a compensation of 0 and a minimum brightness of 0.5, nothing else about the metering.
-	FPostProcessSettings Demo;
-	Demo.bOverride_AutoExposureBias = true;
-	Demo.AutoExposureBias = 0.0f;
-	Demo.bOverride_AutoExposureMinBrightness = true;
-	Demo.AutoExposureMinBrightness = 0.5f;
-	Carried.Reset();
-	TestTrue(TEXT("the demo's volume is carried"), FMantleEnvironmentExport::ExposureFor(&Demo, Auto, Out, Carried, Notes));
-	TestTrue(TEXT("as auto, the project's default"), Out.Mode == EMantleExposureMode::Auto);
-	TestEqual(TEXT("with a bias of 0 less the project's 1"), Out.Bias, -1.0);
-	TestTrue(TEXT("its minimum brightness"), Out.MinBrightness.IsSet() && *Out.MinBrightness == 0.5);
-	TestFalse(TEXT("and no maximum: it did not override one"), Out.MaxBrightness.IsSet());
-	TestTrue(TEXT("saying so"), Carried.Num() == 1 && Carried[0].Contains(TEXT("auto")) && Carried[0].Contains(TEXT("bias -1")) && Carried[0].Contains(TEXT("min brightness 0.5")));
+	// Only the compensation is carried, relative to the project's; the range is named as left out.
+	Settings.bOverride_AutoExposureBias = true;
+	Settings.AutoExposureBias = 0.0f;
+	Settings.bOverride_AutoExposureMinBrightness = true;
+	Settings.AutoExposureMinBrightness = 0.5f;
+	TestTrue(TEXT("a compensation is carried"), FMantleEnvironmentExport::ExposureFor(Settings, Project, Out, Carried, Notes));
+	TestEqual(TEXT("as 0 less the project's 1"), Out.Bias, -1.0);
+	TestTrue(TEXT("with no mode or range"), Out.Mode == EMantleExposureMode::Fixed && !Out.MinBrightness.IsSet() && !Out.MaxBrightness.IsSet());
+	TestTrue(TEXT("saying so"), Carried.Num() == 1 && Carried[0].Contains(TEXT("bias -1 stops")));
+	TestTrue(TEXT("and that the range was left out"), Notes.Num() == 1 && Notes[0].Contains(TEXT("brightness range")));
 
-	// In a fixed project the same volume is a fixed exposure with a bias: the range is read only with auto.
-	Carried.Reset();
-	TestTrue(TEXT("in a fixed project the bias is still carried"), FMantleEnvironmentExport::ExposureFor(&Demo, Fixed, Out, Carried, Notes));
-	TestTrue(TEXT("as fixed"), Out.Mode == EMantleExposureMode::Fixed);
-	TestFalse(TEXT("with no range"), Out.MinBrightness.IsSet());
-
-	// An explicit method: histogram is auto even in a fixed project; manual is auto too, the game's camera metering for it.
-	FPostProcessSettings Metered;
-	Metered.bOverride_AutoExposureMethod = true;
-	Metered.AutoExposureMethod = EAutoExposureMethod::AEM_Histogram;
-	Carried.Reset();
-	TestTrue(TEXT("histogram metering in a fixed project is auto"), FMantleEnvironmentExport::ExposureFor(&Metered, Fixed, Out, Carried, Notes));
-	TestTrue(TEXT("auto"), Out.Mode == EMantleExposureMode::Auto);
-	Metered.AutoExposureMethod = EAutoExposureMethod::AEM_Manual;
+	// The project's own compensation is the game's own exposure.
+	Settings = FPostProcessSettings();
+	Settings.bOverride_AutoExposureBias = true;
+	Settings.AutoExposureBias = 1.0f;
 	Carried.Reset();
 	Notes.Reset();
-	// Manual metering: the game's auto exposure meters, so the camera (the default f/4, 1/60 s, ISO 100, physical camera on)
-	// adds nothing. With no compensation of its own it is the game's own exposure, carried as auto so the creator is told.
-	TestTrue(TEXT("manual metering with no compensation is reported"), FMantleEnvironmentExport::ExposureFor(&Metered, Auto, Out, Carried, Notes));
-	TestTrue(TEXT("as auto"), Out.Mode == EMantleExposureMode::Auto);
-	TestEqual(TEXT("with no bias"), Out.Bias, 0.0);
-	TestTrue(TEXT("saying the game meters"), Carried.Num() == 1 && Carried[0].Contains(TEXT("auto exposure")));
-	TestEqual(TEXT("and nothing clamped"), Notes.Num(), 0);
-	// With one, only the compensation is carried (relative to the project's 1), whether the physical camera is on or off.
-	Metered.bOverride_AutoExposureBias = true;
-	Metered.AutoExposureBias = 2.0f;
-	for (const uint8 bPhysicalCamera : { uint8(1), uint8(0) })
-	{
-		Metered.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
-		Metered.AutoExposureApplyPhysicalCameraExposure = bPhysicalCamera;
-		Carried.Reset();
-		Notes.Reset();
-		TestTrue(TEXT("manual metering with a compensation is carried"), FMantleEnvironmentExport::ExposureFor(&Metered, Auto, Out, Carried, Notes));
-		TestTrue(TEXT("as auto"), Out.Mode == EMantleExposureMode::Auto);
-		TestEqual(TEXT("as its compensation less the project's, the camera left out"), Out.Bias, 1.0);
-		TestTrue(TEXT("saying the game meters"), Carried.Num() == 1 && Carried[0].Contains(TEXT("auto exposure")) && Carried[0].Contains(TEXT("bias +1")));
-		TestEqual(TEXT("with no clamp"), Notes.Num(), 0);
-	}
-	Metered.bOverride_AutoExposureBias = false;
-	Metered.bOverride_AutoExposureApplyPhysicalCameraExposure = false;
-	Metered.AutoExposureMethod = EAutoExposureMethod::AEM_Basic;
-	Carried.Reset();
-	TestTrue(TEXT("basic metering is auto"), FMantleEnvironmentExport::ExposureFor(&Metered, Auto, Out, Carried, Notes));
-	TestTrue(TEXT("saying it was carried as histogram"), Carried.Num() == 1 && Carried[0].Contains(TEXT("histogram")));
+	TestFalse(TEXT("the project's own compensation writes nothing"), FMantleEnvironmentExport::ExposureFor(Settings, Project, Out, Carried, Notes));
+
+	// Manual metering: the game's camera meters for itself, so the creator is told; the compensation still travels.
+	Settings.AutoExposureBias = 2.0f;
+	Settings.bOverride_AutoExposureMethod = true;
+	Settings.AutoExposureMethod = EAutoExposureMethod::AEM_Manual;
+	TestTrue(TEXT("a manual volume's compensation is carried"), FMantleEnvironmentExport::ExposureFor(Settings, Project, Out, Carried, Notes));
+	TestEqual(TEXT("the camera left out"), Out.Bias, 1.0);
+	TestTrue(TEXT("saying the metering was not"), Notes.Num() == 1 && Notes[0].Contains(TEXT("Metering Mode")));
+	Settings.AutoExposureMethod = EAutoExposureMethod::AEM_Histogram;
+	Notes.Reset();
+	FMantleEnvironmentExport::ExposureFor(Settings, Project, Out, Carried, Notes);
+	TestEqual(TEXT("histogram metering is the game's own: nothing to say"), Notes.Num(), 0);
 
 	// A compensation past the place's range is clamped, and says so.
-	FPostProcessSettings Bright;
-	Bright.bOverride_AutoExposureBias = true;
-	Bright.AutoExposureBias = 9.0f;
+	Settings = FPostProcessSettings();
+	Settings.bOverride_AutoExposureBias = true;
+	Settings.AutoExposureBias = 9.0f;
 	Carried.Reset();
-	Notes.Reset();
-	TestTrue(TEXT("a very bright volume is carried"), FMantleEnvironmentExport::ExposureFor(&Bright, Fixed, Out, Carried, Notes));
+	TestTrue(TEXT("a very bright volume is carried"), FMantleEnvironmentExport::ExposureFor(Settings, Project, Out, Carried, Notes));
 	TestEqual(TEXT("at the largest bias"), Out.Bias, MantleEnvironmentDefaults::MaxExposureBias);
-	TestTrue(TEXT("with a note"), Notes.Num() == 1 && Notes[0].Contains(TEXT("clamped")));
-
-	// A range the wrong way round, and one in EV100.
-	FPostProcessSettings Backwards;
-	Backwards.bOverride_AutoExposureMinBrightness = true;
-	Backwards.AutoExposureMinBrightness = 6.0f;
-	Backwards.bOverride_AutoExposureMaxBrightness = true;
-	Backwards.AutoExposureMaxBrightness = 2.0f;
-	Carried.Reset();
-	Notes.Reset();
-	TestTrue(TEXT("a backwards range is carried"), FMantleEnvironmentExport::ExposureFor(&Backwards, Auto, Out, Carried, Notes));
-	TestTrue(TEXT("with its maximum raised to its minimum"), Out.MinBrightness.IsSet() && Out.MaxBrightness.IsSet() && *Out.MaxBrightness == *Out.MinBrightness);
-	FMantleExposureProject Extended = Auto;
-	Extended.bExtendedRange = true;
-	Carried.Reset();
-	Notes.Reset();
-	TestTrue(TEXT("a project counting in EV100 is still auto"), FMantleEnvironmentExport::ExposureFor(&Backwards, Extended, Out, Carried, Notes));
-	TestFalse(TEXT("but the range, in other units, is not carried"), Out.MinBrightness.IsSet() || Out.MaxBrightness.IsSet());
-	TestTrue(TEXT("and says so"), Notes.Num() == 1 && Notes[0].Contains(TEXT("EV100")));
+	TestTrue(TEXT("saying it was clamped"), Carried.Num() == 1 && Carried[0].Contains(TEXT("clamped")));
 	return true;
 }
 
@@ -1418,18 +1356,12 @@ bool FMantleEnvironmentOutdoorDropsExposureTest::RunTest(const FString& Paramete
 	}
 	const FMantleExposureProject Project = FMantleExposureProject::Current();
 
-	// No volume: in a project with automatic exposure the editor shows the level that way, and an outdoor place does not carry it.
+	// No volume: the exposure is the game's own, and there is nothing to report.
 	{
 		FMantleCoverage Coverage;
 		FMantleEnvironmentExport::Apply(Test.World, Level.IdByActor, Level.Place, Coverage);
 		TestFalse(TEXT("an outdoor level with no volume writes no exposure"), Level.Place.Settings.Environment.Exposure.IsSet());
-		const FString Dropped = DetailsOf(Coverage, MantleCoverageCategory::PostProcess, EOutcome::Dropped);
-		TestEqual(TEXT("and says so once if the project's exposure is automatic"), CountOf(Coverage, MantleCoverageCategory::PostProcess, EOutcome::Dropped), static_cast<int64>(Project.bAuto ? 1 : 0));
-		if (Project.bAuto)
-		{
-			TestTrue(TEXT("saying Mantle supplies its own and where to set one"),
-				Dropped.Contains(TEXT("Mantle supplies its own exposure")) && Dropped.Contains(TEXT("Mantle Place Settings")) && Dropped.Contains(TEXT("Environment.ExposureBias")));
-		}
+		TestEqual(TEXT("and reports none"), CountOf(Coverage, MantleCoverageCategory::PostProcess, EOutcome::Dropped), static_cast<int64>(0));
 	}
 
 	// A volume with an exposure of its own, 1.5 stops over the project's: left out as well.
@@ -1519,6 +1451,7 @@ bool FMantleEnvironmentInteriorKeepsExposureTest::RunTest(const FString& Paramet
 		TestEqual(TEXT("the volume is approximated: its look was carried"), CountOf(Coverage, MantleCoverageCategory::PostProcess, EOutcome::Approximated), static_cast<int64>(1));
 		const FString Json = FMantlePlaceExporter::ToJson(Place);
 		TestTrue(TEXT("the file writes the exposure"), Json.Contains(TEXT("\"exposure\"")));
+		TestFalse(TEXT("with no brightness range"), Json.Contains(TEXT("minBrightness")) || Json.Contains(TEXT("maxBrightness")));
 	}
 
 	// A level with a sun that Mantle Place Settings makes indoor keeps its exposure too.
@@ -1810,7 +1743,7 @@ bool FMantleEnvironmentExposureAndSunFieldsTest::RunTest(const FString& Paramete
 	Settings->bSetExposure = false;
 	TestFalse(TEXT("turned off, a value is not written"), Settings->MakeEnvironmentSettings().Exposure.IsSet());
 
-	// Importing a place: a fixed bias fills the field; an automatic exposure, which the field cannot say, leaves it off.
+	// Importing a place: the bias fills the field, whatever mode an older file names; a mode alone does nothing.
 	FMantleEnvironmentSettings FromFile;
 	FMantleExposureSettings Fixed;
 	Fixed.Bias = -2.0;
@@ -1821,7 +1754,11 @@ bool FMantleEnvironmentExposureAndSunFieldsTest::RunTest(const FString& Paramete
 	Auto.Mode = EMantleExposureMode::Auto;
 	FromFile.Exposure = Auto;
 	Settings->SetEnvironmentFrom(FromFile);
-	TestFalse(TEXT("an automatic exposure does not"), Settings->bSetExposure);
+	TestFalse(TEXT("an automatic exposure with no bias does not"), Settings->bSetExposure);
+	Auto.Bias = 1.5;
+	FromFile.Exposure = Auto;
+	Settings->SetEnvironmentFrom(FromFile);
+	TestTrue(TEXT("one with a bias keeps it"), Settings->bSetExposure && Settings->Exposure == 1.5);
 
 	// The fields' ranges and tooltips, in plain words.
 	const FProperty* Exposure = AMantlePlaceSettingsActor::StaticClass()->FindPropertyByName(TEXT("Exposure"));

@@ -49,6 +49,23 @@ namespace MantlePhysicsMaterialPrivate
 	};
 	static_assert(static_cast<int32>(UE_ARRAY_COUNT(GPresets)) == MantlePhysicsMaterialCount, "one preset per EMantlePhysicsMaterial");
 
+	/** Everything of From's look and collision but its mesh, which is set first: materials, shadow, draw distance (0 never culls) and responses. */
+	void CopyLook(const UStaticMeshComponent& From, UStaticMeshComponent& To)
+	{
+		for (int32 Slot = 0; Slot < From.GetNumOverrideMaterials(); ++Slot)
+		{
+			if (UMaterialInterface* Material = From.OverrideMaterials[Slot])
+			{
+				To.SetMaterial(Slot, Material);
+			}
+		}
+		To.SetCastShadow(From.CastShadow);
+		To.SetCullDistance(From.LDMaxDrawDistance);
+		To.SetCollisionProfileName(UCollisionProfile::CustomCollisionProfileName);
+		To.SetCollisionEnabled(From.GetCollisionEnabled());
+		To.SetCollisionResponseToChannels(From.GetCollisionResponseToChannels());
+	}
+
 	int32 PresetIndex(EMantlePhysicsMaterial Material)
 	{
 		const int32 Index = static_cast<int32>(Material);
@@ -276,24 +293,13 @@ void AMantlePhysicsProp::InitAsCopyOf(const AMantlePhysicsProp& Source, const FS
 	// Scale first: a mass computed from the collision is computed at the scale the body is made at.
 	SetActorScale3D(Source.GetActorScale3D());
 	To->SetStaticMesh(From->GetStaticMesh());
-	for (int32 Slot = 0; Slot < From->GetNumOverrideMaterials(); ++Slot)
-	{
-		if (UMaterialInterface* Material = From->OverrideMaterials[Slot])
-		{
-			To->SetMaterial(Slot, Material);
-		}
-	}
-	To->SetCastShadow(From->CastShadow);
-	To->SetCullDistance(From->LDMaxDrawDistance);
-	To->SetCollisionProfileName(UCollisionProfile::CustomCollisionProfileName);
-	To->SetCollisionEnabled(From->GetCollisionEnabled());
-	To->SetCollisionResponseToChannels(From->GetCollisionResponseToChannels());
+	MantlePhysicsMaterialPrivate::CopyLook(*From, *To);
 	SetActorHiddenInGame(Source.IsHidden());
 	bGrabbable = Source.bGrabbable;
 
 	// As Source is now: simulating, or anchored (a Source still waiting for its ground or its mesh is going to simulate).
 	FMantlePhysicsProps Copy = Source.Physics;
-	Copy.bSimulate = Source.IsSimulating() || ((Source.bWaitingForGround || Source.bWaitingForMesh) && Source.Physics.bSimulate);
+	Copy.bSimulate = !Source.IsAnchored();
 	if (From->GetStaticMesh())
 	{
 		InitFromPlace(InEntityId, Copy);
@@ -331,7 +337,8 @@ void AMantlePhysicsProp::MeshArrived()
 
 void AMantlePhysicsProp::BeginSimulation(const bool bWaitForGround)
 {
-	if (GetAttachParentActor())
+	// A script that anchored (or attached) the prop while it waited for its mesh keeps it: it is neither detached nor started.
+	if (!WantedAnchored.Get(false) && GetAttachParentActor())
 	{
 		DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
 	}
@@ -343,14 +350,16 @@ void AMantlePhysicsProp::BeginSimulation(const bool bWaitForGround)
 		UE_LOG(LogMantle, Log, TEXT("MANTLE_PHYSICS_PROP entity=%s simulate=0 waiting_for_mesh=1"), *EntityId);
 		return;
 	}
+	const bool bSimulate = !WantedAnchored.Get(!Physics.bSimulate);
+	WantedAnchored.Reset();
 	UStaticMeshComponent* Component = GetStaticMeshComponent();
-	if (Component && Physics.bSimulate && bWaitForGround)
+	if (Component && bSimulate && bWaitForGround)
 	{
 		// Held where it stands; the tick starts it once its ground does.
 		bWaitingForGround = true;
 		SetActorTickEnabled(true);
 	}
-	else if (Component && Physics.bSimulate)
+	else if (Component && bSimulate)
 	{
 		Component->SetSimulatePhysics(true);
 	}
@@ -391,6 +400,12 @@ void AMantlePhysicsProp::UpdateGroundWait()
 	{
 		SetActorTickEnabled(false);
 	}
+	const bool bAnchored = WantedAnchored.Get(false);
+	WantedAnchored.Reset();
+	if (bAnchored)
+	{
+		return;
+	}
 	Component->SetSimulatePhysics(true);
 	UE_LOG(LogMantle, Log, TEXT("MANTLE_PHYSICS_PROP entity=%s simulate=1 its solid cells stand: started at (%.0f, %.0f, %.0f)"), *EntityId, GetActorLocation().X, GetActorLocation().Y, GetActorLocation().Z);
 }
@@ -420,19 +435,7 @@ bool AMantlePhysicsProp::AdoptPlaceholder(AActor* Placeholder)
 	{
 		To->RecreatePhysicsState();
 	}
-	for (int32 Slot = 0; Slot < From->GetNumOverrideMaterials(); ++Slot)
-	{
-		if (UMaterialInterface* Material = From->OverrideMaterials[Slot])
-		{
-			To->SetMaterial(Slot, Material);
-		}
-	}
-	To->SetCastShadow(From->CastShadow);
-	// The place's drawDistance, as the placeholder was built with it (0, never culled, when it has none).
-	To->SetCullDistance(From->LDMaxDrawDistance);
-	To->SetCollisionProfileName(UCollisionProfile::CustomCollisionProfileName);
-	To->SetCollisionEnabled(From->GetCollisionEnabled());
-	To->SetCollisionResponseToChannels(From->GetCollisionResponseToChannels());
+	MantlePhysicsMaterialPrivate::CopyLook(*From, *To);
 	SetActorHiddenInGame(Placeholder->IsHidden());
 	ApplyBodySettings(To, Physics);
 
@@ -484,18 +487,7 @@ AStaticMeshActor* AMantlePhysicsProp::SpawnPlainCopy(UWorld& World, const UStati
 	}
 	To->SetMobility(EComponentMobility::Movable);
 	To->SetStaticMesh(From.GetStaticMesh());
-	for (int32 Slot = 0; Slot < From.GetNumOverrideMaterials(); ++Slot)
-	{
-		if (UMaterialInterface* Material = From.OverrideMaterials[Slot])
-		{
-			To->SetMaterial(Slot, Material);
-		}
-	}
-	To->SetCastShadow(From.CastShadow);
-	To->SetCullDistance(From.LDMaxDrawDistance);
-	To->SetCollisionProfileName(UCollisionProfile::CustomCollisionProfileName);
-	To->SetCollisionEnabled(From.GetCollisionEnabled());
-	To->SetCollisionResponseToChannels(From.GetCollisionResponseToChannels());
+	MantlePhysicsMaterialPrivate::CopyLook(From, *To);
 	Copy->SetActorScale3D(Transform.GetScale3D());
 	return Copy;
 }
@@ -625,9 +617,20 @@ bool AMantlePhysicsProp::IsSimulating() const
 	return Component && Component->IsSimulatingPhysics();
 }
 
+bool AMantlePhysicsProp::IsAnchored() const
+{
+	return (bWaitingForMesh || bWaitingForGround) ? WantedAnchored.Get(!Physics.bSimulate) : !IsSimulating();
+}
+
 void AMantlePhysicsProp::SetAnchored(bool bAnchored)
 {
 	UStaticMeshComponent* Component = GetStaticMeshComponent();
+	if (Component && (bWaitingForMesh || bWaitingForGround))
+	{
+		// No body to hold or let go yet: kept for when the wait ends.
+		WantedAnchored = bAnchored;
+		return;
+	}
 	if (!Component || bAnchored == !IsSimulating())
 	{
 		return;
@@ -747,6 +750,7 @@ void AMantlePhysicsProp::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME_CONDITION(AMantlePhysicsProp, EntityId, COND_InitialOnly);
 	DOREPLIFETIME(AMantlePhysicsProp, PhysicsMaterial);
+	DOREPLIFETIME(AMantlePhysicsProp, bGrabbable);
 	// Sent with the entity id, in the same first state, so a copy has its settings when it adopts (OnRep_EntityId runs once the whole state is in).
 	DOREPLIFETIME_CONDITION(AMantlePhysicsProp, ReplicatedSettings, COND_InitialOnly);
 }

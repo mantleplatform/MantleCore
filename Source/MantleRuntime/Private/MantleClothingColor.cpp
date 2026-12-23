@@ -73,34 +73,3 @@ bool MantleClothingColor::ValidateColors(const TConstArrayView<FMantleClothingCo
 	}
 	return true;
 }
-
-FLinearColor MantleClothingColor::Apply(const FLinearColor& Albedo, const FVector3f& Mask,
-	const TConstArrayView<FMantleClothingColorRegion> Regions, const TConstArrayView<FMantleClothingColor> Colors)
-{
-	float TotalWeight = 0.0f;
-	FLinearColor Dye = FLinearColor::Black;
-	const float Luminance = FMath::Max(0.0f, Albedo.R * 0.2126f + Albedo.G * 0.7152f + Albedo.B * 0.0722f);
-	for (const FMantleClothingColorRegion& Region : Regions)
-	{
-		const FMantleClothingColor* Override = Colors.FindByPredicate([&Region](const FMantleClothingColor& Color) { return Color.RegionId == Region.Id; });
-		if (!Override || Region.Channel > 2 || !FMath::IsFinite(Region.ReferenceLuminance) || Region.ReferenceLuminance < MinReferenceLuminance)
-		{
-			continue;
-		}
-		const float Channel = Mask[Region.Channel];
-		const float Weight = FMath::IsFinite(Channel) ? FMath::Clamp(Channel, 0.0f, 1.0f) : 0.0f;
-		Dye += FLinearColor::FromSRGBColor(Override->Color) * (Luminance / Region.ReferenceLuminance * Weight);
-		TotalWeight += Weight;
-	}
-	if (TotalWeight <= 0.0f)
-	{
-		return Albedo;
-	}
-	const float Normalization = FMath::Max(1.0f, TotalWeight);
-	FLinearColor Result = Albedo * (1.0f - FMath::Min(TotalWeight, 1.0f)) + Dye / Normalization;
-	Result.R = FMath::Clamp(Result.R, 0.0f, 1.0f);
-	Result.G = FMath::Clamp(Result.G, 0.0f, 1.0f);
-	Result.B = FMath::Clamp(Result.B, 0.0f, 1.0f);
-	Result.A = Albedo.A;
-	return Result;
-}

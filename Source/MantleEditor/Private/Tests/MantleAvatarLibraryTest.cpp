@@ -768,7 +768,7 @@ bool FMantleBulkOutfitFitBodiesTest::RunTest(const FString& Parameters)
 	const FMantleAvatarContract* Contract = FMantleAvatarContract::Get();
 	if (!Contract)
 	{
-		AddWarning(TEXT("The avatar contract is not available; skipped"));
+		AddWarning(TEXT("SKIPPED, not passed: the avatar contract is not available"));
 		return true;
 	}
 	const auto BulkDraftOf = [this](const FString& Path, FMantleCosmeticDraft& OutDraft)
@@ -799,7 +799,7 @@ bool FMantleBulkOutfitFitBodiesTest::RunTest(const FString& Parameters)
 	}
 	else
 	{
-		AddWarning(TEXT("The OA_ Outfit is not in this project; that case is skipped"));
+		AddWarning(TEXT("SKIPPED, not passed: the OA_ Outfit is not in this project"));
 	}
 
 	// A plain skinned shirt is not a parametric Outfit: its sizes come from the standard-body route at check time (PrepareWrapped), not

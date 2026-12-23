@@ -1,8 +1,9 @@
 // Copyright Joshua Eger. All Rights Reserved.
 // The Scatter place entity's generator. One fixed, seeded CPU scatter, driven by
 // a closed parameter set (seed, half extent, density, scale range, alignment and tilt, weighted meshes)
-// and generated on each client into instanced static meshes (AMantleScatterVolume, MantleScatterVolume.h).
-// Visual only: no collision, nothing replicated, nothing on a dedicated server.
+// and generated on each machine into instanced static meshes (AMantleScatterVolume, MantleScatterVolume.h).
+// Nothing is replicated. Visual only by default, and then a dedicated server builds nothing; with collision on, every machine
+// builds the same blocking instances, the server included.
 //
 // Plain C++, not the engine's PCG plugin: Mantle.uproject allows PCG in the Editor target only, so the
 // shipped client has no PCG to run. It lives in MantleCore because the creator's editor previews a
@@ -17,6 +18,7 @@
 
 #include "CoreMinimal.h"
 #include "MantlePlaceLimits.h"
+#include <atomic>
 
 #include "MantleScatter.generated.h"
 
@@ -191,6 +193,8 @@ struct FMantleScatterGround
 /** The ground under (X, Y) millimeters in the scatter's own space; false where there is none (a hole, off every Terrain). */
 using FMantleScatterGroundFn = TFunction<bool(int64 XMm, int64 YMm, FMantleScatterGround& Out)>;
 
+struct FMantleScatterInstance;
+
 /** What a Generate call adds to the parameters. */
 struct FMantleScatterGenerateOptions
 {
@@ -199,6 +203,12 @@ struct FMantleScatterGenerateOptions
 
 	/** Only the first this many of the scatter's instance streams are generated (-1: all): the Foliage tier's prefix, so a lower tier is a subset of a higher one. */
 	int64 MaxCandidates = -1;
+
+	/** When set and it turns true, a cell read stops early and what it gave is thrown away (the component that asked for it is gone). */
+	const std::atomic<bool>* Canceled = nullptr;
+
+	/** GenerateInBox only: called with each instance it keeps; true ends the read there (a caller that lists no more than so many). */
+	TFunction<bool(const FMantleScatterInstance&)> StopAfter;
 };
 
 /**

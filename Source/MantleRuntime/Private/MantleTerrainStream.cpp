@@ -469,11 +469,16 @@ void UMantleTerrainStreamComponent::StepStream(const TArray<FVector>& WorldViews
 		}
 	}
 
+	// A self-check for development builds; a player's game does not walk its terrain every second.
+#if UE_BUILD_SHIPPING
+	(void)bSwapped;
+#else
 	if (bSwapped || Now - LastAuditSeconds >= AuditSeconds)
 	{
 		LastAuditSeconds = Now;
 		Audit();
 	}
+#endif
 }
 
 void UMantleTerrainStreamComponent::StartBuild(const int32 Index)
@@ -620,7 +625,7 @@ void UMantleTerrainStreamComponent::Fail(const int32 Index, const FString& Why)
 	}
 	++Stats.FailedNow;
 	const FIntPoint Coord = Grid.CoordOf(Index);
-	UE_LOG(LogMantle, Warning, TEXT("MANTLE_TERRAIN_STREAM FAIL terrain=%s chunk=%d,%d: %s (the far chunk stays; nothing stands there)"), *TerrainName, Coord.X, Coord.Y, *Why);
+	UE_LOG(LogMantle, Warning, TEXT("MANTLE_TERRAIN_STREAM FAIL terrain=%s chunk=%d,%d: %s (the far chunk stays; the ground still blocks)"), *TerrainName, Coord.X, Coord.Y, *Why);
 }
 
 int32 UMantleTerrainStreamComponent::GetMadeCount() const

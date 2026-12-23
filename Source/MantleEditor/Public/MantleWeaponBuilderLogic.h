@@ -101,6 +101,10 @@ namespace MantleWeaponBuilderLogic
 	 *  no charge, so the panel hides those rows and the export writes none. */
 	MANTLEEDITOR_API bool IsBattleMage(const UMantleWeaponSource& Source);
 
+	/** The Melee key gives the source the plain weapon strike (the document's strike): it has no melee of its own. A gun, a staff that does not fight, a
+	 *  consumable or a usable item. */
+	MANTLEEDITOR_API bool HasStrike(const UMantleWeaponSource& Source);
+
 	/** Round 4 step 6: the draw styles and the dodge styles the panel offers the source now, the default first: the hold's x-equipStyles / x-dodgeStyles,
 	 *  except that a hold which ties them to a stance (x-withStance: a two-handed sword's, to the longsword) offers none until the source is in it. */
 	MANTLEEDITOR_API TArray<FString> OfferedEquipStyles(const UMantleWeaponSource& Source);

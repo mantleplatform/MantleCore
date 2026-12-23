@@ -104,7 +104,7 @@ struct FMantleTerrainBuildParams
 	/**
 	 * FMantleTerrainSpawn builds only the far ground: each chunk is its lowest detail level alone (the one a chunk is drawn at furthest away, the same vertices and the same skirts),
 	 * with no shadow, as a component of its own. A player's machine that streams the place (FMantleTerrainStream) draws this everywhere and swaps a chunk for its
-	 * full version (every LOD, shadows) while the player is near. The ground's collision is the height-field blocks, whatever a chunk draws. Ignored by BuildChunks and BuildOneChunk.
+	 * full version (every LOD, shadows) while the player is near. The ground's collision is the height-field blocks, whatever a chunk draws. Ignored by BuildOneChunk.
 	 */
 	bool bFarOnly = false;
 
@@ -244,15 +244,11 @@ public:
 	static void BuildChunkDescription(const FMantleHeightfield& Field, const FIntPoint& First, const FIntPoint& Last,
 		int32 Step, float SkirtDepth, const bool (&bSkirts)[4], FMeshDescription& Out, const FMantleTerrainHoleGrid* Holes = nullptr, const FMantleTerrainEdgeNeighbors* Edges = nullptr);
 
-	/** Every chunk's mesh. False, with the reason (and nothing in Out), when the heightfield is unusable or a mesh fails. */
-	static bool BuildChunks(const FMantleHeightfield& Field, const FMantleTerrainBuildParams& Params,
-		TArray<FMantleTerrainChunk>& Out, FString* OutError = nullptr);
-
 	/** Whether the heightfield can be built into a terrain at all: its size, its sample count, its spacing and its scale. */
 	static bool IsUsableHeightfield(const FMantleHeightfield& Field);
 
 	/**
-	 * One chunk's mesh, collision cooked: the unit BuildChunks and a staged Spawn (FMantleTerrainSpawn) are made of.
+	 * One chunk's mesh, a picture only (the ground's collision is FMantleTerrainCollision's height-field blocks): the unit a staged Spawn (FMantleTerrainSpawn) is made of.
 	 * Chunk (ChunkX, ChunkY) of the heightfield's grid goes to OutChunk, and its LOD 0 vertices are added to InOutVertices.
 	 * A chunk that is all hole has no mesh: true with bOutEmpty set. False, with the reason, when the mesh fails. Game thread.
 	 */
@@ -343,7 +339,7 @@ public:
 
 /**
  * FMantleTerrainBuilder::Spawn in steps: Begin makes the actor and its root, each Step builds one chunk (the unit that
- * costs, tens of milliseconds for 128 quads with five LODs and cooked collision) and puts it on the actor, so a big
+ * costs, tens of milliseconds for 128 quads with five LODs) and puts it on the actor, so a big
  * terrain is many short frames instead of one of seconds. Spawn is Begin and Steps until done.
  *
  * Until it is finished the actor holds only the chunks so far. Dropping the object before then destroys the actor.
@@ -407,7 +403,7 @@ private:
 	bool bStatic = false;
 	int32 ChunksX = 0;
 	int32 ChunksY = 0;
-	/** The next chunk, in the order BuildChunks takes them: X fastest. */
+	/** The next chunk, X fastest. */
 	int32 Next = 0;
 	/** Collision blocks made so far, and the bytes their shapes hold. */
 	int32 Blocks = 0;

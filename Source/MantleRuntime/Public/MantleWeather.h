@@ -171,7 +171,7 @@ struct MANTLERUNTIME_API FMantleWeatherLook
 
 	/**
 	 * 0-1: how much of the cloud material's own lightning brightness a flash of this strength
-	 * (UMantleEnvironmentSubsystem::GetLightningFlash, which overlapping strikes can push past 1)
+	 * (UMantleEnvironmentSubsystem's flash, which overlapping strikes can push past 1)
 	 * shows.
 	 */
 	static float CloudLightningScale(double Flash);

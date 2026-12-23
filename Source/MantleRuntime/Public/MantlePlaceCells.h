@@ -81,8 +81,8 @@ struct FMantleCellContent
 };
 
 /**
- * Cells (stage 1 of large places): a place file may hold its scenery in cell files, listed by one cell index, instead of in its own
- * "entities" (contract: D:\Mantle\Untracked\local\build-plan\contracts\cells-format.md).
+ * Cells (large places): a place file may hold its scenery in cell files, listed by one cell index, instead of in its own
+ * "entities".
  *
  * This is the reading side: the two containers (MCI1 and MCF1), the cell index, a cell file's entities, and the merge that puts the
  * cells' entities into the place. FMantleCellLoader downloads the files and runs these; the parser reads the place's "cells" key.
@@ -150,12 +150,6 @@ public:
 
 	/** The checks Merge makes before it changes anything: each cell's counts against the index's, and one id space across the place and its cells. False with the errors. */
 	static bool Validate(const FMantlePlace& Place, const FMantleCellIndex& Index, const TArray<FMantleCellContent>& Contents, TArray<FMantleParseError>& OutErrors);
-
-	/**
-	 * A place that streams its cells (stage 2) is built from its root alone, but its assets are still prepared for every entity the cells hold (until assets
-	 * follow the cells too). OutPlace is Root followed by copies of every cell's entities, after the same checks as Merge; Root and Contents are unchanged.
-	 */
-	static bool AssembleForAssets(const FMantlePlace& Root, const FMantleCellIndex& Index, const TArray<FMantleCellContent>& Contents, FMantlePlace& OutPlace, TArray<FMantleParseError>& OutErrors);
 
 	/**
 	 * Copies of every cell entity with its list of instances emptied, in cell order: what a standalone game retains beside its root so that the script world makes a record for each

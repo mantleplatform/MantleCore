@@ -250,7 +250,7 @@ namespace MantleCollisionOnlyMeshTestPrivate
 		}
 		else
 		{
-			Test.AddInfo(Where + TEXT(": this run renders nothing (-nullrhi), so no scene proxy is made for anything; run with a GPU to check the hidden ones have none while drawn ones do"));
+			Test.AddInfo(Where + TEXT(": [MantleSkip] this run renders nothing (-nullrhi), so no scene proxy is made for anything; run with a GPU to check the hidden ones have none while drawn ones do"));
 		}
 		Test.TestFalse(Where + TEXT(": the shown cube is not hidden"), Shown->bHiddenInGame);
 		Test.TestTrue(Where + TEXT(": the shown cube casts a shadow"), Shown->CastShadow);

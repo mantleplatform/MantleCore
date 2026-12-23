@@ -882,3 +882,15 @@ whole-collection costs; allocator backend, callback ordering and every charge ar
       statement past 32000 types in one VM raises RuntimeError. Every other
       type is made natively while the VM starts.
     Covered by MantlePocketPySandboxTest.cpp (Mantle.Script.PythonSandbox).
+
+39. What every script shares is read-only to scripts, marked "Mantle:" in
+    pocketpy.c and pocketpy.h. All Python scripts of a world run in one VM, so
+    `builtins.require = mine`, `del math.pi` or `list.append = mine` in one
+    script changed every other one.
+    - New callback flag `shared_readonly`, off by default. Once the host sets
+      it, setattr, delattr, `x.a = b`, `del x.a` and writes through __dict__
+      raise TypeError on a registered module, and on a type that is built in or
+      belongs to one. A script's own modules are never registered, so its
+      modules, classes and objects are as writable as before.
+    - Native py_setdict calls are not checked.
+    Covered by Mantle.Script.PythonSandbox.ScriptsCannotChangeWhatOthersUse.

@@ -24,7 +24,7 @@ struct FMantleSkyLightState
 /**
  * The shared time of day: pure maths, no world and no state beyond three numbers.
  *
- *     hour = wrap24(StartHour + serverSeconds * TimeScale * 24 / DayLengthSeconds)
+ *     hour = wrap24(StartHour + serverSeconds * 24 / DayLengthSeconds)
  *
  * serverSeconds is the synced server time every client already has (the script host's
  * ServerNow(), the same value as Time.Now), so nothing replicates for the clock and a late
@@ -38,10 +38,9 @@ struct FMantleSkyLightState
 struct MANTLERUNTIME_API FMantleSkyClock
 {
 	double StartHour = MantleEnvironmentDefaults::StartHour;
-	double TimeScale = 1.0;
 	double DayLengthSeconds = MantleEnvironmentDefaults::DayLengthSeconds;
 
-	/** Game hours per real second: 24 / DayLengthSeconds, times TimeScale. */
+	/** Game hours per real second: 24 / DayLengthSeconds. */
 	double HoursPerSecond() const;
 
 	/** Hour wrapped into [0, 24), negative hours included. */

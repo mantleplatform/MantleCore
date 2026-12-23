@@ -291,7 +291,7 @@ bool FMantleMeshNaniteFileRoundTripTest::RunTest(const FString& Parameters)
 
 	if (!NaniteBuilds())
 	{
-		AddInfo(TEXT("skipped: this editor builds no Nanite data (started without a graphics device)"));
+		AddWarning(TEXT("SKIPPED, not passed: this editor builds no Nanite data (started without a graphics device)"));
 		return true;
 	}
 
@@ -371,7 +371,7 @@ bool FMantleMeshNaniteBakeTest::RunTest(const FString& Parameters)
 
 	if (!NaniteBuilds())
 	{
-		AddInfo(TEXT("skipped: this editor builds no Nanite data (started without a graphics device)"));
+		AddWarning(TEXT("SKIPPED, not passed: this editor builds no Nanite data (started without a graphics device)"));
 		return true;
 	}
 
@@ -685,7 +685,7 @@ bool FMantleMeshNaniteTangentZeroTest::RunTest(const FString& Parameters)
 
 	if (!NaniteBuilds())
 	{
-		AddInfo(TEXT("skipped the bake: this editor builds no Nanite data (started without a graphics device)"));
+		AddWarning(TEXT("SKIPPED, not passed (the bake): this editor builds no Nanite data (started without a graphics device)"));
 		return true;
 	}
 
@@ -730,7 +730,7 @@ bool FMantleMeshNaniteResidencyTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("the residency is 1024 KB, which the engine turns into 32 root pages"), FMantleMeshNaniteFile::ResidencyKB, 1024u);
 	if (!NaniteBuilds())
 	{
-		AddInfo(TEXT("skipped: this editor builds no Nanite data (started without a graphics device)"));
+		AddWarning(TEXT("SKIPPED, not passed: this editor builds no Nanite data (started without a graphics device)"));
 		return true;
 	}
 
@@ -852,7 +852,7 @@ bool FMantleMeshNaniteVoxelFoliageTest::RunTest(const FString& Parameters)
 
 	if (!NaniteBuilds())
 	{
-		AddInfo(TEXT("skipped the voxel build: this editor builds no Nanite data (started without a graphics device)"));
+		AddWarning(TEXT("SKIPPED, not passed (the voxel build): this editor builds no Nanite data (started without a graphics device)"));
 		Mesh->MarkAsGarbage();
 		return true;
 	}
@@ -943,7 +943,7 @@ bool FMantleMeshNanitePermutedSlotsTest::RunTest(const FString& Parameters)
 	TArray<uint8> File;
 	if (!NaniteBuilds())
 	{
-		AddInfo(TEXT("skipped the Nanite bake: this editor builds no Nanite data (started without a graphics device)"));
+		AddWarning(TEXT("SKIPPED, not passed (the Nanite bake): this editor builds no Nanite data (started without a graphics device)"));
 		TestFalse(TEXT("an upload that draws none of the mesh's slots does not bake"), FMantleMeshNaniteBake::Bake(Plain, { 7 }, MeshTag, File, Why));
 		TestTrue(TEXT("and says why"), Why.Contains(TEXT("none of its sections")));
 		Plain->MarkAsGarbage();
@@ -1068,7 +1068,7 @@ bool FMantleMeshNaniteUnsetUVIdsTest::RunTest(const FString& Parameters)
 	}
 	else
 	{
-		AddInfo(TEXT("skipped the Nanite bake: this editor builds no Nanite data (started without a graphics device)"));
+		AddWarning(TEXT("SKIPPED, not passed (the Nanite bake): this editor builds no Nanite data (started without a graphics device)"));
 	}
 	Plain->MarkAsGarbage();
 	Copy->MarkAsGarbage();
@@ -1087,7 +1087,7 @@ bool FMantleMeshNaniteMirroredTest::RunTest(const FString& Parameters)
 
 	if (!NaniteBuilds())
 	{
-		AddInfo(TEXT("skipped: this editor builds no Nanite data (started without a graphics device)"));
+		AddWarning(TEXT("SKIPPED, not passed: this editor builds no Nanite data (started without a graphics device)"));
 		return true;
 	}
 
@@ -1139,7 +1139,7 @@ bool FMantleMeshNaniteAssemblyTest::RunTest(const FString& Parameters)
 
 	if (!NaniteBuilds())
 	{
-		AddInfo(TEXT("skipped: this editor builds no Nanite data (started without a graphics device)"));
+		AddWarning(TEXT("SKIPPED, not passed: this editor builds no Nanite data (started without a graphics device)"));
 		return true;
 	}
 	// The engine builds assemblies only when started with r.Nanite.AllowAssemblies=1 (StaticMeshBuilder.cpp, InitNaniteAssemblyData):
@@ -1269,7 +1269,7 @@ bool FMantleMeshNaniteConverterTest::RunTest(const FString& Parameters)
 
 	if (!NaniteBuilds())
 	{
-		AddInfo(TEXT("skipped: this editor builds no Nanite data (started without a graphics device)"));
+		AddWarning(TEXT("SKIPPED, not passed: this editor builds no Nanite data (started without a graphics device)"));
 		return true;
 	}
 
@@ -1657,7 +1657,7 @@ bool FMantleMeshNaniteFitTest::RunTest(const FString& Parameters)
 
 	if (!NaniteBuilds())
 	{
-		AddInfo(TEXT("skipped: this editor builds no Nanite data (started without a graphics device)"));
+		AddWarning(TEXT("SKIPPED, not passed: this editor builds no Nanite data (started without a graphics device)"));
 		return true;
 	}
 
@@ -1754,7 +1754,7 @@ bool FMantleMeshNaniteCoarserCheckTest::RunTest(const FString& Parameters)
 
 	if (!NaniteBuilds())
 	{
-		AddInfo(TEXT("skipped: this editor builds no Nanite data (started without a graphics device)"));
+		AddWarning(TEXT("SKIPPED, not passed: this editor builds no Nanite data (started without a graphics device)"));
 		return true;
 	}
 
@@ -1848,7 +1848,7 @@ bool FMantleMeshNaniteUploadTest::RunTest(const FString& Parameters)
 
 	if (!NaniteBuilds())
 	{
-		AddInfo(TEXT("skipped: this editor builds no Nanite data (started without a graphics device)"));
+		AddWarning(TEXT("SKIPPED, not passed: this editor builds no Nanite data (started without a graphics device)"));
 		return true;
 	}
 
@@ -1967,7 +1967,7 @@ bool FMantleMeshNaniteCacheTest::RunTest(const FString& Parameters)
 
 	if (!NaniteBuilds())
 	{
-		AddInfo(TEXT("skipped: this editor builds no Nanite data (started without a graphics device)"));
+		AddWarning(TEXT("SKIPPED, not passed: this editor builds no Nanite data (started without a graphics device)"));
 		return true;
 	}
 
@@ -2051,7 +2051,7 @@ bool FMantleMeshNaniteAssemblyCacheTest::RunTest(const FString& Parameters)
 
 	if (!NaniteBuilds() || !NaniteAssembliesSupported())
 	{
-		AddInfo(TEXT("skipped: this editor builds no Nanite data or assemblies"));
+		AddWarning(TEXT("SKIPPED, not passed: this editor builds no Nanite data or assemblies"));
 		return true;
 	}
 

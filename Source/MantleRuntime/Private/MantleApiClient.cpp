@@ -30,20 +30,7 @@ TFunction<FString()> FMantleApiClient::BaseUrlResolver =
 
 bool FMantleApiClient::IsConfigured(FString& OutWhyNot)
 {
-	// No check for a missing address: every resolver falls back to a default one
-	// (FMantleConnection::DefaultBaseUrl), so an empty address cannot happen and a message
-	// telling the creator to set one could never be shown.
-	if (FMantleConnection::ResolveAuthToken().IsEmpty())
-	{
-#if WITH_EDITOR
-		OutWhyNot = TEXT("You are not signed in to Mantle. Choose Tools > Mantle > Sign in with creator token and paste a token from Mantle's Settings > Account, or set MANTLE_AUTH_TOKEN to one (CI).");
-#else
-		OutWhyNot = TEXT("You are not signed in to Mantle. Sign in and try again.");
-#endif
-		return false;
-	}
-
-	return true;
+	return FMantleConnection::IsConfigured(OutWhyNot);
 }
 
 namespace
@@ -116,9 +103,9 @@ namespace
 		case 401:
 			return TEXT("Your Mantle sign-in expired or was not accepted. Sign in again.");
 		case 404:
-			return TEXT("Mantle could not find that place.");
+			return TEXT("Mantle could not find what was asked for.");
 		case 409:
-			return TEXT("Save your changes before publishing.");
+			return TEXT("Mantle could not do that because something has changed. Refresh and try again.");
 		case 413:
 			return TEXT("A place file can be at most 16 MiB. A big place's scenery goes in separate cell files, which do not count toward it: publish from the Mantle plugin, which makes them, or remove entities you do not need.");
 		case 0:
@@ -163,7 +150,7 @@ namespace
 		const FString& Verb, const FString& Path, const FHttpRequestPtr& Request,
 		const FHttpResponsePtr& Response);
 
-	/** Sends a POST under /server/ authenticated with the dedicated-server bearer token instead of the creator/player one BuildRequest defaults to. */
+	/** Sends a request (a POST unless VerbName says otherwise) authenticated with the dedicated-server bearer token instead of the creator/player one BuildRequest defaults to. */
 	void SendServerTokenRequest(const FString& Path, const FString& Body, FMantleApiCallback OnDone, const TCHAR* VerbName = TEXT("POST"))
 	{
 #if WITH_DEV_AUTOMATION_TESTS
@@ -347,12 +334,16 @@ void DispatchMantleAsyncRequest(const TSharedRef<IHttpRequest, ESPMode::ThreadSa
 		return;
 	}
 	FMantleApiResult Refused;
-	const TArray<uint8>& Content = Request->GetContent();
-	const FUTF8ToTCHAR ContentText(reinterpret_cast<const ANSICHAR*>(Content.GetData()), Content.Num());
-	if (RefuseLocalDraft(Verb, Path, FString(ContentText.Length(), ContentText.Get()), Refused))
+	// Only a preview testing a draft avatar has one to look for; without it an upload's bytes are not read as text.
+	if (MantleCosmetic::HasLocalDraftIds())
 	{
-		AsyncTask(ENamedThreads::GameThread, [OnDone, Refused]() { OnDone.ExecuteIfBound(Refused); });
-		return;
+		const TArray<uint8>& Content = Request->GetContent();
+		const FUTF8ToTCHAR ContentText(reinterpret_cast<const ANSICHAR*>(Content.GetData()), Content.Num());
+		if (RefuseLocalDraft(Verb, Path, FString(ContentText.Length(), ContentText.Get()), Refused))
+		{
+			AsyncTask(ENamedThreads::GameThread, [OnDone, Refused]() { OnDone.ExecuteIfBound(Refused); });
+			return;
+		}
 	}
 	// Verb and Path are copied into the lambda because the caller's strings may be gone by
 	// the time this runs — the whole point of not blocking is that the caller moves on.
@@ -415,25 +406,6 @@ void FMantleApiClient::SendBytesAsync(
 	DispatchMantleAsyncRequest(Request, Verb, Path, OnDone);
 }
 
-FMantleApiResult FMantleApiClient::Publish(const FString& PlaceId, const FString& Notes)
-{
-	FString Escaped = Notes;
-	Escaped.ReplaceInline(TEXT("\""), TEXT("\\\""));
-
-	return Send(TEXT("POST"), FString::Printf(TEXT("/places/%s/publish"), *PlaceId),
-		FString::Printf(TEXT("{\"notes\":\"%s\"}"), *Escaped));
-}
-
-FMantleApiResult FMantleApiClient::UploadScript(const FString& Source, const FString& Language)
-{
-	return Send(
-		TEXT("POST"),
-		FString::Printf(TEXT("/scripts?language=%s"), *Language),
-		Source,
-		0.0f,
-		TEXT("text/plain; charset=utf-8"));
-}
-
 FMantleApiResult FMantleApiClient::GetScriptSource(const FString& SourceId)
 {
 	return Send(TEXT("GET"), FString::Printf(TEXT("/scripts/%s/source"), *SourceId), FString());
@@ -473,11 +445,6 @@ void FMantleApiClient::GetScriptSourceAsync(const FString& SourceId, FMantleApiC
 void FMantleApiClient::GetServerScriptSourceAsync(const FString& SourceId, FMantleApiCallback OnDone)
 {
 	FetchMantleScriptSource(SourceId, true, OnDone);
-}
-
-void FMantleApiClient::GetLiveAsync(const FString& PlaceId, FMantleApiCallback OnDone)
-{
-	SendAsync(TEXT("GET"), FString::Printf(TEXT("/places/%s/live"), *PlaceId), FString(), OnDone);
 }
 
 void FMantleApiClient::GetRevisionAsync(
@@ -1291,45 +1258,7 @@ bool FMantleApiClient::ParseLibraryItem(const FString& Json, FMantleLibraryCard&
 
 void FMantleApiClient::GetServerBootstrapAsync(FMantleApiCallback OnDone)
 {
-	if (MantlePreviewLaunch::IsRequested())
-	{
-		RefusePreviewRequestAsync(TEXT("GET"), TEXT("/sessions/bootstrap"), OnDone);
-		return;
-	}
-	const FString Token = FMantleConnection::ResolveServerToken();
-	if (Token.IsEmpty())
-	{
-		FMantleApiResult Result;
-		Result.Message = TEXT("This dedicated server has no MANTLE_SERVER_TOKEN.");
-		OnDone.ExecuteIfBound(Result);
-		return;
-	}
-
-	const FString Verb = TEXT("GET");
-	const FString Path = TEXT("/sessions/bootstrap");
-	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request =
-		BuildRequest(Verb, Path, FString(), Token);
-	Request->SetTimeout(TimeoutSeconds);
-	Request->OnProcessRequestComplete().BindLambda(
-		[OnDone, Verb, Path](FHttpRequestPtr Finished, FHttpResponsePtr Response, bool bConnected)
-		{
-			FMantleApiResult Result;
-			if (bConnected)
-			{
-				Result = ReadResponse(Verb, Path, Finished, Response);
-			}
-			else
-			{
-				Result.Message = TEXT("Could not reach the Mantle server bootstrap endpoint.");
-			}
-			OnDone.ExecuteIfBound(Result);
-		});
-	if (!Request->ProcessRequest())
-	{
-		FMantleApiResult Result;
-		Result.Message = TEXT("Could not start the dedicated-server bootstrap request.");
-		OnDone.ExecuteIfBound(Result);
-	}
+	SendServerTokenRequest(TEXT("/sessions/bootstrap"), FString(), OnDone, TEXT("GET"));
 }
 
 FString FMantleApiClient::ProjectBuild()
@@ -1358,47 +1287,7 @@ FString FMantleApiClient::BuildVerifyJoinCredentialBody(const FString& Credentia
 
 void FMantleApiClient::VerifyJoinCredentialAsync(const FString& Credential, FMantleApiCallback OnDone)
 {
-	if (MantlePreviewLaunch::IsRequested())
-	{
-		RefusePreviewRequestAsync(TEXT("POST"), TEXT("/server/sessions/verify"), OnDone);
-		return;
-	}
-	const FString Token = FMantleConnection::ResolveServerToken();
-	if (Token.IsEmpty())
-	{
-		FMantleApiResult Result;
-		Result.Message = TEXT("This dedicated server has no MANTLE_SERVER_TOKEN.");
-		OnDone.ExecuteIfBound(Result);
-		return;
-	}
-
-	const FString Body = BuildVerifyJoinCredentialBody(Credential, ProjectBuild());
-
-	const FString Verb = TEXT("POST");
-	const FString Path = TEXT("/server/sessions/verify");
-	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request =
-		BuildRequest(Verb, Path, Body, Token);
-	Request->SetTimeout(TimeoutSeconds);
-	Request->OnProcessRequestComplete().BindLambda(
-		[OnDone, Verb, Path](FHttpRequestPtr Finished, FHttpResponsePtr Response, bool bConnected)
-		{
-			FMantleApiResult Result;
-			if (bConnected)
-			{
-				Result = ReadResponse(Verb, Path, Finished, Response);
-			}
-			else
-			{
-				Result.Message = TEXT("Could not reach the Mantle join-credential verify endpoint.");
-			}
-			OnDone.ExecuteIfBound(Result);
-		});
-	if (!Request->ProcessRequest())
-	{
-		FMantleApiResult Result;
-		Result.Message = TEXT("Could not start the join-credential verify request.");
-		OnDone.ExecuteIfBound(Result);
-	}
+	SendServerTokenRequest(TEXT("/server/sessions/verify"), BuildVerifyJoinCredentialBody(Credential, ProjectBuild()), OnDone);
 }
 
 namespace

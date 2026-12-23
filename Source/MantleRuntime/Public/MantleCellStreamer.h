@@ -584,6 +584,8 @@ private:
 		FMantleEntity Twin;
 		FString BaseId;
 		TWeakObjectPtr<AActor> Actor;
+		/** What Actor draws: an InstancedMesh's instances, 1 for anything else. Kept here because Twin is handed to the builder. */
+		int64 Instances = 0;
 		bool bBuilt = false;
 		/** The entity was changed on this machine: its far copy was taken down (or never built) and is not made again. */
 		bool bDropped = false;

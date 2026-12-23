@@ -33,8 +33,6 @@
 #include "UObject/Package.h"
 #include "UObject/WeakObjectPtrTemplates.h"
 
-#include <atomic>
-
 // Named, not anonymous: MantleRuntime builds as a unity build.
 namespace MantlePlaceAssetsPrivate
 {
@@ -51,11 +49,7 @@ namespace MantlePlaceAssetsPrivate
 	 */
 	TMap<FString, TWeakObjectPtr<UObject>> GBuiltObjects;
 
-	/** The batch routes are missing on this backend: remembered for the process, so the probe is paid once. */
-	std::atomic<bool> GClientResolveRouteMissing{false};
-	std::atomic<bool> GServerResolveRouteMissing{false};
-
-	/** GET /assets/:id requests in flight at once when the batch route is missing. */
+	/** GET /assets/:id requests in flight at once when a local server without a token resolves one id at a time. */
 	constexpr int32 MaxConcurrentAssetGets = 8;
 
 	/** Convex hulls of Body whose physics shape was cooked. */
@@ -185,114 +179,254 @@ namespace MantlePlaceAssetsPrivate
 		}
 	}
 
+	void ForEachEntityAssetUse(
+		const FMantleEntity& Entity, const bool bScatterOnTerrain, const TFunctionRef<void(const FPlaceAssetUse&)> Visit)
+	{
+		auto Emit = [&Visit](const FString& Id, const EPlaceAssetUse Kind, const bool bDrawnOnly,
+			const EMantleTextureRole Role = EMantleTextureRole::Color) -> void
+		{
+			if (FMantlePlaceAssets::IsUploadedId(Id))
+			{
+				Visit(FPlaceAssetUse{ Id, Kind, Role, bDrawnOnly });
+			}
+		};
+		auto EmitMesh = [&Visit](const FString& Id, const bool bSolid, const bool bDrawnOnly)
+		{
+			if (FMantlePlaceAssets::IsUploadedId(Id))
+			{
+				FPlaceAssetUse Use{ Id, EPlaceAssetUse::Mesh, EMantleTextureRole::Color, bDrawnOnly };
+				Use.bSolid = bSolid;
+				Visit(Use);
+			}
+		};
+		// Drawn only, but a dedicated server still runs Prepare for a place that has one, as it always has.
+		auto EmitServerHeld = [&Visit](const FString& Id, const EPlaceAssetUse Kind,
+			const EMantleTextureRole Role = EMantleTextureRole::Color)
+		{
+			if (FMantlePlaceAssets::IsUploadedId(Id))
+			{
+				FPlaceAssetUse Use{ Id, Kind, Role, /*bDrawnOnly*/ true };
+				Use.bHoldsServerLoad = true;
+				Visit(Use);
+			}
+		};
+
+		// A SkeletalMesh's mesh, materials and clip: nothing is drawn on a dedicated server, but a clip's length is
+		// wanted everywhere (script API 1.113, ClipEnded), so a server reads its header.
+		if (const FMantleSkeletalMeshProps* Skeletal = Entity.Props.TryGet<FMantleSkeletalMeshProps>())
+		{
+			Emit(Skeletal->Mesh, EPlaceAssetUse::SkeletalMesh, true);
+			Emit(Skeletal->Clip, EPlaceAssetUse::AnimClip, false);
+			for (const FString& Material : Skeletal->Materials)
+			{
+				Emit(Material, EPlaceAssetUse::Material, true);
+			}
+			return;
+		}
+		// A VehicleSpawn's vehicle: built on every machine, a dedicated server for its physics.
+		if (const FMantleVehicleSpawnProps* Spawn = Entity.Props.TryGet<FMantleVehicleSpawnProps>())
+		{
+			Emit(Spawn->Vehicle, EPlaceAssetUse::Vehicle, false);
+			return;
+		}
+		// A WeaponSpawn's weapon: read on every machine, a dedicated server for the definition it grants.
+		if (const FMantleWeaponSpawnProps* WeaponSpawn = Entity.Props.TryGet<FMantleWeaponSpawnProps>())
+		{
+			Emit(WeaponSpawn->Weapon, EPlaceAssetUse::Weapon, false);
+			return;
+		}
+		// A SoundEmitter's uploaded sound: nothing is heard on a dedicated server.
+		if (const FMantleSoundEmitterProps* Emitter = Entity.Props.TryGet<FMantleSoundEmitterProps>())
+		{
+			if (FMantlePlaceAssets::IsUploadedSoundId(Emitter->Sound))
+			{
+				Emit(Emitter->Sound, EPlaceAssetUse::Sound, true);
+			}
+			return;
+		}
+		// A Decal's textures, each in the role the decal reads it with. Nothing renders on a
+		// dedicated server, which keeps the decal entity and loads neither.
+		if (const FMantleDecalProps* Decal = Entity.Props.TryGet<FMantleDecalProps>())
+		{
+			EmitServerHeld(Decal->BaseColor, EPlaceAssetUse::Texture, EMantleTextureRole::Color);
+			EmitServerHeld(Decal->Normal, EPlaceAssetUse::Texture, EMantleTextureRole::Normal);
+			return;
+		}
+		// A sprites Effect's texture, read as a decal's base color is.
+		if (const FMantleEffectProps* Effect = Entity.Props.TryGet<FMantleEffectProps>())
+		{
+			EmitServerHeld(Effect->TextureId, EPlaceAssetUse::Texture);
+			return;
+		}
+		// A Scatter's meshes and materials: drawn only, so a dedicated server, which builds no
+		// scatter, takes none of them. No collision is built for its meshes.
+		if (const FMantleScatterParams* Scatter = Entity.Props.TryGet<FMantleScatterParams>())
+		{
+			for (const FMantleScatterMesh& Mesh : Scatter->Meshes)
+			{
+				EmitMesh(Mesh.MeshId, false, true);
+				for (const FString& Material : Mesh.Materials)
+				{
+					Emit(Material, EPlaceAssetUse::Material, true);
+				}
+			}
+			return;
+		}
+		// A VoxelWorld: its blocks everywhere (a dedicated server builds collision from them), its tiles only where
+		// something renders. Both are kept as downloaded; the voxel world reads them.
+		if (const FMantleVoxelWorldProps* Voxel = Entity.Props.TryGet<FMantleVoxelWorldProps>())
+		{
+			Emit(Voxel->World, EPlaceAssetUse::VoxelWorld, false);
+			for (const FString& Tile : Voxel->TileTextures())
+			{
+				Emit(Tile, EPlaceAssetUse::VoxelTile, true);
+			}
+			return;
+		}
+		// A Terrain: its heightfield everywhere (a dedicated server builds the terrain's
+		// collision from it); its weightmaps (the second holds layers 4 to 7), read as linear data,
+		// and its layers' materials only where something renders.
+		if (const FMantleTerrainProps* Terrain = Entity.Props.TryGet<FMantleTerrainProps>())
+		{
+			Emit(Terrain->Heightfield, EPlaceAssetUse::Heightfield, false);
+			Emit(Terrain->Weightmap, EPlaceAssetUse::Weightmap, true);
+			Emit(Terrain->Weightmap2, EPlaceAssetUse::Weightmap, true);
+			if (bScatterOnTerrain)
+			{
+				Emit(Terrain->Weightmap, EPlaceAssetUse::TerrainPixels, false);
+				Emit(Terrain->Weightmap2, EPlaceAssetUse::TerrainPixels, false);
+			}
+			// The hole mask, on every net mode: a server cuts the holes out of its collision too. Its pixels are kept
+			// (the red channel is read), as a grass map's are.
+			Emit(Terrain->Holes, EPlaceAssetUse::TerrainPixels, false);
+			// The same weightmap's heaviest layers, on every net mode (a server resolves bullet
+			// hits too), when a layer names a surface for them to pick between.
+			if (FMantlePlaceAssets::IsUploadedId(Terrain->Weightmap) && UMantleTerrainSurfaceComponent::NeedsWeights(*Terrain))
+			{
+				Emit(Terrain->Weightmap, EPlaceAssetUse::TerrainWeights, false);
+				// Layers 4 to 7: weighed against the first map's, so a hit on one of them names its surface.
+				Emit(Terrain->Weightmap2, EPlaceAssetUse::TerrainWeights, false);
+			}
+			for (const FMantleTerrainLayer& Layer : Terrain->Layers)
+			{
+				Emit(Layer.Material, EPlaceAssetUse::Material, true);
+			}
+			// Its grass: meshes and materials like a Scatter's, no collision, and each grass map read on
+			// the CPU with its pixels kept. Drawn only, so a dedicated server takes none of them.
+			for (const FMantleTerrainGrass& Grass : Terrain->Grass)
+			{
+				Emit(Grass.Map, EPlaceAssetUse::TerrainPixels, true);
+				EmitMesh(Grass.Mesh, false, true);
+				for (const FString& Material : Grass.Materials)
+				{
+					Emit(Material, EPlaceAssetUse::Material, true);
+				}
+			}
+			return;
+		}
+		// A custom WaterBody's surface mesh, on every machine: its collision is the water's.
+		if (const FMantleWaterBodyProps* Water = Entity.Props.TryGet<FMantleWaterBodyProps>())
+		{
+			EmitMesh(Water->MeshId, Water->bCollision, false);
+			return;
+		}
+		// A StaticMesh's, or an InstancedMesh's, mesh and materials.
+		if (const FMantleStaticMeshProps* Props = MantleMeshPropsOf(Entity))
+		{
+			EmitMesh(Props->Mesh, Props->Collision != EMantleCollision::None, false);
+			// A collision-only mesh draws nothing, so none of its materials is taken.
+			if (Props->bVisible)
+			{
+				for (const FString& Material : Props->Materials)
+				{
+					EmitServerHeld(Material, EPlaceAssetUse::Material);
+				}
+			}
+		}
+	}
+
+	bool PlaceHasUploadedAssets(const FMantlePlace& Place, const bool bRenderAssets)
+	{
+		// Entities, and the manifest's sounds: the manifest also lists things nothing in the world
+		// builds (the official places' uploaded thumbnails), which must not turn a place with none into
+		// an asynchronous load, but a sound it lists is one scripts may play (Sounds:Play) even
+		// when no emitter uses it. A dedicated server never hears a sound, so an uploaded one
+		// needs no preparing there.
+		if (bRenderAssets)
+		{
+			for (const FMantleAssetRef& Asset : Place.Assets)
+			{
+				if (Asset.Kind == EMantleAssetKind::Sound && FMantlePlaceAssets::IsUploadedId(Asset.Id))
+				{
+					return true;
+				}
+			}
+			// Item 5: an image a UI document shows, which Start takes where anything draws.
+			for (const FMantleUIDocument& Document : Place.UIDocuments)
+			{
+				if (Document.IsImage() && FMantlePlaceAssets::IsUploadedId(Document.Asset))
+				{
+					return true;
+				}
+			}
+		}
+		// A vehicle or weapon the manifest lists is prepared even when nothing parks it: a script may spawn it.
+		for (const FMantleAssetRef& Asset : Place.Assets)
+		{
+			if ((Asset.Kind == EMantleAssetKind::Vehicle || Asset.Kind == EMantleAssetKind::Weapon) && FMantlePlaceAssets::IsUploadedId(Asset.Id))
+			{
+				return true;
+			}
+		}
+		// So is a stored vehicle, weapon or wheel: a script asks for it by item or asset id.
+		if (FMantleStorage::StoredVehicleAssetIds(Place).Num() > 0 || FMantleStorage::StoredWeaponAssetIds(Place).Num() > 0
+			|| FMantleStorage::StoredWheelAssetIds(Place).Num() > 0)
+		{
+			return true;
+		}
+		bool bFound = false;
+		for (const FMantleEntity* EntityPtr : MantlePlaceAndPrefabEntities(Place))
+		{
+			ForEachEntityAssetUse(*EntityPtr, false, [&bFound, bRenderAssets](const FPlaceAssetUse& Use)
+			{
+				bFound = bFound || bRenderAssets || !Use.bDrawnOnly || Use.bHoldsServerLoad;
+			});
+			if (bFound)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
 	TSet<FString> UploadedIdsPlaceSetTakes(
 		const FMantlePlace& Place,
-		const TFunctionRef<void(const FString&, TSet<FString>&)> AddWeaponDependencies)
+		const TFunctionRef<void(const FString&, TSet<FString>&)> AddWeaponDependencies,
+		const bool bRenderAssets)
 	{
 		TSet<FString> Used;
 		TArray<FString> VehicleIds;
 		TArray<FString> WeaponIds;
 		for (const FMantleEntity* EntityPtr : MantlePlaceAndPrefabEntities(Place))
 		{
-			const FMantleEntity& Entity = *EntityPtr;
-			// A WeaponSpawn's weapon: Prepare takes every weapon, spawned or listed, with what its document names.
-			if (const FMantleWeaponSpawnProps* WeaponSpawn = Entity.Props.TryGet<FMantleWeaponSpawnProps>())
+			ForEachEntityAssetUse(*EntityPtr, false, [&Used, &VehicleIds, &WeaponIds, bRenderAssets](const FPlaceAssetUse& Use)
 			{
-				if (FMantlePlaceAssets::IsUploadedId(WeaponSpawn->Weapon))
+				// A mesh only drawn (scatter, grass) is not built by a dedicated server's place set, so scripts still need
+				// the manifest-only set to take it there.
+				if (!bRenderAssets && Use.bDrawnOnly && Use.Kind == EPlaceAssetUse::Mesh)
 				{
-					Used.Add(WeaponSpawn->Weapon);
-					WeaponIds.AddUnique(WeaponSpawn->Weapon);
+					return;
 				}
-				continue;
-			}
-			// A VehicleSpawn's vehicle: Prepare takes every vehicle, placed or listed.
-			if (const FMantleVehicleSpawnProps* Spawn = Entity.Props.TryGet<FMantleVehicleSpawnProps>())
-			{
-				if (FMantlePlaceAssets::IsUploadedId(Spawn->Vehicle))
+				Used.Add(Use.Id);
+				if (Use.Kind == EPlaceAssetUse::Vehicle)
 				{
-					Used.Add(Spawn->Vehicle);
-					VehicleIds.AddUnique(Spawn->Vehicle);
+					VehicleIds.AddUnique(Use.Id);
 				}
-				continue;
-			}
-			// A Scatter's meshes and materials: Prepare takes them where something draws, and a
-			// dedicated server, which draws no scatter, must not take them as manifest-only either.
-			if (const FMantleScatterParams* Scatter = Entity.Props.TryGet<FMantleScatterParams>())
-			{
-				for (const FMantleScatterMesh& Mesh : Scatter->Meshes)
+				else if (Use.Kind == EPlaceAssetUse::Weapon)
 				{
-					if (FMantlePlaceAssets::IsUploadedId(Mesh.MeshId))
-					{
-						Used.Add(Mesh.MeshId);
-					}
-					for (const FString& Material : Mesh.Materials)
-					{
-						if (FMantlePlaceAssets::IsUploadedId(Material))
-						{
-							Used.Add(Material);
-						}
-					}
+					WeaponIds.AddUnique(Use.Id);
 				}
-				continue;
-			}
-			// A Terrain's grass: the meshes and materials Prepare takes where something draws.
-			if (const FMantleTerrainProps* Terrain = Entity.Props.TryGet<FMantleTerrainProps>())
-			{
-				for (const FMantleTerrainGrass& Grass : Terrain->Grass)
-				{
-					if (FMantlePlaceAssets::IsUploadedId(Grass.Mesh))
-					{
-						Used.Add(Grass.Mesh);
-					}
-					for (const FString& Material : Grass.Materials)
-					{
-						if (FMantlePlaceAssets::IsUploadedId(Material))
-						{
-							Used.Add(Material);
-						}
-					}
-				}
-				continue;
-			}
-			// A custom WaterBody's surface mesh: Prepare takes it on every machine, as a StaticMesh's.
-			if (const FMantleWaterBodyProps* Water = Entity.Props.TryGet<FMantleWaterBodyProps>())
-			{
-				if (FMantlePlaceAssets::IsUploadedId(Water->MeshId))
-				{
-					Used.Add(Water->MeshId);
-				}
-				continue;
-			}
-			if (const FMantleStaticMeshProps* Props = MantleMeshPropsOf(Entity))
-			{
-				if (FMantlePlaceAssets::IsUploadedId(Props->Mesh))
-				{
-					Used.Add(Props->Mesh);
-				}
-				for (const FString& Material : Props->Materials)
-				{
-					if (FMantlePlaceAssets::IsUploadedId(Material))
-					{
-						Used.Add(Material);
-					}
-				}
-			}
-			// A SkeletalMesh's materials are prepared with it, and so is the clip it plays (so the
-			// manifest-only set, which script API 1.18's Entity:PlayClip reads, never takes it again).
-			else if (const FMantleSkeletalMeshProps* Skeletal = Entity.Props.TryGet<FMantleSkeletalMeshProps>())
-			{
-				if (FMantlePlaceAssets::IsUploadedId(Skeletal->Clip))
-				{
-					Used.Add(Skeletal->Clip);
-				}
-				for (const FString& Material : Skeletal->Materials)
-				{
-					if (FMantlePlaceAssets::IsUploadedId(Material))
-					{
-						Used.Add(Material);
-					}
-				}
-			}
+			});
 		}
 
 		// A vehicle's part meshes and materials, which only its document names: the place's set takes them
@@ -363,10 +497,9 @@ namespace MantlePlaceAssetsPrivate
 	}
 
 	/**
-	 * The API's resolver. The client asks POST /assets/resolve, falling back to GET /assets/:id per id
-	 * (bounded) when this backend has no batch route yet. The dedicated server asks POST
-	 * /server/assets/resolve with its session token; without that route or token it can only use a
-	 * developer's MANTLE_AUTH_TOKEN (non-Shipping, local runs), never a player credential.
+	 * The API's resolver. The client asks POST /assets/resolve. The dedicated server asks POST
+	 * /server/assets/resolve with its session token; without that token it can only use a
+	 * developer's MANTLE_AUTH_TOKEN (non-Shipping, local runs: GET /assets/:id per id), never a player credential.
 	 */
 	class FMantleApiAssetResolver final : public IMantleAssetResolver
 	{
@@ -383,31 +516,14 @@ namespace MantlePlaceAssetsPrivate
 				ResolveOnServer(Ids, MoveTemp(OnDone));
 				return;
 			}
-			if (GClientResolveRouteMissing.load())
-			{
-				ResolveEach(Ids, MoveTemp(OnDone));
-				return;
-			}
-			const TArray<FString> Asked = Ids;
 			FMantleApiClient::ResolveAssetsAsync(Ids, FMantleApiCallback::CreateLambda(
-				[Asked, OnDone](const FMantleApiResult& Response)
-				{
-					if (FMantleApiClient::IsMissingRoute(Response))
-					{
-						GClientResolveRouteMissing.store(true);
-						UE_LOG(LogMantle, Log, TEXT("MANTLE_PLACE_ASSETS this API has no POST /assets/resolve; resolving each asset with GET /assets/:id"));
-						ResolveEach(Asked, OnDone);
-						return;
-					}
-					OnDone(Interpret(Response));
-				}));
+				[OnDone](const FMantleApiResult& Response) { OnDone(Interpret(Response)); }));
 		}
 
 	private:
 		void ResolveOnServer(const TArray<FString>& Ids, TFunction<void(const FMantleAssetResolveResult&)> OnDone)
 		{
-			const bool bHasServerToken = !FMantleConnection::ResolveServerToken().IsEmpty();
-			if (!bHasServerToken || GServerResolveRouteMissing.load())
+			if (FMantleConnection::ResolveServerToken().IsEmpty())
 			{
 				if (MayUseDeveloperToken())
 				{
@@ -416,40 +532,26 @@ namespace MantlePlaceAssetsPrivate
 				}
 				FMantleAssetResolveResult Refusal;
 				// Never asked, and asking again will not change it: not to be taken for a network failure (0), which is retried for longer.
-				Refusal.StatusCode = bHasServerToken ? 404 : 401;
-				Refusal.Error = bHasServerToken
-					? TEXT("this Mantle API has no POST /server/assets/resolve, so a dedicated server cannot resolve uploaded assets")
-					: TEXT("this dedicated server has no MANTLE_SERVER_TOKEN, so it cannot resolve uploaded assets");
+				Refusal.StatusCode = 401;
+				Refusal.Error = TEXT("this dedicated server has no MANTLE_SERVER_TOKEN, so it cannot resolve uploaded assets");
 				OnDone(Refusal);
 				return;
 			}
-			const TArray<FString> Asked = Ids;
 			FMantleApiClient::ResolveServerAssetsAsync(Ids, FMantleApiCallback::CreateLambda(
-				[Asked, OnDone](const FMantleApiResult& Response)
-				{
-					if (FMantleApiClient::IsMissingRoute(Response))
-					{
-						GServerResolveRouteMissing.store(true);
-						if (MayUseDeveloperToken())
-						{
-							UE_LOG(LogMantle, Warning, TEXT("MANTLE_PLACE_ASSETS this API has no POST /server/assets/resolve; resolving with the developer MANTLE_AUTH_TOKEN (local runs only)"));
-							ResolveEach(Asked, OnDone);
-							return;
-						}
-						FMantleAssetResolveResult Refusal;
-						Refusal.StatusCode = Response.StatusCode;
-						Refusal.Error = TEXT("this Mantle API has no POST /server/assets/resolve, so a dedicated server cannot resolve uploaded assets");
-						OnDone(Refusal);
-						return;
-					}
-					OnDone(Interpret(Response));
-				}));
+				[OnDone](const FMantleApiResult& Response) { OnDone(Interpret(Response)); }));
 		}
 
 		static FMantleAssetResolveResult Interpret(const FMantleApiResult& Response)
 		{
 			FMantleAssetResolveResult Resolved;
 			Resolved.StatusCode = Response.StatusCode;
+			if (FMantleApiClient::IsMissingRoute(Response))
+			{
+				// Not Mantle's own answer (its refusals carry a code): something in front of the API replied, as during a deploy. It passes, so it is retried like any server error.
+				Resolved.StatusCode = 503;
+				Resolved.Error = FString::Printf(TEXT("the API did not take the request (%d)"), Response.StatusCode);
+				return Resolved;
+			}
 			if (!Response.bSuccess)
 			{
 				Resolved.Error = Response.Message.IsEmpty() ? FString::Printf(TEXT("the API answered %d"), Response.StatusCode) : Response.Message;
@@ -560,171 +662,7 @@ bool FMantlePlaceAssets::IsUploadedSoundId(const FString& Id)
 
 bool FMantlePlaceAssets::HasUploadedAssets(const FMantlePlace& Place)
 {
-	// Entities, and the manifest's sounds: the manifest also lists things nothing in the world
-	// builds (the official places' uploaded thumbnails), which must not turn a place with none into
-	// an asynchronous load, but a sound it lists is one scripts may play (Sounds:Play) even
-	// when no emitter uses it. A dedicated server never hears a sound, so an uploaded one
-	// needs no preparing there.
-	const bool bSoundsCount = !IsRunningDedicatedServer();
-	if (bSoundsCount)
-	{
-		for (const FMantleAssetRef& Asset : Place.Assets)
-		{
-			if (Asset.Kind == EMantleAssetKind::Sound && IsUploadedId(Asset.Id))
-			{
-				return true;
-			}
-		}
-		// Item 5: an image a UI document shows, which Start takes where anything draws.
-		for (const FMantleUIDocument& Document : Place.UIDocuments)
-		{
-			if (Document.IsImage() && IsUploadedId(Document.Asset))
-			{
-				return true;
-			}
-		}
-	}
-	// A vehicle the manifest lists is prepared even when nothing parks it: a script may spawn it.
-	for (const FMantleAssetRef& Asset : Place.Assets)
-	{
-		if (Asset.Kind == EMantleAssetKind::Vehicle && IsUploadedId(Asset.Id))
-		{
-			return true;
-		}
-	}
-	// A weapon the manifest lists, likewise: a pickup somewhere may hand it out.
-	for (const FMantleAssetRef& Asset : Place.Assets)
-	{
-		if (Asset.Kind == EMantleAssetKind::Weapon && IsUploadedId(Asset.Id))
-		{
-			return true;
-		}
-	}
-	// So is a stored vehicle: a script spawns it by item id.
-	if (FMantleStorage::StoredVehicleAssetIds(Place).Num() > 0)
-	{
-		return true;
-	}
-	// So is a stored weapon: Backpack:Grant needs its definition built before a script asks for it.
-	if (FMantleStorage::StoredWeaponAssetIds(Place).Num() > 0)
-	{
-		return true;
-	}
-	// So is a stored wheel: a script asks for the built wheel by its asset id.
-	if (FMantleStorage::StoredWheelAssetIds(Place).Num() > 0)
-	{
-		return true;
-	}
-	for (const FMantleEntity* EntityPtr : MantlePlaceAndPrefabEntities(Place))
-	{
-		const FMantleEntity& Entity = *EntityPtr;
-		if (const FMantleWeaponSpawnProps* WeaponSpawn = Entity.Props.TryGet<FMantleWeaponSpawnProps>())
-		{
-			if (IsUploadedId(WeaponSpawn->Weapon))
-			{
-				return true;
-			}
-			continue;
-		}
-		if (const FMantleVehicleSpawnProps* Spawn = Entity.Props.TryGet<FMantleVehicleSpawnProps>())
-		{
-			if (IsUploadedId(Spawn->Vehicle))
-			{
-				return true;
-			}
-			continue;
-		}
-		if (const FMantleSoundEmitterProps* Emitter = Entity.Props.TryGet<FMantleSoundEmitterProps>())
-		{
-			if (bSoundsCount && IsUploadedSoundId(Emitter->Sound))
-			{
-				return true;
-			}
-			continue;
-		}
-		// A SkeletalMesh's mesh, materials and clip: drawn only, so a dedicated server needs none.
-		if (const FMantleSkeletalMeshProps* Skeletal = Entity.Props.TryGet<FMantleSkeletalMeshProps>())
-		{
-			if (bSoundsCount && (IsUploadedId(Skeletal->Mesh) || IsUploadedId(Skeletal->Clip)
-				|| Skeletal->Materials.ContainsByPredicate([](const FString& Material) { return IsUploadedId(Material); })))
-			{
-				return true;
-			}
-			continue;
-		}
-		// A Scatter's meshes and materials: drawn only, so a dedicated server needs none.
-		if (const FMantleScatterParams* Scatter = Entity.Props.TryGet<FMantleScatterParams>())
-		{
-			if (bSoundsCount && Scatter->Meshes.ContainsByPredicate([](const FMantleScatterMesh& Mesh)
-				{
-					return IsUploadedId(Mesh.MeshId)
-						|| Mesh.Materials.ContainsByPredicate([](const FString& Material) { return IsUploadedId(Material); });
-				}))
-			{
-				return true;
-			}
-			continue;
-		}
-		// A Terrain's heightfield is always uploaded, and the server needs it for collision.
-		if (const FMantleTerrainProps* Terrain = Entity.Props.TryGet<FMantleTerrainProps>())
-		{
-			if (IsUploadedId(Terrain->Heightfield))
-			{
-				return true;
-			}
-			continue;
-		}
-		// A VoxelWorld's starting blocks: the server needs them for collision and the edits it checks. Its tiles are drawn only.
-		if (const FMantleVoxelWorldProps* Voxel = Entity.Props.TryGet<FMantleVoxelWorldProps>())
-		{
-			if (IsUploadedId(Voxel->World) || (bSoundsCount && Voxel->TileTextures().ContainsByPredicate([](const FString& Id) { return IsUploadedId(Id); })))
-			{
-				return true;
-			}
-			continue;
-		}
-		// A custom WaterBody's surface mesh: the server needs it for the water's collision.
-		if (const FMantleWaterBodyProps* Water = Entity.Props.TryGet<FMantleWaterBodyProps>())
-		{
-			if (IsUploadedId(Water->MeshId))
-			{
-				return true;
-			}
-			continue;
-		}
-		// A StaticMesh's, or an InstancedMesh's, mesh and materials.
-		if (const FMantleStaticMeshProps* Props = MantleMeshPropsOf(Entity))
-		{
-			if (IsUploadedId(Props->Mesh))
-			{
-				return true;
-			}
-			for (const FString& Material : Props->Materials)
-			{
-				if (IsUploadedId(Material))
-				{
-					return true;
-				}
-			}
-		}
-		// A Decal's textures.
-		if (const FMantleDecalProps* Decal = Entity.Props.TryGet<FMantleDecalProps>())
-		{
-			if (IsUploadedId(Decal->BaseColor) || IsUploadedId(Decal->Normal))
-			{
-				return true;
-			}
-		}
-		// A sprites Effect's texture.
-		if (const FMantleEffectProps* Effect = Entity.Props.TryGet<FMantleEffectProps>())
-		{
-			if (IsUploadedId(Effect->TextureId))
-			{
-				return true;
-			}
-		}
-	}
-	return false;
+	return MantlePlaceAssetsPrivate::PlaceHasUploadedAssets(Place, !IsRunningDedicatedServer());
 }
 
 FMantlePlaceAssetSettings FMantlePlaceAssetSettings::ForThisProcess()
@@ -765,7 +703,7 @@ FMantlePlaceAssetSettings FMantlePlaceAssetSettings::ForManifestOnly()
 
 bool FMantlePlaceAssets::HasManifestOnlyAssets(const FMantlePlace& Place, const bool bRenderAssets)
 {
-	const TSet<FString> Used = MantlePlaceAssetsPrivate::UploadedIdsPlaceSetTakes(Place, MantlePlaceAssetsPrivate::AddLiveWeaponDependencies);
+	const TSet<FString> Used = MantlePlaceAssetsPrivate::UploadedIdsPlaceSetTakes(Place, MantlePlaceAssetsPrivate::AddLiveWeaponDependencies, bRenderAssets);
 	for (const FMantleAssetRef& Asset : Place.Assets)
 	{
 		// A clip everywhere (Entity:PlayClip, script API 1.18): a dedicated server never animates, but reads each clip's length for
@@ -1341,6 +1279,16 @@ FMantlePlaceAssets::~FMantlePlaceAssets()
 		FTSTicker::GetCoreTicker().RemoveTicker(TickerHandle);
 	}
 	MantlePlaceAssetsPrivate::GLiveSets.Remove(this);
+	// The place was left, so a big place's larger download size ends with it; the next place's set may already be here.
+	int64 StillNeeded = 0;
+	for (const FMantlePlaceAssets* Set : MantlePlaceAssetsPrivate::GLiveSets)
+	{
+		if (Set->Store == Store)
+		{
+			StillNeeded = FMath::Max(StillNeeded, Set->DemandBytes);
+		}
+	}
+	Store->EndPlaceDemand(StillNeeded);
 	for (TPair<FBuildKey, FBuild>& Pair : Builds)
 	{
 		FBuild& Build = Pair.Value;
@@ -1399,325 +1347,57 @@ void FMantlePlaceAssets::Start(const FMantlePlace& Place)
 		const FMantleScatterParams* Scatter = Entity.Props.TryGet<FMantleScatterParams>();
 		return Scatter && Scatter->Placement == EMantleScatterPlacement::Terrain;
 	});
+	// Which assets each entity uses is ForEachEntityAssetUse's one answer; this only says what each use costs here.
 	for (const FMantleEntity* EntityPtr : MantlePlaceAndPrefabEntities(Place))
 	{
-		const FMantleEntity& Entity = *EntityPtr;
-		// A SkeletalMesh's mesh, materials and clip: nothing is drawn on a dedicated server.
-		if (const FMantleSkeletalMeshProps* Skeletal = Entity.Props.TryGet<FMantleSkeletalMeshProps>())
+		ForEachEntityAssetUse(*EntityPtr, bScatterOnTerrain, [this, &SkippedMaterials, &SkippedSlots, &SkippedSounds, &SkippedSkeletal,
+			&SkippedTextures](const FPlaceAssetUse& Use)
 		{
-			const TPair<const FString*, EAssetKind> Parts[] = {
-				{ &Skeletal->Mesh, EAssetKind::SkeletalMesh },
-				{ &Skeletal->Clip, EAssetKind::AnimClip },
-			};
-			for (const TPair<const FString*, EAssetKind>& Part : Parts)
+			if (Use.bDrawnOnly && !Settings.bRenderAssets)
 			{
-				if (!IsUploadedId(*Part.Key))
+				switch (Use.Kind)
 				{
-					continue;
+				case EPlaceAssetUse::Material: SkippedMaterials.Add(Use.Id); ++SkippedSlots; break;
+				case EPlaceAssetUse::Sound: SkippedSounds.Add(Use.Id); break;
+				case EPlaceAssetUse::SkeletalMesh: SkippedSkeletal.Add(Use.Id); break;
+				case EPlaceAssetUse::Texture:
+				case EPlaceAssetUse::VoxelTile: SkippedTextures.Add(Use.Id); break;
+				default: break;
 				}
-				// A clip's length is wanted everywhere (script API 1.113, ClipEnded); a dedicated server reads only its header.
-				if (Settings.bRenderAssets || Part.Value == EAssetKind::AnimClip)
-				{
-					EnsureRecord(*Part.Key, Part.Value);
-				}
-				else
-				{
-					SkippedSkeletal.Add(*Part.Key);
-				}
+				return;
 			}
-			for (const FString& Material : Skeletal->Materials)
+			switch (Use.Kind)
 			{
-				if (!IsUploadedId(Material))
-				{
-					continue;
-				}
-				if (Settings.bRenderAssets)
-				{
-					EnsureRecord(Material, EAssetKind::Material);
-				}
-				else
-				{
-					SkippedMaterials.Add(Material);
-					++SkippedSlots;
-				}
+			case EPlaceAssetUse::Mesh:
+			{
+				FRecord& Record = EnsureRecord(Use.Id, EAssetKind::Mesh);
+				Record.bCollision = Record.bCollision || Use.bSolid;
+				break;
 			}
-			continue;
-		}
-
-		// A VehicleSpawn's vehicle: built on every machine, a dedicated server for its physics.
-		if (const FMantleVehicleSpawnProps* Spawn = Entity.Props.TryGet<FMantleVehicleSpawnProps>())
+			case EPlaceAssetUse::Material: EnsureRecord(Use.Id, EAssetKind::Material); break;
+			case EPlaceAssetUse::SkeletalMesh: EnsureRecord(Use.Id, EAssetKind::SkeletalMesh); break;
+			case EPlaceAssetUse::AnimClip: EnsureRecord(Use.Id, EAssetKind::AnimClip); break;
+			case EPlaceAssetUse::Vehicle: EnsureRecord(Use.Id, EAssetKind::Vehicle); break;
+			case EPlaceAssetUse::Weapon: EnsureRecord(Use.Id, EAssetKind::Weapon); break;
+			case EPlaceAssetUse::Sound: EnsureRecord(Use.Id, EAssetKind::Sound); break;
+			case EPlaceAssetUse::Texture: EnsureRecord(Use.Id, EAssetKind::Texture, Use.Role); break;
+			case EPlaceAssetUse::Weightmap: EnsureRecord(Use.Id, EAssetKind::Texture, EMantleTextureRole::Data); break;
+			case EPlaceAssetUse::VoxelWorld: EnsureRecord(Use.Id, EAssetKind::VoxelWorld); break;
+			case EPlaceAssetUse::VoxelTile: EnsureRecord(Use.Id, EAssetKind::VoxelTile); break;
+			case EPlaceAssetUse::Heightfield: EnsureRecord(Use.Id, EAssetKind::Heightfield); break;
+			case EPlaceAssetUse::TerrainPixels: EnsureRecord(Use.Id, EAssetKind::TerrainWeights).bKeepPixels = true; break;
+			case EPlaceAssetUse::TerrainWeights: EnsureRecord(Use.Id, EAssetKind::TerrainWeights); break;
+			}
+		});
+	}
+	// A script may spawn or clone any mesh of the place as a solid object, so a place that can run one has every mesh built
+	// with collision (a mesh placed without collision would otherwise be walked through).
+	bScriptsMaySpawn = !Place.Scripts.IsEmpty() || !Place.Storage.IsEmpty();
+	if (bScriptsMaySpawn)
+	{
+		for (TPair<FString, FRecord>& Pair : Records)
 		{
-			if (IsUploadedId(Spawn->Vehicle))
-			{
-				EnsureRecord(Spawn->Vehicle, EAssetKind::Vehicle);
-			}
-			continue;
-		}
-
-		// A WeaponSpawn's weapon: read on every machine, a dedicated server for the definition it grants.
-		if (const FMantleWeaponSpawnProps* WeaponSpawn = Entity.Props.TryGet<FMantleWeaponSpawnProps>())
-		{
-			if (IsUploadedId(WeaponSpawn->Weapon))
-			{
-				EnsureRecord(WeaponSpawn->Weapon, EAssetKind::Weapon);
-			}
-			continue;
-		}
-
-		// A SoundEmitter's uploaded sound: nothing is heard on a dedicated server.
-		if (const FMantleSoundEmitterProps* Emitter = Entity.Props.TryGet<FMantleSoundEmitterProps>())
-		{
-			if (IsUploadedSoundId(Emitter->Sound))
-			{
-				if (Settings.bRenderAssets)
-				{
-					EnsureRecord(Emitter->Sound, EAssetKind::Sound);
-				}
-				else
-				{
-					SkippedSounds.Add(Emitter->Sound);
-				}
-			}
-			continue;
-		}
-
-		// A Decal's textures, each in the role the decal reads it with. Nothing renders on a
-		// dedicated server, which keeps the decal entity and loads neither.
-		if (const FMantleDecalProps* Decal = Entity.Props.TryGet<FMantleDecalProps>())
-		{
-			for (const EMantleTextureRole Role : { EMantleTextureRole::Color, EMantleTextureRole::Normal })
-			{
-				const FString& TextureId = Role == EMantleTextureRole::Normal ? Decal->Normal : Decal->BaseColor;
-				if (!IsUploadedId(TextureId))
-				{
-					continue;
-				}
-				if (Settings.bRenderAssets)
-				{
-					EnsureRecord(TextureId, EAssetKind::Texture, Role);
-				}
-				else
-				{
-					SkippedTextures.Add(TextureId);
-				}
-			}
-			continue;
-		}
-
-		// A sprites Effect's texture, read as a decal's base color is: nothing renders on a dedicated server.
-		if (const FMantleEffectProps* Effect = Entity.Props.TryGet<FMantleEffectProps>())
-		{
-			if (IsUploadedId(Effect->TextureId))
-			{
-				if (Settings.bRenderAssets)
-				{
-					EnsureRecord(Effect->TextureId, EAssetKind::Texture, EMantleTextureRole::Color);
-				}
-				else
-				{
-					SkippedTextures.Add(Effect->TextureId);
-				}
-			}
-			continue;
-		}
-
-		// A Scatter's meshes and materials: drawn only, so a dedicated server, which builds no
-		// scatter, takes none of them. No collision is built for its meshes.
-		if (const FMantleScatterParams* Scatter = Entity.Props.TryGet<FMantleScatterParams>())
-		{
-			if (!Settings.bRenderAssets)
-			{
-				for (const FMantleScatterMesh& Mesh : Scatter->Meshes)
-				{
-					for (const FString& Material : Mesh.Materials)
-					{
-						if (IsUploadedId(Material))
-						{
-							SkippedMaterials.Add(Material);
-							++SkippedSlots;
-						}
-					}
-				}
-				continue;
-			}
-			for (const FMantleScatterMesh& Mesh : Scatter->Meshes)
-			{
-				if (IsUploadedId(Mesh.MeshId))
-				{
-					EnsureRecord(Mesh.MeshId, EAssetKind::Mesh);
-				}
-				for (const FString& Material : Mesh.Materials)
-				{
-					if (IsUploadedId(Material))
-					{
-						EnsureRecord(Material, EAssetKind::Material);
-					}
-				}
-			}
-			continue;
-		}
-
-		// A VoxelWorld: its blocks everywhere (a dedicated server builds collision from them), its tiles only where
-		// something renders. Both are kept as downloaded; the voxel world reads them.
-		if (const FMantleVoxelWorldProps* Voxel = Entity.Props.TryGet<FMantleVoxelWorldProps>())
-		{
-			if (IsUploadedId(Voxel->World))
-			{
-				EnsureRecord(Voxel->World, EAssetKind::VoxelWorld);
-			}
-			for (const FString& Tile : Voxel->TileTextures())
-			{
-				if (!IsUploadedId(Tile))
-				{
-					continue;
-				}
-				if (Settings.bRenderAssets)
-				{
-					EnsureRecord(Tile, EAssetKind::VoxelTile);
-				}
-				else
-				{
-					SkippedTextures.Add(Tile);
-				}
-			}
-			continue;
-		}
-
-		// A Terrain: its heightfield everywhere (a dedicated server builds the terrain's
-		// collision from it); its weightmaps (the second holds layers 4 to 7), read as linear data,
-		// and its layers' materials only where something renders.
-		if (const FMantleTerrainProps* Terrain = Entity.Props.TryGet<FMantleTerrainProps>())
-		{
-			if (IsUploadedId(Terrain->Heightfield))
-			{
-				EnsureRecord(Terrain->Heightfield, EAssetKind::Heightfield);
-			}
-			if (IsUploadedId(Terrain->Weightmap) && Settings.bRenderAssets)
-			{
-				EnsureRecord(Terrain->Weightmap, EAssetKind::Texture, EMantleTextureRole::Data);
-			}
-			if (IsUploadedId(Terrain->Weightmap2) && Settings.bRenderAssets)
-			{
-				EnsureRecord(Terrain->Weightmap2, EAssetKind::Texture, EMantleTextureRole::Data);
-			}
-			if (bScatterOnTerrain)
-			{
-				if (IsUploadedId(Terrain->Weightmap))
-				{
-					EnsureRecord(Terrain->Weightmap, EAssetKind::TerrainWeights).bKeepPixels = true;
-				}
-				if (IsUploadedId(Terrain->Weightmap2))
-				{
-					EnsureRecord(Terrain->Weightmap2, EAssetKind::TerrainWeights).bKeepPixels = true;
-				}
-			}
-			// The hole mask, on every net mode: a server cuts the holes out of its collision too. Its pixels are kept
-			// (the red channel is read), as a grass map's are.
-			if (IsUploadedId(Terrain->Holes))
-			{
-				EnsureRecord(Terrain->Holes, EAssetKind::TerrainWeights).bKeepPixels = true;
-			}
-			// The same weightmap's heaviest layers, on every net mode (a server resolves bullet
-			// hits too), when a layer names a surface for them to pick between.
-			if (IsUploadedId(Terrain->Weightmap) && UMantleTerrainSurfaceComponent::NeedsWeights(*Terrain))
-			{
-				EnsureRecord(Terrain->Weightmap, EAssetKind::TerrainWeights);
-				// Layers 4 to 7: weighed against the first map's, so a hit on one of them names its surface.
-				if (IsUploadedId(Terrain->Weightmap2))
-				{
-					EnsureRecord(Terrain->Weightmap2, EAssetKind::TerrainWeights);
-				}
-			}
-			for (const FMantleTerrainLayer& Layer : Terrain->Layers)
-			{
-				if (!IsUploadedId(Layer.Material))
-				{
-					continue;
-				}
-				if (Settings.bRenderAssets)
-				{
-					EnsureRecord(Layer.Material, EAssetKind::Material);
-				}
-				else
-				{
-					SkippedMaterials.Add(Layer.Material);
-					++SkippedSlots;
-				}
-			}
-			// Its grass: meshes and materials like a Scatter's, no collision, and each grass map read on
-			// the CPU with its pixels kept. Drawn only, so a dedicated server takes none of them.
-			for (const FMantleTerrainGrass& Grass : Terrain->Grass)
-			{
-				if (!Settings.bRenderAssets)
-				{
-					for (const FString& Material : Grass.Materials)
-					{
-						if (IsUploadedId(Material))
-						{
-							SkippedMaterials.Add(Material);
-							++SkippedSlots;
-						}
-					}
-					continue;
-				}
-				if (IsUploadedId(Grass.Map))
-				{
-					EnsureRecord(Grass.Map, EAssetKind::TerrainWeights).bKeepPixels = true;
-				}
-				if (IsUploadedId(Grass.Mesh))
-				{
-					EnsureRecord(Grass.Mesh, EAssetKind::Mesh);
-				}
-				for (const FString& Material : Grass.Materials)
-				{
-					if (IsUploadedId(Material))
-					{
-						EnsureRecord(Material, EAssetKind::Material);
-					}
-				}
-			}
-			continue;
-		}
-
-		// A custom WaterBody's surface mesh, on every machine: its collision is the water's.
-		if (const FMantleWaterBodyProps* Water = Entity.Props.TryGet<FMantleWaterBodyProps>())
-		{
-			if (IsUploadedId(Water->MeshId))
-			{
-				FRecord& Record = EnsureRecord(Water->MeshId, EAssetKind::Mesh);
-				Record.bCollision = Record.bCollision || Water->bCollision;
-			}
-			continue;
-		}
-
-		// A StaticMesh's, or an InstancedMesh's, mesh and materials.
-		const FMantleStaticMeshProps* Props = MantleMeshPropsOf(Entity);
-		if (!Props)
-		{
-			continue;
-		}
-		if (IsUploadedId(Props->Mesh))
-		{
-			FRecord& Record = EnsureRecord(Props->Mesh, EAssetKind::Mesh);
-			Record.bCollision = Record.bCollision || Props->Collision != EMantleCollision::None;
-		}
-		// A collision-only mesh draws nothing, so none of its materials is fetched.
-		static const TArray<FString> NoMaterials;
-		for (const FString& Material : Props->bVisible ? Props->Materials : NoMaterials)
-		{
-			if (!IsUploadedId(Material))
-			{
-				continue;
-			}
-			if (Settings.bRenderAssets)
-			{
-				EnsureRecord(Material, EAssetKind::Material);
-			}
-			else
-			{
-				SkippedMaterials.Add(Material);
-				++SkippedSlots;
-			}
+			Pair.Value.bCollision = Pair.Value.bCollision || Pair.Value.Kind == EAssetKind::Mesh;
 		}
 	}
 
@@ -1876,7 +1556,7 @@ void FMantlePlaceAssets::StartManifestOnly(const FMantlePlace& Place)
 	// Taking one again here would also shadow the place set's built object: the library asks the newest
 	// set that knows an id, and this one is newer and still loading. Textures come with the materials
 	// that name them, as in Prepare, and sounds are not built by this loader at all.
-	const TSet<FString> Used = UploadedIdsPlaceSetTakes(Place, AddLiveWeaponDependencies);
+	const TSet<FString> Used = UploadedIdsPlaceSetTakes(Place, AddLiveWeaponDependencies, Settings.bRenderAssets);
 	TSet<FString> Seen;
 	int32 Taken = 0;
 	int64 TakenBytes = 0;
@@ -2158,6 +1838,7 @@ FMantlePlaceAssets::FRecord& FMantlePlaceAssets::EnsureRecord(const FString& Id,
 		return *Existing;
 	}
 	FRecord& Record = Records.Add(Key);
+	ResolveWaiting.Add(Key);
 	Record.Id = Id;
 	Record.Kind = Kind;
 	Record.Role = Role;
@@ -2203,9 +1884,16 @@ void FMantlePlaceAssets::FlushResolves()
 		// The soonest tier first (MantleAssetTiers): the ground near the player, then near cells, far sets last; in the records' order within a tier.
 		TArray<FString> ByTier[MantleAssetTiers::Last + 1];
 		TSet<FString> Seen;
-		for (TPair<FString, FRecord>& Pair : Records)
+		// Only the records waiting for an answer: a big place holds thousands of settled ones, and this runs every frame.
+		for (auto It = ResolveWaiting.CreateIterator(); It; ++It)
 		{
-			const FRecord& Record = Pair.Value;
+			const FRecord* Found = Records.Find(*It);
+			if (!Found || (!Found->bResolving && (Found->bResolved || Found->bFailed)))
+			{
+				It.RemoveCurrent();
+				continue;
+			}
+			const FRecord& Record = *Found;
 			if (Record.bResolved || Record.bResolving || Record.bFailed || Record.NextResolveAt > Now)
 			{
 				continue;
@@ -2235,13 +1923,13 @@ void FMantlePlaceAssets::FlushResolves()
 		{
 			return;
 		}
-		for (TPair<FString, FRecord>& Pair : Records)
+		for (const FString& Key : ResolveWaiting)
 		{
-			FRecord& Record = Pair.Value;
-			if (!Record.bResolved && !Record.bResolving && !Record.bFailed && Asked.Contains(Record.Id))
+			FRecord* Record = Records.Find(Key);
+			if (Record && !Record->bResolved && !Record->bResolving && !Record->bFailed && Asked.Contains(Record->Id))
 			{
-				Record.bResolving = true;
-				++Record.ResolveAttempts;
+				Record->bResolving = true;
+				++Record->ResolveAttempts;
 			}
 		}
 		++ResolvesInFlight;
@@ -2270,11 +1958,12 @@ void FMantlePlaceAssets::OnResolved(const TArray<FString>& Ids, const FMantleAss
 
 	// Keys first: applying an answer may add texture records, which must not happen mid-iteration.
 	TArray<FString> Keys;
-	for (const TPair<FString, FRecord>& Pair : Records)
+	for (const FString& Key : ResolveWaiting)
 	{
-		if (Pair.Value.bResolving && Asked.Contains(Pair.Value.Id))
+		const FRecord* Record = Records.Find(Key);
+		if (Record && Record->bResolving && Asked.Contains(Record->Id))
 		{
-			Keys.Add(Pair.Key);
+			Keys.Add(Key);
 		}
 	}
 	for (const FString& Key : Keys)
@@ -2394,6 +2083,11 @@ void FMantlePlaceAssets::ApplyResolved(FRecord& Record, const FMantleUploadedAss
 		PendingMaterialTextures.Emplace(RecordId, Asset.MaterialTextures);
 	}
 
+	if (const FBuild* Failed = Builds.Find(Key); Failed && Failed->State == EBuildState::Failed && Failed->RecordIds.IsEmpty())
+	{
+		// It failed for a record that has since left (a cell's small texture): whoever comes back for it gets a fresh try, not the old failure.
+		EraseBuild(Key);
+	}
 	if (FBuild* Existing = Builds.Find(Key))
 	{
 		Existing->RecordIds.AddUnique(RecordId);
@@ -2882,6 +2576,7 @@ void FMantlePlaceAssets::OnFetched(const FBuildKey& Key, const FMantleAssetResul
 						Record.bResolved = false;
 						Record.bReresolved = true;
 						Record.NextResolveAt = 0.0;
+						ResolveWaiting.Add(Pair.Key);
 					}
 				}
 				if (Build->bPinned)
@@ -4205,6 +3900,7 @@ void FMantlePlaceAssets::FailBuild(FBuild& Build, const FString& Error)
 			Record.bResolved = false;
 			Record.bResolving = false;
 			Record.NextResolveAt = 0.0;
+			ResolveWaiting.Add(Pair.Key);
 		}
 	}
 	Build.State = EBuildState::Failed;
@@ -4525,7 +4221,10 @@ void FMantlePlaceAssets::CheckComplete()
 		TEXT("MANTLE_PLACE_ASSETS TIMING total_ms=%.2f builds=%d build_ms=%.2f longest_build_ms=%.2f longest_build=%s"),
 		Result.Seconds * 1000.0, GameThreadBuilds, GameThreadBuildSeconds * 1000.0, LongestBuildSeconds * 1000.0,
 		LongestBuildId.IsEmpty() ? TEXT("-") : *LongestBuildId);
-	OnDone.ExecuteIfBound(Result);
+	// Released as it runs: a caller's callback may hold a whole place, which must not live as long as this set does.
+	const FMantlePlaceAssetsDone Done = MoveTemp(OnDone);
+	OnDone.Unbind();
+	Done.ExecuteIfBound(Result);
 }
 
 FMantlePlaceAssetProgress FMantlePlaceAssets::GetProgress() const
@@ -5059,7 +4758,7 @@ void FMantlePlaceAssets::StartRecordsFor(const TArray<FMantleCellAssetNeed>& Nee
 		{
 			FRecord& Record = EnsureRecord(Need.Id, Kind);
 			// A mesh some cell has needed with collision is made with it from the start when it is made again: it is built twice at most.
-			Record.bCollision = !Need.bMaterial && (Need.bCollision || MeshesNeedingCollision.Contains(Need.Id));
+			Record.bCollision = !Need.bMaterial && (Need.bCollision || bScriptsMaySpawn || MeshesNeedingCollision.Contains(Need.Id));
 			if (!Need.bMaterial)
 			{
 				NewMeshes.Add(Need.Id);

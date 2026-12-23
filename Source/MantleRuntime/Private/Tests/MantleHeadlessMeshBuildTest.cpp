@@ -329,38 +329,31 @@ bool FMantleTerrainHeadlessBuildTest::RunTest(const FString& Parameters)
 	Params.bCollision = true;
 	Params.bInitRenderResources = false;
 	FString Error;
-	TArray<FMantleTerrainChunk> Chunks;
-	if (!TestTrue(TEXT("the CPU-only terrain builds"), FMantleTerrainBuilder::BuildChunks(Field, Params, Chunks, &Error)))
+	int64 Vertices = 0;
+	FMantleTerrainChunk Chunk;
+	bool bEmpty = false;
+	if (!TestTrue(TEXT("the CPU-only terrain builds"), FMantleTerrainBuilder::BuildOneChunk(Field, Params, 0, 0, Vertices, Chunk, bEmpty, &Error))
+		|| !TestNotNull(TEXT("its mesh"), Chunk.Mesh))
 	{
 		AddError(Error);
 		return false;
 	}
 	TArray<TStrongObjectPtr<UStaticMesh>> Keep;
-	for (const FMantleTerrainChunk& Chunk : Chunks)
-	{
-		Keep.Emplace(Chunk.Mesh);
-	}
-	if (!TestEqual(TEXT("one chunk"), Chunks.Num(), 1))
-	{
-		return false;
-	}
-	ExpectPictureOnlyMesh(*this, Chunks[0].Mesh, 9, 8);
+	Keep.Emplace(Chunk.Mesh);
+	ExpectPictureOnlyMesh(*this, Chunk.Mesh, 9, 8);
 
-	// Asked for render resources: the engine's build, so they exist exactly when this process can render.
+	// Asked for render resources: they exist exactly when this process can render.
 	Params.bInitRenderResources = true;
-	TArray<FMantleTerrainChunk> Default;
-	if (!TestTrue(TEXT("the default terrain builds"), FMantleTerrainBuilder::BuildChunks(Field, Params, Default, &Error)))
+	FMantleTerrainChunk Default;
+	if (!TestTrue(TEXT("the default terrain builds"), FMantleTerrainBuilder::BuildOneChunk(Field, Params, 0, 0, Vertices, Default, bEmpty, &Error)))
 	{
 		AddError(Error);
 		return false;
 	}
-	for (const FMantleTerrainChunk& Chunk : Default)
+	Keep.Emplace(Default.Mesh);
+	if (TestNotNull(TEXT("the default chunk's mesh"), Default.Mesh))
 	{
-		Keep.Emplace(Chunk.Mesh);
-	}
-	if (TestEqual(TEXT("one default chunk"), Default.Num(), 1) && TestNotNull(TEXT("the default chunk's mesh"), Default[0].Mesh))
-	{
-		TestTrue(TEXT("render resources follow FApp::CanEverRenderOrProduceRenderData"), Default[0].Mesh->AreRenderingResourcesInitialized() == FApp::CanEverRenderOrProduceRenderData());
+		TestTrue(TEXT("render resources follow FApp::CanEverRenderOrProduceRenderData"), Default.Mesh->AreRenderingResourcesInitialized() == FApp::CanEverRenderOrProduceRenderData());
 	}
 	return true;
 }

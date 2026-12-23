@@ -11,7 +11,7 @@
 namespace MantleTerrainSurfacePrivate
 {
 	/** The heaviest of four layer weights; the lower layer on a tie. */
-	uint8 Heaviest(const uint8 (&Weights)[4])
+	uint8 Heaviest(const uint8* Weights)
 	{
 		uint8 Best = 0;
 		for (uint8 Layer = 1; Layer < 4; ++Layer)
@@ -20,6 +20,29 @@ namespace MantleTerrainSurfacePrivate
 		}
 		return Best;
 	}
+}
+
+void FMantleTerrainWeights::Allocate(const bool bKeepPixels)
+{
+	const int32 Texels = Width * Height;
+	if (bKeepPixels)
+	{
+		Rgba.SetNumUninitialized(Texels * 4);
+		return;
+	}
+	Dominant.SetNumUninitialized(Texels);
+	DominantWeight.SetNumUninitialized(Texels);
+}
+
+void FMantleTerrainWeights::SetTexel(const int32 Index, const uint8 (&Weights)[4])
+{
+	if (Rgba.Num() > 0)
+	{
+		FMemory::Memcpy(Rgba.GetData() + Index * 4, Weights, 4);
+		return;
+	}
+	Dominant[Index] = MantleTerrainSurfacePrivate::Heaviest(Weights);
+	DominantWeight[Index] = Weights[Dominant[Index]];
 }
 
 bool FMantleTerrainWeights::FromPixels(const int32 InWidth, const int32 InHeight, const TConstArrayView<FColor> Pixels, FMantleTerrainWeights& Out,
@@ -32,22 +55,12 @@ bool FMantleTerrainWeights::FromPixels(const int32 InWidth, const int32 InHeight
 	}
 	Out.Width = InWidth;
 	Out.Height = InHeight;
-	Out.Dominant.SetNumUninitialized(Pixels.Num());
-	Out.DominantWeight.SetNumUninitialized(Pixels.Num());
-	if (bKeepPixels)
-	{
-		Out.Rgba.SetNumUninitialized(Pixels.Num() * 4);
-	}
+	Out.Allocate(bKeepPixels);
 	for (int32 Index = 0; Index < Pixels.Num(); ++Index)
 	{
 		const FColor& Pixel = Pixels[Index];
 		const uint8 Weights[4] = { Pixel.R, Pixel.G, Pixel.B, Pixel.A };
-		Out.Dominant[Index] = MantleTerrainSurfacePrivate::Heaviest(Weights);
-		Out.DominantWeight[Index] = Weights[Out.Dominant[Index]];
-		if (bKeepPixels)
-		{
-			FMemory::Memcpy(Out.Rgba.GetData() + Index * 4, Weights, 4);
-		}
+		Out.SetTexel(Index, Weights);
 	}
 	return true;
 }
@@ -81,24 +94,14 @@ bool FMantleTerrainWeights::FromDecodedTexture(const FMantleDecodedTexture& Text
 	}
 	Out.Width = Top.Width;
 	Out.Height = Top.Height;
-	Out.Dominant.SetNumUninitialized(static_cast<int32>(Texels));
-	Out.DominantWeight.SetNumUninitialized(static_cast<int32>(Texels));
-	if (bKeepPixels)
-	{
-		Out.Rgba.SetNumUninitialized(static_cast<int32>(Texels * 4));
-	}
+	Out.Allocate(bKeepPixels);
 	const uint8* Bytes = Top.Bytes.GetData();
 	for (int64 Index = 0; Index < Texels; ++Index)
 	{
 		// BGRA in memory: red (layer 0) is byte 2, green byte 1, blue byte 0, alpha byte 3.
 		const uint8* Pixel = Bytes + Index * 4;
 		const uint8 Weights[4] = { Pixel[2], Pixel[1], Pixel[0], Pixel[3] };
-		Out.Dominant[static_cast<int32>(Index)] = MantleTerrainSurfacePrivate::Heaviest(Weights);
-		Out.DominantWeight[static_cast<int32>(Index)] = Weights[Out.Dominant[static_cast<int32>(Index)]];
-		if (bKeepPixels)
-		{
-			FMemory::Memcpy(Out.Rgba.GetData() + Index * 4, Weights, 4);
-		}
+		Out.SetTexel(static_cast<int32>(Index), Weights);
 	}
 	return true;
 }
@@ -165,7 +168,8 @@ int32 FMantleTerrainWeights::DominantLayerAt(const double U, const double V) con
 	// The texel whose span holds (U, V), as the material's point sample would pick it.
 	const int32 X = FMath::Clamp(FMath::FloorToInt32(U * Width), 0, Width - 1);
 	const int32 Y = FMath::Clamp(FMath::FloorToInt32(V * Height), 0, Height - 1);
-	return Dominant[Y * Width + X];
+	const int32 Index = Y * Width + X;
+	return HasPixels() ? MantleTerrainSurfacePrivate::Heaviest(Rgba.GetData() + Index * 4) : Dominant[Index];
 }
 
 int32 FMantleTerrainWeights::DominantWeightAt(const double U, const double V) const
@@ -176,7 +180,13 @@ int32 FMantleTerrainWeights::DominantWeightAt(const double U, const double V) co
 	}
 	const int32 X = FMath::Clamp(FMath::FloorToInt32(U * Width), 0, Width - 1);
 	const int32 Y = FMath::Clamp(FMath::FloorToInt32(V * Height), 0, Height - 1);
-	return DominantWeight[Y * Width + X];
+	const int32 Index = Y * Width + X;
+	if (HasPixels())
+	{
+		const uint8* Texel = Rgba.GetData() + Index * 4;
+		return Texel[MantleTerrainSurfacePrivate::Heaviest(Texel)];
+	}
+	return DominantWeight[Index];
 }
 
 int32 FMantleTerrainWeights::HeaviestLayerOf(const FMantleTerrainWeights& First, const FMantleTerrainWeights* Second, const double U, const double V)

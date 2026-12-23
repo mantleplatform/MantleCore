@@ -126,7 +126,7 @@ bool FMantleStandardBodyMatchMontanaShirtTest::RunTest(const FString& Parameters
 	USkeletalMesh* Shirt = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Montana/SKM_M_LSleeveShirt.SKM_M_LSleeveShirt"));
 	if (!Shirt)
 	{
-		AddWarning(TEXT("SKM_M_LSleeveShirt is not in this project; skipped"));
+		AddWarning(TEXT("SKIPPED, not passed: SKM_M_LSleeveShirt is not in this project."));
 		return true;
 	}
 	const FMantleAvatarContract* Contract = FMantleAvatarContract::Get();

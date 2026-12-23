@@ -87,7 +87,7 @@ struct MANTLERUNTIME_API FMantleGarmentClearance
 	bool Measure(int32 Vertex, const FVector3f& P, TConstArrayView<FVector3f> SurfacePositions, float& OutClearanceCm, FVector3f& OutNormal) const;
 
 	/**
-	 * P16: untracks every garment vertex whose closest point lies on an open boundary edge of Surface (the
+	 * Untracks every garment vertex whose closest point lies on an open boundary edge of Surface (the
 	 * face ends in an open ring at the neck base: a shoulder vertex nearest to it is not over the face). A
 	 * closest point is on edge (E, E + 1) when the opposite corner's barycentric is below Tolerance. Surface
 	 * must be the one Compute ran on. Returns the number untracked.

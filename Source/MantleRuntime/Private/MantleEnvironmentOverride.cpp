@@ -113,18 +113,6 @@ void FMantleEnvironmentOverride::Sanitize()
 	ColorGradingIntensity = OverrideClamp(ColorGradingIntensity, 1.0f, 0.0, 1.0);
 }
 
-bool FMantleEnvironmentOverride::IsPostProcessNeutral() const
-{
-	// ColorGradingIntensity on its own grades nothing: it only says how much of a preset shows.
-	return ExposureBias == 0.0f
-		&& Saturation == 1.0f
-		&& Contrast == 1.0f
-		&& Vignette < 0.0f
-		&& ColorTint == MantleEnvironmentOverrideValues::White
-		&& Bloom < 0.0f
-		&& ColorGrading == MantleEnvironmentOverrideValues::ColorGradingNone;
-}
-
 EMantleWeatherState FMantleEnvironmentOverride::GetForcedWeather() const
 {
 	return static_cast<EMantleWeatherState>(FMath::Min(ForcedWeather, OverrideLastWeatherState));

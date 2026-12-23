@@ -29,9 +29,12 @@ struct MANTLERUNTIME_API FMantleClipPlayback
 	 */
 	double StartServerSeconds = 0.0;
 
+	/** The clip's loop_start marker (UMantleClipAnimInstance::SetClip reads it): where a loop wraps back to, seconds; negative: the start. */
+	float LoopStart = -1.0f;
+
 	/**
 	 * Seconds into a clip of Duration at ServerSeconds: StartOffset + (ServerSeconds - StartServerSeconds) x
-	 * PlayRate, wrapped into [0, Duration) when looping, else clamped to [0, Duration] (a one-shot plays from
+	 * PlayRate (the first frame held while the clock is behind the start), wrapped when looping (MantleClipSecondsAt, the rule both players follow), else clamped to [0, Duration] (a one-shot plays from
 	 * its start and holds its last frame). 0 for a clip of no duration. Computed in double, so a server that
 	 * has run for days still samples smoothly.
 	 */

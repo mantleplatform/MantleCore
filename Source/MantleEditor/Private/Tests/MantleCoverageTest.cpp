@@ -350,7 +350,7 @@ bool FMantleCoveragePostProcessVolumeTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("and nothing of it as approximated"),
 		Exported.Coverage.Count(MantleCoverageCategory::PostProcess, EOutcome::Approximated), static_cast<int64>(0));
 
-	// An indoor place carries the level's exposure. An auto-exposure project's exposure is then the place's, so the volume is approximated, not dropped.
+	// An indoor place carries the level's exposure compensation, and this volume has none.
 	AMantlePlaceSettingsActor* Settings = Test.Spawn<AMantlePlaceSettingsActor>(TEXT("Settings"));
 	if (!TestNotNull(TEXT("place settings"), Settings))
 	{
@@ -358,11 +358,10 @@ bool FMantleCoveragePostProcessVolumeTest::RunTest(const FString& Parameters)
 	}
 	Settings->IndoorOutdoor = EMantlePlaceIndoorOutdoor::Indoor;
 	const FMantleExportResult Indoor = FMantlePlaceExporter::Export(Test.World, FMantleExportOptions());
-	const bool bExposureCarried = FMantleExposureProject::Current().bAuto;
-	TestEqual(TEXT("an indoor place lists it as dropped, when no exposure of it is carried"),
-		Indoor.Coverage.Count(MantleCoverageCategory::PostProcess, EOutcome::Dropped), static_cast<int64>(bExposureCarried ? 0 : 1));
-	TestEqual(TEXT("and as approximated when one is"),
-		Indoor.Coverage.Count(MantleCoverageCategory::PostProcess, EOutcome::Approximated), static_cast<int64>(bExposureCarried ? 1 : 0));
+	TestEqual(TEXT("an indoor place lists it as dropped too"),
+		Indoor.Coverage.Count(MantleCoverageCategory::PostProcess, EOutcome::Dropped), static_cast<int64>(1));
+	TestEqual(TEXT("and nothing of it as approximated"),
+		Indoor.Coverage.Count(MantleCoverageCategory::PostProcess, EOutcome::Approximated), static_cast<int64>(0));
 	return true;
 }
 

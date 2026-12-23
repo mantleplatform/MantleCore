@@ -811,6 +811,47 @@ bool FMantleWeaponBuilderV2BowBashTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// The plain strike on the Melee key: the usual numbers write nothing, a change is written alone and reads again, and a weapon with its own melee has none.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleWeaponBuilderV2StrikeTest, "Mantle.Editor.WeaponBuilderV2.Strike", EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+bool FMantleWeaponBuilderV2StrikeTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleWeaponBuilderV2TestPrivate;
+	auto Build = [](const EMantleWeaponHold Hold, const float Damage, const bool bStaffMelee, FMantleWeaponDesc& Desc)
+	{
+		UMantleWeaponSource* Input = Source(Hold, TEXT("Strike"), nullptr);
+		Input->StrikeDamage = Damage;
+		Input->bStaffMelee = bStaffMelee;
+		TArray<FText> Messages;
+		return FMantleWeaponBuilderExport::BuildDocument(*Input, RequiredPoints(Hold), TEXT("FixtureMesh"), Desc, Messages);
+	};
+	FMantleWeaponDesc Desc;
+	if (TestTrue(TEXT("a rifle left as it is builds"), Build(EMantleWeaponHold::Rifle, 100.0f, false, Desc)))
+	{
+		TestFalse(TEXT("and writes no strike"), Desc.Strike.bSet);
+	}
+	if (TestTrue(TEXT("a rifle with a strike damage builds"), Build(EMantleWeaponHold::Rifle, 40.0f, false, Desc)))
+	{
+		FString Error;
+		FMantleWeaponDesc Again;
+		TestTrue(TEXT("the document reads again"), FMantleWeaponDocument::Parse(FMantleWeaponDocument::Write(Desc), Again, Error));
+		TestTrue(TEXT("with the damage"), Again.Strike.bSet && Again.Strike.Value.Damage.bSet && Again.Strike.Value.Damage.Value == 40.0);
+		TestFalse(TEXT("and nothing the creator left alone"), Again.Strike.Value.Reach.bSet || Again.Strike.Value.Launch.bSet);
+	}
+	if (TestTrue(TEXT("a usable item builds"), Build(EMantleWeaponHold::Item, 40.0f, false, Desc)))
+	{
+		TestTrue(TEXT("and writes it"), Desc.Strike.bSet);
+	}
+	if (TestTrue(TEXT("a staff that fights builds"), Build(EMantleWeaponHold::Staff, 40.0f, true, Desc)))
+	{
+		TestFalse(TEXT("and writes no strike: it has its own melee"), Desc.Strike.bSet);
+	}
+	if (TestTrue(TEXT("a sword builds"), Build(EMantleWeaponHold::Melee1h, 40.0f, false, Desc)))
+	{
+		TestFalse(TEXT("and writes none either"), Desc.Strike.bSet);
+	}
+	return true;
+}
+
 // Round 3 step 12: a shield's throw is off by default and writes nothing; turned on it writes its range and damage and reads again; no other hold
 // has one.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMantleWeaponBuilderV2ShieldThrowTest, "Mantle.Editor.WeaponBuilderV2.ShieldThrow", EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
@@ -1314,6 +1355,9 @@ bool FMantleWeaponBuilderV2SignatureTest::RunTest(const FString& Parameters)
 	Input->Quiver = TEXT("hip"); Changed(TEXT("quiver changes signature")); Input->Quiver = NAME_None;
 	Input->bBash = false; Changed(TEXT("bash changes signature")); Input->bBash = true;
 	Input->BashDamage = 35.0f; Changed(TEXT("bash damage changes signature")); Input->BashDamage = 20.0f;
+	Input->StrikeDamage = 50.0f; Changed(TEXT("strike damage changes signature")); Input->StrikeDamage = 100.0f;
+	Input->StrikeReach = 200.0f; Changed(TEXT("strike reach changes signature")); Input->StrikeReach = 350.0f;
+	Input->StrikeLaunch = 0.0f; Changed(TEXT("strike launch changes signature")); Input->StrikeLaunch = 2200.0f;
 	Input->bShieldThrow = true; Changed(TEXT("shield throw changes signature")); Input->bShieldThrow = false;
 	Input->ShieldThrowRange = 1500.0f; Changed(TEXT("shield throw range changes signature")); Input->ShieldThrowRange = 1000.0f;
 	Input->ShieldThrowDamage = 40.0f; Changed(TEXT("shield throw damage changes signature")); Input->ShieldThrowDamage = 25.0f;

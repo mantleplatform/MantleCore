@@ -99,6 +99,39 @@ namespace MantlePhysicsPropRestoreTestPrivate
 
 using namespace MantlePhysicsPropRestoreTestPrivate;
 
+// Script API: Anchored set on a prop whose mesh is still downloading holds once the mesh is here (and so does un-anchored on a prop that was not going to simulate).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantlePhysicsPropAnchoredWhileWaitingTest,
+	"Mantle.Runtime.PhysicsProp.AnchoredWhileWaitingForTheMesh",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantlePhysicsPropAnchoredWhileWaitingTest::RunTest(const FString&)
+{
+	UWorld* World = MakeWorld();
+	if (!TestNotNull(TEXT("a world"), World)) { return false; }
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	if (!TestNotNull(TEXT("the cube"), Cube)) { DestroyWorld(World); return false; }
+
+	for (const bool bPlaceSimulates : { true, false })
+	{
+		AMantlePhysicsProp* Prop = World->SpawnActor<AMantlePhysicsProp>(FVector(0, 0, 500), FRotator::ZeroRotator);
+		if (!TestNotNull(TEXT("the prop"), Prop)) { DestroyWorld(World); return false; }
+		FMantlePhysicsProps Physics;
+		Physics.bSimulate = bPlaceSimulates;
+		Prop->InitWithoutMesh(TEXT("ent_late"), Physics);
+		Prop->BeginSimulation();
+		TestEqual(TEXT("waiting, it reads as the place says"), Prop->IsAnchored(), !bPlaceSimulates);
+		Prop->SetAnchored(bPlaceSimulates);
+		TestEqual(TEXT("then as the script says"), Prop->IsAnchored(), bPlaceSimulates);
+		Prop->GetStaticMeshComponent()->SetStaticMesh(Cube);
+		Prop->MeshArrived();
+		TestEqual(TEXT("and that holds once the mesh is here"), Prop->IsSimulating(), !bPlaceSimulates);
+		Prop->Destroy();
+	}
+	DestroyWorld(World);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FMantlePhysicsPropRestoreTest,
 	"Mantle.Runtime.PhysicsProp.RelevancyRestoresAPlaceholder",
@@ -324,6 +357,18 @@ bool FMantlePhysicsPropRuntimeAdoptTest::RunTest(const FString&)
 	TestEqual(TEXT("and the place is told of none"), Stub.Replaced.Num(), 0);
 
 	DestroyWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantlePhysicsPropGrabbableReplicatesTest,
+	"Mantle.Runtime.PhysicsProp.GrabbableReachesClients",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantlePhysicsPropGrabbableReplicatesTest::RunTest(const FString& Parameters)
+{
+	const FProperty* Property = FindFProperty<FProperty>(AMantlePhysicsProp::StaticClass(), TEXT("bGrabbable"));
+	TestTrue(TEXT("a client is told whether a prop can be grabbed"), Property && Property->HasAnyPropertyFlags(CPF_Net));
 	return true;
 }
 

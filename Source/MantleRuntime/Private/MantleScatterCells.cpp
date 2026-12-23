@@ -1,6 +1,8 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleScatterCells.h"
 
+#include "MantleInstanceSetup.h"
+#include "MantleLiveInstanceCap.h"
 #include "MantleRuntime.h"
 #include "MantleShadowDistance.h"
 
@@ -127,6 +129,7 @@ void UMantleScatterCellsComponent::Init(const FMantleScatterParams& InParams, co
 	Shared = MakeShared<FShared, ESPMode::ThreadSafe>();
 	Shared->Params = Params;
 	Shared->Options = Options;
+	Shared->Options.Canceled = &Shared->bCanceled;
 
 	// The index is the one thing that reads the whole stream, and it is cheap (a place and no filter per candidate): the volume builds it on a worker.
 	IndexTask = MoveTemp(InIndexTask);
@@ -156,11 +159,6 @@ bool UMantleScatterCellsComponent::GetViewLocal(FVector& OutLocal) const
 	if (!Owner)
 	{
 		return false;
-	}
-	if (ViewOverride.IsSet())
-	{
-		OutLocal = ViewOverride.GetValue();
-		return true;
 	}
 	const UWorld* World = GetWorld();
 	if (!World || !GEngine)
@@ -311,20 +309,42 @@ void UMantleScatterCellsComponent::Scan(const FVector& View)
 		ReleaseCell(Key);
 	}
 
-	// A cell the live-instance cap turned away is tried again only once that many instances fit. One over the cap on its own never is, so
-	// it is not read again every scan.
+	LastView = View;
+
+	// A cell the live-instance cap turned away is tried again, nearest first, only once that many instances fit or farther cells can make way.
+	// One over the cap on its own never is, so it is not read again every scan.
 	const int64 MaxLive = FMath::Max(CVarScatterMaxLiveInstances.GetValueOnGameThread(), 1);
-	TArray<uint64> Skipped;
+	TArray<TPair<double, uint64>> Skipped;
 	for (const TPair<uint64, FCell>& Pair : Cells)
 	{
-		if (Pair.Value.State == ECellState::Skipped && GBudget.LiveInstances + Pair.Value.Needed <= MaxLive)
+		if (Pair.Value.State == ECellState::Skipped)
 		{
-			Skipped.Add(Pair.Key);
+			Skipped.Emplace(DistanceSquaredToBox(View, Index->CellBoundsCm(Pair.Value.Coord)), Pair.Key);
 		}
 	}
-	for (const uint64 Key : Skipped)
+	if (Skipped.Num() > 0)
 	{
-		Cells.Remove(Key);
+		Skipped.Sort([](const TPair<double, uint64>& A, const TPair<double, uint64>& B) { return A.Key < B.Key; });
+		TArray<MantleLiveInstanceCap::FCell> Standing;
+		TArray<uint64> StandingKeys;
+		StandingCells(View, Standing, StandingKeys);
+		int64 Total = GBudget.LiveInstances;
+		TArray<int32> Release;
+		for (const TPair<double, uint64>& Each : Skipped)
+		{
+			const FCell& Cell = Cells.FindChecked(Each.Value);
+			if (!MantleLiveInstanceCap::MakeRoom(Standing, FMath::Sqrt(Each.Key), Cell.Needed, Total, MaxLive, Side, Release))
+			{
+				continue;
+			}
+			Total += Cell.Needed;
+			for (const int32 Released : Release)
+			{
+				Total -= Standing[Released].Instances;
+				Standing[Released].Instances = 0;
+			}
+			Cells.Remove(Each.Value);
+		}
 	}
 
 	Wanted.Reset();
@@ -406,7 +426,6 @@ void UMantleScatterCellsComponent::Apply(FBuiltCell&& Built)
 	{
 		return;
 	}
-	++BuiltTotal;
 	++BuiltSinceLog;
 	GenerateMsSinceLog += Built.GenerateMs;
 
@@ -420,12 +439,35 @@ void UMantleScatterCellsComponent::Apply(FBuiltCell&& Built)
 	const int64 MaxLive = FMath::Max(CVarScatterMaxLiveInstances.GetValueOnGameThread(), 1);
 	AActor* Owner = GetOwner();
 	USceneComponent* Root = Owner ? Owner->GetRootComponent() : nullptr;
-	if (!Root || GBudget.LiveInstances + Count > MaxLive)
+	if (!Root)
 	{
 		Cell->State = ECellState::Skipped;
 		Cell->Needed = Count;
 		++SkippedSinceLog;
 		return;
+	}
+	if (GBudget.LiveInstances + Count > MaxLive)
+	{
+		WarnCapFull();
+		// A nearer cell goes before farther ones: they are taken down to make room for it.
+		TArray<MantleLiveInstanceCap::FCell> Standing;
+		TArray<uint64> StandingKeys;
+		StandingCells(LastView, Standing, StandingKeys);
+		TArray<int32> Release;
+		if (!MantleLiveInstanceCap::MakeRoom(Standing, FMath::Sqrt(DistanceSquaredToBox(LastView, Index->CellBoundsCm(Built.Coord))), Count,
+			GBudget.LiveInstances, MaxLive, static_cast<double>(Index->CellMm) * 0.1, Release))
+		{
+			Cell->State = ECellState::Skipped;
+			Cell->Needed = Count;
+			++SkippedSinceLog;
+			return;
+		}
+		for (const int32 Released : Release)
+		{
+			EvictCell(StandingKeys[Released]);
+		}
+		Cell = Cells.Find(CellKey(Built.Coord));
+		check(Cell);
 	}
 
 	// One transform list per mesh, relative to the cell's corner (a float holds a position near it exactly; a whole Scatter's far corner would not).
@@ -445,10 +487,6 @@ void UMantleScatterCellsComponent::Apply(FBuiltCell&& Built)
 
 	UWorld* World = GetWorld();
 	UMantleShadowDistanceSubsystem* Shadows = World ? World->GetSubsystem<UMantleShadowDistanceSubsystem>() : nullptr;
-	// A drawDistance fades each instance out over its last fifth and draws none past it, as a whole Scatter's does (per instance, not the
-	// component's Max Draw Distance, which is measured to the whole set's bounds).
-	const int32 CullEnd = FMath::Max(FMath::RoundToInt32(ReachCm), 1);
-	const int32 CullStart = FMath::Min(FMath::RoundToInt32(ReachCm * FadeStartShare), CullEnd);
 	int32 Stood = 0;
 	for (int32 MeshIndex = 0; MeshIndex < Buckets.Num(); ++MeshIndex)
 	{
@@ -462,24 +500,7 @@ void UMantleScatterCellsComponent::Apply(FBuiltCell&& Built)
 		Ism->SetupAttachment(Root);
 		Ism->SetMobility(Root->GetMobility());
 		Ism->SetRelativeLocation(Corner);
-		Ism->SetStaticMesh(Looks.Mesh);
-		Ism->SetCullDistances(CullStart, CullEnd);
-		if (Shadows && ReachCm > 0.0)
-		{
-			Shadows->Track(Ism, ReachCm);
-		}
-		for (int32 Slot = 0; Slot < Looks.Materials.Num(); ++Slot)
-		{
-			if (Looks.Materials[Slot])
-			{
-				Ism->SetMaterial(Slot, Looks.Materials[Slot]);
-			}
-		}
-		// Visual only: no physics bodies, no overlaps, nothing for navigation.
-		Ism->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
-		Ism->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		Ism->SetGenerateOverlapEvents(false);
-		Ism->SetCanEverAffectNavigation(false);
+		MantleInstanceSetup::SetUpScatter(*Ism, Looks.Mesh, Looks.Materials, ReachCm, Shadows, /*bCollision*/ false);
 		// Instances go in before the component registers, so its render state is built once for all of them.
 		Ism->PreAllocateInstancesMemory(Buckets[MeshIndex].Num());
 		Ism->AddInstances(Buckets[MeshIndex], /*bShouldReturnIndices*/ false, /*bWorldSpace*/ false, /*bUpdateNavigation*/ false);
@@ -500,15 +521,10 @@ void UMantleScatterCellsComponent::Apply(FBuiltCell&& Built)
 	}
 }
 
-void UMantleScatterCellsComponent::ReleaseCell(const uint64 Key)
+void UMantleScatterCellsComponent::TakeDownCell(FCell& Cell)
 {
-	FCell* Cell = Cells.Find(Key);
-	if (!Cell)
-	{
-		return;
-	}
 	bool bStood = false;
-	for (const TWeakObjectPtr<UInstancedStaticMeshComponent>& Component : Cell->Components)
+	for (const TWeakObjectPtr<UInstancedStaticMeshComponent>& Component : Cell.Components)
 	{
 		if (UInstancedStaticMeshComponent* Ism = Component.Get())
 		{
@@ -520,14 +536,59 @@ void UMantleScatterCellsComponent::ReleaseCell(const uint64 Key)
 			bStood = true;
 		}
 	}
-	if (bStood || Cell->Instances > 0)
+	if (bStood || Cell.Instances > 0)
 	{
-		LiveInstances -= Cell->Instances;
-		MantleScatterCellsPrivate::GBudget.LiveInstances -= Cell->Instances;
+		LiveInstances -= Cell.Instances;
+		MantleScatterCellsPrivate::GBudget.LiveInstances -= Cell.Instances;
 		--LiveCells;
 		++ReleasedSinceLog;
 	}
-	Cells.Remove(Key);
+}
+
+void UMantleScatterCellsComponent::ReleaseCell(const uint64 Key)
+{
+	if (FCell* Cell = Cells.Find(Key))
+	{
+		TakeDownCell(*Cell);
+		Cells.Remove(Key);
+	}
+}
+
+void UMantleScatterCellsComponent::EvictCell(const uint64 Key)
+{
+	if (FCell* Cell = Cells.Find(Key))
+	{
+		TakeDownCell(*Cell);
+		Cell->State = ECellState::Skipped;
+		Cell->Needed = Cell->Instances;
+		Cell->Instances = 0;
+		Cell->Components.Reset();
+	}
+}
+
+void UMantleScatterCellsComponent::StandingCells(const FVector& View, TArray<MantleLiveInstanceCap::FCell>& OutCells, TArray<uint64>& OutKeys) const
+{
+	using namespace MantleScatterCellsPrivate;
+
+	for (const TPair<uint64, FCell>& Pair : Cells)
+	{
+		const FCell& Cell = Pair.Value;
+		if (Cell.State == ECellState::Live && Cell.Instances > 0)
+		{
+			OutCells.Add({ FMath::Sqrt(DistanceSquaredToBox(View, Index->CellBoundsCm(Cell.Coord))), Cell.Instances });
+			OutKeys.Add(Pair.Key);
+		}
+	}
+}
+
+void UMantleScatterCellsComponent::WarnCapFull()
+{
+	if (!bCapWarned)
+	{
+		bCapWarned = true;
+		UE_LOG(LogMantle, Warning, TEXT("MANTLE_SCATTER_CELLS %s: the live instance limit (%d) is full, so the farthest cells are left out; a lower Scatter density or draw distance fits more of the view"),
+			*GetNameSafe(GetOwner()), MantleScatterCellsPrivate::CVarScatterMaxLiveInstances.GetValueOnGameThread());
+	}
 }
 
 void UMantleScatterCellsComponent::ReleaseAll()

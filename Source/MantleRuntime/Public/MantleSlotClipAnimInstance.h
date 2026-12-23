@@ -33,6 +33,16 @@ struct MANTLERUNTIME_API FMantleSlotClipPlay
 	bool HasEnded(double ServerSeconds) const;
 };
 
+/**
+ * Seconds into a clip of Duration at ServerSeconds, the one rule both clip players follow: StartOffset + (ServerSeconds - StartServerSeconds) x Rate,
+ * the first frame held while the clock is behind the start, a loop wrapped (back to LoopStart once past the end, when it is inside the clip), a one-shot
+ * clamped to its last frame.
+ */
+MANTLERUNTIME_API float MantleClipSecondsAt(double ServerSeconds, float Duration, double StartServerSeconds, double StartOffset, double Rate, bool bLoop, float LoopStart);
+
+/** Whether a clip that moved from From to Time (both MantleClipSecondsAt) passed EventTime. Time < From is a loop's wrap: the end, then from LoopStart. */
+MANTLERUNTIME_API bool MantleClipEventCrossed(float EventTime, float From, float Time, float LoopStart);
+
 /** A play of Clip for Slot (its looping rule and loop_start marker) starting at Start on the server clock. Shared by Custom players and NPCs. */
 MANTLERUNTIME_API FMantleSlotClipPlay MakeSlotClipPlay(const TSharedPtr<const FMantleAnimClip>& Clip, FName Slot, double Start, double Rate);
 
@@ -116,6 +126,10 @@ public:
 	const FMantleSlotClipPlay& GetPrevious() const { return Previous; }
 	float GetBlendAlpha() const { return BlendAlpha; }
 	float GetOverlayWeight() const { return OverlayWeight; }
+	bool IsBaseFadingFromHeld() const { return bBaseFromHeld && BlendAlpha < 1.0f; }
+	uint32 GetBaseHoldSerial() const { return BaseHoldSerial; }
+	uint32 GetOverlayHoldSerial() const { return OverlayHoldSerial; }
+	float GetOverlayHeldAlpha() const { return OverlayHeldAlpha; }
 	FName GetOverlayBone() const { return OverlayBone; }
 
 protected:
@@ -130,6 +144,12 @@ private:
 	FMantleSlotClipPlay Previous;
 	/** 0 shows the previous clip, 1 the base clip. */
 	float BlendAlpha = 1.0f;
+
+	/** A fade that starts in the middle of another goes from the pose on show: the proxy holds it when a serial changes. */
+	bool bBaseFromHeld = false;
+	uint32 BaseHoldSerial = 0;
+	uint32 OverlayHoldSerial = 0;
+	float OverlayHeldAlpha = 1.0f;
 
 	/** How long the fade into the base clip takes (FMantleSlotBlend), and the overlay's fades in and out (0.1 s unless the caller named them). */
 	float BaseBlendSeconds = FMantleSlotBlend::DefaultSeconds;

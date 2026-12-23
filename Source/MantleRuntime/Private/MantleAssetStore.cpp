@@ -385,8 +385,8 @@ namespace
 			if (ExpectedBytes > 0 && ExpectedBytes < SmallFileBytes)
 			{
 				// A small file (most of a place's files are a few KB): a connection that has said nothing for 8 s is given up and tried again (a fresh connection is quick; the join log's two failures
-				// waited 4 s and 22 s). The engine has no per-request connect timeout, so the whole request gets 5 s for the connection plus the time its bytes take at 100 KB/s.
-				Request->SetTimeout(5.0f + static_cast<float>(ExpectedBytes) / (100.0f * 1024.0f));
+				// waited 4 s and 22 s). The activity timeout catches a stall, so the total only has to be generous: 30 s plus the bytes at 20 KB/s, for a slow line sharing many downloads.
+				Request->SetTimeout(30.0f + static_cast<float>(ExpectedBytes) / (20.0f * 1024.0f));
 				Request->SetActivityTimeout(8.0f);
 			}
 			else
@@ -1057,23 +1057,31 @@ void FMantleAssetStore::Finalize(
 	FString Error;
 	bool bRetryable = true;
 	bool bTransient = false;
-	if (Sink->WasTooLarge())
+	const bool bRefused = Result.StatusCode != 0 && (Result.StatusCode < 200 || Result.StatusCode >= 300);
+	if (bRefused)
 	{
-		// Checked first: refusing the bytes is what made the HTTP layer report a failure.
-		Error = FString::Printf(TEXT("the response is larger than the asset's %lld bytes"), Sink->GetMaxBytes());
-		bRetryable = false;
+		// The server's status first: an error page larger than the file is an error page, not a file that is too big.
+		Error = FString::Printf(TEXT("HTTP %d"), Result.StatusCode);
+		FMantleAssetFetchResult Answered = Result;
+		Answered.bConnected = true;
+		bRetryable = MantleAssetStoreIsRetryable(Answered);
+		bTransient = bRetryable;
 	}
-	else if (!bWritten && (bHttpOk || !Result.bConnected))
+	else if (!bWritten && !Sink->WasTooLarge() && (bHttpOk || !Result.bConnected))
 	{
 		// Before the network's own failures: a write that fails makes the HTTP layer drop the transfer, which arrives as "not connected". A full or read-only disk is
 		// not the network's fault: a few tries, then a failure for good (bTransient stays false), so nobody downloads the file again and again.
 		Error = FString::Printf(TEXT("could not write %s (is the disk full or read-only?)"), *Sink->GetPath());
 	}
+	else if (Sink->WasTooLarge())
+	{
+		// Before the network's failures: refusing the bytes is what made the HTTP layer report one.
+		Error = FString::Printf(TEXT("the response is larger than the asset's %lld bytes"), Sink->GetMaxBytes());
+		bRetryable = false;
+	}
 	else if (!bHttpOk)
 	{
-		Error = Result.bConnected
-			? FString::Printf(TEXT("HTTP %d"), Result.StatusCode)
-			: (Result.Error.IsEmpty() ? FString(TEXT("no response")) : Result.Error);
+		Error = Result.Error.IsEmpty() ? FString(TEXT("no response")) : Result.Error;
 		bRetryable = MantleAssetStoreIsRetryable(Result);
 		bTransient = bRetryable;
 	}
@@ -1533,7 +1541,7 @@ int64 FMantleAssetStore::ComputeBudgetLocked(const int64 FreeBytes) const
 	return ComputeBudget(Settings, FreeBytes, StoredBytes, ChosenBudgetBytes, PlaceDemandBytes);
 }
 
-void FMantleAssetStore::UpdateBudget(const bool bReadDisk)
+void FMantleAssetStore::UpdateBudget(const bool bReadDisk, const bool bEvict)
 {
 	if (Settings.DiskBudgetBytes > 0)
 	{
@@ -1588,7 +1596,7 @@ void FMantleAssetStore::UpdateBudget(const bool bReadDisk)
 				ChosenBudgetBytes > 0 ? *FString::Printf(TEXT("%.0f GB"), Gb(ChosenBudgetBytes)) : TEXT("automatic"),
 				Gb(Settings.MinFreeDiskBytes));
 		}
-		bOver = StoredBytes > BudgetBytes;
+		bOver = bEvict && StoredBytes > BudgetBytes;
 	}
 	if (DemandToSave >= 0)
 	{
@@ -1609,8 +1617,7 @@ void FMantleAssetStore::SetPlaceDemand(const int64 Bytes)
 	bool bResize = false;
 	{
 		FScopeLock Guard(&Lock);
-		// The largest need yet, kept (and saved, see UpdateBudget) until the player clears the store: a new place's set starts
-		// at nothing and grows, and taking its first small number would evict the big place's files a rejoin wants back.
+		// The largest need yet, kept (and saved, see UpdateBudget) until EndPlaceDemand or the player clears the store.
 		if (Bytes <= PlaceDemandBytes)
 		{
 			return;
@@ -1626,8 +1633,29 @@ void FMantleAssetStore::SetPlaceDemand(const int64 Bytes)
 	}
 	if (bResize)
 	{
-		LaunchTask(TEXT("MantleAssetStoreBudget"), [this]() { UpdateBudget(/*bReadDisk*/ true); }, /*bAfterScan*/ true);
+		LaunchTask(TEXT("MantleAssetStoreBudget"), [this]() { UpdateBudget(/*bReadDisk*/ true, /*bEvict*/ false); }, /*bAfterScan*/ true);
 	}
+}
+
+void FMantleAssetStore::EndPlaceDemand(const int64 StillNeededBytes)
+{
+	{
+		// Here, not in the task: a place joined right after this one sets its own need, which the task must not undo.
+		FScopeLock Guard(&Lock);
+		if (Settings.DiskBudgetBytes > 0 || (bDemandLoaded && PlaceDemandBytes <= StillNeededBytes))
+		{
+			return;
+		}
+		if (!bDemandLoaded)
+		{
+			// The need saved by an earlier run is over too: it is not read, and what stands now is written over it.
+			bDemandLoaded = true;
+			SavedDemandBytes = -1;
+		}
+		PlaceDemandBytes = StillNeededBytes;
+		DemandSizedFor = StillNeededBytes;
+	}
+	LaunchTask(TEXT("MantleAssetStoreBudget"), [this]() { UpdateBudget(/*bReadDisk*/ true, /*bEvict*/ false); }, /*bAfterScan*/ true);
 }
 
 void FMantleAssetStore::SetChosenBudget(const int64 Bytes)
@@ -1645,7 +1673,8 @@ void FMantleAssetStore::SetChosenBudget(const int64 Bytes)
 
 void FMantleAssetStore::RefreshBudget()
 {
-	LaunchTask(TEXT("MantleAssetStoreBudget"), [this]() { UpdateBudget(/*bReadDisk*/ true); }, /*bAfterScan*/ true);
+	// Evicts nothing: the place being joined may be the big one whose files are here, and it has not said what it needs yet.
+	LaunchTask(TEXT("MantleAssetStoreBudget"), [this]() { UpdateBudget(/*bReadDisk*/ true, /*bEvict*/ false); }, /*bAfterScan*/ true);
 }
 
 void FMantleAssetStore::ClearUnused(TFunction<void(int64 FreedBytes)> OnDone)

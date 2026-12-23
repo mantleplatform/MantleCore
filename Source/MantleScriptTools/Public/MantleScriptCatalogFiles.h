@@ -187,6 +187,8 @@ private:
 	/** Packages/<Name>/package.json, by package name (compared case-sensitively). */
 	TArray<TPair<FString, FMantleScriptPackageManifest>> PackageManifests;
 	TMap<FString, FDateTime> ManifestStamps;
+	/** Files the last Discover could not read. */
+	TSet<FString> Unreadable;
 	int32 NextId = 1;
 };
 

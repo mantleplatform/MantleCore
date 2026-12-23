@@ -518,6 +518,7 @@ bool FMantleCellStreamer::BuildOneFar()
 		if (IsValid(Actor))
 		{
 			Far.Actor = Actor;
+			Far.Instances = FMath::Max<int64>(InstanceCount, 1);
 			Far.bBuilt = true;
 			++Stats.FarEntitiesBuilt;
 			Stats.FarInstancesBuilt += InstanceCount;

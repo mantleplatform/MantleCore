@@ -118,11 +118,12 @@ struct MANTLERUNTIME_API FMantleSkinMask
  * Directions camera directions spread over the sphere, a ray runs from far outside to the center of every DROPPED body
  * triangle (in Body.Indices but not in KeptIndices). The ray is blocked by any garment triangle or kept body
  * triangle before it gets there (either side). It is also fine when it meets a garment within UnderReachCm past the
- * center (P16: the garment lies just under that skin, so it shows the garment). Any other ray is a see-through hole:
+ * center (the garment lies just under that skin, so it shows the garment). Any other ray is a see-through hole:
  * the camera looks through missing skin into the body. A dropped triangle every one of whose rays is blocked is
  * invisible. Cameras within MinGrazingDeg of a dropped triangle's plane are not asked: along it the missing triangle
- * is a sliver no pixel shows. Test utility; any thread.
+ * is a sliver no pixel shows. Test utility, not in Shipping; any thread.
  */
+#if !UE_BUILD_SHIPPING
 struct MANTLERUNTIME_API FMantleSeeThroughAudit
 {
 	static constexpr int32 DefaultDirections = 128;
@@ -152,3 +153,4 @@ struct MANTLERUNTIME_API FMantleSeeThroughAudit
 	/** "dropped 3300 tris, 422400 rays: 0 see-through (0 tris), 812.00 ms". */
 	FString ToString() const;
 };
+#endif

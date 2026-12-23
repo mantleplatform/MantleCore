@@ -41,8 +41,8 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 // The game reads a mesh's Nanite file (MND1 version 2, in its MNZ2 container: a head and one piece per streamed page) and puts it on the mesh it builds; the streamed pages are
-// read from the file on disk when the engine asks. The file is written here by hand, in the layout of D:\Mantle\Untracked\local\nanite\reports\step1-format.md and
-// D:\Mantle\Untracked\local\build-plan\contracts\nanite-v2.md, so the test does not depend on the plugin. No GPU: the meshes are built without render resources.
+// read from the file on disk when the engine asks. The file is written here by hand, in the layout the game's reader
+// takes (MantleNaniteSideFile.h), so the test does not depend on the plugin. No GPU: the meshes are built without render resources.
 
 // Named, not anonymous: MantleRuntime builds as a unity build.
 namespace MantleNaniteSideFileTestPrivate
@@ -64,8 +64,8 @@ namespace MantleNaniteSideFileTestPrivate
 		Page.BulkOffset = 0;
 		Page.BulkSize = 37;
 		Page.PageSize = 30;
-		Page.DependenciesStart = 3;
-		Page.DependenciesNum = 4;
+		Page.DependenciesStart = 1;
+		Page.DependenciesNum = 2;
 		Page.MaxHierarchyDepth = 5;
 		Page.Flags = 6;
 		Resources.PageStreamingStates.Add(Page);
@@ -74,10 +74,12 @@ namespace MantleNaniteSideFileTestPrivate
 		Node.LODBounds[0] = FVector4f(1.0f, 2.0f, 3.0f, 4.0f);
 		Node.Misc0[1].MinLODError_MaxParentLODError = 77;
 		Node.Misc1[2].ChildStartReference = 88;
+		// How the engine marks a child that is another node: most real models have some, so the reader must take it.
+		Node.Misc2[2].ResourcePageRangeKey = MAX_uint32;
 		Node.Misc2[NANITE_MAX_BVH_NODE_FANOUT - 1].NumBones_BoneIndicesOffset = 99;
 		Resources.HierarchyNodes.Add(Node);
-		Resources.HierarchyRootOffsets = { 0u, 5u };
-		Resources.PageDependencies = { 1, 2, 3 };
+		Resources.HierarchyRootOffsets = { 0u, 0u };
+		Resources.PageDependencies = { 0, 0, 0 };
 		FMatrix3x4 Transform;
 		FMemory::Memzero(Transform);
 		Transform.M[0][0] = 1.0f;
@@ -85,9 +87,7 @@ namespace MantleNaniteSideFileTestPrivate
 		Resources.AssemblyTransforms.Add(Transform);
 		Resources.AssemblyBoneAttachmentData = { 4u };
 		Resources.BoneIndices = { 8u, 9u };
-		Nanite::FPageRangeKey Key;
-		Key.Value = 1234;
-		Resources.PageRangeLookup.Add(Key);
+		Resources.PageRangeLookup.Add(Nanite::FPageRangeKey(0, 1, false, false));
 		Resources.MeshBounds = FBoxSphereBounds3f(FVector3f(1.0f, 2.0f, 3.0f), FVector3f(4.0f, 5.0f, 6.0f), 7.0f);
 		Resources.NumRootPages = 1;
 		Resources.PositionPrecision = -3;
@@ -101,7 +101,7 @@ namespace MantleNaniteSideFileTestPrivate
 		return Resources;
 	}
 
-	/** The head of the file as the plugin writes it (version 2, step1-format.md fields 1 to 25: the head ends there) for MakeResources(), for MeshTagIn's mesh and the slot table. */
+	/** The head of the file as the plugin writes it (version 2: the head ends where the pages begin) for MakeResources(), for MeshTagIn's mesh and the slot table. */
 	TArray<uint8> WriteFile(const FString& MeshTagIn, const TArray<int32>& Slots);
 
 	/** The head for these resources as the given format version, with TailBytes zero bytes after field 25 (a damaged head). */
@@ -640,7 +640,7 @@ bool FMantleNaniteSideFileReadTest::RunTest(const FString& Parameters)
 		const Nanite::FPageStreamingState& Page = Read.PageStreamingStates[0];
 		TestEqual(TEXT("page offset"), Page.BulkOffset, 0u);
 		TestEqual(TEXT("page size"), Page.PageSize, 30u);
-		TestEqual(TEXT("page dependencies num"), static_cast<int32>(Page.DependenciesNum), 4);
+		TestEqual(TEXT("page dependencies num"), static_cast<int32>(Page.DependenciesNum), 2);
 		TestEqual(TEXT("page depth"), static_cast<int32>(Page.MaxHierarchyDepth), 5);
 		TestEqual(TEXT("page flags"), static_cast<int32>(Page.Flags), 6);
 	}
@@ -663,7 +663,7 @@ bool FMantleNaniteSideFileReadTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("bone indices"), Read.BoneIndices, Written.BoneIndices);
 	if (TestEqual(TEXT("page ranges"), Read.PageRangeLookup.Num(), 1))
 	{
-		TestEqual(TEXT("page range key"), Read.PageRangeLookup[0].Value, 1234u);
+		TestEqual(TEXT("page range key"), Read.PageRangeLookup[0].Value, Written.PageRangeLookup[0].Value);
 	}
 	TestEqual(TEXT("bounds origin"), Read.MeshBounds.Origin, Written.MeshBounds.Origin);
 	TestEqual(TEXT("bounds extent"), Read.MeshBounds.BoxExtent, Written.MeshBounds.BoxExtent);
@@ -2370,6 +2370,14 @@ bool FMantleNaniteVersion2ReadTest::RunTest(const FString& Parameters)
 	RefusesEdit(TEXT("a container with one page fewer than the page table has"), [](Nanite::FResources&, TArray<TArray<uint8>>& Pages) { Pages.Pop(); });
 	RefusesEdit(TEXT("a container with one page more than the page table has"), [](Nanite::FResources&, TArray<TArray<uint8>>& Pages) { Pages.Add(MakePage(2, 8)); });
 	RefusesEdit(TEXT("a page whose piece is one byte longer than its page says"), [](Nanite::FResources&, TArray<TArray<uint8>>& Pages) { Pages[1].Add(0); });
+	RefusesEdit(TEXT("dependencies past the list"), [](Nanite::FResources& R, TArray<TArray<uint8>>&) { R.PageStreamingStates[1].DependenciesStart = 2; R.PageStreamingStates[1].DependenciesNum = 2; });
+	RefusesEdit(TEXT("a dependency start that wraps"), [](Nanite::FResources& R, TArray<TArray<uint8>>&) { R.PageStreamingStates[1].DependenciesStart = 0xFFFFFFFFu; R.PageStreamingStates[1].DependenciesNum = 2; });
+	RefusesEdit(TEXT("a dependency on page 3 of 3"), [](Nanite::FResources& R, TArray<TArray<uint8>>&) { R.PageDependencies[0] = 3; });
+	RefusesEdit(TEXT("a hierarchy root past the nodes"), [](Nanite::FResources& R, TArray<TArray<uint8>>&) { R.HierarchyRootOffsets[1] = 1; });
+	RefusesEdit(TEXT("a lookup range past the pages"), [](Nanite::FResources& R, TArray<TArray<uint8>>&) { R.PageRangeLookup[0] = Nanite::FPageRangeKey(2, 2, false, false); });
+	RefusesEdit(TEXT("a node range past the pages"), [](Nanite::FResources& R, TArray<TArray<uint8>>&) { R.HierarchyNodes[0].Misc2[0].ResourcePageRangeKey = Nanite::FPageRangeKey(3, 1, false, false).Value; });
+	RefusesEdit(TEXT("a node's many ranges past the lookup"), [](Nanite::FResources& R, TArray<TArray<uint8>>&) { R.HierarchyNodes[0].Misc2[0].ResourcePageRangeKey = Nanite::FPageRangeKey(0, 2, true, false).Value; });
+	RefusesEdit(TEXT("bounds that are not numbers"), [](Nanite::FResources& R, TArray<TArray<uint8>>&) { R.MeshBounds.SphereRadius = FMath::Sqrt(-1.0f); });
 	Refuses(TEXT("one byte after field 25"), WriteStreamedFile(2, [](Nanite::FResources&, TArray<TArray<uint8>>&) {}, 1));
 	Refuses(TEXT("version 3"), WriteStreamedFile(3));
 	Refuses(TEXT("version 0"), WriteStreamedFile(0));
@@ -3006,6 +3014,18 @@ bool FMantleTextureLowFallsBackToFullTest::RunTest(const FString& Parameters)
 
 	Assets->ReleaseEntityAssets(81);
 	TestTrue(TEXT("the release drops the texture"), PumpUntil([&Assets]() { return Assets->GetStreamedCounts().Textures == 0; }, 30.0));
+
+	// Coming back once the server has the low file: it is tried again, not remembered as failed.
+	const int32 LowAsksBefore = Fetcher->Fetched.FindRef(LowUrl);
+	Server->Assets.FindChecked(DetailTexture).bServeLow = true;
+	Assets->AcquireEntityAssets(82, Cell);
+	if (TestTrue(TEXT("the cell's assets settle again"), PumpUntil([&Assets]() { return Assets->GetHolderAssets(82).IsSettled(); }, 30.0)))
+	{
+		TestTrue(TEXT("the low file was asked for again"), Fetcher->Fetched.FindRef(LowUrl) > LowAsksBefore);
+		TestEqual(TEXT("and the texture is the low one"), Assets->GetStreamedCounts().LowTextures, 1);
+	}
+	Assets->ReleaseEntityAssets(82);
+	TestTrue(TEXT("and its release drops it too"), PumpUntil([&Assets]() { return Assets->GetStreamedCounts().Textures == 0; }, 30.0));
 	return true;
 }
 

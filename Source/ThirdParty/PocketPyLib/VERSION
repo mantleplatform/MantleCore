@@ -420,3 +420,5 @@ followed by a declaration, legal only from C23 while this module builds C11;
 added an empty statement after the label. See patches/README.txt item 36.
 
 Patch 38: holes a hostile script could use, closed. See patches/README.txt item 38.
+
+Patch 39: modules and types every script shares are read-only to scripts. See patches/README.txt item 39.

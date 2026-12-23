@@ -25,10 +25,10 @@ struct MANTLERUNTIME_API FMantleTerrainWeights
 	int32 Width = 0;
 	int32 Height = 0;
 
-	/** Width x Height, row-major: the heaviest layer's index, 0 to 3. */
+	/** Width x Height, row-major: the heaviest layer's index, 0 to 3. Empty when Rgba is kept, which answers the same. */
 	TArray<uint8> Dominant;
 
-	/** Width x Height, row-major: the weight (0 to 255) of Dominant's layer, what a second weightmap's heaviest is weighed against. */
+	/** Width x Height, row-major: the weight (0 to 255) of Dominant's layer, what a second weightmap's heaviest is weighed against. Empty when Rgba is kept. */
 	TArray<uint8> DominantWeight;
 
 	/**
@@ -37,18 +37,18 @@ struct MANTLERUNTIME_API FMantleTerrainWeights
 	 */
 	TArray<uint8> Rgba;
 
-	bool IsValid() const { return Width > 0 && Height > 0 && Dominant.Num() == Width * Height && DominantWeight.Num() == Dominant.Num(); }
+	bool IsValid() const { return HasPixels() || (Width > 0 && Height > 0 && Dominant.Num() == Width * Height && DominantWeight.Num() == Dominant.Num()); }
 
 	/** Rgba holds every texel's four channels: SampleChannel has something to read. */
-	bool HasPixels() const { return IsValid() && Rgba.Num() == Width * Height * 4; }
+	bool HasPixels() const { return Width > 0 && Height > 0 && Rgba.Num() == Width * Height * 4; }
 
-	/** From Width x Height pixels (R, G, B, A weigh layers 0 to 3). False, and Out empty, when the size is wrong. bKeepPixels also fills Rgba. */
+	/** From Width x Height pixels (R, G, B, A weigh layers 0 to 3). False, and Out empty, when the size is wrong. bKeepPixels fills Rgba instead of Dominant and DominantWeight. */
 	static bool FromPixels(int32 InWidth, int32 InHeight, TConstArrayView<FColor> Pixels, FMantleTerrainWeights& Out, bool bKeepPixels = false);
 
 	/**
 	 * From a decoded weightmap's top mip, which must be uncompressed BGRA8 (a weightmap is uploaded as a
-	 * PNG and the cook keeps it lossless). False, with the reason, for anything else. bKeepPixels also
-	 * fills Rgba.
+	 * PNG and the cook keeps it lossless). False, with the reason, for anything else. bKeepPixels
+	 * fills Rgba instead of Dominant and DominantWeight.
 	 */
 	static bool FromDecodedTexture(const FMantleDecodedTexture& Texture, FMantleTerrainWeights& Out, FString* OutError = nullptr,
 		bool bKeepPixels = false);
@@ -80,6 +80,11 @@ struct MANTLERUNTIME_API FMantleTerrainWeights
 	int32 ChannelByteAt(int32 Channel, double U, double V) const;
 
 	SIZE_T GetAllocatedBytes() const { return Dominant.GetAllocatedSize() + DominantWeight.GetAllocatedSize() + Rgba.GetAllocatedSize(); }
+
+private:
+	/** Room for Width x Height texels: Rgba, or the two heaviest-layer arrays. */
+	void Allocate(bool bKeepPixels);
+	void SetTexel(int32 Index, const uint8 (&Weights)[4]);
 };
 
 /**

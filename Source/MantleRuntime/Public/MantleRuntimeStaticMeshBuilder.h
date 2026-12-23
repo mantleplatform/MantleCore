@@ -4,6 +4,7 @@
 #include "CoreMinimal.h"
 #include "HAL/ThreadSafeBool.h"
 #include "MantleNaniteSideFile.h"
+#include "Templates/Function.h"
 
 struct FMeshDescription;
 class FMantleAssetStore;
@@ -14,6 +15,7 @@ class UStaticMesh;
 struct FMantleMeshLumenData;
 struct FMantleRuntimeMesh;
 struct FStaticMeshVertexBuffers;
+class FStaticMeshRenderData;
 struct FMantleStaticMeshData;
 
 /** One slot per entry of SlotNames, in slot order. */
@@ -230,6 +232,14 @@ public:
 	 * UVs to their first AuthoredChannels channels (at least one; never more than the buffer has). Before the LOD's render resources are initialized only. Game thread.
 	 */
 	static void SetVertexCPUAccess(FStaticMeshVertexBuffers& Buffers, int32 AuthoredChannels, bool bNeedsCPUAccess);
+
+	/**
+	 * The one build of a new, transient mesh's render data from its LODs' descriptions (models, terrain, water): the engine's fast build of each LOD, its UVs cut to AuthoredChannels
+	 * (1 where the list is short), BeforeInit, then, when the mesh gets render resources, ray tracing and InitResources; bounds, the engine's default screen sizes and an empty body.
+	 * The mesh's slots, bAllowCPUAccess and bSupportRayTracing are set before. False when there are no LODs or too many, the mesh is already built, or no body was made. Game thread.
+	 */
+	static bool BuildRenderData(UStaticMesh& Mesh, TConstArrayView<const FMeshDescription*> Descriptions, TConstArrayView<int32> AuthoredChannels, bool bFullPrecisionUVs,
+		bool bInitRenderResources, TFunctionRef<void(FStaticMeshRenderData&)> BeforeInit);
 
 	/**
 	 * #189: each slot's UV density (FMantleStaticMeshSlots::UVDensities) from every LOD's triangles, as the engine computes it in the editor (UVChannelDensity.h

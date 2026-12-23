@@ -1060,6 +1060,9 @@ void SMantleWeaponBuilder::SetHold(EMantleWeaponHold Hold)
 	Working->StunSeconds = 1.5f;
 	Working->bBash = true;
 	Working->BashDamage = 20.f;
+	Working->StrikeDamage = 100.f;
+	Working->StrikeReach = 350.f;
+	Working->StrikeLaunch = 2200.f;
 	Working->bShieldThrow = false;
 	Working->ShieldThrowRange = 1000.f;
 	Working->ShieldThrowDamage = 25.f;
@@ -2609,6 +2612,17 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeTuningStep()
 		LOCTEXT("StaffMeleeTip", "Tapping the Melee key swings the staff in a three-hit combo; holding it leaps forward and slams the staff down. Each hit does the weapon's damage (the leap twice it), and can be blocked and parried like a sword's. Off, the Melee key does a plain weapon strike."),
 		[this] { return Working->bStaffMelee; }, [this](bool V) { Working->bStaffMelee = V; },
 		[CanStaffMelee] { return CanStaffMelee() ? EVisibility::Visible : EVisibility::Collapsed; }, [] { return true; });
+	// The plain strike on the Melee key, of a weapon with no melee of its own.
+	const TFunction<EVisibility()> StrikeRows = [this] { return MantleWeaponBuilderLogic::HasStrike(*Working) ? EVisibility::Visible : EVisibility::Collapsed; };
+	AddFloatWhen(LOCTEXT("StrikeDamage", "Melee strike damage (0–1000)"),
+		LOCTEXT("StrikeDamageTip", "How much a strike with the Melee key hurts. 100 is the usual."),
+		0.f, 1000.f, 1.f, [this] { return Working->StrikeDamage; }, [this](float V) { Working->StrikeDamage = FMath::Clamp(V, 0.f, 1000.f); }, StrikeRows);
+	AddFloatWhen(LOCTEXT("StrikeReach", "Melee strike reach (50–1000 cm)"),
+		LOCTEXT("StrikeReachTip", "How far a strike with the Melee key reaches. 350 is the usual."),
+		50.f, 1000.f, 10.f, [this] { return Working->StrikeReach; }, [this](float V) { Working->StrikeReach = FMath::Clamp(V, 50.f, 1000.f); }, StrikeRows);
+	AddFloatWhen(LOCTEXT("StrikeLaunch", "Melee strike knockback (0–5000 cm/s)"),
+		LOCTEXT("StrikeLaunchTip", "How hard a strike throws the character it hurts. 2200 is the usual; 0 throws no one."),
+		0.f, 5000.f, 50.f, [this] { return Working->StrikeLaunch; }, [this](float V) { Working->StrikeLaunch = FMath::Clamp(V, 0.f, 5000.f); }, StrikeRows);
 	// Round 5 step 0: a staff's one extra on Q (gamepad D-pad up), none by default. All five are offered: telekinesis, blink, heal, the dash and
 	// levitate.
 	if (HoldInfo(Working->Hold).bHasExtra)

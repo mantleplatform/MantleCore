@@ -204,9 +204,6 @@ struct MANTLERUNTIME_API FMantleGarmentFitReport
 class MANTLERUNTIME_API FMantleGarmentFitter
 {
 public:
-	/** Interpolation points when a caller has no reason to choose (limits.json's starting value). */
-	static constexpr int32 DefaultPoints = 750;
-
 	/**
 	 * Part of the cosmetic cache's fit key, so fits made by an older FitToWearer are not reused. 2: the
 	 * collar takes the face's skin weights and the garment's slots grow to the skin's. 3: the face's share

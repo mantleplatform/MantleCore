@@ -22,15 +22,15 @@ enum class EMantleCellEntities : uint8
 };
 
 /**
- * The numbers the cell streamer works to (stage 2 of large places). Every one is from stage 0's measurements (S0-M34, Epic, 60 fps), named where it is.
+ * The numbers the cell streamer works to (large places). Every one was measured on Epic at 60 fps.
  */
 struct MANTLERUNTIME_API FMantleCellStreamSettings
 {
 	/**
 	 * A cell is wanted when it is within its own drawDistance of the view; once built it stays until the view is farther than
 	 * drawDistance x ReleaseMargin and also farther than drawDistance + MinReleaseMarginCm. Building a cell costs about 20 times what
-	 * removing it does (0.34 ms against 0.016 ms an entity, S0-M34 N1), so a view that wanders along an edge must not rebuild: 1.2 is
-	 * what stage 0's harness ran with, and the floor keeps the band at least 25 m wide for a cell whose meshes draw only 60 m.
+	 * removing it does (0.34 ms against 0.016 ms an entity), so a view that wanders along an edge must not rebuild: 1.2 is
+	 * what the measurements ran with, and the floor keeps the band at least 25 m wide for a cell whose meshes draw only 60 m.
 	 */
 	double ReleaseMargin = 1.2;
 	double MinReleaseMarginCm = 2500.0;
@@ -44,8 +44,8 @@ struct MANTLERUNTIME_API FMantleCellStreamSettings
 	double MinLookAheadSpeedCmPerSec = 500.0;
 
 	/**
-	 * The game-thread time a frame gives the loader (building and removing together), measured by elapsed time: 2 ms is what S0-M34 found
-	 * removes every hitch (N4). While the view moves fast the budget rises to FastBudgetSeconds, still well inside a 60 fps frame (the
+	 * The game-thread time a frame gives the loader (building and removing together), measured by elapsed time: 2 ms was measured to
+	 * remove every hitch. While the view moves fast the budget rises to FastBudgetSeconds, still well inside a 60 fps frame (the
 	 * frame is about 8 ms without the loader); Holding is the join or teleport hold, when nothing moves and the frame rate matters less.
 	 */
 	double BaseBudgetSeconds = 0.002;
@@ -58,7 +58,7 @@ struct MANTLERUNTIME_API FMantleCellStreamSettings
 	double OrderAheadSeconds = 0.5;
 	double MaxOrderShiftCm = 5000.0;
 
-	/** A solid InstancedMesh is cut into pieces of at most this many instances, one piece a step: about 2 ms (S0-M34: 888 solid instances cost 18 ms). */
+	/** A solid InstancedMesh is cut into pieces of at most this many instances, one piece a step: about 2 ms (measured: 888 solid instances cost 18 ms). */
 	int32 MaxSolidInstancesPerPiece = 100;
 	/** Cells read ahead of the builder: decoded cell files wait in memory until their turn. */
 	int32 MaxCellsReadAhead = 8;
@@ -117,7 +117,7 @@ struct MANTLERUNTIME_API FMantleCellStreamSettings
 	/**
 	 * A standalone game is the server and the player in one process: everything with collision stands always (as on a server: NPCs, cars and props never fall, a server script's ray
 	 * hits anywhere), and the pictures follow the view (as for a player). So it runs two streamers: one builds SolidOnly with bKeepEveryCell, the other PicturesOnly by distance. A
-	 * player's machine runs one with All, as before.
+	 * player's machine runs one with All.
 	 */
 	EMantleCellEntities Entities = EMantleCellEntities::All;
 
@@ -136,11 +136,11 @@ struct MANTLERUNTIME_API FMantleCellStreamSettings
 	 */
 	double SlowTickLogSeconds = 0.100;
 
-	/** Far sets: the twins of a cell's big entities, drawn past the cell's drawDistance (stage 3a). Off unless the owner turns them on. */
+	/** Far sets: the twins of a cell's big entities, drawn past the cell's drawDistance (FMantleFarSetPlan). Off unless the owner turns them on. */
 	FMantleFarSetSettings FarSets;
 
 	/**
-	 * Live budgets (stage 8): every half second the streamer reads what stands against BudgetLimits() and moves a ladder (FMantleStreamBudget): over budget the far sets' reach falls first, then the
+	 * Live budgets: every half second the streamer reads what stands against BudgetLimits() and moves a ladder (FMantleStreamBudget): over budget the far sets' reach falls first, then the
 	 * real cells'. ReachScale is the real cells' scale now (1 = every cell is wanted from its own drawDistance); the streamer sets it. No BudgetLimits (the default, and every test) means
 	 * no limits: the scale stays 1. BudgetMemoryShare gives the process's memory over the machine's RAM and BudgetMemoryBytes the same in bytes (without them memory is not checked);
 	 * BudgetTextureBytes gives the video memory the place's textures hold (#189; without it textures are not counted), and BudgetVideoMemory what the driver says the whole game

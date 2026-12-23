@@ -14,6 +14,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "MantleLiveInstanceCap.h"
 #include "Components/ActorComponent.h"
 #include "MantleScatter.h"
 #include "MantleTerrainGrass.h"
@@ -40,9 +41,6 @@ class MANTLERUNTIME_API UMantleScatterCellsComponent : public UActorComponent
 public:
 	UMantleScatterCellsComponent();
 
-	/** The share of the draw distance at which an instance starts to fade out: the last fifth, as a whole Scatter's. */
-	static constexpr double FadeStartShare = 0.8;
-
 	/**
 	 * Starts building the Scatter: Params (counted, above WholeInstances) with Options (the ground and the Foliage tier's candidate prefix), the
 	 * mesh each mesh entry draws with (Assets[i] for Params.Meshes[i]; a null mesh leaves that mesh's instances out), and the distance from the
@@ -56,21 +54,11 @@ public:
 	virtual void OnComponentDestroyed(bool bDestroyingHierarchy) override;
 
 	/** Cells and instances standing now, and cells asked for that are not yet standing. */
-	int32 GetLiveCells() const { return LiveCells; }
 	int64 GetLiveInstances() const { return LiveInstances; }
 	int32 GetPendingCells() const { return Wanted.Num() + InFlight + Ready.Num(); }
 
-	/** Cells read since this component started, whether or not they stood (a cell the live cap turned away counts each time it is read). */
-	int32 GetBuiltTotal() const { return BuiltTotal; }
-
-	/** Whether the position index is built (cells are asked for only after). */
-	bool IsIndexReady() const { return Index.IsValid(); }
-
 	/** Everything the index and the cells were built from has been read: the index is there and nothing is wanted, in flight or waiting. */
 	bool IsSettled() const { return Index.IsValid() && Wanted.IsEmpty() && InFlight == 0 && Ready.IsEmpty(); }
-
-	/** The view, in scatter space, that cells are chosen around; tests set it, a game takes the local player's. */
-	void SetViewOverride(const TOptional<FVector>& InView) { ViewOverride = InView; }
 
 	/** Instances currently standing across every cell Scatter in the world (the shared budget). */
 	static int64 GetWorldLiveInstances();
@@ -93,7 +81,7 @@ private:
 		ECellState State = ECellState::Generating;
 		TArray<TWeakObjectPtr<UInstancedStaticMeshComponent>> Components;
 		int32 Instances = 0;
-		/** For a Skipped cell: how many instances it would add, so it is asked for again only when that many fit (never, if it alone is over the cap). */
+		/** For a Skipped cell: how many instances it would add, so it is asked for again only when that many fit or farther cells can make way (never, if it alone is over the cap). */
 		int32 Needed = 0;
 		FIntPoint Coord = FIntPoint::ZeroValue;
 	};
@@ -122,6 +110,12 @@ private:
 	void StartGenerating(const FWanted& Want);
 	void Apply(FBuiltCell&& Built);
 	void ReleaseCell(uint64 Key);
+	/** Takes a standing cell's components down and keeps it as Skipped, to stand again when there is room. */
+	void EvictCell(uint64 Key);
+	void TakeDownCell(FCell& Cell);
+	/** The standing cells and how far each is from View, for MantleLiveInstanceCap. */
+	void StandingCells(const FVector& View, TArray<MantleLiveInstanceCap::FCell>& OutCells, TArray<uint64>& OutKeys) const;
+	void WarnCapFull();
 	void ReleaseAll();
 	void LogSummary(bool bStarted);
 
@@ -142,6 +136,10 @@ private:
 
 	TMap<uint64, FCell> Cells;
 	TArray<FWanted> Wanted;
+
+	/** The view at the last scan, and whether the live-instance limit has been warned about. */
+	FVector LastView = FVector::ZeroVector;
+	bool bCapWarned = false;
 	TArray<FBuiltCell> Ready;
 
 	int32 InFlight = 0;
@@ -151,15 +149,12 @@ private:
 	/** Bumped when everything is released, so a cell still being read for the old state is dropped when it returns. */
 	int32 Generation = 0;
 
-	TOptional<FVector> ViewOverride;
-
 	double NextScanSeconds = 0.0;
 	double NextLogSeconds = 0.0;
 	double FirstScanSeconds = 0.0;
 	bool bStartLogged = false;
 
 	/** Counts and times since the last log line. */
-	int32 BuiltTotal = 0;
 	int32 BuiltSinceLog = 0;
 	int32 ReleasedSinceLog = 0;
 	int32 SkippedSinceLog = 0;

@@ -774,15 +774,13 @@ namespace MantleEnvironmentExportPrivate
 		return Environment.bNoOutdoors || Environment.bNoDirectSun;
 	}
 
-	const TCHAR* const ExposureWhereToSet = TEXT("to choose one on purpose, set Exposure in Mantle Place Settings or use a script's Environment.ExposureBias");
-
 	/**
 	 * The look of the level's post-process volume. Its exposure, saturation, bloom, bloom threshold and white balance are carried only for
 	 * an interior or a sealed level (they were tuned together, with that level's own lights); an outdoor place gets none of them, since they
 	 * were tuned for the level's own sky, not Mantle's. What Mantle Place Settings sets is already in Environment and wins.
 	 */
 	void MapPostProcess(const TArray<const APostProcessVolume*>& Volumes, FMantleEnvironmentSettings& Environment, FMantleCoverage& Coverage,
-		const bool bReadsEnvironment, const bool bHasEnvironment, const FMantleExposureProject& Project)
+		const bool bReadsEnvironment, const FMantleExposureProject& Project)
 	{
 		const bool bKeepsExposure = KeepsLevelExposure(Environment);
 		const APostProcessVolume* Primary = nullptr;
@@ -812,27 +810,7 @@ namespace MantleEnvironmentExportPrivate
 		}
 		if (!Primary)
 		{
-			// With no volume the editor shows the project's default exposure, which is an auto one unless the project turned it off.
-			FMantleExposureSettings Exposure;
-			TArray<FString> ExposureCarried;
-			TArray<FString> ExposureNotes;
-			if (bHasEnvironment && !Environment.Exposure.IsSet()
-				&& FMantleEnvironmentExport::ExposureFor(nullptr, Project, Exposure, ExposureCarried, ExposureNotes))
-			{
-				if (!bKeepsExposure)
-				{
-					Coverage.Add(Cat::PostProcess, EOutcome::Dropped, TEXT("Exposure"),
-						FString::Printf(TEXT("the level has no post-process volume, so the editor's default exposure (%s) is not carried: Mantle supplies its own exposure for an outdoor place; %s."),
-							*FString::Join(ExposureCarried, TEXT(", ")), ExposureWhereToSet));
-				}
-				else if (bReadsEnvironment)
-				{
-					Environment.Exposure = Exposure;
-					Coverage.Add(Cat::PostProcess, EOutcome::Approximated, TEXT("Exposure"),
-						FString::Printf(TEXT("the level has no post-process volume, so the editor's default exposure is carried as the place's, since it is an indoor place or a sealed level; carried: %s."),
-							*FString::Join(ExposureCarried, TEXT(", "))));
-				}
-			}
+			// The project's default exposure is the editor's; the game's camera has its own.
 			return;
 		}
 
@@ -841,7 +819,7 @@ namespace MantleEnvironmentExportPrivate
 		FMantleExposureSettings Exposure;
 		TArray<FString> ExposureCarried;
 		TArray<FString> ExposureNotes;
-		const bool bExposure = FMantleEnvironmentExport::ExposureFor(&Settings, Project, Exposure, ExposureCarried, ExposureNotes);
+		const bool bExposure = FMantleEnvironmentExport::ExposureFor(Settings, Project, Exposure, ExposureCarried, ExposureNotes);
 		if (Overridden.Num() == 0 && !bExposure)
 		{
 			Coverage.Add(Cat::PostProcess, EOutcome::Info, LabelOf(Primary), TEXT("overrides no setting, so it changes nothing."));
@@ -864,6 +842,7 @@ namespace MantleEnvironmentExportPrivate
 		{
 			TakeOverride(Overridden, Raw);
 		}
+		Notes.Append(ExposureNotes);
 		if (bExposure)
 		{
 			if (Environment.Exposure.IsSet())
@@ -880,7 +859,6 @@ namespace MantleEnvironmentExportPrivate
 			}
 			else
 			{
-				Notes.Append(ExposureNotes);
 				Environment.Exposure = Exposure;
 				Carried.Append(ExposureCarried);
 			}
@@ -1135,10 +1113,6 @@ double FMantleEnvironmentExport::SunIntensityToPlace(const double LevelIntensity
 FMantleExposureProject FMantleExposureProject::Current()
 {
 	FMantleExposureProject Project;
-	if (const IConsoleVariable* Auto = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DefaultFeature.AutoExposure")))
-	{
-		Project.bAuto = Auto->GetInt() != 0;
-	}
 	if (const IConsoleVariable* Extended = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange")))
 	{
 		Project.bExtendedRange = Extended->GetInt() != 0;
@@ -1151,83 +1125,35 @@ FMantleExposureProject FMantleExposureProject::Current()
 	return Project;
 }
 
-bool FMantleEnvironmentExport::ExposureFor(const FPostProcessSettings* Settings, const FMantleExposureProject& Project, FMantleExposureSettings& Out,
+bool FMantleEnvironmentExport::ExposureFor(const FPostProcessSettings& Settings, const FMantleExposureProject& Project, FMantleExposureSettings& Out,
 	TArray<FString>& Carried, TArray<FString>& Notes)
 {
 	using namespace MantleEnvironmentExportPrivate;
 	using namespace MantleEnvironmentDefaults;
 	Out = FMantleExposureSettings();
 
-	bool bAuto = Project.bAuto;
-	FString Metering;
-	// The game's camera is Unreal's auto exposure, which meters every scene itself; the place's bias is its compensation. A
-	// manual camera's f-stop, shutter speed and ISO set a fixed exposure for the level's own light, which the game's metering
-	// already does, so a manual volume is carried as auto with only its compensation, and always reported, so the creator
-	// knows their camera was replaced.
-	if (Settings && Settings->bOverride_AutoExposureMethod)
+	if (Settings.bOverride_AutoExposureMethod && Settings.AutoExposureMethod != EAutoExposureMethod::AEM_Histogram)
 	{
-		bAuto = true;
-		if (Settings->AutoExposureMethod == EAutoExposureMethod::AEM_Manual)
-		{
-			Metering = TEXT("manual metering becomes the game's auto exposure, so only its compensation is carried");
-		}
-		else if (Settings->AutoExposureMethod == EAutoExposureMethod::AEM_Basic)
-		{
-			Metering = TEXT("basic metering as histogram");
-		}
+		Notes.Add(TEXT("the exposure's Metering Mode (Mantle's camera always uses its own auto exposure)"));
 	}
-	Out.Mode = bAuto ? EMantleExposureMode::Auto : EMantleExposureMode::Fixed;
-
-	TArray<FString> Parts;
-	Parts.Add(bAuto ? TEXT("auto") : TEXT("fixed"));
-	if (!Metering.IsEmpty())
+	if (Settings.bOverride_AutoExposureMinBrightness || Settings.bOverride_AutoExposureMaxBrightness)
 	{
-		Parts.Add(Metering);
+		Notes.Add(TEXT("the exposure's brightness range (Mantle's camera uses its own)"));
 	}
-	if (Settings && Settings->bOverride_AutoExposureBias)
-	{
-		// A volume's compensation replaces the project's, and the place's bias is relative to the project's own.
-		const double Relative = static_cast<double>(Settings->AutoExposureBias) - Project.EngineBias;
-		Out.Bias = Rounded(FMath::Clamp(Relative, -MaxExposureBias, MaxExposureBias));
-		if (Out.Bias != Rounded(Relative))
-		{
-			Notes.Add(FString::Printf(TEXT("Exposure Compensation (%g stops over the game's is past the place's range of %g, so clamped to it)"), Relative, MaxExposureBias));
-		}
-		if (Out.Bias != 0.0)
-		{
-			Parts.Add(FString::Printf(TEXT("bias %+g stops"), Out.Bias));
-		}
-	}
-	if (bAuto && Settings && (Settings->bOverride_AutoExposureMinBrightness || Settings->bOverride_AutoExposureMaxBrightness))
-	{
-		if (Project.bExtendedRange)
-		{
-			Notes.Add(TEXT("Min and Max Brightness (the project counts them in EV100, which the place does not carry; Mantle's own range is used)"));
-		}
-		else
-		{
-			if (Settings->bOverride_AutoExposureMinBrightness)
-			{
-				Out.MinBrightness = Rounded(FMath::Clamp<double>(Settings->AutoExposureMinBrightness, MinExposureBrightness, MaxExposureBrightness));
-				Parts.Add(FString::Printf(TEXT("min brightness %g"), *Out.MinBrightness));
-			}
-			if (Settings->bOverride_AutoExposureMaxBrightness)
-			{
-				Out.MaxBrightness = Rounded(FMath::Clamp<double>(Settings->AutoExposureMaxBrightness, MinExposureBrightness, MaxExposureBrightness));
-				Parts.Add(FString::Printf(TEXT("max brightness %g"), *Out.MaxBrightness));
-			}
-			if (Out.MinBrightness.IsSet() && Out.MaxBrightness.IsSet() && *Out.MinBrightness > *Out.MaxBrightness)
-			{
-				Out.MaxBrightness = Out.MinBrightness;
-			}
-		}
-	}
-
-	if (!bAuto && Out.Bias == 0.0)
+	if (!Settings.bOverride_AutoExposureBias)
 	{
 		return false;
 	}
-	Carried.Add(FString::Printf(TEXT("exposure (%s)"), *FString::Join(Parts, TEXT(", "))));
+	// A volume's compensation replaces the project's, and the place's bias is relative to the project's own.
+	const double Relative = static_cast<double>(Settings.AutoExposureBias) - Project.EngineBias;
+	Out.Bias = Rounded(FMath::Clamp(Relative, -MaxExposureBias, MaxExposureBias));
+	if (Out.Bias == 0.0)
+	{
+		return false;
+	}
+	Carried.Add(Out.Bias == Rounded(Relative)
+		? FString::Printf(TEXT("exposure (bias %+g stops)"), Out.Bias)
+		: FString::Printf(TEXT("exposure (bias %+g stops, clamped from %+g)"), Out.Bias, Relative));
 	return true;
 }
 
@@ -1578,9 +1504,7 @@ void FMantleEnvironmentExport::Apply(UWorld* World, const TMap<const AActor*, FS
 		}
 	}
 
-	// A level with an environment of its own (a sun, sky, fog or post-process volume): its exposure is the place's to carry too.
 	const bool bHasSun = Place.Entities.ContainsByPredicate([](const FMantleEntity& Entity) { return Entity.Type == EMantleEntityType::DirectionalLight; });
-	const bool bHasEnvironment = bHasSun || Atmospheres.Num() > 0 || SkyLights.Num() > 0 || Clouds.Num() > 0 || Fogs.Num() > 0 || Volumes.Num() > 0;
 
 	MapOutdoors(World, Place, Coverage, bReadsLighting);
 	MapDirectSun(World, IdByActor, Place, Coverage, bReadsLighting);
@@ -1597,7 +1521,7 @@ void FMantleEnvironmentExport::Apply(UWorld* World, const TMap<const AActor*, FS
 		Coverage.Add(Cat::Lights, EOutcome::Dropped, TEXT("Sun Brightness"),
 			TEXT("Mantle Place Settings sets a Sun Brightness, but this place is indoor, which has no sun: its directional lights are its own lamps and keep their own brightness."));
 	}
-	MapPostProcess(Volumes, Environment, Coverage, bReadsEnvironment, bHasEnvironment, FMantleExposureProject::Current());
+	MapPostProcess(Volumes, Environment, Coverage, bReadsEnvironment, FMantleExposureProject::Current());
 
 	// The weather. A level with a sky of its own (an atmosphere, clouds, a sky light or a sun) has one look, so the place's
 	// weather is held at what its clouds show (Clear, PartlyCloudy or Overcast), or Clear when it has none, never left to

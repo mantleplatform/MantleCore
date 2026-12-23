@@ -24,6 +24,27 @@ namespace MantleMeshLumenDataPrivate
 	/** FMantleMeshLumenFile::GetReadCount. */
 	std::atomic<int64> ReadsDone{ 0 };
 
+	/** One card as the engine writes it: its box (five FVector3f) and its direction byte. */
+	constexpr int64 CardBytes = 5 * 3 * sizeof(float) + sizeof(uint8);
+
+	/** FMeshCardsBuildData as the engine's operator<< writes it, refusing a card count the bytes left cannot hold (the engine's array read trusts it). */
+	bool ReadCards(FArchive& Ar, FMeshCardsBuildData& Cards)
+	{
+		Ar << Cards.Bounds << Cards.bMostlyTwoSided;
+		int32 Num = 0;
+		Ar << Num;
+		if (Ar.IsError() || Num < 0 || static_cast<int64>(Num) * CardBytes > Ar.TotalSize() - Ar.Tell())
+		{
+			return false;
+		}
+		Cards.CardBuildData.SetNum(Num);
+		for (FLumenCardBuildData& Card : Cards.CardBuildData)
+		{
+			Ar << Card;
+		}
+		return !Ar.IsError() && !Cards.ContainsNaN();
+	}
+
 	void SetReason(FString* OutReason, const FString& Reason)
 	{
 		if (OutReason)
@@ -163,7 +184,7 @@ TSharedPtr<const FMantlePreparedMeshLumen, ESPMode::ThreadSafe> FMantleMeshLumen
 	FSparseDistanceFieldMip Fine;
 	int32 FineBytes = 0;
 	Reader << Out->Bounds << Out->bMostlyTwoSided << Fine << FineBytes;
-	if (Reader.IsError() || FineBytes <= 0 || FineBytes > MaxMipBytes || FineBytes > Reader.TotalSize() - Reader.Tell() || Fine.BulkSize != static_cast<uint32>(FineBytes))
+	if (Reader.IsError() || Out->Bounds.ContainsNaN() || FineBytes <= 0 || FineBytes > MaxMipBytes || FineBytes > Reader.TotalSize() - Reader.Tell() || Fine.BulkSize != static_cast<uint32>(FineBytes))
 	{
 		SetReason(OutReason, TEXT("has a damaged distance field"));
 		return nullptr;
@@ -176,8 +197,7 @@ TSharedPtr<const FMantlePreparedMeshLumen, ESPMode::ThreadSafe> FMantleMeshLumen
 		SetReason(OutReason, TEXT("has a damaged distance field"));
 		return nullptr;
 	}
-	Reader << Out->Cards;
-	if (Reader.IsError() || Reader.Tell() != Reader.TotalSize())
+	if (!ReadCards(Reader, Out->Cards) || Reader.Tell() != Reader.TotalSize())
 	{
 		SetReason(OutReason, TEXT("is damaged"));
 		return nullptr;

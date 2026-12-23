@@ -24,13 +24,6 @@ namespace MantleSkeletalMeshBuilderPrivate
 	/** limits.json lods.screenSizes. */
 	constexpr float LODScreenSizes[FMantleRuntimeSkeletalMeshBuilder::MaxLODCount] = { 1.0f, 0.35f, 0.15f };
 
-	TAutoConsoleVariable<int32> CVarMantleMaxBuiltLODs(
-		TEXT("Mantle.Avatar.MaxBuiltLODs"),
-		FMantleRuntimeSkeletalMeshBuilder::MaxLODCount,
-		TEXT("The most LODs the runtime skeletal mesh builder builds for avatars and garments: 1 builds LOD0 alone, ")
-		TEXT("3 every LOD the cooked mesh has. Read when a mesh is built; already built meshes keep theirs."),
-		ECVF_Default);
-
 	USkeletalMesh* Refuse(FString* OutError, const FString& Error)
 	{
 		UE_LOG(LogMantle, Error, TEXT("MANTLE_SKINNEDMESH FAIL build: %s"), *Error);
@@ -468,7 +461,7 @@ USkeletalMesh* FMantleRuntimeSkeletalMeshBuilder::Build(const FMantleSkinnedMesh
 	{
 		return Refuse(OutError, FString::Printf(TEXT("the hidden-vertex set has %d bits for %d vertices"), Params.HiddenVertices->Num(), LOD0.NumVertices()));
 	}
-	const int32 RequestedLODs = Params.MaxLODs > 0 ? Params.MaxLODs : CVarMantleMaxBuiltLODs.GetValueOnAnyThread();
+	const int32 RequestedLODs = Params.MaxLODs > 0 ? Params.MaxLODs : static_cast<int32>(MaxLODCount);
 	const int32 NumLODs = FMath::Clamp(RequestedLODs, 1, FMath::Min(Mesh.LODs.Num(), static_cast<int32>(MaxLODCount)));
 
 	// --- The built mesh's bone table: its own (avatars) or the supplied reference skeleton (garments). ---

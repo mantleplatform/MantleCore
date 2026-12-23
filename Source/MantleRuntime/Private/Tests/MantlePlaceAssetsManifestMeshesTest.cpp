@@ -10,7 +10,9 @@
 #include "MantleAssetStore.h"
 #include "MantleCellLoader.h"
 #include "MantlePlaceAssets.h"
+#include "MantlePlaceAssetsCoverage.h"
 #include "MantlePlaceParser.h"
+#include "Engine/StaticMesh.h"
 #include "Serialization/MemoryWriter.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -310,6 +312,84 @@ bool FMantlePlaceAssetsRetryTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the set still completes"), Failing->WaitUntilComplete(60.0f));
 	TestFalse(TEXT("without its mesh"), Failing->GetResult().bSuccess);
 	TestEqual(TEXT("after the first try and one more"), Down->Drops, 2);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantlePlaceAssetsUseWalkTest,
+	"Mantle.Runtime.PlaceAssets.UsesOneWalk",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantlePlaceAssetsUseWalkTest::RunTest(const FString& Parameters)
+{
+	const FString ScatterMesh = TEXT("ast_u00000000000000000000000000000f01");
+	const FString LayerMaterial = TEXT("ast_u00000000000000000000000000000f02");
+	const FString GrassMesh = TEXT("ast_u00000000000000000000000000000f03");
+	const FString Clip = TEXT("ast_u00000000000000000000000000000f04");
+	const FString Heightfield = TEXT("ast_u00000000000000000000000000000f05");
+
+	FMantlePlace Animated;
+	{
+		FMantleEntity& Entity = Animated.Entities.AddDefaulted_GetRef();
+		FMantleSkeletalMeshProps Skeletal;
+		Skeletal.Clip = Clip;
+		Entity.Props.Set<FMantleSkeletalMeshProps>(MoveTemp(Skeletal));
+	}
+	// A creature's clip is all a place has: a dedicated server still prepares it, for ClipEnded.
+	TestTrue(TEXT("a clip alone is prepared on a dedicated server"), MantlePlaceAssetsPrivate::PlaceHasUploadedAssets(Animated, false));
+
+	FMantlePlace Scenery;
+	{
+		FMantleEntity& Scatter = Scenery.Entities.AddDefaulted_GetRef();
+		FMantleScatterParams Params;
+		Params.Meshes.AddDefaulted_GetRef().MeshId = ScatterMesh;
+		Scatter.Props.Set<FMantleScatterParams>(MoveTemp(Params));
+		FMantleEntity& Ground = Scenery.Entities.AddDefaulted_GetRef();
+		FMantleTerrainProps Terrain;
+		Terrain.Heightfield = Heightfield;
+		Terrain.Layers.AddDefaulted_GetRef().Material = LayerMaterial;
+		Terrain.Grass.AddDefaulted_GetRef().Mesh = GrassMesh;
+		Ground.Props.Set<FMantleTerrainProps>(MoveTemp(Terrain));
+	}
+	const auto NoDependencies = [](const FString&, TSet<FString>&) {};
+	const TSet<FString> Drawing = MantlePlaceAssetsPrivate::UploadedIdsPlaceSetTakes(Scenery, NoDependencies, true);
+	TestTrue(TEXT("a terrain layer's material is the place set's, not a script extra"), Drawing.Contains(LayerMaterial));
+	TestTrue(TEXT("a drawing machine builds the scatter mesh"), Drawing.Contains(ScatterMesh));
+	TestTrue(TEXT("and the grass mesh"), Drawing.Contains(GrassMesh));
+	const TSet<FString> Server = MantlePlaceAssetsPrivate::UploadedIdsPlaceSetTakes(Scenery, NoDependencies, false);
+	TestFalse(TEXT("a server builds no scatter, so scripts still get its mesh"), Server.Contains(ScatterMesh));
+	TestFalse(TEXT("nor grass"), Server.Contains(GrassMesh));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantlePlaceAssetsScriptedSolidTest,
+	"Mantle.Runtime.PlaceAssets.ScriptedPlaceBuildsSolidMeshes",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantlePlaceAssetsScriptedSolidTest::RunTest(const FString& Parameters)
+{
+	using namespace MantlePlaceAssetsManifestMeshesTestPrivate;
+	const FString Run = FGuid::NewGuid().ToString();
+	const float Size = 100.0f + static_cast<float>(GetTypeHash(Run) % 1000) / 100.0f;
+	const TSharedRef<FMeshResolver> Resolver = MakeShared<FMeshResolver>();
+	Resolver->Meshes.Add(UsedMesh, MakeMrm1Box(Size));
+	const TSharedRef<FCountingFetcher> Fetcher = MakeShared<FCountingFetcher>();
+	Fetcher->Source = Resolver;
+
+	// The only entity that uses the mesh has no collision, but a script may spawn it solid.
+	FMantlePlace Root = MakeRoot();
+	Root.Entities[0].Props.Get<FMantleStaticMeshProps>().Collision = EMantleCollision::None;
+	Root.Scripts.AddDefaulted();
+	const TSharedRef<FMantlePlaceAssets> Place = FMantlePlaceAssets::Prepare(Root,
+		ServerSettings(Resolver, Fetcher, TEXT("ScriptedSolid") / Run), FMantlePlaceAssetsDone());
+	TestTrue(TEXT("the set completes"), Place->WaitUntilComplete(60.0f));
+	FString Error;
+	const UStaticMesh* Mesh = FMantlePlaceAssets::FindLiveMesh(UsedMesh, Error);
+	if (TestNotNull(*FString::Printf(TEXT("the mesh is live: %s"), *Error), Mesh))
+	{
+		TestTrue(TEXT("and it blocks"), FMantlePlaceAssets::CollidesAfterCook(Mesh->GetBodySetup()));
+	}
 	return true;
 }
 

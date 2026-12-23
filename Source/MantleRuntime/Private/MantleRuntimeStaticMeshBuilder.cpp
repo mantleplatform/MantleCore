@@ -279,85 +279,44 @@ namespace MantleRuntimeStaticMeshBuilderPrivate
 		const bool bCollisionTriangles = Params.bComplexCollision && !(bSimpleCollision && Simple->bSimpleAsComplex);
 		const bool bCPUAccess = Params.bAllowCPUAccess || bCollisionTriangles;
 		Built->bAllowCPUAccess = bCPUAccess;
-		// The vertex buffers follow the index buffer: a CPU copy only where something reads the triangles back (collision), or where the buffers are never uploaded.
-		const bool bVertexCPUCopies = FMantleRuntimeStaticMeshBuilder::KeepsVertexCPUCopies(bCPUAccess, Params.bInitRenderResources);
 
-		// UStaticMesh::BuildFromMeshDescriptions' fast path (UE 5.8 StaticMesh.cpp, for a mesh with no render
-		// resources yet), step for step, with one step added: each LOD's texture coordinates are cut to the
-		// channels its description has before the resources are initialized (TrimTexCoordChannels). No source
-		// model is kept (a non-editor build has none to keep).
 		if (Descriptions.Num() < 1 || Descriptions.Num() > MAX_STATIC_MESH_LODS)
 		{
 			return FailStaticMeshBuild(OutError, FString::Printf(TEXT("%d LODs (1 to %d)"), Descriptions.Num(), MAX_STATIC_MESH_LODS));
 		}
-		Built->NeverStream = true;
-		Built->bDoFastBuild = true;
-		Built->SetRenderData(MakeUnique<FStaticMeshRenderData>());
-		FStaticMeshRenderData* RenderData = Built->GetRenderData();
-		RenderData->AllocateLODResources(Descriptions.Num());
-		for (int32 LODIndex = 0; LODIndex < Descriptions.Num(); ++LODIndex)
+		TArray<const FMeshDescription*> LODDescriptions;
+		LODDescriptions.Append(Descriptions);
+		FStaticMeshRenderData* RenderData = nullptr;
+		const bool bBuilt = FMantleRuntimeStaticMeshBuilder::BuildRenderData(*Built, LODDescriptions, AuthoredChannelsPerLOD, /*bFullPrecisionUVs*/ false,
+			Params.bInitRenderResources, [&Built, &RenderData, &Slots, &Params](FStaticMeshRenderData& Data)
 		{
-			FStaticMeshLODResources& LODResources = RenderData->LODResources[LODIndex];
-			LODResources.IndexBuffer.TrySetAllowCPUAccess(bCPUAccess);
-			// The descriptions arrive with every channel the fast engine builder reads filled (FillUVChannels); only the format's authored channels are kept.
-			const int32 AuthoredChannels = AuthoredChannelsPerLOD.IsValidIndex(LODIndex) ? AuthoredChannelsPerLOD[LODIndex] : 1;
+			RenderData = &Data;
+			// The full-detail Nanite data goes on before the render resources are initialized
+			// (UStaticMesh::InitResources hands it to Nanite's streaming manager).
+			if (Params.NaniteFile && Params.NaniteFile->Num() > 0)
 			{
-				TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_EngineBuildLOD");
-				Built->BuildFromMeshDescription(*Descriptions[LODIndex], LODResources);
-			}
-			{
-				TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_TrimUVs");
-				FMantleRuntimeStaticMeshBuilder::SetVertexCPUAccess(LODResources.VertexBuffers, AuthoredChannels, bVertexCPUCopies);
-			}
-		}
-		// The full-detail Nanite data goes on before the render resources are initialized
-		// (UStaticMesh::InitResources hands it to Nanite's streaming manager).
-		if (Params.NaniteFile && Params.NaniteFile->Num() > 0)
-		{
-			TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_NaniteAttach");
-			AttachNaniteSideFile(*Built, *RenderData, Slots.SlotNames.Num(), Params);
-		}
-		// A mesh built for collision alone (a dedicated server's) keeps its CPU buffers and gets no render
-		// resources: UStaticMesh::InitResources asserts in a cooked run that can never render.
-		if (FMantleRuntimeStaticMeshBuilder::ShouldInitRenderResources(Params.bInitRenderResources))
-		{
-			bool bRayTracing = Built->bSupportRayTracing;
-#if !WITH_EDITOR
-			bRayTracing = bRayTracing && IsRayTracingAllowed();
-#endif
-			if (bRayTracing)
-			{
-				TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_RayTracingRepresentation");
-				RenderData->InitializeRayTracingRepresentationFromRenderingLODs();
+				TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_NaniteAttach");
+				AttachNaniteSideFile(*Built, Data, Slots.SlotNames.Num(), Params);
 			}
 			// #149: what the editor's derived data would have put on LOD0. The proxy copies both pointers when it is made.
-			if (Params.Lumen && Params.Lumen->DistanceField && Params.Lumen->Cards)
+			if (FMantleRuntimeStaticMeshBuilder::ShouldInitRenderResources(Params.bInitRenderResources)
+				&& Params.Lumen && Params.Lumen->DistanceField && Params.Lumen->Cards)
 			{
 				Params.Lumen->DistanceField->AssetName = Built->GetFName();
 				if (Params.Lumen->StreamedMips)
 				{
 					FMantleDistanceFieldSource::Get().Attach(*Params.Lumen->DistanceField, Params.Lumen->StreamedMips.ToSharedRef(), Built);
 				}
-				RenderData->LODResources[0].DistanceFieldData = Params.Lumen->DistanceField.Release();
-				RenderData->LODResources[0].CardRepresentationData = Params.Lumen->Cards.Release();
+				Data.LODResources[0].DistanceFieldData = Params.Lumen->DistanceField.Release();
+				Data.LODResources[0].CardRepresentationData = Params.Lumen->Cards.Release();
 			}
-			{
-				TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_InitResources");
-				Built->InitResources();
-			}
-		}
-		TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_BoundsAndBody");
-		RenderData->Bounds = Descriptions[0]->GetBounds();
-		Built->CalculateExtendedBounds();
-		for (int32 LODIndex = 0; LODIndex < Descriptions.Num(); ++LODIndex)
+		});
+		if (!bBuilt || !RenderData)
 		{
-			// The engine's own default, replaced below by an MRM2's authored sizes.
-			RenderData->ScreenSize[LODIndex].Default = FMath::Pow(0.75f, static_cast<float>(LODIndex));
+			return FailStaticMeshBuild(OutError, TEXT("the engine could not build the mesh"));
 		}
-		Built->CreateBodySetup();
 		if (UBodySetup* CreatedBody = Built->GetBodySetup())
 		{
-			CreatedBody->InvalidatePhysicsData();
 			// SetStaticMesh can ask the body setup for physics meshes even on a NoCollision component.
 			// A render-only mesh has no retained collision indices and must never attempt that cook.
 			CreatedBody->bNeverNeedsCookedCollisionData = !Params.bComplexCollision;
@@ -629,6 +588,90 @@ bool FMantleRuntimeStaticMeshBuilder::ShouldInitRenderResources(const bool bRequ
 	// The engine's own condition (the check in FStaticMeshRenderData::InitResources): a process that can render,
 	// or an uncooked one (the editor, a commandlet), which may initialize render resources as it always has.
 	return bRequested && FApp::CanEverRenderOrProduceRenderData();
+}
+
+bool FMantleRuntimeStaticMeshBuilder::BuildRenderData(UStaticMesh& Mesh, const TConstArrayView<const FMeshDescription*> Descriptions,
+	const TConstArrayView<int32> AuthoredChannels, const bool bFullPrecisionUVs, const bool bInitRenderResources,
+	const TFunctionRef<void(FStaticMeshRenderData&)> BeforeInit)
+{
+	check(IsInGameThread());
+	if (Descriptions.Num() < 1 || Descriptions.Num() > MAX_STATIC_MESH_LODS || Mesh.AreRenderingResourcesInitialized())
+	{
+		return false;
+	}
+	const bool bVertexCPUCopies = KeepsVertexCPUCopies(Mesh.bAllowCPUAccess, bInitRenderResources);
+
+	// UStaticMesh::BuildFromMeshDescriptions' fast path (UE 5.8 StaticMesh.cpp, for a mesh with no render
+	// resources yet), step for step, with one step added: each LOD's texture coordinates are cut to the
+	// channels its description has before the resources are initialized (TrimTexCoordChannels). No source
+	// model is kept (a non-editor build has none to keep).
+	Mesh.NeverStream = true;
+	Mesh.bDoFastBuild = true;
+	Mesh.SetRenderData(MakeUnique<FStaticMeshRenderData>());
+	FStaticMeshRenderData* RenderData = Mesh.GetRenderData();
+	RenderData->AllocateLODResources(Descriptions.Num());
+	for (int32 LODIndex = 0; LODIndex < Descriptions.Num(); ++LODIndex)
+	{
+		FStaticMeshLODResources& LODResources = RenderData->LODResources[LODIndex];
+		LODResources.IndexBuffer.TrySetAllowCPUAccess(Mesh.bAllowCPUAccess);
+		LODResources.VertexBuffers.StaticMeshVertexBuffer.SetUseFullPrecisionUVs(bFullPrecisionUVs);
+		// Every channel the fast engine builder reads is filled; only the authored ones are kept.
+		const int32 Channels = AuthoredChannels.IsValidIndex(LODIndex) ? AuthoredChannels[LODIndex] : 1;
+		{
+			TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_EngineBuildLOD");
+			Mesh.BuildFromMeshDescription(*Descriptions[LODIndex], LODResources);
+		}
+		{
+			TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_TrimUVs");
+			SetVertexCPUAccess(LODResources.VertexBuffers, Channels, bVertexCPUCopies);
+		}
+	}
+	BeforeInit(*RenderData);
+	// A mesh built for collision alone (a dedicated server's) keeps its CPU buffers and gets no render
+	// resources: UStaticMesh::InitResources asserts in a cooked run that can never render.
+	if (ShouldInitRenderResources(bInitRenderResources))
+	{
+		bool bRayTracing = Mesh.bSupportRayTracing;
+#if !WITH_EDITOR
+		bRayTracing = bRayTracing && IsRayTracingAllowed();
+#endif
+		if (bRayTracing)
+		{
+			TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_RayTracingRepresentation");
+			RenderData->InitializeRayTracingRepresentationFromRenderingLODs();
+		}
+		TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_InitResources");
+		Mesh.InitResources();
+	}
+	TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_BoundsAndBody");
+	RenderData->Bounds = Descriptions[0]->GetBounds();
+	Mesh.CalculateExtendedBounds();
+	for (int32 LODIndex = 0; LODIndex < Descriptions.Num(); ++LODIndex)
+	{
+		// The engine's own default; the caller replaces it with its own sizes.
+		RenderData->ScreenSize[LODIndex].Default = FMath::Pow(0.75f, static_cast<float>(LODIndex));
+	}
+	Mesh.CreateBodySetup();
+	if (!Mesh.GetBodySetup())
+	{
+		return false;
+	}
+	Mesh.GetBodySetup()->InvalidatePhysicsData();
+#if WITH_EDITOR
+	for (int32 LODIndex = 0; LODIndex < Descriptions.Num(); ++LODIndex)
+	{
+		const FStaticMeshSectionArray& Sections = RenderData->LODResources[LODIndex].Sections;
+		for (int32 Section = 0; Section < Sections.Num(); ++Section)
+		{
+			FMeshSectionInfo Info;
+			Info.MaterialIndex = Sections[Section].MaterialIndex;
+			Info.bEnableCollision = Sections[Section].bEnableCollision;
+			Info.bCastShadow = Sections[Section].bCastShadow;
+			Mesh.GetSectionInfoMap().Set(LODIndex, Section, Info);
+		}
+	}
+#endif
+	return true;
 }
 
 bool FMantleRuntimeStaticMeshBuilder::KeepsVertexCPUCopies(const bool bMeshCPUAccess, const bool bInitRenderResources)

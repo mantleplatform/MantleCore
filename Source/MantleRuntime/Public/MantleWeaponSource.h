@@ -347,6 +347,12 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Mantle") bool bBash = true;
 	/** Damage of each hit of the bash (the bare-hands punch's 20). */
 	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 0.0, ClampMax = 1000.0)) float BashDamage = 20.0f;
+	/** The strike on the Melee key, for a weapon with no melee of its own (a gun, a staff that does not fight, a consumable, a usable item): damage of one strike. */
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 0.0, ClampMax = 1000.0)) float StrikeDamage = 100.0f;
+	/** How far the strike reaches, cm. */
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 50.0, ClampMax = 1000.0)) float StrikeReach = 350.0f;
+	/** How hard the strike throws the character it hurts, cm/s; 0 throws no one. */
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 0.0, ClampMax = 5000.0)) float StrikeLaunch = 2200.0f;
 	/** A shield's throw that returns (guard + Melee): off by default. */
 	UPROPERTY(EditAnywhere, Category = "Mantle") bool bShieldThrow = false;
 	/** How far out the thrown shield flies before it comes back, cm (100 to 3000). */

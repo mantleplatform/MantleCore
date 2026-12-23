@@ -87,7 +87,7 @@ bool FMantlePlaceStorageParserAcceptsTest::RunTest(const FString& Parameters)
 {
 	using namespace MantlePlaceStorageTestPrivate;
 	const FString Storage = TEXT("[") + StorageEntry(TEXT("Truck"), ItemTruck, 2) + TEXT(",") + StorageEntry(TEXT("truck"), ItemGun, 1) + TEXT("]");
-	const FString Entities = SpawnEntity(TEXT("a"), TEXT("\"storageItem\":\"Truck\",\"respawnSeconds\":3"))
+	const FString Entities = SpawnEntity(TEXT("a"), TEXT("\"storageItem\":\"Truck\",\"respawnSeconds\":3,\"abandonedSeconds\":0,\"abandonedDistance\":500"))
 		+ TEXT(",") + SpawnEntity(TEXT("b"), TEXT("\"storageItem\":\"truck\""));
 
 	const FMantleParseResult Result = FMantlePlaceParser::ParseFromString(PlaceJson(Entities, Storage));
@@ -113,6 +113,10 @@ bool FMantlePlaceStorageParserAcceptsTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("the stored spawn names its entry"), Stored->StorageItem, FString(TEXT("Truck")));
 		TestTrue(TEXT("and has no vehicle until storage expands"), Stored->Vehicle.IsEmpty());
 		TestEqual(TEXT("its other properties still read"), Stored->RespawnSeconds, 3.0);
+		TestEqual(TEXT("its abandoned time"), Stored->AbandonedSeconds, 0.0);
+		TestEqual(TEXT("its abandoned distance"), Stored->AbandonedDistance, 500.0);
+		TestEqual(TEXT("left out, a minute"), Lower->AbandonedSeconds, 60.0);
+		TestEqual(TEXT("and 10 m"), Lower->AbandonedDistance, 1000.0);
 		TestEqual(TEXT("the second spawn names the other entry (names are case-sensitive)"), Lower->StorageItem, FString(TEXT("truck")));
 	}
 
@@ -448,7 +452,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 bool FMantlePlaceStorageTakenDownTest::RunTest(const FString& Parameters)
 {
 	using namespace MantlePlaceStorageTestPrivate;
-	const FString Storage = TEXT("[") + StorageEntry(TEXT("Truck"), ItemTruck, 2) + TEXT("]");
+	const FString Storage = TEXT("[") + StorageEntry(TEXT("Truck"), ItemTruck, 2) + TEXT(",") + StorageEntry(TEXT("Lost"), ItemLost, 1) + TEXT("]");
 	const FString Entities = SpawnEntity(TEXT("a"), TEXT("\"storageItem\":\"Truck\""));
 	const FMantleParseResult Parsed = FMantlePlaceParser::ParseFromString(PlaceJson(Entities, Storage));
 	if (!TestTrue(TEXT("the place parses"), Parsed.bSuccess))
@@ -473,6 +477,48 @@ bool FMantlePlaceStorageTakenDownTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("the place remembers the takedown"), Place.StorageTakenDown.Num(), 1);
 	TestEqual(TEXT("and resolved nothing"), Place.StorageResolved.Num(), 0);
+	TestEqual(TEXT("one line for the creator"), Place.StorageSpawnProblems.Num(), 1);
+
+	// A weapon spawn and a script point whose item is missing say so to the creator too, each in its own words.
+	FMantlePlace Others = Parsed.Place;
+	Others.Entities.Reset();
+	FMantleEntity& Weapon = Others.Entities.AddDefaulted_GetRef();
+	Weapon.Name = TEXT("Rack");
+	FMantleWeaponSpawnProps WeaponProps;
+	WeaponProps.StorageItem = TEXT("Lost");
+	Weapon.Props.Set<FMantleWeaponSpawnProps>(MoveTemp(WeaponProps));
+	FMantleEntity& Point = Others.Entities.AddDefaulted_GetRef();
+	Point.Name = TEXT("Shop");
+	FMantleScriptPointProps PointProps;
+	PointProps.StorageItem = TEXT("Lost");
+	PointProps.bEnabled = true;
+	Point.Props.Set<FMantleScriptPointProps>(MoveTemp(PointProps));
+	FMantleStorageExpansion Missing;
+	const FString MissingAnswer = FString::Printf(TEXT("{\"entries\":[],\"missing\":[{\"item\":\"%s\",\"version\":1}]}"), ItemLost);
+	TestTrue(TEXT("the second answer reads"), FMantleStorage::ParseResponse(MissingAnswer, Missing));
+	TestEqual(TEXT("both are turned off"), FMantleStorage::Apply(Others, Missing), 2);
+	if (TestEqual(TEXT("with a line each"), Others.StorageSpawnProblems.Num(), 2))
+	{
+		TestTrue(TEXT("the weapon spawn's"), Others.StorageSpawnProblems[0].Contains(TEXT("weapon spawn 'Rack'")));
+		TestTrue(TEXT("the script point's"), Others.StorageSpawnProblems[1].Contains(TEXT("script point 'Shop'")));
+	}
+
+	// A script package has no primary asset; its point stays on.
+	FMantlePlace Working = Parsed.Place;
+	Working.Entities.Reset();
+	FMantleEntity& Runs = Working.Entities.AddDefaulted_GetRef();
+	FMantleScriptPointProps RunsProps;
+	RunsProps.StorageItem = TEXT("Lost");
+	RunsProps.bEnabled = true;
+	Runs.Props.Set<FMantleScriptPointProps>(MoveTemp(RunsProps));
+	FMantleStorageExpansion Active;
+	FMantleResolvedStorageEntry& Script = Active.Entries.AddDefaulted_GetRef();
+	Script.Name = TEXT("Lost");
+	Script.Item = ItemLost;
+	Script.Version = 1;
+	Script.Kind = TEXT("script");
+	Script.Status = TEXT("active");
+	TestEqual(TEXT("a script point with its package stays on"), FMantleStorage::Apply(Working, Active), 0);
 	return true;
 }
 

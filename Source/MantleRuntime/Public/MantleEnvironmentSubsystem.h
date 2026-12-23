@@ -121,9 +121,6 @@ public:
 	 */
 	void StartClock();
 
-	/** True once StartClock has run for this world. */
-	bool HasClock() const { return bClockStarted; }
-
 	/**
 	 * Replaces the default time source (the game state's server world time). The script host
 	 * sets its ServerNow() here. An unset function restores the default.
@@ -144,8 +141,6 @@ public:
 
 	/** One day's length in real minutes, before any test time scale: 30. */
 	static double GetDayLengthMinutes() { return MantleEnvironmentDefaults::DayLengthSeconds / 60.0; }
-
-	const FMantleSkyClock& GetClock() const { return Clock; }
 
 	// ---- Sky (clients only) -----------------------------------------------------------------
 
@@ -176,6 +171,9 @@ public:
 
 	/** True while a bound star dome or moon is still alive. */
 	bool HasNightSky() const;
+
+	/** Destroys the bound star dome and moon, for a game that draws a night sky of its own. Returns how many there were. */
+	int32 ReleaseNightSky();
 
 	/**
 	 * Fades, turns and places the star dome and the moon for the current hour. StarFade and
@@ -239,7 +237,6 @@ public:
 	 * LightningFlashSeconds of real time. UpdateSky adds it to the light's intensity, and
 	 * UpdateWeatherSky pulses the clouds' lightning with it.
 	 */
-	double GetLightningFlash() const { return LightningFlash; }
 
 	/**
 	 * Whether a flash brightens the sun (the default). The game client turns it off when it lights its strikes itself
@@ -264,7 +261,7 @@ public:
 	 * values, the height fog's density and the sky light's intensity, each scaled from what the
 	 * component had when bound. A value is written only once it has moved by WeatherLookEpsilon
 	 * of its scale, or when the weather has settled and it is not yet exact; bForce writes
-	 * everything. The clouds' lightning is pulsed with GetLightningFlash on every frame of a
+	 * everything. The clouds' lightning is pulsed with LightningFlash on every frame of a
 	 * flash, and is zero otherwise. Anything not bound (or a parameter the cloud material lacks)
 	 * is skipped. Called every tick, and by BindSky.
 	 */
@@ -285,7 +282,7 @@ public:
 	 * Takes a whole override: on the server from the script host (by way of the script
 	 * replicator), on a client from the replicated copy, a late joiner's initial one included.
 	 * Sanitized first; an override equal to the current one changes nothing. Logs
-	 * MANTLE_ENV_OVERRIDE, then re-applies the bound sky and the post-process at once, so the
+	 * MANTLE_ENV_OVERRIDE when the weather was written (every change at Verbose), then re-applies the bound sky and the post-process at once, so the
 	 * change shows on the next frame rather than on the next step of the sun.
 	 */
 	void SetOverride(const FMantleEnvironmentOverride& InOverride);
@@ -337,7 +334,7 @@ public:
 	 * by field over the replicated override in UpdatePostProcess. Never replicated and never part
 	 * of GetOverride, so scripts' Environment getters and PropertyChanged keep reporting the
 	 * server's values. A look equal to the current one changes nothing; otherwise it logs
-	 * MANTLE_ENV_LOCAL_LOOK and re-applies the post-process at once. An empty look clears it.
+	 * MANTLE_ENV_LOCAL_LOOK at Verbose and re-applies the post-process at once. An empty look clears it.
 	 */
 	void SetLocalLook(const FMantleEnvironmentLocalLook& InLook);
 
@@ -362,13 +359,8 @@ public:
 	/**
 	 * Clients: sets the place's exposure (FMantleEnvironment::Apply, from settings.environment.exposure; unset clears it) and
 	 * applies it through the same one post-process volume as the script look. Not replicated: every client has the place.
-	 * Mantle fixes its exposure (DefaultEngine.ini turns r.DefaultFeature.AutoExposure off, which only sets the base
-	 * brightness range to 1 to 1; a volume's own override of the range wins over that base). So:
-	 * - Fixed with a bias of 0, or unset: no override; the game's own exposure, as before.
-	 * - Fixed with a bias: the volume overrides the exposure compensation only, to the game's own plus the bias.
-	 * - Auto: the volume overrides the metering method (histogram), the brightness range (the place's, else the engine's
-	 *   default one) and the compensation, so the exposure adapts as the editor's does.
-	 * A script's non-zero Environment.ExposureBias is added to the game's own exposure, in place of the place's bias.
+	 * The camera always adapts (ApplyExposureSettings): only the bias applies. The mode and the brightness range are read but not used.
+	 * A script's non-zero Environment.ExposureBias applies in place of the place's bias.
 	 */
 	void SetPlaceExposure(const TOptional<FMantleExposureSettings>& Exposure);
 
@@ -484,6 +476,9 @@ private:
 	TFunction<double()> TimeSource;
 	bool bClockStarted = false;
 
+	/** True on a machine that draws, once a script has written the weather: its lightning strikes with or without a sky. */
+	bool HasScriptWeather() const;
+
 	/** Unset until the seed is known. Mutable: sampling extends the sequence's slot cache. */
 	mutable TOptional<FMantleWeatherSequence> Weather;
 
@@ -561,7 +556,7 @@ private:
 
 	/** What server scripts changed, the fog color it replaces, and the post-process volume. */
 	FMantleEnvironmentOverride Override;
-	/** Ticket 4: this player's own look, over Override's post-process only. */
+	/** This player's own look, over Override's post-process only. */
 	FMantleEnvironmentLocalLook LocalLook;
 	FLinearColor BaseFogColor = FLinearColor::Black;
 	FLinearColor AppliedFogColor = FLinearColor::Black;
@@ -581,6 +576,10 @@ private:
 
 	/** Clients: after a clock jump, Lumen relights its whole scene for MantleEnvironmentDefaults::ClockJumpRelightSeconds. */
 	void UpdateClockJumpRelight();
+	/** Turns a relight that is still on off (the world ends, or its sky is bound again). */
+	void StopClockJumpRelight();
+	/** The auto exposure's floor (EV100) now: by the sun's height outdoors, the fixed night floor in an interior. */
+	float CurrentExposureFloor() const;
 
 	/** SetWeatherFogTint's color and share. */
 	FLinearColor WeatherFogTint = FLinearColor::Black;

@@ -141,8 +141,8 @@ struct MANTLERUNTIME_API FMantleChassisTrim
  *   a tracked vehicle   its road wheels are its wheels, so the rules above take them as any wheels (n is every road wheel). Its tracks' width, pad
  *                   length and pivot speed are the chassis's geometry, which FMantleChassisSpec::Scaled scales with the rest (the pivot speed with the
  *                   gauge, so it turns on the spot as fast at any size); its lateral share is a ratio and stays. None is a handling number here.
- * What no rule moves is the archetype's own: the drag coefficient, the spring damping and the tire friction (the friction by the grip slider), the
- * torque curve, gear ratios and rpm limits. A ratio is held to 0.001 to 1000 so a dimension that is zero or not a number gives a held number and not
+ * What no rule moves is the archetype's own: the drag coefficient, the torque curve, gear ratios and rpm limits. (The spring damping follows the
+ * spring rate and wheel mass, and the tire friction the grip slider.) A ratio is held to 0.001 to 1000 so a dimension that is zero or not a number gives a held number and not
  * a NaN. Every handling number is held inside the document's absolute ranges (limits.json), and each hold is listed in the result's
  * Clamped; the geometry is not held: a wheel radius or a body outside the document's ranges makes a document the reader refuses. Results are rounded to
  * six significant digits, so machines write the same document text unless a number lands within about 1e-15 (relative) of a rounding tie: the

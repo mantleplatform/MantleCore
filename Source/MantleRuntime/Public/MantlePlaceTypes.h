@@ -53,7 +53,7 @@ enum class EMantleEntityType : uint8
 	SkeletalMesh,
 	/**
 	 * Landscape terrain: an uploaded heightfield rebuilt as chunked runtime meshes with
-	 * collision, painted with up to four layer materials. One per place.
+	 * collision, painted with up to FMantlePlaceLimits::MaxTerrainLayers layer materials. At most FMantlePlaceLimits::MaxTerrainsPerPlace in a place.
 	 */
 	Terrain,
 	/**
@@ -107,8 +107,8 @@ enum class EMantleEntityType : uint8
 	WaterBody,
 	/**
 	 * A block world: a grid of 100 cm blocks in 16 x 16 x 16 sections, its block types, and optionally an uploaded
-	 * VoxelWorldData (MBW1) it starts from. MantleGameplay builds it after the place (UMantleVoxelPlaceSubsystem). One per
-	 * place. Added without a schema version bump, gated at publish until a released build reads it.
+	 * VoxelWorldData (MBW1) it starts from. MantleGameplay builds it after the place (UMantleVoxelPlaceSubsystem). At most two
+	 * in a place, one of each look (blocky and smooth). Added without a schema version bump, gated at publish until a released build reads it.
 	 */
 	VoxelWorld,
 	/**
@@ -404,7 +404,7 @@ struct FMantleMetadata
 	FString Thumbnail;
 };
 
-/** settings.environment.exposure.mode: the game's own constant exposure, or one that adapts to the view. */
+/** settings.environment.exposure.mode. Read and checked, but no longer used: the camera always adapts (FMantleExposureSettings). */
 enum class EMantleExposureMode : uint8
 {
 	Fixed,
@@ -418,8 +418,10 @@ enum class EMantleExposureMode : uint8
  */
 struct FMantleExposureSettings
 {
+	/** Not used: kept so place files that set it still load. */
 	EMantleExposureMode Mode = EMantleExposureMode::Fixed;
 	double Bias = 0.0;
+	/** Not used, like Mode. */
 	TOptional<double> MinBrightness;
 	TOptional<double> MaxBrightness;
 };
@@ -1358,6 +1360,9 @@ struct FMantleCrowdSpawnerProps
 
 /** A VehicleSpawn's respawn delay when the place file gives none. */
 #define MANTLE_DEFAULT_VEHICLE_RESPAWN_SECONDS 5.0
+/** A VehicleSpawn's abandoned-car reset when the place file gives none: seconds, and cm from the spawn. */
+#define MANTLE_DEFAULT_VEHICLE_ABANDONED_SECONDS 60.0
+#define MANTLE_DEFAULT_VEHICLE_ABANDONED_DISTANCE 1000.0
 
 /**
  * A creator vehicle parked at the entity's transform. The server spawns it when the place is
@@ -1376,6 +1381,10 @@ struct FMantleVehicleSpawnProps
 	FString StorageItem;
 	/** 0 to FMantlePlaceLimits::MaxVehicleRespawnSeconds. */
 	double RespawnSeconds = MANTLE_DEFAULT_VEHICLE_RESPAWN_SECONDS;
+	/** Seconds the car is left empty and away before it is put back; 0 never. */
+	double AbandonedSeconds = MANTLE_DEFAULT_VEHICLE_ABANDONED_SECONDS;
+	/** How far from the spawn, cm, an empty car must be to count as left behind. */
+	double AbandonedDistance = MANTLE_DEFAULT_VEHICLE_ABANDONED_DISTANCE;
 	/** False keeps the spawn without a vehicle. */
 	bool bEnabled = true;
 	/** Which of the vehicle's liveries the parked car wears, by index; -1 (the default) is the vehicle's defaultLivery. */
@@ -1994,9 +2003,9 @@ struct FMantlePlace
 	TArray<FString> StorageTakenDown;
 
 	/**
-	 * Not in the place file: one plain-language line for each stored VehicleSpawn that Apply turned off because its
-	 * item did not resolve (missing, taken down, not a vehicle, or no answer), so the server can show a creator why no car is
-	 * parked there instead of leaving a warning in the log. Set by Apply.
+	 * Not in the place file: one plain-language line for each stored VehicleSpawn, WeaponSpawn and ScriptPoint that Apply turned off
+	 * because its item did not resolve (missing, taken down, the wrong kind, or no answer), so the server can show a creator why
+	 * nothing is there instead of leaving a warning in the log. Set by Apply.
 	 */
 	TArray<FString> StorageSpawnProblems;
 	FMantleLocalization Localization;

@@ -68,7 +68,8 @@ public:
 	 * known it calls OnDone before returning. Asks made in one frame go out together (at most 100 keys a request, a key
 	 * already out is not asked again), so a script spawning many NPCs sends one request. A failed request is retried
 	 * after a short wait, MaxAttempts times in all; a key that still has no answer stays unknown, is logged as a failed
-	 * check (not as a refusal), and OnDone still runs (the caller treats an unknown key as refused).
+	 * check (not as a refusal), and OnDone still runs (the caller treats an unknown key as refused). RetryAfterSeconds
+	 * after giving up, a later Ask tries that key again, so a short backend outage does not last the server's life.
 	 */
 	void Ask(const TArray<FString>& Keys, TFunction<void()> OnDone);
 
@@ -82,6 +83,14 @@ public:
 	/** Test seam: records answers as if the backend had given them. */
 	void Record(const TArray<FMantleAvatarCheckEntry>& Entries);
 	void ResetForTesting();
+	/** Test seam: Key failed every attempt at FPlatformTime At. */
+	void GiveUpForTesting(const FString& Key, double At);
+	/** Forgets give-ups older than RetryAfterSeconds at Now, so those keys are asked again (Ask does this). */
+	void ForgetOldGiveUps(double Now);
+	/** True when Key has an answer or was given up on: Ask would not ask for it. */
+	bool IsSettled(const FString& Key) const;
+
+	static constexpr double RetryAfterSeconds = 30.0;
 
 private:
 	static constexpr int32 MaxAttempts = 3;
@@ -96,14 +105,13 @@ private:
 	void ScheduleFlush(float DelaySeconds);
 	void Flush();
 	void CompleteWaiters();
-	bool IsSettled(const FString& Key) const;
 
 	TMap<FString, FMantleAvatarCheckEntry> Known;
 	/** Keys asked for and not sent yet / sent and not answered, exact spelling. */
 	TArray<FString> Queued;
 	TArray<FString> InFlight;
-	/** Keys that failed MaxAttempts times: settled without an answer. */
-	TArray<FString> GaveUp;
+	/** Keys that failed MaxAttempts times, and when: settled without an answer until ForgetOldGiveUps drops them. */
+	TArray<TPair<FString, double>> GaveUp;
 	TMap<FString, int32> Attempts;
 	TArray<FWaiter> Waiters;
 	bool bFlushScheduled = false;

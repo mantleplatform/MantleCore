@@ -67,8 +67,8 @@ enum class EMantleSpritesShape : uint8
 };
 
 /**
- * What a sprites effect looks like beyond the five values every archetype has (FMantleEffectLook: the
- * color at birth, and the rate). The schema's keys of the same names, each already held to the schema's ranges
+ * What a sprites effect looks like beyond FMantleEffectLook, of which it uses only the color (at birth) and
+ * the rate. The schema's keys of the same names, each already held to the schema's ranges
  * and pairs by the parser, with the schema's defaults: a key a place file leaves out takes the default here, and
  * a lone min or max takes the other's value (FMantleEffects::ResolveSprites). Lengths are cm, speeds cm/s,
  * accelerations cm/s^2, times seconds, in the effect's own space.

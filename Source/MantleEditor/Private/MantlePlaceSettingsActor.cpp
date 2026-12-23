@@ -439,8 +439,8 @@ void AMantlePlaceSettingsActor::SetEnvironmentFrom(const FMantleEnvironmentSetti
 	Saturation = Environment.Saturation.Get(1.0);
 	bSetBloom = Environment.Bloom.IsSet();
 	Bloom = Environment.Bloom.Get(1.0);
-	// Only a bias on the game's own fixed exposure has a field here; an auto one is a script's or a file's.
-	bSetExposure = Environment.Exposure.IsSet() && Environment.Exposure->Mode == EMantleExposureMode::Fixed;
+	// The bias is all the game uses; an older file's mode and brightness range do nothing.
+	bSetExposure = Environment.Exposure.IsSet() && Environment.Exposure->Bias != 0.0;
 	Exposure = bSetExposure ? Environment.Exposure->Bias : 0.0;
 	const uint8 Preset = Environment.ColorGrading.Get(MantleEnvironmentOverrideValues::ColorGradingNone);
 	ColorGrading = Preset <= MantleEnvironmentOverrideValues::ColorGradingLast

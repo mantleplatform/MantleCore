@@ -2012,7 +2012,17 @@ bool FMantleFarSetStandsPastTheDrawDistanceTest::RunTest(const FString& Paramete
 		return false;
 	}
 	Fixture.CellAssets = MakeShared<FFakeCellAssets>();
-	Fixture.StartStreamer(FarSettings());
+	FMantleCellStreamSettings Settings = FarSettings();
+	// Limits far above what stands here: the budget only counts.
+	Settings.BudgetLimits = []()
+	{
+		FMantleBudgetLimits Limits;
+		Limits.Instances = 1000000;
+		Limits.SolidThings = 1000000;
+		Limits.FarInstances = 1000000;
+		return Limits;
+	};
+	Fixture.StartStreamer(Settings);
 	int32 DoubleDraws = 0;
 	int32 Gaps = 0;
 
@@ -2047,6 +2057,10 @@ bool FMantleFarSetStandsPastTheDrawDistanceTest::RunTest(const FString& Paramete
 	TestEqual(TEXT("six twins built"), Fixture.Streamer->GetStats().FarSetsBuiltEver, static_cast<int64>(6));
 	TestEqual(TEXT("twin entities built"), Fixture.Streamer->GetStats().FarEntitiesBuilt, static_cast<int64>(24));
 	TestEqual(TEXT("twin instances built"), Fixture.Streamer->GetStats().FarInstancesBuilt, static_cast<int64>(6 * 125));
+	// The budget counts what the twins draw, after they were handed to the builder: 125 instances and three cubes each.
+	const int32 LooksBefore = Fixture.Streamer->GetStats().BudgetLooks;
+	TestTrue(TEXT("the budget looks again"), TickAuditing(Fixture, [&Fixture, LooksBefore]() { return Fixture.Streamer->GetStats().BudgetLooks > LooksBefore; }, 600, DoubleDraws, Gaps));
+	TestEqual(TEXT("and counts every twin's instances"), Fixture.Streamer->GetStats().BudgetFarInstances, static_cast<int64>(6 * (125 + 3)));
 	// The far cells' assets are held under the far holder, one holder a twin that is being built or stands (cells 2 to 7); the real cells' under theirs.
 	for (int32 Cell = 2; Cell <= 7; ++Cell)
 	{

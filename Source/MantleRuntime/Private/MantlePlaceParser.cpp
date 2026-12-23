@@ -2,6 +2,7 @@
 #include "MantlePlaceParser.h"
 #include "MantleMemoryTags.h"
 #include "MantleConstraint.h"
+#include "MantleCrowdWornSlots.h"
 #include "MantleEnvironmentOverride.h"
 #include "MantlePlaceAssets.h"
 #include "MantlePlaceLimits.h"
@@ -269,6 +270,23 @@ namespace
 					FString::Printf(TEXT("%g must be greater than zero"), Scale[i]));
 				bOk = false;
 			}
+			else if (!(Scale[i] <= FMantlePlaceLimits::MaxTransformScale))
+			{
+				Ctx.Fail(Index(Join(TPath, TEXT("scale")), i),
+					FString::Printf(TEXT("%g is larger than %g"), Scale[i], FMantlePlaceLimits::MaxTransformScale));
+				bOk = false;
+			}
+			if (!(FMath::Abs(Location[i]) <= FMantlePlaceLimits::MaxWorldCoordinate))
+			{
+				Ctx.Fail(Index(Join(TPath, TEXT("location")), i),
+					FString::Printf(TEXT("%g is further than %g cm from the origin"), Location[i], FMantlePlaceLimits::MaxWorldCoordinate));
+				bOk = false;
+			}
+			if (!FMath::IsFinite(Rotation[i]))
+			{
+				Ctx.Fail(Index(Join(TPath, TEXT("rotation")), i), TEXT("must be a finite number"));
+				bOk = false;
+			}
 		}
 
 		// JSON rotation is [pitch, yaw, roll] in degrees.
@@ -411,27 +429,6 @@ namespace
 		}
 		Out = static_cast<int32>(Value);
 		return true;
-	}
-
-	/** Avatar descriptor v2's wear- and accessory-group slots (schema/avatar/limits.json), less nails and acc_ring
-	 *  (a ring's worn entry needs a finger a crowd entry cannot carry); place.schema.json's crowdLook wearing[].slot. */
-	bool IsCrowdWornSlot(const FString& Slot)
-	{
-		static const TCHAR* const Slots[] = {
-			TEXT("hair"), TEXT("eyebrows"), TEXT("eyelashes"), TEXT("facial_hair"), TEXT("top"), TEXT("bottom"),
-			TEXT("footwear"), TEXT("socks"), TEXT("legwear"), TEXT("outerwear"), TEXT("gloves"),
-			TEXT("acc_hat"), TEXT("acc_face"), TEXT("acc_neck"),
-			TEXT("acc_shoulder_l"), TEXT("acc_shoulder_r"), TEXT("acc_front"), TEXT("acc_back"), TEXT("acc_waist"),
-			TEXT("acc_eyes"), TEXT("acc_ear_l"), TEXT("acc_ear_r"), TEXT("acc_nose"), TEXT("acc_wrist_l"), TEXT("acc_wrist_r")
-		};
-		for (const TCHAR* Known : Slots)
-		{
-			if (Slot.Equals(Known, ESearchCase::CaseSensitive))
-			{
-				return true;
-			}
-		}
-		return false;
 	}
 
 	/** An optional [min, max] pair inside [Lo, Hi] with min <= max; absent leaves the outputs alone. */
@@ -579,7 +576,7 @@ namespace
 			{
 				bool bSlotUsed = false;
 				SlotsUsed.Add(Entry.Slot, &bSlotUsed);
-				if (!IsCrowdWornSlot(Entry.Slot))
+				if (!MantleCrowdWornSlots::IsKnown(Entry.Slot))
 				{
 					Ctx.Fail(Join(WornPath, TEXT("slot")), FString::Printf(TEXT("'%s' is not a wear or accessory slot"), *Entry.Slot));
 				}
@@ -1267,6 +1264,13 @@ namespace
 				if (Component >= 6 && Values[Component] <= 0.0)
 				{
 					Ctx.Fail(Index(InstancePath, Component), FString::Printf(TEXT("%g must be greater than zero"), Values[Component]));
+					return;
+				}
+				const double Limit = Component < 3 ? FMantlePlaceLimits::MaxWorldCoordinate
+					: Component >= 6 ? FMantlePlaceLimits::MaxTransformScale : TNumericLimits<double>::Max();
+				if (!(FMath::Abs(Values[Component]) <= Limit))
+				{
+					Ctx.Fail(Index(InstancePath, Component), FString::Printf(TEXT("%g is outside the permitted range"), Values[Component]));
 					return;
 				}
 			}
@@ -1964,6 +1968,33 @@ namespace
 		return true;
 	}
 
+	/** A "path" key: 2 to MaxScatterPathPoints [x, y] points, each reported at its own path. */
+	void ReadScatterPath(FParseContext& Ctx, const TSharedPtr<FJsonObject>& Object, const FString& Path, TArray<FVector2D>& Out)
+	{
+		const FString PointsPath = Join(Path, TEXT("path"));
+		const TArray<TSharedPtr<FJsonValue>>* Points = nullptr;
+		if (!Object->TryGetArrayField(TEXT("path"), Points))
+		{
+			Ctx.Fail(PointsPath, TEXT("required array is missing or not an array"));
+			return;
+		}
+		if (Points->Num() < 2 || Points->Num() > FMantlePlaceLimits::MaxScatterPathPoints)
+		{
+			Ctx.Fail(PointsPath, FString::Printf(TEXT("has %d points; a path takes 2 to %d"), Points->Num(), FMantlePlaceLimits::MaxScatterPathPoints));
+		}
+		for (int32 PointIndex = 0; PointIndex < Points->Num(); ++PointIndex)
+		{
+			FVector2D Point;
+			const FString PointPath = Index(PointsPath, PointIndex);
+			if (ReadScatterPair(Ctx, (*Points)[PointIndex], PointPath, Point))
+			{
+				CheckScatterCoordinate(Ctx, Point.X, Index(PointPath, 0));
+				CheckScatterCoordinate(Ctx, Point.Y, Index(PointPath, 1));
+				Out.Add(Point);
+			}
+		}
+	}
+
 	/**
 	 * A Scatter's drawDistance, terrain placement, shape, exclusions and clusters (#169): each key at its own path,
 	 * a key that needs another refused, as validate.py and the backend do.
@@ -2108,30 +2139,7 @@ namespace
 		const bool bWidthOk = RefuseUnlessShape(TEXT("width"), EMantleScatterShape::Path);
 		if (bPathOk && P.Shape == EMantleScatterShape::Path)
 		{
-			const FString PointsPath = Join(Path, TEXT("path"));
-			const TArray<TSharedPtr<FJsonValue>>* Points = nullptr;
-			if (!Props->TryGetArrayField(TEXT("path"), Points))
-			{
-				Ctx.Fail(PointsPath, TEXT("required array is missing or not an array"));
-			}
-			else
-			{
-				if (Points->Num() < 2 || Points->Num() > FMantlePlaceLimits::MaxScatterPathPoints)
-				{
-					Ctx.Fail(PointsPath, FString::Printf(TEXT("has %d points; a path takes 2 to %d"), Points->Num(), FMantlePlaceLimits::MaxScatterPathPoints));
-				}
-				for (int32 PointIndex = 0; PointIndex < Points->Num(); ++PointIndex)
-				{
-					FVector2D Point;
-					const FString PointPath = Index(PointsPath, PointIndex);
-					if (ReadScatterPair(Ctx, (*Points)[PointIndex], PointPath, Point))
-					{
-						CheckScatterCoordinate(Ctx, Point.X, Index(PointPath, 0));
-						CheckScatterCoordinate(Ctx, Point.Y, Index(PointPath, 1));
-						P.Path.Add(Point);
-					}
-				}
-			}
+			ReadScatterPath(Ctx, Props, Path, P.Path);
 		}
 		if (bWidthOk && P.Shape == EMantleScatterShape::Path
 			&& RequireNumber(Ctx, Props, TEXT("width"), Path, P.Width)
@@ -2252,30 +2260,7 @@ namespace
 					}
 					RequireNoUnknownKeys(Ctx, *Strip, { TEXT("path"), TEXT("width") }, StripPath);
 					FMantleScatterPathExclusion Parsed;
-					const FString PointsPath = Join(StripPath, TEXT("path"));
-					const TArray<TSharedPtr<FJsonValue>>* Points = nullptr;
-					if (!(*Strip)->TryGetArrayField(TEXT("path"), Points))
-					{
-						Ctx.Fail(PointsPath, TEXT("required array is missing or not an array"));
-					}
-					else
-					{
-						if (Points->Num() < 2 || Points->Num() > FMantlePlaceLimits::MaxScatterPathPoints)
-						{
-							Ctx.Fail(PointsPath, FString::Printf(TEXT("has %d points; a path takes 2 to %d"), Points->Num(), FMantlePlaceLimits::MaxScatterPathPoints));
-						}
-						for (int32 PointIndex = 0; PointIndex < Points->Num(); ++PointIndex)
-						{
-							FVector2D Point;
-							const FString PointPath = Index(PointsPath, PointIndex);
-							if (ReadScatterPair(Ctx, (*Points)[PointIndex], PointPath, Point))
-							{
-								CheckScatterCoordinate(Ctx, Point.X, Index(PointPath, 0));
-								CheckScatterCoordinate(Ctx, Point.Y, Index(PointPath, 1));
-								Parsed.Path.Add(Point);
-							}
-						}
-					}
+					ReadScatterPath(Ctx, *Strip, StripPath, Parsed.Path);
 					if (RequireNumber(Ctx, *Strip, TEXT("width"), StripPath, Parsed.Width)
 						&& !(Parsed.Width > 0.0 && Parsed.Width <= FMantlePlaceLimits::MaxScatterPathWidth))
 					{
@@ -3201,6 +3186,33 @@ namespace
 		return true;
 	}
 
+	/** A box's minX, maxX, minY and maxY: all four required, each min below its max. False, with the errors, when it is not that. */
+	bool ReadBoxSides(FParseContext& Ctx, const TSharedPtr<FJsonObject>& Box, const FString& Path, double& MinX, double& MaxX, double& MinY, double& MaxY)
+	{
+		bool bAllSides = true;
+		const auto ReadSide = [&](const TCHAR* Key, double& Side)
+		{
+			const TSharedPtr<FJsonValue> Value = Box->TryGetField(Key);
+			if (!Value.IsValid() || Value->Type != EJson::Number || !FMath::IsFinite(Value->AsNumber()))
+			{
+				Ctx.Fail(Join(Path, Key), TEXT("required number is missing"));
+				bAllSides = false;
+				return;
+			}
+			Side = Value->AsNumber();
+		};
+		ReadSide(TEXT("minX"), MinX);
+		ReadSide(TEXT("maxX"), MaxX);
+		ReadSide(TEXT("minY"), MinY);
+		ReadSide(TEXT("maxY"), MaxY);
+		if (bAllSides && (MinX >= MaxX || MinY >= MaxY))
+		{
+			Ctx.Fail(Path, TEXT("each min must be below its max"));
+			return false;
+		}
+		return bAllSides;
+	}
+
 	/**
 	 * settings.minimap.image: 1 to MaxMinimapImageRows rows of 1 to MaxMinimapImageColumns asset ids, every row as long as
 	 * the first, and the box the picture covers (all four sides, each min below its max). Out is left alone when anything
@@ -3283,31 +3295,7 @@ namespace
 		else
 		{
 			RequireNoUnknownKeys(Ctx, *Bounds, { TEXT("minX"), TEXT("maxX"), TEXT("minY"), TEXT("maxY") }, BoundsPath);
-			bool bAllSides = true;
-			const auto ReadSide = [&](const TCHAR* Key, double& Side)
-			{
-				const TSharedPtr<FJsonValue> Value = (*Bounds)->TryGetField(Key);
-				if (!Value.IsValid() || Value->Type != EJson::Number || !FMath::IsFinite(Value->AsNumber()))
-				{
-					Ctx.Fail(Join(BoundsPath, Key), TEXT("required number is missing"));
-					bAllSides = false;
-					return;
-				}
-				Side = Value->AsNumber();
-			};
-			ReadSide(TEXT("minX"), Parsed.MinX);
-			ReadSide(TEXT("maxX"), Parsed.MaxX);
-			ReadSide(TEXT("minY"), Parsed.MinY);
-			ReadSide(TEXT("maxY"), Parsed.MaxY);
-			if (!bAllSides)
-			{
-				bAllValid = false;
-			}
-			else if (Parsed.MinX >= Parsed.MaxX || Parsed.MinY >= Parsed.MaxY)
-			{
-				Ctx.Fail(BoundsPath, TEXT("each min must be below its max"));
-				bAllValid = false;
-			}
+			bAllValid &= ReadBoxSides(Ctx, *Bounds, BoundsPath, Parsed.MinX, Parsed.MaxX, Parsed.MinY, Parsed.MaxY);
 		}
 		if (bAllValid)
 		{
@@ -4248,6 +4236,10 @@ namespace
 					{
 						Ctx.Fail(Index(Join(Path, TEXT("size")), i), FString::Printf(TEXT("%g must be greater than zero"), Size[i]));
 					}
+					else if (!(Size[i] <= FMantlePlaceLimits::MaxVolumeExtent))
+					{
+						Ctx.Fail(Index(Join(Path, TEXT("size")), i), FString::Printf(TEXT("%g is larger than %g"), Size[i], FMantlePlaceLimits::MaxVolumeExtent));
+					}
 				}
 				P.Size = FVector(Size[0], Size[1], Size[2]);
 			}
@@ -4296,6 +4288,12 @@ namespace
 						Ctx.Fail(
 							Index(Join(Path, TEXT("extent")), i),
 							FString::Printf(TEXT("%g must be greater than zero"), Extent[i]));
+					}
+					else if (!(Extent[i] <= FMantlePlaceLimits::MaxVolumeExtent))
+					{
+						Ctx.Fail(
+							Index(Join(Path, TEXT("extent")), i),
+							FString::Printf(TEXT("%g is larger than %g"), Extent[i], FMantlePlaceLimits::MaxVolumeExtent));
 					}
 				}
 				P.Extent = FVector(Extent[0], Extent[1], Extent[2]);
@@ -4400,7 +4398,8 @@ namespace
 			// A creator vehicle parked here: the name of a vehicle in the place's storage.
 			// Never a raw uploaded asset id: that would skip the library's and storage's authorization,
 			// so "vehicle" stays a known key only to refuse it in plain words.
-			RequireNoUnknownKeys(Ctx, Props, { TEXT("vehicle"), TEXT("storageItem"), TEXT("respawnSeconds"), TEXT("enabled"), TEXT("livery") }, Path);
+			RequireNoUnknownKeys(Ctx, Props, { TEXT("vehicle"), TEXT("storageItem"), TEXT("respawnSeconds"), TEXT("abandonedSeconds"),
+				TEXT("abandonedDistance"), TEXT("enabled"), TEXT("livery") }, Path);
 			FMantleVehicleSpawnProps P;
 			const bool bHasStorageItem = Props->HasField(TEXT("storageItem"));
 			if (Props->HasField(TEXT("vehicle")) && Ctx.bAcceptDraftVehicleIds)
@@ -4432,6 +4431,14 @@ namespace
 			if (Props->HasField(TEXT("respawnSeconds")) && RequireNumber(Ctx, Props, TEXT("respawnSeconds"), Path, P.RespawnSeconds))
 			{
 				RangeCheck(Ctx, P.RespawnSeconds, 0.0, FMantlePlaceLimits::MaxVehicleRespawnSeconds, Join(Path, TEXT("respawnSeconds")));
+			}
+			if (Props->HasField(TEXT("abandonedSeconds")) && RequireNumber(Ctx, Props, TEXT("abandonedSeconds"), Path, P.AbandonedSeconds))
+			{
+				RangeCheck(Ctx, P.AbandonedSeconds, 0.0, FMantlePlaceLimits::MaxVehicleAbandonedSeconds, Join(Path, TEXT("abandonedSeconds")));
+			}
+			if (Props->HasField(TEXT("abandonedDistance")) && RequireNumber(Ctx, Props, TEXT("abandonedDistance"), Path, P.AbandonedDistance))
+			{
+				RangeCheck(Ctx, P.AbandonedDistance, 0.0, FMantlePlaceLimits::MaxVehicleAbandonedDistance, Join(Path, TEXT("abandonedDistance")));
 			}
 			OptionalBool(Props, TEXT("enabled"), P.bEnabled);
 			// An index into the vehicle's liveries, -1 its default.
@@ -4497,13 +4504,7 @@ namespace
 			}
 			if (Props->HasField(TEXT("model")) && RequireString(Ctx, Props, TEXT("model"), Path, P.Model))
 			{
-				bool bShape = P.Model.Len() >= 8 && P.Model.Len() <= 44 && P.Model.StartsWith(TEXT("ast_"), ESearchCase::CaseSensitive);
-				for (int32 Index = 4; bShape && Index < P.Model.Len(); ++Index)
-				{
-					const TCHAR Character = P.Model[Index];
-					bShape = (Character >= TEXT('a') && Character <= TEXT('z')) || (Character >= TEXT('0') && Character <= TEXT('9')) || Character == TEXT('_');
-				}
-				if (!bShape)
+				if (!IsAssetIdShape(P.Model))
 				{
 					Ctx.Fail(Join(Path, TEXT("model")), TEXT("must be an asset id (ast_ and 4 to 40 lowercase letters, digits or '_')"));
 				}
@@ -4929,12 +4930,13 @@ FMantleParseResult FMantlePlaceParser::ParseFromString(const FString& Json, cons
 		double MaxPlayers = Place.Settings.MaxPlayers;
 		OptionalNumber(*SettingsObj, TEXT("maxPlayers"), MaxPlayers);
 		Place.Settings.MaxPlayers = static_cast<int32>(MaxPlayers);
-		// Capped at 100, below Iris's hard 128-connection-per-ReplicationSystem ceiling
+		// Capped (MaxPlayersPerServer) below Iris's hard 128-connection-per-ReplicationSystem ceiling
 		// (Engine/Source/Runtime/Net/Iris/Private/Iris/ReplicationSystem/ReplicationConnections.h,
 		// not exposed to config, with a reported Linux server crash at the 128th connection).
-		RangeCheck(Ctx, MaxPlayers, 1.0, 100.0, TEXT("/settings/maxPlayers"));
+		RangeCheck(Ctx, MaxPlayers, 1.0, FMantlePlaceLimits::MaxPlayersPerServer, TEXT("/settings/maxPlayers"));
 
 		OptionalNumber(*SettingsObj, TEXT("gravity"), Place.Settings.Gravity);
+		RangeCheck(Ctx, Place.Settings.Gravity, -FMantlePlaceLimits::MaxSettingsGravity, FMantlePlaceLimits::MaxSettingsGravity, TEXT("/settings/gravity"));
 		OptionalString(*SettingsObj, TEXT("skybox"), Place.Settings.Skybox);
 		OptionalString(*SettingsObj, TEXT("respawnMode"), Place.Settings.RespawnMode);
 		OptionalBool(*SettingsObj, TEXT("allowCommunityServers"), Place.Settings.bAllowCommunityServers);
@@ -4998,27 +5000,7 @@ FMantleParseResult FMantlePlaceParser::ParseFromString(const FString& Json, cons
 			{
 				RequireNoUnknownKeys(Ctx, *BoundaryObj, { TEXT("minX"), TEXT("maxX"), TEXT("minY"), TEXT("maxY") }, TEXT("/settings/boundary"));
 				FMantleMapBoundary Box;
-				bool bAllSides = true;
-				const auto ReadSide = [&](const TCHAR* Key, double& Out)
-				{
-					const TSharedPtr<FJsonValue> Side = (*BoundaryObj)->TryGetField(Key);
-					if (!Side.IsValid() || Side->Type != EJson::Number || !FMath::IsFinite(Side->AsNumber()))
-					{
-						Ctx.Fail(FString(TEXT("/settings/boundary/")) + Key, TEXT("required number is missing"));
-						bAllSides = false;
-						return;
-					}
-					Out = Side->AsNumber();
-				};
-				ReadSide(TEXT("minX"), Box.MinX);
-				ReadSide(TEXT("maxX"), Box.MaxX);
-				ReadSide(TEXT("minY"), Box.MinY);
-				ReadSide(TEXT("maxY"), Box.MaxY);
-				if (bAllSides && (Box.MinX >= Box.MaxX || Box.MinY >= Box.MaxY))
-				{
-					Ctx.Fail(TEXT("/settings/boundary"), TEXT("each min must be below its max"));
-				}
-				else if (bAllSides)
+				if (ReadBoxSides(Ctx, *BoundaryObj, TEXT("/settings/boundary"), Box.MinX, Box.MaxX, Box.MinY, Box.MaxY))
 				{
 					Place.Settings.Boundary = Box;
 				}
@@ -5058,7 +5040,7 @@ FMantleParseResult FMantlePlaceParser::ParseFromString(const FString& Json, cons
 		const TSharedPtr<FJsonObject>* Translations = nullptr;
 		if ((*LocalizationObj)->TryGetObjectField(TEXT("translations"), Translations))
 		{
-			if ((*Translations)->Values.Num() > 32) Ctx.Fail(TEXT("/localization/translations"), TEXT("must contain at most 32 locales"));
+			if ((*Translations)->Values.Num() > FMantlePlaceLimits::MaxLocales) Ctx.Fail(TEXT("/localization/translations"), FString::Printf(TEXT("must contain at most %d locales"), FMantlePlaceLimits::MaxLocales));
 			for (const auto& LocalePair : (*Translations)->Values)
 			{
 				const FString Locale(LocalePair.Key.ToView());
@@ -5066,12 +5048,12 @@ FMantleParseResult FMantlePlaceParser::ParseFromString(const FString& Json, cons
 				if (!IsLocale(Locale)) Ctx.Fail(LocalePath, TEXT("invalid locale"));
 				const TSharedPtr<FJsonObject>* Table = nullptr;
 				if (!LocalePair.Value.IsValid() || !LocalePair.Value->TryGetObject(Table)) { Ctx.Fail(LocalePath, TEXT("expected an object")); continue; }
-				if ((*Table)->Values.Num() > 4096) Ctx.Fail(LocalePath, TEXT("must contain at most 4096 strings"));
+				if ((*Table)->Values.Num() > FMantlePlaceLimits::MaxLocaleStrings) Ctx.Fail(LocalePath, FString::Printf(TEXT("must contain at most %d strings"), FMantlePlaceLimits::MaxLocaleStrings));
 				for (const auto& TextPair : (*Table)->Values)
 				{
 					const FString Key(TextPair.Key.ToView()); FString Text;
 					if (!IsLocalizationKey(Key)) Ctx.Fail(LocalePath + TEXT("/") + Key, TEXT("invalid localization key"));
-					if (!TextPair.Value.IsValid() || !TextPair.Value->TryGetString(Text) || FMantlePlaceParser::CodePointLength(Text) > 2048) Ctx.Fail(LocalePath + TEXT("/") + Key, TEXT("expected a string no longer than 2048 characters"));
+					if (!TextPair.Value.IsValid() || !TextPair.Value->TryGetString(Text) || FMantlePlaceParser::CodePointLength(Text) > FMantlePlaceLimits::MaxLocaleStringLength) Ctx.Fail(LocalePath + TEXT("/") + Key, FString::Printf(TEXT("expected a string no longer than %d characters"), FMantlePlaceLimits::MaxLocaleStringLength));
 					else Place.Localization.Translations.FindOrAdd(Locale).Add(Key, MoveTemp(Text));
 				}
 			}
@@ -5271,6 +5253,13 @@ FMantleParseResult FMantlePlaceParser::ParseFromString(const FString& Json, cons
 	{
 		Ctx.Fail(TEXT("/assets"), TEXT("required array is missing"));
 	}
+	// Each asset's place in the manifest by id (the first of a repeated one), for the two link checks below.
+	TMap<FString, int32> AssetIndexById;
+	AssetIndexById.Reserve(Place.Assets.Num());
+	for (int32 i = 0; i < Place.Assets.Num(); ++i)
+	{
+		AssetIndexById.FindOrAdd(Place.Assets[i].Id, i);
+	}
 	// #149: a mesh's lumen names a Lumen entry of this manifest (validate.py check_lumen_links, the backend's alike).
 	for (int32 i = 0; i < Place.Assets.Num(); ++i)
 	{
@@ -5279,7 +5268,8 @@ FMantleParseResult FMantlePlaceParser::ParseFromString(const FString& Json, cons
 		{
 			continue;
 		}
-		const FMantleAssetRef* Lumen = Place.Assets.FindByPredicate([&LumenId](const FMantleAssetRef& Other) { return Other.Id == LumenId; });
+		const int32* LumenIndex = AssetIndexById.Find(LumenId);
+		const FMantleAssetRef* Lumen = LumenIndex ? &Place.Assets[*LumenIndex] : nullptr;
 		if (!Lumen || Lumen->Kind != EMantleAssetKind::Lumen)
 		{
 			Ctx.Fail(Join(Index(TEXT("/assets"), i), TEXT("lumen")), FString::Printf(TEXT("'%s' is not a Lumen entry of this place's assets"), *LumenId));
@@ -5293,7 +5283,8 @@ FMantleParseResult FMantlePlaceParser::ParseFromString(const FString& Json, cons
 		{
 			continue;
 		}
-		const FMantleAssetRef* Nanite = Place.Assets.FindByPredicate([&NaniteId](const FMantleAssetRef& Other) { return Other.Id == NaniteId; });
+		const int32* NaniteIndex = AssetIndexById.Find(NaniteId);
+		const FMantleAssetRef* Nanite = NaniteIndex ? &Place.Assets[*NaniteIndex] : nullptr;
 		if (!Nanite || Nanite->Kind != EMantleAssetKind::Nanite)
 		{
 			Ctx.Fail(Join(Index(TEXT("/assets"), i), TEXT("nanite")), FString::Printf(TEXT("'%s' is not a Nanite entry of this place's assets"), *NaniteId));

@@ -1256,6 +1256,7 @@
       "minWheels": 2,
       "maxWheels": 8,
       "maxTorqueCurvePoints": 16,
+      "maxLightBeams": 8,
       "maxSteeringCurvePoints": 8,
       "maxGears": 8,
       "maxCollisionBoxes": 8,

@@ -8,6 +8,7 @@
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
 #include "MantleAnimClip.h"
+#include "MantleClipSampling.h"
 #include "MantleCustomAvatar.h"
 #include "MantleCustomAvatarLibrary.h"
 #include "ReferenceSkeleton.h"
@@ -28,90 +29,7 @@ namespace MantleSlotClipPrivate
 {
 	constexpr float OverlayBlendSeconds = 0.1f;
 
-	/** One clip's tracks bound to a bone container's compact indices, rebound when the clip or container changes. */
-	struct FBoundTracks
-	{
-		TSharedPtr<const FMantleAnimClip> Clip;
-		uint16 Serial = 0;
-		int32 BoneCount = INDEX_NONE;
-		TArray<FCompactPoseBoneIndex> TrackToCompact;
-		int32 RootTrack = INDEX_NONE;
-
-		void Bind(const TSharedPtr<const FMantleAnimClip>& InClip, const FBoneContainer& Bones)
-		{
-			if (Clip == InClip && Serial == Bones.GetSerialNumber() && BoneCount == Bones.GetCompactPoseNumBones())
-			{
-				return;
-			}
-			Clip = InClip;
-			Serial = Bones.GetSerialNumber();
-			BoneCount = Bones.GetCompactPoseNumBones();
-			const int32 NumTracks = InClip.IsValid() ? InClip->Tracks.Num() : 0;
-			TrackToCompact.Init(FCompactPoseBoneIndex(INDEX_NONE), NumTracks);
-			RootTrack = INDEX_NONE;
-			if (!InClip.IsValid() || !Bones.IsValid())
-			{
-				return;
-			}
-			const FReferenceSkeleton& RefSkeleton = Bones.GetReferenceSkeleton();
-			const FMantleAnimClipBinding Binding = InClip->Bind(RefSkeleton);
-			RootTrack = Binding.RootTrack;
-			TArray<int32> MeshToCompact;
-			MeshToCompact.Init(INDEX_NONE, RefSkeleton.GetNum());
-			const TArray<FBoneIndexType>& Required = Bones.GetBoneIndicesArray();
-			for (int32 CompactIndex = 0; CompactIndex < Required.Num(); ++CompactIndex)
-			{
-				const int32 MeshIndex = static_cast<int32>(Required[CompactIndex]);
-				if (MeshToCompact.IsValidIndex(MeshIndex))
-				{
-					MeshToCompact[MeshIndex] = CompactIndex;
-				}
-			}
-			for (int32 TrackIndex = 0; TrackIndex < NumTracks && TrackIndex < Binding.TrackToBone.Num(); ++TrackIndex)
-			{
-				const int32 MeshIndex = Binding.TrackToBone[TrackIndex];
-				if (MeshToCompact.IsValidIndex(MeshIndex) && MeshToCompact[MeshIndex] != INDEX_NONE)
-				{
-					TrackToCompact[TrackIndex] = FCompactPoseBoneIndex(MeshToCompact[MeshIndex]);
-				}
-			}
-		}
-	};
-
-	/** The clip's sampled bones (rotation and, but for the root, translation) into Pose where Mask allows (null: every bone), blended by Weight. */
-	void SampleInto(const FBoundTracks& Bound, const float Time, FCompactPose& Pose, const float Weight, const TBitArray<>* Mask)
-	{
-		if (!Bound.Clip.IsValid() || Weight <= 0.0f)
-		{
-			return;
-		}
-		FMantleAnimClipSampleOptions Options;
-		Options.bLoop = false;
-		const int32 NumPoseBones = Pose.GetNumBones();
-		for (int32 TrackIndex = 0; TrackIndex < Bound.TrackToCompact.Num(); ++TrackIndex)
-		{
-			const FCompactPoseBoneIndex BoneIndex = Bound.TrackToCompact[TrackIndex];
-			if (BoneIndex.GetInt() == INDEX_NONE || BoneIndex.GetInt() >= NumPoseBones || (Mask && !(*Mask)[BoneIndex.GetInt()]))
-			{
-				continue;
-			}
-			FQuat4f Rotation = FQuat4f::Identity;
-			FVector3f Translation = FVector3f::ZeroVector;
-			bool bHasTranslation = false;
-			if (!Bound.Clip->SampleTrack(TrackIndex, Time, Rotation, Translation, bHasTranslation, Options))
-			{
-				continue;
-			}
-			FTransform& Bone = Pose[BoneIndex];
-			const FQuat Sampled = FQuat(Rotation).GetNormalized();
-			Bone.SetRotation(Weight >= 1.0f ? Sampled : FQuat::Slerp(Bone.GetRotation(), Sampled, Weight).GetNormalized());
-			if (bHasTranslation && TrackIndex != Bound.RootTrack)
-			{
-				const FVector Target(Translation);
-				Bone.SetTranslation(Weight >= 1.0f ? Target : FMath::Lerp(Bone.GetTranslation(), Target, static_cast<double>(Weight)));
-			}
-		}
-	}
+	using MantleClipSampling::FBoundTracks;
 
 	struct FSlotClipProxy : public FAnimInstanceProxy
 	{
@@ -129,10 +47,27 @@ namespace MantleSlotClipPrivate
 			Overlay = FMantleSlotClipPlay();
 			BlendAlpha = 1.0f;
 			OverlayWeight = 0.0f;
+			bBaseFromHeld = false;
+			OverlayHeldAlpha = 1.0f;
 			if (!Instance)
 			{
 				return;
 			}
+			// What was last shown is what a fade that starts in the middle of another goes from.
+			if (BaseHoldSerial != Instance->GetBaseHoldSerial())
+			{
+				BaseHoldSerial = Instance->GetBaseHoldSerial();
+				HeldBase = LastPose;
+				HeldBaseSerial = LastPoseSerial;
+			}
+			if (OverlayHoldSerial != Instance->GetOverlayHoldSerial())
+			{
+				OverlayHoldSerial = Instance->GetOverlayHoldSerial();
+				HeldOverlay = LastPose;
+				HeldOverlaySerial = LastPoseSerial;
+			}
+			bBaseFromHeld = Instance->IsBaseFadingFromHeld();
+			OverlayHeldAlpha = Instance->GetOverlayHeldAlpha();
 			const double Now = Instance->GetServerSeconds();
 			Base = Instance->GetBase();
 			BaseTime = Base.TimeAt(Now);
@@ -159,28 +94,67 @@ namespace MantleSlotClipPrivate
 		{
 			Output.ResetToRefPose();
 			const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
-			if (Previous.IsValid() && BlendAlpha < 1.0f)
+			const bool bFromHeld = bBaseFromHeld && BlendAlpha < 1.0f && Fits(HeldBase, HeldBaseSerial, Output.Pose);
+			if (!bFromHeld && Previous.IsValid() && BlendAlpha < 1.0f)
 			{
 				BoundPrevious.Bind(Previous.Clip, Bones);
-				SampleInto(BoundPrevious, PreviousTime, Output.Pose, 1.0f, nullptr);
+				MantleClipSampling::SampleInto(BoundPrevious, PreviousTime, Output.Pose, 1.0f, nullptr, false);
 			}
 			if (Base.IsValid())
 			{
 				BoundBase.Bind(Base.Clip, Bones);
-				// Over the previous clip's pose, by the fade; over the reference pose (no previous clip) at full weight.
-				SampleInto(BoundBase, BaseTime, Output.Pose, Previous.IsValid() ? FMath::Clamp(BlendAlpha, 0.0f, 1.0f) : 1.0f, nullptr);
+				// Over the previous clip's pose, by the fade; over the reference pose (no previous clip, or a fade from the held pose) at full weight.
+				MantleClipSampling::SampleInto(BoundBase, BaseTime, Output.Pose,
+					!bFromHeld && Previous.IsValid() ? FMath::Clamp(BlendAlpha, 0.0f, 1.0f) : 1.0f, nullptr, false);
+			}
+			if (bFromHeld)
+			{
+				BlendFromHeld(HeldBase, Output.Pose, BlendAlpha, nullptr);
 			}
 			if (Overlay.IsValid() && OverlayWeight > 0.0f && !OverlayBone.IsNone())
 			{
 				BoundOverlay.Bind(Overlay.Clip, Bones);
 				BuildMask(Bones);
-				SampleInto(BoundOverlay, OverlayTime, Output.Pose, FMath::Clamp(OverlayWeight, 0.0f, 1.0f), &OverlayMask);
+				MantleClipSampling::SampleInto(BoundOverlay, OverlayTime, Output.Pose, FMath::Clamp(OverlayWeight, 0.0f, 1.0f), &OverlayMask, false);
+				if (OverlayHeldAlpha < 1.0f && Fits(HeldOverlay, HeldOverlaySerial, Output.Pose))
+				{
+					BlendFromHeld(HeldOverlay, Output.Pose, OverlayHeldAlpha, &OverlayMask);
+				}
 			}
+			LastPose.SetNumUninitialized(Output.Pose.GetNumBones());
+			for (const FCompactPoseBoneIndex Index : Output.Pose.ForEachBoneIndex())
+			{
+				LastPose[Index.GetInt()] = Output.Pose[Index];
+			}
+			LastPoseSerial = Bones.GetSerialNumber();
 			ApplyTurns(Output.Pose);
 			return true;
 		}
 
 	private:
+		/** Whether a held pose was taken on the bones Pose has (a LOD change between the two leaves it unusable). */
+		static bool Fits(const TArray<FTransform>& Held, const uint16 HeldSerial, const FCompactPose& Pose)
+		{
+			return Held.Num() == Pose.GetNumBones() && HeldSerial == Pose.GetBoneContainer().GetSerialNumber();
+		}
+
+		/** Pose becomes Held blended into it by Alpha (0 shows Held), on the bones Mask allows (null: all). */
+		static void BlendFromHeld(const TArray<FTransform>& Held, FCompactPose& Pose, const float Alpha, const TBitArray<>* Mask)
+		{
+			const float Weight = FMath::Clamp(Alpha, 0.0f, 1.0f);
+			for (const FCompactPoseBoneIndex Index : Pose.ForEachBoneIndex())
+			{
+				const int32 At = Index.GetInt();
+				if (Mask && !(*Mask)[At])
+				{
+					continue;
+				}
+				FTransform& Bone = Pose[Index];
+				Bone.SetRotation(FQuat::Slerp(Held[At].GetRotation(), Bone.GetRotation(), Weight).GetNormalized());
+				Bone.SetTranslation(FMath::Lerp(Held[At].GetTranslation(), Bone.GetTranslation(), static_cast<double>(Weight)));
+			}
+		}
+
 		static FCompactPoseBoneIndex FindBone(const FBoneContainer& Bones, const FName Bone)
 		{
 			if (Bone.IsNone())
@@ -259,6 +233,18 @@ namespace MantleSlotClipPrivate
 		FName HeadBone;
 		FQuat HeadDelta = FQuat::Identity;
 
+		/** The pose last evaluated (before the jaw's and head's turns), and the ones held to fade from. */
+		TArray<FTransform> LastPose;
+		TArray<FTransform> HeldBase;
+		TArray<FTransform> HeldOverlay;
+		uint16 LastPoseSerial = 0;
+		uint16 HeldBaseSerial = 0;
+		uint16 HeldOverlaySerial = 0;
+		uint32 BaseHoldSerial = 0;
+		uint32 OverlayHoldSerial = 0;
+		bool bBaseFromHeld = false;
+		float OverlayHeldAlpha = 1.0f;
+
 		FBoundTracks BoundBase;
 		FBoundTracks BoundPrevious;
 		FBoundTracks BoundOverlay;
@@ -269,14 +255,11 @@ namespace MantleSlotClipPrivate
 	};
 }
 
-float FMantleSlotClipPlay::TimeAt(const double ServerSeconds) const
+float MantleClipSecondsAt(const double ServerSeconds, const float Duration, const double StartServerSeconds, const double StartOffset, const double Rate,
+	const bool bLoop, const float LoopStart)
 {
-	if (!Clip.IsValid() || !FMath::IsFinite(ServerSeconds))
-	{
-		return 0.0f;
-	}
-	const double Length = static_cast<double>(Clip->GetDuration());
-	if (!(Length > 0.0))
+	const double Length = static_cast<double>(Duration);
+	if (!FMath::IsFinite(ServerSeconds) || !(Length > 0.0))
 	{
 		return 0.0f;
 	}
@@ -307,6 +290,20 @@ float FMantleSlotClipPlay::TimeAt(const double ServerSeconds) const
 	return static_cast<float>(Time);
 }
 
+float FMantleSlotClipPlay::TimeAt(const double ServerSeconds) const
+{
+	return Clip.IsValid() ? MantleClipSecondsAt(ServerSeconds, Clip->GetDuration(), StartServerSeconds, StartOffset, Rate, bLoop, LoopStart) : 0.0f;
+}
+
+bool MantleClipEventCrossed(const float EventTime, const float From, const float Time, const float LoopStart)
+{
+	if (Time >= From)
+	{
+		return EventTime > From && EventTime <= Time;
+	}
+	return EventTime > From || (EventTime >= LoopStart && EventTime <= Time);
+}
+
 bool FMantleSlotClipPlay::HasEnded(const double ServerSeconds) const
 {
 	if (!Clip.IsValid() || bLoop)
@@ -326,6 +323,11 @@ void UMantleSlotClipAnimInstance::PlayBase(const FMantleSlotClipPlay& Play, cons
 		return;
 	}
 	BaseBlendSeconds = FMantleSlotBlend::Clamp(BlendSeconds);
+	bBaseFromHeld = Base.IsValid() && BaseBlendSeconds > 0.0f && BlendAlpha < 1.0f;
+	if (bBaseFromHeld)
+	{
+		++BaseHoldSerial;
+	}
 	if (Base.IsValid() && BaseBlendSeconds > 0.0f)
 	{
 		Previous = Base;
@@ -359,6 +361,16 @@ void UMantleSlotClipAnimInstance::SetBaseRate(const double Rate)
 
 void UMantleSlotClipAnimInstance::PlayOverlay(const FMantleSlotClipPlay& Play, const FName Bone, const double BlendIn, const double BlendOut)
 {
+	// A new overlay over one still showing fades from the pose on show, not from the new clip at the old weight.
+	if (Overlay.IsValid() && OverlayWeight > 0.0f)
+	{
+		++OverlayHoldSerial;
+		OverlayHeldAlpha = 0.0f;
+	}
+	else
+	{
+		OverlayHeldAlpha = 1.0f;
+	}
 	Overlay = Play;
 	OverlayBone = Bone;
 	bOverlayStopping = false;
@@ -420,6 +432,7 @@ void UMantleSlotClipAnimInstance::NativeUpdateAnimation(const float DeltaSeconds
 		const bool bFadingOut = bOverlayStopping || bDone;
 		const float Seconds = bFadingOut ? OverlayOutSeconds : OverlayInSeconds;
 		const float Step = Seconds <= 0.0f ? 1.0f : DeltaSeconds / Seconds;
+		OverlayHeldAlpha = FMantleSlotBlend::Advance(OverlayHeldAlpha, DeltaSeconds, OverlayInSeconds);
 		OverlayWeight = bFadingOut ? FMath::Max(0.0f, OverlayWeight - Step) : FMath::Min(1.0f, OverlayWeight + Step);
 		if (OverlayWeight <= 0.0f && (bOverlayStopping || bDone))
 		{
@@ -455,9 +468,7 @@ void UMantleSlotClipAnimInstance::FireFootsteps(const double ServerSeconds)
 		{
 			continue;
 		}
-		// Crossed in (From, Time]; a wrap of a loop (Time < From) covers the end and then the start.
-		const bool bCrossed = Time >= From ? (Event.Time > From && Event.Time <= Time) : (Event.Time > From || Event.Time <= Time);
-		if (bCrossed && Length > 0.0f)
+		if (Length > 0.0f && MantleClipEventCrossed(Event.Time, From, Time, Base.LoopStart))
 		{
 			OnFootstep.Broadcast(Event.Name);
 		}

@@ -26,6 +26,8 @@ namespace MantleAssetStoreRetryTestPrivate
 			bool bConnected = false;
 			int32 StatusCode = 0;
 			double RetryAfterSeconds = 0.0;
+			/** An error page this many bytes long comes with the failure; the sink refuses it past the file's size. */
+			int32 PageBytes = 0;
 		};
 		TMap<FString, TArray<uint8>> Files;
 		TMap<FString, FFailure> Failing;
@@ -41,6 +43,12 @@ namespace MantleAssetStoreRetryTestPrivate
 			if (Failure && Failure->Times > 0)
 			{
 				--Failure->Times;
+				if (Failure->PageBytes > 0)
+				{
+					TArray<uint8> Page;
+					Page.Init('!', Failure->PageBytes);
+					Sink->Serialize(Page.GetData(), Page.Num());
+				}
 				Result.bConnected = Failure->bConnected;
 				Result.StatusCode = Failure->StatusCode;
 				Result.RetryAfterSeconds = Failure->RetryAfterSeconds;
@@ -127,6 +135,32 @@ bool FMantleAssetStoreRetryTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("a busy server: the store finishes"), Store->WaitUntilIdle(30.0f));
 		TestTrue(TEXT("with the file"), Last.bSuccess);
 		TestTrue(TEXT("not before the server's own time"), Fetcher->Times.Num() == 2 && Fetcher->Times[1] - Fetcher->Times[0] >= 0.49);
+	}
+	// An error page bigger than the file is the server's status, tried again, not a file that is too big for good.
+	{
+		const TSharedRef<FFailingFetcher> Fetcher = MakeShared<FFailingFetcher>();
+		const FMantleStoredAssetRef Ref = Fetcher->Add(TEXT("test://errorpage"), 8);
+		Fetcher->Failing.Add(Ref.Url, FFailingFetcher::FFailure{ 1, true, 503, 0.0, 5000 });
+		const TSharedRef<FMantleAssetStore> Store = MakeStore(Fetcher, 0.01, 0.05);
+		Store->Request(Ref, EMantleAssetLoad::Bytes, Keep());
+		TestTrue(TEXT("an error page: the store finishes"), Store->WaitUntilIdle(30.0f));
+		TestTrue(TEXT("with the file on the next try"), Last.bSuccess);
+	}
+	// Bytes that are not the file asked for, the same length or longer, are never stored.
+	{
+		const TSharedRef<FFailingFetcher> Fetcher = MakeShared<FFailingFetcher>();
+		const FMantleStoredAssetRef Wrong = Fetcher->Add(TEXT("test://wrongbytes"), 9);
+		const FMantleStoredAssetRef Long = Fetcher->Add(TEXT("test://toolong"), 11);
+		Fetcher->Files.FindChecked(Wrong.Url).Init(10, 100);
+		Fetcher->Files.FindChecked(Long.Url).Init(11, 5000);
+		const TSharedRef<FMantleAssetStore> Store = MakeStore(Fetcher, 0.01, 0.05);
+		Last = FMantleAssetResult();
+		Store->Request(Wrong, EMantleAssetLoad::Bytes, Keep());
+		TestTrue(TEXT("wrong bytes: the store finishes"), Store->WaitUntilIdle(30.0f));
+		TestTrue(TEXT("and refuses them"), !Last.bSuccess && !Store->Contains(Wrong.Hash));
+		Store->Request(Long, EMantleAssetLoad::Bytes, Keep());
+		TestTrue(TEXT("an oversized reply: the store finishes"), Store->WaitUntilIdle(30.0f));
+		TestTrue(TEXT("and refuses it"), !Last.bSuccess && !Store->Contains(Long.Hash));
 	}
 	// Out of attempts: the network's failure is marked as such, the server's refusal is not (and is not tried again).
 	{

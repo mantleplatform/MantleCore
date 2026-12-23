@@ -237,7 +237,7 @@ bool FMantleTerrainMaterialReloadTest::RunTest(const FString& Parameters)
 	const UMaterialInterface* First = ParentOf();
 	if (!First)
 	{
-		AddInfo(TEXT("MI_MantleTerrain is not in this project's content; nothing to reload"));
+		AddInfo(TEXT("[MantleSkip] MI_MantleTerrain is not in this project's content; nothing to reload"));
 		return true;
 	}
 	TestEqual(TEXT("the first terrain is drawn with MI_MantleTerrain"), First->GetPathName(), FString(FMantleTerrainBuilder::MaterialPath));

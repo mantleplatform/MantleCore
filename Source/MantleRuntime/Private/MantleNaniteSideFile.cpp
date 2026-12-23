@@ -128,6 +128,81 @@ namespace MantleNaniteSideFilePrivate
 		return true;
 	}
 
+	/** Every number in the file that the engine later uses as a position in another of its lists must be inside that list: the engine does not check them again. */
+	bool ReferencesAreInRange(const Nanite::FResources& Resources, FString* OutReason)
+	{
+		const int32 PageCount = Resources.PageStreamingStates.Num();
+		for (int32 Index = 0; Index < PageCount; ++Index)
+		{
+			const Nanite::FPageStreamingState& Page = Resources.PageStreamingStates[Index];
+			if (static_cast<uint64>(Page.DependenciesStart) + Page.DependenciesNum > static_cast<uint64>(Resources.PageDependencies.Num()))
+			{
+				SetReason(OutReason, FString::Printf(TEXT("is damaged (page %d's dependencies run past the dependency list)"), Index));
+				return false;
+			}
+		}
+		for (const uint16 Dependency : Resources.PageDependencies)
+		{
+			if (Dependency >= PageCount)
+			{
+				SetReason(OutReason, TEXT("is damaged (a page dependency names a page that is not there)"));
+				return false;
+			}
+		}
+		for (const uint32 RootOffset : Resources.HierarchyRootOffsets)
+		{
+			if (RootOffset >= static_cast<uint32>(Resources.HierarchyNodes.Num()))
+			{
+				SetReason(OutReason, TEXT("is damaged (a hierarchy root is outside the hierarchy)"));
+				return false;
+			}
+		}
+		// The lookup holds plain page ranges only; a key of many ranges points into it.
+		for (const Nanite::FPageRangeKey& Key : Resources.PageRangeLookup)
+		{
+			if (Key.IsMultiRange() || !Resources.IsValidPageRangeKey(Key))
+			{
+				SetReason(OutReason, TEXT("is damaged (a page range is outside the pages)"));
+				return false;
+			}
+		}
+		for (const Nanite::FPackedHierarchyNode& Node : Resources.HierarchyNodes)
+		{
+			for (uint32 Child = 0; Child < NANITE_MAX_BVH_NODE_FANOUT; ++Child)
+			{
+				// The engine's encoder marks a child that is another node, not a group of clusters, with every bit set: it names no pages.
+				if (Node.Misc2[Child].ResourcePageRangeKey == MAX_uint32)
+				{
+					continue;
+				}
+				const Nanite::FPageRangeKey Key(Node.Misc2[Child].ResourcePageRangeKey);
+				if (!Resources.IsValidPageRangeKey(Key))
+				{
+					SetReason(OutReason, TEXT("is damaged (a hierarchy node names pages that are not there)"));
+					return false;
+				}
+				if (!Key.IsEmpty() && Key.IsMultiRange())
+				{
+					for (uint32 Range = 0; Range < Key.GetNumPagesOrRanges(); ++Range)
+					{
+						if (Resources.PageRangeLookup[Key.GetStartIndex() + Range].IsEmpty())
+						{
+							SetReason(OutReason, TEXT("is damaged (a hierarchy node names an empty page range)"));
+							return false;
+						}
+					}
+				}
+			}
+		}
+		const FBoxSphereBounds3f& Bounds = Resources.MeshBounds;
+		if (Bounds.Origin.ContainsNaN() || Bounds.BoxExtent.ContainsNaN() || !FMath::IsFinite(Bounds.SphereRadius))
+		{
+			SetReason(OutReason, TEXT("is damaged (its bounds are not numbers)"));
+			return false;
+		}
+		return true;
+	}
+
 	void ReadPage(FArchive& Ar, Nanite::FPageStreamingState& Page)
 	{
 		Ar << Page.BulkOffset;
@@ -498,7 +573,7 @@ bool FMantleNaniteSideFile::Read(const TConstArrayView<uint8> Head, const FStrin
 		SetReason(OutReason, TEXT("is damaged (bytes follow field 25 of its head)"));
 		return false;
 	}
-	if (!RootPagesAreContiguous(OutResources, OutReason) || !StreamedPagesMatchTable(OutResources, Table, MaxPageBytes, OutReason))
+	if (!RootPagesAreContiguous(OutResources, OutReason) || !StreamedPagesMatchTable(OutResources, Table, MaxPageBytes, OutReason) || !ReferencesAreInRange(OutResources, OutReason))
 	{
 		return false;
 	}

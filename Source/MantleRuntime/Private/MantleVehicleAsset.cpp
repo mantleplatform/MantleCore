@@ -1020,7 +1020,7 @@ namespace MantleVehicleAssetPrivate
 		{
 			return;
 		}
-		for (int32 Index = 0; Index < Beams->Num() && P.Ok(); ++Index)
+		for (int32 Index = 0; Index < FMath::Min(Beams->Num(), FMantleVehicleLimits::MaxLightBeams) && P.Ok(); ++Index)
 		{
 			const FString Pointer = FString::Printf(TEXT("/lights/beams/%d"), Index);
 			const TSharedPtr<FJsonObject>* Beam = nullptr;
@@ -2711,6 +2711,16 @@ TArray<FString> FMantleVehicleDesc::SoundIds() const
 		Ids.Add(HornSound);
 	}
 	return Ids;
+}
+
+TArray<FString> FMantleVehicleLimits::GetRangePaths()
+{
+	TArray<FString> Paths;
+	for (const MantleVehicleAssetPrivate::FVehicleRange& Range : MantleVehicleAssetPrivate::GVehicleRanges)
+	{
+		Paths.Add(Range.Path);
+	}
+	return Paths;
 }
 
 bool FMantleVehicleLimits::GetRange(const FString& Path, double& OutMin, double& OutMax)

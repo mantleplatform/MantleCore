@@ -4,6 +4,7 @@
 
 #include "MantleMergedInstancesComponent.h"
 #include "MantleRuntime.h"
+#include "MantleStreamBudget.h"
 
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -264,13 +265,15 @@ void FMantleCellStreamer::Tick(const double DeltaSeconds)
 		UpdateBudget(DeltaSeconds);
 		TickReport.BudgetLooks = Stats.BudgetLooks - LooksBefore;
 		Lap(FPhase::Budget);
-		// The twins, looked at once a second: each is drawn exactly when it should be.
+#if !UE_BUILD_SHIPPING
+		// The twins, looked at once a second: each is drawn exactly when it should be. A check that only logs, so a player's game does not pay for it.
 		FarAuditSeconds += DeltaSeconds;
 		if (FarAuditSeconds >= 1.0 && !FarSets.IsEmpty())
 		{
 			FarAuditSeconds = 0.0;
 			TickReport.FarSetsAudited = AuditFarSets(TEXT("tick")).Sets;
 		}
+#endif
 		Lap(FPhase::Audit);
 	}
 	// The player's own ground (the collision rule, made general): a character that stands where a solid cell is not built here (a late download, a view that
@@ -1805,6 +1808,12 @@ void FMantleCellStreamer::Stop()
 	{
 		FTSTicker::GetCoreTicker().RemoveTicker(TickerHandle);
 		TickerHandle.Reset();
+	}
+	// The texture pool this map held down goes back to the player's own setting.
+	if (TexturePoolBytes > 0)
+	{
+		FMantleStreamBudget::ReleaseTexturePool();
+		TexturePoolBytes = 0;
 	}
 	UE_LOG(LogMantle, Log, TEXT("MANTLE_CELLS_STREAM stopped: %d actors taken down"), Destroyed);
 }

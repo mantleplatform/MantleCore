@@ -387,7 +387,7 @@ bool FMantlePlaceUploadShapeEstimateTest::RunTest(const FString& Parameters)
 
 	if (!MantleNaniteTestEditorBuildsNanite())
 	{
-		AddInfo(TEXT("skipped: this editor builds no Nanite data (started without a graphics device)"));
+		AddWarning(TEXT("SKIPPED, not passed: this editor builds no Nanite data (started without a graphics device)"));
 		return true;
 	}
 

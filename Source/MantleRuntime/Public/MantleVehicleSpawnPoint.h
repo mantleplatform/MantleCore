@@ -57,6 +57,14 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Vehicle", meta = (ClampMin = "0", ClampMax = "600", UIMin = "0", UIMax = "600", Units = "s"))
 	double RespawnSeconds = MANTLE_DEFAULT_VEHICLE_RESPAWN_SECONDS;
 
+	/** Seconds the vehicle is left empty, farther than Abandoned Distance from here, before it is put back, 0 to 86400. 0 never puts it back. */
+	UPROPERTY(EditAnywhere, Category = "Vehicle", meta = (ClampMin = "0", ClampMax = "86400", UIMin = "0", UIMax = "600", Units = "s"))
+	double AbandonedSeconds = MANTLE_DEFAULT_VEHICLE_ABANDONED_SECONDS;
+
+	/** How far from here an empty vehicle must be to count as left behind, 0 to 1000000 cm. */
+	UPROPERTY(EditAnywhere, Category = "Vehicle", meta = (ClampMin = "0", ClampMax = "1000000", UIMin = "0", UIMax = "10000", Units = "cm"))
+	double AbandonedDistance = MANTLE_DEFAULT_VEHICLE_ABANDONED_DISTANCE;
+
 	/** Off keeps the spawn in the place without a vehicle (a script can still spawn one). */
 	UPROPERTY(EditAnywhere, Category = "Vehicle")
 	bool bEnabled = true;

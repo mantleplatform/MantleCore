@@ -407,6 +407,16 @@ bool FMantleWeaponBuilderExport::BuildDocument(const UMantleWeaponSource& Source
 			}
 		}
 	}
+	// The strike on the Melee key: only what the creator changed is written.
+	if (HasStrike(Source))
+	{
+		const FMantleWeaponDocStrike Defaults;
+		FMantleWeaponDocStrike Strike;
+		if (Source.StrikeDamage != static_cast<float>(Defaults.Damage.Value)) Strike.Damage.Set(Source.StrikeDamage);
+		if (Source.StrikeReach != static_cast<float>(Defaults.Reach.Value)) Strike.Reach.Set(Source.StrikeReach);
+		if (Source.StrikeLaunch != static_cast<float>(Defaults.Launch.Value)) Strike.Launch.Set(Source.StrikeLaunch);
+		if (Strike.Damage.bSet || Strike.Reach.bSet || Strike.Launch.bSet) Desc.Strike.Set(Strike);
+	}
 	if (FMantleWeaponDocument::IsUsedNotFired(Desc.GetDelivery()))
 	{
 		// #1025, #333: a consumable and a usable item are used, never fired: no attack, spread, recoil, parts, attachments or sounds. A

@@ -7575,11 +7575,35 @@ static bool namedict__get(int argc, py_Ref argv) {
     return true;
 }
 
+/* Mantle: a script's own modules are never registered, so a module or type found through the registry is one every
+ * script of this VM uses. */
+static bool pk__is_registered_module(py_Ref module) {
+    if(!module || module->type != tp_module) return false;
+    py_ModuleInfo* mi = py_touserdata(module);
+    py_Ref registered = py_getmodule(mi->path->data);
+    return registered && registered->is_ptr && registered->_obj == module->_obj;
+}
+
+/* Mantle: false, with the error raised, when a script may not change object's attribute name. */
+static bool pk__check_attr_writable(py_Ref object, py_Name name) {
+    if(!pk_current_vm->callbacks.shared_readonly) return true;
+    bool shared = false;
+    if(object->type == tp_module) {
+        shared = pk__is_registered_module(object);
+    } else if(object->type == tp_type) {
+        py_Ref module = pk_typeinfo(py_totype(object))->module;
+        shared = !module || py_isnil(module) || pk__is_registered_module(module);
+    }
+    if(!shared) return true;
+    return TypeError("'%n' can't be changed here: every script shares it", name);
+}
+
 static bool namedict__setitem__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(3);
     PY_CHECK_ARG_TYPE(1, tp_str);
     py_Name name;
     if(!pk_try_namev(py_tosv(py_arg(1)), &name)) return false; // Mantle
+    if(!pk__check_attr_writable(py_getslot(argv, 0), name)) return false; // Mantle
     py_setdict(py_getslot(argv, 0), name, py_arg(2));
     py_newnone(py_retval());
     return true;
@@ -7590,6 +7614,7 @@ static bool namedict__delitem__(int argc, py_Ref argv) {
     PY_CHECK_ARG_TYPE(1, tp_str);
     py_Name name;
     if(!pk_try_namev(py_tosv(py_arg(1)), &name)) return false; // Mantle
+    if(!pk__check_attr_writable(py_getslot(argv, 0), name)) return false; // Mantle
     if(!py_deldict(py_getslot(argv, 0), name)) return KeyError(py_arg(1));
     py_newnone(py_retval());
     return true;
@@ -7710,6 +7735,7 @@ fail_unrooted:
 static bool namedict_clear(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
     py_Ref object = py_getslot(argv, 0);
+    if(!pk__check_attr_writable(object, py_name("__dict__"))) return false; // Mantle
     NameDict* dict = PyObject__dict(object->_obj);
     NameDict__clear(dict);
     py_newnone(py_retval());
@@ -28803,6 +28829,7 @@ void VM__ctor(VM* self) {
     self->main = NULL;
 
     self->callbacks.import_allowed = NULL; // MANTLE PATCH (#123)
+    self->callbacks.shared_readonly = false; // Mantle
     self->callbacks.importfile = pk_default_importfile;
     self->callbacks.lazyimport = NULL;
     self->callbacks.print = pk_default_print;
@@ -48234,6 +48261,7 @@ bool py_getattr(py_Ref self, py_Name name) {
 }
 
 bool py_setattr(py_Ref self, py_Name name, py_Ref val) {
+    if(!pk__check_attr_writable(self, name)) return false; // Mantle
     py_TypeInfo* ti = pk_typeinfo(self->type);
     if(ti->setattribute) return ti->setattribute(self, name, val);
 
@@ -48273,6 +48301,7 @@ bool py_setattr(py_Ref self, py_Name name, py_Ref val) {
 }
 
 bool py_delattr(py_Ref self, py_Name name) {
+    if(!pk__check_attr_writable(self, name)) return false; // Mantle
     py_TypeInfo* ti = pk_typeinfo(self->type);
     if(ti->delattribute) return ti->delattribute(self, name);
 
