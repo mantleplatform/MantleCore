@@ -637,6 +637,14 @@ namespace
 				FString::Printf(TEXT("has a decal size of %s; Mantle publishes decals above zero in size on every axis."), *DescribeVector(Props.Size)),
 				TEXT("Give the decal's Decal Size a value above zero on every axis.") });
 		}
+		else if (!(Props.Size.GetMax() <= FMantlePlaceLimits::MaxVolumeExtent))
+		{
+			Result.Issues.Add(FMantleValidationIssue{
+				EMantleIssueSeverity::Error,
+				Label,
+				FString::Printf(TEXT("has a decal size of %s; Mantle publishes decals up to 100,000,000 cm in size."), *DescribeVector(Props.Size)),
+				TEXT("Lower the decal's Decal Size.") });
+		}
 		if (Props.SortOrder < -FMantlePlaceLimits::MaxDecalSortOrder || Props.SortOrder > FMantlePlaceLimits::MaxDecalSortOrder)
 		{
 			Result.Issues.Add(FMantleValidationIssue{
@@ -1213,9 +1221,25 @@ namespace
 		ValidatorCheckMaterialSlots(Label, FString(), CastChecked<AStaticMeshActor>(Actor)->GetStaticMeshComponent(), Result);
 	}
 
-	/** The positive scale the schema requires of a published transform; Subject as for ValidatorCheckMaterialSlots. */
-	void ValidatorCheckScale(const FString& Label, const FString& Subject, const FVector& Scale, FMantleValidationResult& Result)
+	/** The scale, above zero and within the largest, and the position the schema takes in a published transform; Subject as for ValidatorCheckMaterialSlots. */
+	void ValidatorCheckTransform(const FString& Label, const FString& Subject, const FVector& Location, const FVector& Scale, FMantleValidationResult& Result)
 	{
+		if (!(Location.GetAbsMax() <= FMantlePlaceLimits::MaxWorldCoordinate))
+		{
+			Result.Issues.Add(FMantleValidationIssue{
+				EMantleIssueSeverity::Error,
+				Label,
+				Subject + FString::Printf(TEXT("is at %s, too far out; Mantle publishes positions up to 1,000 km (100,000,000 cm) from the origin."), *DescribeVector(Location)),
+				TEXT("Move it closer to the middle of the level, or delete it if it was left there by mistake.") });
+		}
+		if (!(Scale.GetAbsMax() <= FMantlePlaceLimits::MaxTransformScale))
+		{
+			Result.Issues.Add(FMantleValidationIssue{
+				EMantleIssueSeverity::Error,
+				Label,
+				Subject + FString::Printf(TEXT("has a scale of %s; Mantle publishes scales up to %g."), *DescribeVector(Scale), FMantlePlaceLimits::MaxTransformScale),
+				TEXT("Lower the scale, or use a larger mesh.") });
+		}
 		if (HasNonPositiveComponent(Scale))
 		{
 			Result.Issues.Add(FMantleValidationIssue{
@@ -1343,6 +1367,14 @@ namespace
 					Subject + FString::Printf(TEXT("has a trigger extent of %s; Mantle publishes trigger volumes above zero in size on every axis."), *DescribeVector(Trigger->Extent)),
 					TEXT("Give the trigger's box extent (or sphere radius) a size above zero.") });
 			}
+			else if (!(Trigger->Extent.GetMax() <= FMantlePlaceLimits::MaxVolumeExtent))
+			{
+				Result.Issues.Add(FMantleValidationIssue{
+					EMantleIssueSeverity::Error,
+					Label,
+					Subject + FString::Printf(TEXT("has a trigger extent of %s; Mantle publishes trigger volumes up to 100,000,000 cm in extent."), *DescribeVector(Trigger->Extent)),
+					TEXT("Lower the trigger's box extent (or sphere radius).") });
+			}
 		}
 	}
 
@@ -1401,7 +1433,7 @@ namespace
 		{
 			PublishedScale = PublishedScale.GetAbs();
 		}
-		ValidatorCheckScale(Label, FString(), PublishedScale, Result);
+		ValidatorCheckTransform(Label, FString(), FMantlePlaceExporter::PublishedTransform(Actor).GetLocation(), PublishedScale, Result);
 
 		FMantleEntity Values;
 		if (FMantlePlaceExporter::ReadValueProperties(Actor, Type, Values))
@@ -1515,7 +1547,7 @@ namespace
 		for (const FMantlePrefabPart& Part : Parts)
 		{
 			const FString Subject = FString::Printf(TEXT("(component '%s') "), *Part.Component->GetName());
-			ValidatorCheckScale(Label, Subject, Part.Transform.GetScale3D(), Result);
+			ValidatorCheckTransform(Label, Subject, Part.Transform.GetLocation(), Part.Transform.GetScale3D(), Result);
 			if (const UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(Part.Component))
 			{
 				ValidatorCheckMaterialSlots(Label, Subject, Mesh, Result);
@@ -2543,6 +2575,18 @@ FMantleValidationResult FMantlePlaceValidator::Validate(UWorld* World)
 			LabelOf(PlaceSettings),
 			TEXT("limits the place to some platforms but selects none."),
 			TEXT("Select at least one platform, or turn All Platforms back on.") });
+	}
+
+	// A gravity the place file does not take.
+	if (const AMantlePlaceSettingsActor* PlaceSettings = AMantlePlaceSettingsActor::Find(World);
+		PlaceSettings && !(FMath::Abs(PlaceSettings->Gravity) <= FMantlePlaceLimits::MaxSettingsGravity))
+	{
+		Result.Issues.Add(FMantleValidationIssue{
+			EMantleIssueSeverity::Error,
+			LabelOf(PlaceSettings),
+			FString::Printf(TEXT("has a Gravity of %g; Mantle publishes a gravity from -%g to %g cm/s^2."),
+				PlaceSettings->Gravity, FMantlePlaceLimits::MaxSettingsGravity, FMantlePlaceLimits::MaxSettingsGravity),
+			TEXT("Set Gravity within that range. Earth's is 980.") });
 	}
 
 	// #232, #229: play style options every reader would refuse. The exporter refuses them too; here they are named before a publish.
