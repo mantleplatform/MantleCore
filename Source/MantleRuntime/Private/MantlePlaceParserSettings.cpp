@@ -312,6 +312,33 @@ namespace MantlePlaceParserPrivate
 		}
 	}
 
+	/** settings.fists: damage, reach, heavyMultiplier and chargeSeconds, each a number inside FMantlePlaceLimits' range; one left out keeps its default. */
+	void ReadFistsSettings(FParseContext& Ctx, const TSharedPtr<FJsonObject>& Settings, const FString& Path, FMantleFistsSettings& Out)
+	{
+		if (!Settings->HasField(TEXT("fists")))
+		{
+			return;
+		}
+		const FString FistsPath = Join(Path, TEXT("fists"));
+		const TSharedPtr<FJsonObject>* Fists = nullptr;
+		if (!Settings->TryGetObjectField(TEXT("fists"), Fists))
+		{
+			Ctx.Fail(FistsPath, TEXT("must be an object"));
+			return;
+		}
+		RequireNoUnknownKeys(Ctx, *Fists, { TEXT("damage"), TEXT("reach"), TEXT("heavyMultiplier"), TEXT("chargeSeconds") }, FistsPath);
+		const auto Read = [&Ctx, Fists, &FistsPath](const TCHAR* Key, const double Min, const double Max, double& Number)
+		{
+			TOptional<double> Value;
+			ReadEnvironmentNumber(Ctx, *Fists, Key, FistsPath, Min, Max, Value);
+			Number = Value.Get(Number);
+		};
+		Read(TEXT("damage"), 0.0, FMantlePlaceLimits::MaxFistDamage, Out.Damage);
+		Read(TEXT("reach"), FMantlePlaceLimits::MinFistReach, FMantlePlaceLimits::MaxFistReach, Out.Reach);
+		Read(TEXT("heavyMultiplier"), FMantlePlaceLimits::MinFistHeavyMultiplier, FMantlePlaceLimits::MaxFistHeavyMultiplier, Out.HeavyMultiplier);
+		Read(TEXT("chargeSeconds"), FMantlePlaceLimits::MinFistChargeSeconds, FMantlePlaceLimits::MaxFistChargeSeconds, Out.ChargeSeconds);
+	}
+
 	/** settings.worldItems: persistence none or server. */
 	void ReadWorldItemsSettings(FParseContext& Ctx, const TSharedPtr<FJsonObject>& Settings, const FString& Path, FMantleWorldItemsSettings& Out)
 	{
@@ -758,7 +785,7 @@ void MantlePlaceParserPrivate::ReadSettings(FParseContext& Ctx, const TSharedPtr
 			{ TEXT("maxPlayers"), TEXT("gravity"), TEXT("skybox"), TEXT("ambientLight"),
 			  TEXT("respawnMode"), TEXT("streamingDistance"), TEXT("allowCommunityServers"),
 			  TEXT("allowPrivateServers"), TEXT("avatarHeight"), TEXT("environment"), TEXT("carjacking"), TEXT("water"),
-			  TEXT("maxCarriedTools"), TEXT("allowToolSwap"), TEXT("killZ"), TEXT("boundary"), TEXT("placing"), TEXT("playStyle"), TEXT("worldItems"), TEXT("health"), TEXT("combat"), TEXT("minimap") },
+			  TEXT("maxCarriedTools"), TEXT("allowToolSwap"), TEXT("killZ"), TEXT("boundary"), TEXT("placing"), TEXT("playStyle"), TEXT("worldItems"), TEXT("health"), TEXT("combat"), TEXT("fists"), TEXT("minimap") },
 			TEXT("/settings"));
 
 		double MaxPlayers = Place.Settings.MaxPlayers;
@@ -810,6 +837,7 @@ void MantlePlaceParserPrivate::ReadSettings(FParseContext& Ctx, const TSharedPtr
 		// Whether players have health and the built-in combat moves; both off unless the file turns them on.
 		ReadStrictOptionalBool(Ctx, *SettingsObj, TEXT("health"), TEXT("/settings"), Place.Settings.bHealth);
 		ReadStrictOptionalBool(Ctx, *SettingsObj, TEXT("combat"), TEXT("/settings"), Place.Settings.bCombat);
+		ReadFistsSettings(Ctx, *SettingsObj, TEXT("/settings"), Place.Settings.Fists);
 		// The kill floor's height in cm, any finite number; absent means the game mode works it out from the built place.
 		if (const TSharedPtr<FJsonValue> KillZ = (*SettingsObj)->TryGetField(TEXT("killZ")))
 		{

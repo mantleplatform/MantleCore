@@ -226,6 +226,15 @@ struct MANTLERUNTIME_API FMantlePlaceLimits
 	/** Placed pieces a place may hold at once, and so the most settings.placing.maxPieces may say. The schema and the backend state it too. */
 	static constexpr int32 MaxPlacedPieces = 2000;
 
+	/** settings.fists: the limits of the bare hands' numbers, wide only so nothing breaks. The schema and the backend state them too. */
+	static constexpr double MaxFistDamage = 1000.0;
+	static constexpr double MinFistReach = 30.0;
+	static constexpr double MaxFistReach = 1000.0;
+	static constexpr double MinFistHeavyMultiplier = 1.0;
+	static constexpr double MaxFistHeavyMultiplier = 10.0;
+	static constexpr double MinFistChargeSeconds = 0.1;
+	static constexpr double MaxFistChargeSeconds = 10.0;
+
 	/** settings.minimap.size, dp across: MinMinimapSize to MaxMinimapSize. The schema and the backend state it too. */
 	static constexpr double MinMinimapSize = 96.0;
 	static constexpr double MaxMinimapSize = 512.0;

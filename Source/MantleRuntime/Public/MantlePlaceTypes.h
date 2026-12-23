@@ -554,6 +554,19 @@ struct FMantlePlacingSettings
 	int32 MaxPieces = 2000;
 };
 
+/** settings.fists: what every player's bare hands hit with; a script may set one player's own. The defaults are Mantle's own fists. */
+struct FMantleFistsSettings
+{
+	/** Damage a plain punch does, 0 to FMantlePlaceLimits::MaxFistDamage. */
+	double Damage = 20.0;
+	/** cm a punch may hit at most, FMantlePlaceLimits::MinFistReach to MaxFistReach. */
+	double Reach = 100.0;
+	/** A fully charged punch does this many times the damage, 1 to FMantlePlaceLimits::MaxFistHeavyMultiplier. */
+	double HeavyMultiplier = 2.0;
+	/** Seconds to a full charge, FMantlePlaceLimits::MinFistChargeSeconds to MaxFistChargeSeconds. */
+	double ChargeSeconds = 1.0;
+};
+
 /** Whether the world items scripts put down are kept: not at all, or per server (saved like placed pieces). */
 enum class EMantleWorldItemsPersistence : uint8
 {
@@ -694,6 +707,8 @@ struct FMantleSettings
 	bool bHealth = false;
 	/** settings.combat: whether players have the built-in combat moves (fists that punch and guard, dodge and roll). Off unless the file sets it to true. */
 	bool bCombat = false;
+	/** settings.fists. The defaults when the file has none: Mantle's own fists. */
+	FMantleFistsSettings Fists;
 	/**
 	 * settings.killZ: the height, cm, below which a character has fallen out of the world. Unset: the game mode works it out
 	 * from the lowest geometry the place built, less a margin (AMantleGameMode::KillFloorMarginCm).

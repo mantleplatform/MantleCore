@@ -46,7 +46,8 @@ namespace MantleWeaponDocumentPrivate
 	const TCHAR* const GWeaponDocV2Fields[] = {
 		TEXT("hold"), TEXT("delivery"), TEXT("charge"), TEXT("block"), TEXT("resource"), TEXT("charges"), TEXT("projectile"), TEXT("sweep"),
 		TEXT("beam"), TEXT("effectsColor"), TEXT("consumable"), TEXT("equipStyle"), TEXT("dodgeStyle"), TEXT("comboSet"), TEXT("quiver"), TEXT("style"), TEXT("bash"),
-		TEXT("throw"), TEXT("tapLook"), TEXT("holdLook"), TEXT("stance"), TEXT("staffMelee"), TEXT("clips"), TEXT("useEffectSeconds"), TEXT("extra"), TEXT("gravity"), TEXT("suppressor"), TEXT("bipod"), TEXT("paintSlots"), TEXT("strike")
+		TEXT("throw"), TEXT("tapLook"), TEXT("holdLook"), TEXT("stance"), TEXT("staffMelee"), TEXT("clips"), TEXT("useEffectSeconds"), TEXT("extra"), TEXT("gravity"), TEXT("suppressor"), TEXT("bipod"), TEXT("paintSlots"), TEXT("strike"),
+		TEXT("plunge"), TEXT("power")
 	};
 	// consumable.style, and what a consumable (delivery use) and a usable item (delivery signal) refuse: a weapon's numbers, and attachments (its mesh shows alone).
 	const TCHAR* const GWeaponDocUseStyleNames[] = { TEXT("eatDrink"), TEXT("use") };
@@ -433,6 +434,7 @@ namespace MantleWeaponDocumentPrivate
 			Sword.DodgeStyles = { TEXT("upright"), TEXT("crouched"), TEXT("dash") };
 			// The SwordShield pair's three combos (a lone sword plays its one chain whatever the set).
 			Sword.ComboSets = { TEXT("chop"), TEXT("spin"), TEXT("second") };
+			Sword.bHasPlunge = Sword.bHasPower = true;
 			Table.Add(Sword);
 		}
 		// melee_2h. The greatsword stance is the default. The longsword (HCS_Melee2h_Longsword) has three dodges and two draws,
@@ -445,6 +447,7 @@ namespace MantleWeaponDocumentPrivate
 			TwoHanded.DodgeStyles = { TEXT("upright"), TEXT("crouched"), TEXT("dash") };
 			TwoHanded.EquipStylesStance = TEXT("longsword");
 			TwoHanded.DodgeStylesStance = TEXT("longsword");
+			TwoHanded.bHasPlunge = TwoHanded.bHasPower = true;
 			Table.Add(TwoHanded);
 		}
 		// spear: the SpearShield pair clip set has one approved equip style, the back draw.
@@ -456,6 +459,7 @@ namespace MantleWeaponDocumentPrivate
 			Spear.ComboSets = { TEXT("quick"), TEXT("long"), TEXT("lunge") };
 			// Ready the default; shoulder plays only beside a shield (HCS_SpearShield_Shoulder).
 			Spear.Stances = { TEXT("ready"), TEXT("shoulder") };
+			Spear.bHasPlunge = Spear.bHasPower = true;
 			Table.Add(Spear);
 		}
 		// staff. What a tap and what a hold do (every hold look, groundChannel and whirlBeam included). It may block
@@ -471,6 +475,8 @@ namespace MantleWeaponDocumentPrivate
 			Staff.Stances = { TEXT("wizard"), TEXT("battleMage") };
 			// The Melee key may fight with the staff (the document's staffMelee, off by default).
 			Staff.bHasStaffMelee = true;
+			// Holding it leaps: the staff's power move (it has no plunging attack).
+			Staff.bHasPower = true;
 			// One extra on Q (the document's extra, none by default).
 			Staff.bHasExtra = true;
 			Table.Add(Staff);
@@ -502,6 +508,7 @@ namespace MantleWeaponDocumentPrivate
 			Unarmed.DodgeStyles = { TEXT("dash"), TEXT("sidestep") };
 			// Four combos, the punches the default (bare hands always punch).
 			Unarmed.ComboSets = { TEXT("punches"), TEXT("overhand"), TEXT("hammer"), TEXT("jab_cross") };
+			Unarmed.bHasPlunge = Unarmed.bHasPower = true;
 			Table.Add(Unarmed);
 		}
 		// shield: its own item in the left hand; it blocks and bashes (a sweep from grip to face), never charges. Three
@@ -1653,12 +1660,32 @@ namespace MantleWeaponDocumentPrivate
 
 		void ReadBlock(const TSharedPtr<FJsonObject>& Obj, const FString& Path, FMantleWeaponDocBlock& Out)
 		{
-			Keys(Obj, Path, { TEXT("enabled"), TEXT("breakOnHeavy"), TEXT("stunSeconds") });
+			Keys(Obj, Path, { TEXT("enabled"), TEXT("breakOnHeavy"), TEXT("stunSeconds"), TEXT("parry"), TEXT("parrySeconds"), TEXT("parryDownSeconds"),
+				TEXT("counterSeconds") });
 			OptBoolean(Obj, Path, TEXT("enabled"), Out.bEnabled);
 			OptBoolean(Obj, Path, TEXT("breakOnHeavy"), Out.bBreakOnHeavy);
 			TMantleWeaponDocValue<double> Stun(Out.StunSeconds);
 			OptNumber(Obj, Path, TEXT("stunSeconds"), 0.0, 5.0, Stun);
 			Out.StunSeconds = Stun.Value;
+			OptBoolean(Obj, Path, TEXT("parry"), Out.bParry);
+			OptNumber(Obj, Path, TEXT("parrySeconds"), 0.0, 5.0, Out.ParrySeconds);
+			OptNumber(Obj, Path, TEXT("parryDownSeconds"), 0.0, 10.0, Out.ParryDownSeconds);
+			OptNumber(Obj, Path, TEXT("counterSeconds"), 0.0, 10.0, Out.CounterSeconds);
+		}
+
+		void ReadPlunge(const TSharedPtr<FJsonObject>& Obj, const FString& Path, FMantleWeaponDocPlunge& Out)
+		{
+			Keys(Obj, Path, { TEXT("enabled"), TEXT("minHeight"), TEXT("radius") });
+			OptBoolean(Obj, Path, TEXT("enabled"), Out.bEnabled);
+			OptNumber(Obj, Path, TEXT("minHeight"), 0.0, 5000.0, Out.MinHeight);
+			OptNumber(Obj, Path, TEXT("radius"), 50.0, 2000.0, Out.Radius);
+		}
+
+		void ReadPower(const TSharedPtr<FJsonObject>& Obj, const FString& Path, FMantleWeaponDocPower& Out)
+		{
+			Keys(Obj, Path, { TEXT("enabled"), TEXT("cooldownSeconds") });
+			OptBoolean(Obj, Path, TEXT("enabled"), Out.bEnabled);
+			OptNumber(Obj, Path, TEXT("cooldownSeconds"), 0.0, 60.0, Out.CooldownSeconds);
 		}
 
 		void ReadStrike(const TSharedPtr<FJsonObject>& Obj, const FString& Path, FMantleWeaponDocStrike& Out)
@@ -1696,7 +1723,9 @@ namespace MantleWeaponDocumentPrivate
 		void ReadExtra(const TSharedPtr<FJsonObject>& Obj, const FString& Path, FMantleWeaponDocExtra& Out)
 		{
 			Keys(Obj, Path, { TEXT("kind"), TEXT("cooldownSeconds"), TEXT("maxMass"), TEXT("liftPlayers"), TEXT("maxHeight"), TEXT("durationSeconds"),
-				TEXT("range"), TEXT("look"), TEXT("heal"), TEXT("dashDistance") },
+				TEXT("range"), TEXT("look"), TEXT("heal"), TEXT("dashDistance"), TEXT("liftRange"), TEXT("holdSeconds"), TEXT("playerHoldSeconds"),
+				TEXT("throwSpeed"), TEXT("slamSpeed"), TEXT("throwDamage"), TEXT("slamDamage"), TEXT("playerThrowDamage"), TEXT("playerSlamDamage"),
+				TEXT("chokeDamage") },
 				{ TEXT("kind") });
 			if (const TSharedPtr<FJsonValue> Kind = Field(Obj, TEXT("kind")))
 			{
@@ -1714,6 +1743,17 @@ namespace MantleWeaponDocumentPrivate
 			OptNumber(Obj, Path, TEXT("heal"), 1.0, 1000.0, Out.Heal);
 			// The dash's distance.
 			OptNumber(Obj, Path, TEXT("dashDistance"), 700.0, 2500.0, Out.DashDistance);
+			// Telekinesis's own numbers.
+			OptNumber(Obj, Path, TEXT("liftRange"), 100.0, 10000.0, Out.LiftRange);
+			OptNumber(Obj, Path, TEXT("holdSeconds"), 1.0, 60.0, Out.HoldSeconds);
+			OptNumber(Obj, Path, TEXT("playerHoldSeconds"), 1.0, 60.0, Out.PlayerHoldSeconds);
+			OptNumber(Obj, Path, TEXT("throwSpeed"), 100.0, 10000.0, Out.ThrowSpeed);
+			OptNumber(Obj, Path, TEXT("slamSpeed"), 100.0, 10000.0, Out.SlamSpeed);
+			OptNumber(Obj, Path, TEXT("throwDamage"), 0.0, 1000.0, Out.ThrowDamage);
+			OptNumber(Obj, Path, TEXT("slamDamage"), 0.0, 1000.0, Out.SlamDamage);
+			OptNumber(Obj, Path, TEXT("playerThrowDamage"), 0.0, 1000.0, Out.PlayerThrowDamage);
+			OptNumber(Obj, Path, TEXT("playerSlamDamage"), 0.0, 1000.0, Out.PlayerSlamDamage);
+			OptNumber(Obj, Path, TEXT("chokeDamage"), 0.0, 1000.0, Out.ChokeDamage);
 		}
 
 		// A gun that grabs props. The limits are MantleGravityGunDefaults' (the schema's gravity).
@@ -1871,7 +1911,8 @@ namespace MantleWeaponDocumentPrivate
 				{ TEXT("schemaVersion"), TEXT("name"), TEXT("archetype"), TEXT("hold"), TEXT("delivery"), TEXT("twoHanded"), TEXT("effects"),
 				  TEXT("equipStyle"), TEXT("dodgeStyle"), TEXT("comboSet"), TEXT("quiver"), TEXT("style"), TEXT("suppressor"), TEXT("tapLook"), TEXT("holdLook"), TEXT("stance"), TEXT("staffMelee"), TEXT("clips"), TEXT("useEffectSeconds"), TEXT("color"), TEXT("effectsColor"), TEXT("mesh"), TEXT("materials"), TEXT("paintSlots"), TEXT("icon"), TEXT("sockets"), TEXT("parts"), TEXT("attachments"), TEXT("fire"),
 				  TEXT("charge"), TEXT("magazine"), TEXT("reload"), TEXT("resource"), TEXT("charges"), TEXT("projectile"), TEXT("sweep"), TEXT("beam"),
-				  TEXT("consumable"), TEXT("block"), TEXT("bash"), TEXT("bipod"), TEXT("throw"), TEXT("extra"), TEXT("gravity"), TEXT("sounds"), TEXT("firstPerson"), TEXT("spread"), TEXT("sway"), TEXT("recoil"), TEXT("strike") },
+				  TEXT("consumable"), TEXT("block"), TEXT("bash"), TEXT("bipod"), TEXT("throw"), TEXT("extra"), TEXT("gravity"), TEXT("sounds"), TEXT("firstPerson"), TEXT("spread"), TEXT("sway"), TEXT("recoil"), TEXT("strike"),
+				  TEXT("plunge"), TEXT("power") },
 				{ TEXT("schemaVersion"), TEXT("name") });
 			// 1 is the firearm document (archetype), 2 names the hold and the delivery; each requires its own fields.
 			int32 Version = 0;
@@ -2017,6 +2058,8 @@ namespace MantleWeaponDocumentPrivate
 			OptBlock(Root, Path, TEXT("beam"), Out.Beam, &FWeaponDocReader::ReadBeam);
 			OptBlock(Root, Path, TEXT("consumable"), Out.Consumable, &FWeaponDocReader::ReadConsumable);
 			OptBlock(Root, Path, TEXT("block"), Out.Block, &FWeaponDocReader::ReadBlock);
+			OptBlock(Root, Path, TEXT("plunge"), Out.Plunge, &FWeaponDocReader::ReadPlunge);
+			OptBlock(Root, Path, TEXT("power"), Out.Power, &FWeaponDocReader::ReadPower);
 			OptBlock(Root, Path, TEXT("bash"), Out.Bash, &FWeaponDocReader::ReadBash);
 			OptBlock(Root, Path, TEXT("strike"), Out.Strike, &FWeaponDocReader::ReadStrike);
 			OptBlock(Root, Path, TEXT("bipod"), Out.Bipod, &FWeaponDocReader::ReadBipod);
@@ -2608,6 +2651,27 @@ namespace MantleWeaponDocumentPrivate
 			TMantleWeaponDocValue<double> Stun;
 			Stun.Set(In.StunSeconds);
 			Number(Node, TEXT("stunSeconds"), Stun);
+			Boolean(Node, TEXT("parry"), In.bParry);
+			Number(Node, TEXT("parrySeconds"), In.ParrySeconds);
+			Number(Node, TEXT("parryDownSeconds"), In.ParryDownSeconds);
+			Number(Node, TEXT("counterSeconds"), In.CounterSeconds);
+			return Node;
+		}
+
+		static FWeaponDocNodePtr PlungeSettings(const FMantleWeaponDocPlunge& In)
+		{
+			FWeaponDocNodePtr Node = WeaponDocObjectNode();
+			Boolean(Node, TEXT("enabled"), In.bEnabled);
+			Number(Node, TEXT("minHeight"), In.MinHeight);
+			Number(Node, TEXT("radius"), In.Radius);
+			return Node;
+		}
+
+		static FWeaponDocNodePtr PowerSettings(const FMantleWeaponDocPower& In)
+		{
+			FWeaponDocNodePtr Node = WeaponDocObjectNode();
+			Boolean(Node, TEXT("enabled"), In.bEnabled);
+			Number(Node, TEXT("cooldownSeconds"), In.CooldownSeconds);
 			return Node;
 		}
 
@@ -2647,6 +2711,16 @@ namespace MantleWeaponDocumentPrivate
 			}
 			Number(Node, TEXT("heal"), In.Heal);
 			Number(Node, TEXT("dashDistance"), In.DashDistance);
+			Number(Node, TEXT("liftRange"), In.LiftRange);
+			Number(Node, TEXT("holdSeconds"), In.HoldSeconds);
+			Number(Node, TEXT("playerHoldSeconds"), In.PlayerHoldSeconds);
+			Number(Node, TEXT("throwSpeed"), In.ThrowSpeed);
+			Number(Node, TEXT("slamSpeed"), In.SlamSpeed);
+			Number(Node, TEXT("throwDamage"), In.ThrowDamage);
+			Number(Node, TEXT("slamDamage"), In.SlamDamage);
+			Number(Node, TEXT("playerThrowDamage"), In.PlayerThrowDamage);
+			Number(Node, TEXT("playerSlamDamage"), In.PlayerSlamDamage);
+			Number(Node, TEXT("chokeDamage"), In.ChokeDamage);
 			return Node;
 		}
 
@@ -3009,6 +3083,8 @@ namespace MantleWeaponDocumentPrivate
 			Block(Node, TEXT("beam"), D.Beam, &FWeaponDocWriter::Beam);
 			Block(Node, TEXT("consumable"), D.Consumable, &FWeaponDocWriter::Consumable);
 			Block(Node, TEXT("block"), D.Block, &FWeaponDocWriter::BlockSettings);
+			Block(Node, TEXT("plunge"), D.Plunge, &FWeaponDocWriter::PlungeSettings);
+			Block(Node, TEXT("power"), D.Power, &FWeaponDocWriter::PowerSettings);
 			Block(Node, TEXT("bash"), D.Bash, &FWeaponDocWriter::BashSettings);
 			Block(Node, TEXT("strike"), D.Strike, &FWeaponDocWriter::StrikeSettings);
 			Block(Node, TEXT("bipod"), D.Bipod, &FWeaponDocWriter::BipodSettings);
@@ -3900,6 +3976,15 @@ void FMantleWeaponDocument::CheckRules(const FMantleWeaponDesc& D, TArray<FMantl
 	{
 		R.Add(TEXT("staffMelee"), TEXT("mantle"), FString::Printf(TEXT("a %s has no staff melee: drop staffMelee"), Hold));
 	}
+	// The plunging attack and the power move: only a hold with the move sets it.
+	if (D.Plunge.bSet && !Info.bHasPlunge)
+	{
+		R.Add(TEXT("plunge"), TEXT("mantle"), FString::Printf(TEXT("a %s has no plunging attack: drop plunge"), Hold));
+	}
+	if (D.Power.bSet && !Info.bHasPower)
+	{
+		R.Add(TEXT("power"), TEXT("mantle"), FString::Printf(TEXT("a %s has no power move: drop power"), Hold));
+	}
 	// Creator clips (#333): only a hold that takes them (the consumable, the item) has clips, a weapon keeps its own animations;
 	// the effect moment is a consumable's alone.
 	if (D.bClips && !Info.bHasClips)
@@ -3951,6 +4036,30 @@ void FMantleWeaponDocument::CheckRules(const FMantleWeaponDesc& D, TArray<FMantl
 		else if (Extra.DashDistance.bSet && Extra.Kind != EMantleWeaponDocExtra::Dash)
 		{
 			R.Add(TEXT("extra/dashDistance"), TEXT("mantle"), TEXT("is set, but only dash has a dashDistance: drop dashDistance"));
+		}
+		// Telekinesis's own numbers only on telekinesis.
+		else if (Extra.Kind != EMantleWeaponDocExtra::Telekinesis)
+		{
+			const TPair<const TCHAR*, const TMantleWeaponDocValue<double>*> Lifts[] = {
+				{ TEXT("liftRange"), &Extra.LiftRange },
+				{ TEXT("holdSeconds"), &Extra.HoldSeconds },
+				{ TEXT("playerHoldSeconds"), &Extra.PlayerHoldSeconds },
+				{ TEXT("throwSpeed"), &Extra.ThrowSpeed },
+				{ TEXT("slamSpeed"), &Extra.SlamSpeed },
+				{ TEXT("throwDamage"), &Extra.ThrowDamage },
+				{ TEXT("slamDamage"), &Extra.SlamDamage },
+				{ TEXT("playerThrowDamage"), &Extra.PlayerThrowDamage },
+				{ TEXT("playerSlamDamage"), &Extra.PlayerSlamDamage },
+				{ TEXT("chokeDamage"), &Extra.ChokeDamage },
+			};
+			for (const TPair<const TCHAR*, const TMantleWeaponDocValue<double>*>& Lift : Lifts)
+			{
+				if (Lift.Value->bSet)
+				{
+					R.Add(FWeaponDocReader::At(TEXT("extra"), Lift.Key), TEXT("mantle"), FString::Printf(TEXT("is set, but only telekinesis has a %s: drop %s"), Lift.Key, Lift.Key));
+					break;
+				}
+			}
 		}
 	}
 	// The gravity block: only a hold that can be a gravity gun (the firearms) takes one.

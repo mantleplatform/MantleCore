@@ -327,6 +327,10 @@ struct FMantleWeaponDocHoldInfo
 	bool bHasShieldThrow = false;
 	/** The hold may fight with the Melee key in its own combo (x-staffMelee: the staff). */
 	bool bHasStaffMelee = false;
+	/** The hold has a plunging attack (x-plunge: the swords, the spear and the fist weapons). */
+	bool bHasPlunge = false;
+	/** The hold has a power move on a held Melee key (x-power: the plunging holds and the staff's leap). */
+	bool bHasPower = false;
 	/** The hold takes creator clips (x-clips: the consumable and the usable item). The effect moment is the consumable's alone. */
 	bool bHasClips = false;
 	/** The hold carries one extra on Q (x-extra: the staff). */
@@ -561,6 +565,32 @@ struct FMantleWeaponDocBlock
 	TMantleWeaponDocValue<bool> bEnabled{ true };
 	TMantleWeaponDocValue<bool> bBreakOnHeavy{ true };
 	double StunSeconds = 1.5;
+	/** Raising the guard just before a melee hit lands parries it. */
+	TMantleWeaponDocValue<bool> bParry{ true };
+	/** Seconds after the guard is raised that it parries (0 to 5). */
+	TMantleWeaponDocValue<double> ParrySeconds{ 0.3 };
+	/** Seconds the guard must have been down before a raise can parry (0 to 10). */
+	TMantleWeaponDocValue<double> ParryDownSeconds{ 0.5 };
+	/** Seconds after a parry the next attack is the guard counter, beside a shield (0 to 10; the shield's block says it). */
+	TMantleWeaponDocValue<double> CounterSeconds{ 1.0 };
+};
+
+/** schema plunge: the plunging attack, on a hold that has it (x-plunge). On unless enabled is false. */
+struct FMantleWeaponDocPlunge
+{
+	TMantleWeaponDocValue<bool> bEnabled{ true };
+	/** How high over the ground the feet must be, cm (0 to 5000). */
+	TMantleWeaponDocValue<double> MinHeight{ 200.0 };
+	/** How far from the landing it hits, cm (50 to 2000). */
+	TMantleWeaponDocValue<double> Radius{ 200.0 };
+};
+
+/** schema power: the power move on a held Melee key, on a hold that has it (x-power). On unless enabled is false. */
+struct FMantleWeaponDocPower
+{
+	TMantleWeaponDocValue<bool> bEnabled{ true };
+	/** Seconds from one power move to the next (0 to 60). */
+	TMantleWeaponDocValue<double> CooldownSeconds{ 3.0 };
 };
 
 /** schema strike: the weapon-butt strike on the Melee key, on a weapon with no melee of its own. */
@@ -698,6 +728,26 @@ struct FMantleWeaponDocExtra
 	TMantleWeaponDocValue<double> Heal{ 35.0 };
 	/** Dash only: how far it goes, cm (700 to 2500). Unset: 1200. */
 	TMantleWeaponDocValue<double> DashDistance{ 1200.0 };
+	/** Telekinesis only: how far the crosshair reaches for a prop or a player, cm. */
+	TMantleWeaponDocValue<double> LiftRange{ 2000.0 };
+	/** Telekinesis only: how long a lifted prop is held before it drops by itself, seconds. */
+	TMantleWeaponDocValue<double> HoldSeconds{ 5.0 };
+	/** Telekinesis only: how long a lifted player or NPC is held before they drop by themselves, seconds. */
+	TMantleWeaponDocValue<double> PlayerHoldSeconds{ 3.0 };
+	/** Telekinesis only: how fast a thrown prop leaves, cm/s. */
+	TMantleWeaponDocValue<double> ThrowSpeed{ 2500.0 };
+	/** Telekinesis only: how fast a slammed prop goes down, cm/s. */
+	TMantleWeaponDocValue<double> SlamSpeed{ 3000.0 };
+	/** Telekinesis only: damage a thrown prop does to the first player or NPC it hits. */
+	TMantleWeaponDocValue<double> ThrowDamage{ 25.0 };
+	/** Telekinesis only: damage a slammed prop does to everyone where it lands. */
+	TMantleWeaponDocValue<double> SlamDamage{ 25.0 };
+	/** Telekinesis only: damage a thrown player or NPC takes as they land. */
+	TMantleWeaponDocValue<double> PlayerThrowDamage{ 20.0 };
+	/** Telekinesis only: damage a slammed player or NPC takes as they land. */
+	TMantleWeaponDocValue<double> PlayerSlamDamage{ 25.0 };
+	/** Telekinesis only: damage a choke does, never the last point of health. */
+	TMantleWeaponDocValue<double> ChokeDamage{ 20.0 };
 };
 
 /** schema gravity: a gun that grabs props instead of shooting. Defaults: MantleGravityGunDefaults. */
@@ -1025,6 +1075,10 @@ struct MANTLERUNTIME_API FMantleWeaponDesc
 	TMantleWeaponDocValue<FMantleWeaponDocConsumable> Consumable;
 	/** Blocking, on a hold that blocks. */
 	TMantleWeaponDocValue<FMantleWeaponDocBlock> Block;
+	/** The plunging attack; unset is on with its own numbers. */
+	TMantleWeaponDocValue<FMantleWeaponDocPlunge> Plunge;
+	/** The power move; unset is on with its own cooldown. */
+	TMantleWeaponDocValue<FMantleWeaponDocPower> Power;
 	/** A bow's bash; unset is on with 20 damage. */
 	TMantleWeaponDocValue<FMantleWeaponDocBash> Bash;
 	/** The weapon-butt strike's numbers; unset is 100 damage, 350 cm and a 2200 cm/s launch. */
