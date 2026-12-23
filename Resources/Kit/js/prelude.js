@@ -5,7 +5,7 @@
 // __mantleKitExtend is deleted from the global object right after this file finishes running.
 //
 // Reference copy for tooling (type generation, docs) -- the actual runtime never reads this
-// file. MantleQuickJS.cpp embeds an identical copy directly (GPreludeSource), the same reason
+// file. MantleQuickJSPrelude.cpp embeds an identical copy directly (GPreludeSource), the same reason
 // MantleLuau.cpp embeds its own Luau prelude: no filesystem read needed to execute it, Shipping
 // or otherwise. Keep the two in sync by hand.
 

@@ -1182,10 +1182,24 @@ private:
 	void StartFetches();
 	void OnFetched(const FBuildKey& Key, const FMantleAssetResult& Fetched);
 	void StartDecodes();
-	void OnDecoded(const FBuildKey& Key, TSharedPtr<FMantleStaticMeshData> MeshV2, TSharedPtr<FMantlePreparedStaticMesh> Prepared,
-		TSharedPtr<FMantleDecodedTexture> Texture, TSharedPtr<FMantlePlaceMaterialDesc> Material, TSharedPtr<const FMantleSoundData> Sound,
-		TSharedPtr<FMantleSkinnedMesh> Skinned, TSharedPtr<const FMantleAnimClip> Clip, TSharedPtr<const FMantleHeightfield> Heightfield,
-		TSharedPtr<const FMantleTerrainWeights> TerrainWeights, TSharedPtr<FMantleVehicleAsset> Vehicle, TSharedPtr<FMantleWeaponAsset> Weapon, TSharedPtr<FMantleWheelAsset> Wheel, const FString& Error);
+	/** What a decode task hands back: the one its kind of asset fills, or why it could not be read. */
+	struct FDecodedAsset
+	{
+		TSharedPtr<FMantleStaticMeshData> MeshV2;
+		TSharedPtr<FMantlePreparedStaticMesh> Prepared;
+		TSharedPtr<FMantleDecodedTexture> Texture;
+		TSharedPtr<FMantlePlaceMaterialDesc> Material;
+		TSharedPtr<const FMantleSoundData> Sound;
+		TSharedPtr<FMantleSkinnedMesh> Skinned;
+		TSharedPtr<const FMantleAnimClip> Clip;
+		TSharedPtr<const FMantleHeightfield> Heightfield;
+		TSharedPtr<const FMantleTerrainWeights> TerrainWeights;
+		TSharedPtr<FMantleVehicleAsset> Vehicle;
+		TSharedPtr<FMantleWeaponAsset> Weapon;
+		TSharedPtr<FMantleWheelAsset> Wheel;
+		FString Error;
+	};
+	void OnDecoded(const FBuildKey& Key, const FDecodedAsset& Asset);
 	/** A vehicle's materials, from its document, as material records (off a dedicated server). */
 	void QueueMaterialsOf(const FString& VehicleId, const TArray<FString>& MaterialIds);
 	/** A vehicle's liveries, from its document, as color texture records (off a dedicated server). */

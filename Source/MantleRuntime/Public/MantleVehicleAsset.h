@@ -1007,7 +1007,7 @@ struct MANTLERUNTIME_API FMantleVehicleLimits
 };
 
 /**
- * Reads MVH1, a creator vehicle the cook wrote (backend/internal/cook/vehicle.go): "MVH1", version 1 or 2,
+ * Reads MVH1, a creator vehicle the cook wrote (backend/internal/cook/vehicle_format.go): "MVH1", version 1 or 2,
  * the resolved document (length-prefixed UTF-8 JSON), then the body as MSK1 role 4 on skeleton
  * "vehicle" (length-prefixed). Version 2 has one section more, the attached parts' collision triangles
  * (length-prefixed: uint32 vertexCount, uint32 indexCount, float32 x3 per vertex, uint32 per index). Nothing else may follow.
