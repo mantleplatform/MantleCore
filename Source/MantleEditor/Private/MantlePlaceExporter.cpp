@@ -8337,6 +8337,31 @@ FString FMantlePlaceExporter::ToJson(const FMantlePlace& Place, const FMantleCel
 	{
 		Writer->WriteValue(TEXT("combat"), true);
 	}
+	// How bare hands hit: only the numbers the creator changed; clients from before settings.fists refuse the key.
+	const FMantleFistsSettings& Fists = Place.Settings.Fists;
+	const FMantleFistsSettings UsualFists;
+	if (Fists.Damage != UsualFists.Damage || Fists.Reach != UsualFists.Reach || Fists.HeavyMultiplier != UsualFists.HeavyMultiplier
+		|| Fists.ChargeSeconds != UsualFists.ChargeSeconds)
+	{
+		Writer->WriteObjectStart(TEXT("fists"));
+		if (Fists.Damage != UsualFists.Damage)
+		{
+			Writer->WriteValue(TEXT("damage"), Fists.Damage);
+		}
+		if (Fists.Reach != UsualFists.Reach)
+		{
+			Writer->WriteValue(TEXT("reach"), Fists.Reach);
+		}
+		if (Fists.HeavyMultiplier != UsualFists.HeavyMultiplier)
+		{
+			Writer->WriteValue(TEXT("heavyMultiplier"), Fists.HeavyMultiplier);
+		}
+		if (Fists.ChargeSeconds != UsualFists.ChargeSeconds)
+		{
+			Writer->WriteValue(TEXT("chargeSeconds"), Fists.ChargeSeconds);
+		}
+		Writer->WriteObjectEnd();
+	}
 	// Placing mode's settings (#184), only when the creator changed one, and only the keys changed: persistence
 	// when it is server, maxPieces when it is below the most a place may have.
 	const FMantlePlacingSettings& Placing = Place.Settings.Placing;

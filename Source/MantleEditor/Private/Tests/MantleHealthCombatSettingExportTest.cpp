@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantlePlaceExporter.h"
+#include "MantlePlaceLimits.h"
 #include "MantlePlaceParser.h"
 #include "MantlePlaceSettingsActor.h"
 #include "MantlePlaceTypes.h"
@@ -38,6 +39,58 @@ namespace MantleHealthCombatSettingExportTestPrivate
 		AMantlePlaceSettingsActor::ApplyTo(World, Place.Settings);
 		return FMantlePlaceExporter::ToJson(Place);
 	}
+}
+
+// The punch numbers (settings.fists): a new settings actor writes none; only the ones changed are written; they read back, and load into the actor.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleFistsSettingExportTest,
+	"Mantle.Editor.FistsSettingExport.WritesOnlyWhatChanged",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleFistsSettingExportTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleHealthCombatSettingExportTestPrivate;
+	UWorld* World = UWorld::CreateWorld(EWorldType::Editor, /*bInformEngineOfWorld*/ false, TEXT("MantleFistsSettingExportTestWorld"));
+	if (!TestNotNull(TEXT("a test world"), World))
+	{
+		return false;
+	}
+	if (AMantlePlaceSettingsActor* Settings = AMantlePlaceSettingsActor::FindOrAdd(World))
+	{
+		const TSharedPtr<FJsonObject> Fresh = SettingsObjectOf(ExportedJson(World));
+		TestTrue(TEXT("a new place writes no fists"), Fresh.IsValid() && !Fresh->HasField(TEXT("fists")));
+
+		Settings->FistDamage = 35.0f;
+		Settings->FistReach = 5000.0f;
+		const FString Json = ExportedJson(World);
+		const TSharedPtr<FJsonObject> Changed = SettingsObjectOf(Json);
+		const TSharedPtr<FJsonObject>* Fists = nullptr;
+		if (TestTrue(TEXT("changed numbers are written"), Changed.IsValid() && Changed->TryGetObjectField(TEXT("fists"), Fists)))
+		{
+			TestEqual(TEXT("only the two that changed"), (*Fists)->Values.Num(), 2);
+			TestEqual(TEXT("the damage"), (*Fists)->GetNumberField(TEXT("damage")), 35.0);
+			TestEqual(TEXT("the reach, held to its limit"), (*Fists)->GetNumberField(TEXT("reach")), FMantlePlaceLimits::MaxFistReach);
+		}
+		const FMantleParseResult Parsed = FMantlePlaceParser::ParseFromString(Json);
+		TestEqual(TEXT("the parser reads the damage back"), Parsed.Place.Settings.Fists.Damage, 35.0);
+		TestEqual(TEXT("and the usual charge time"), Parsed.Place.Settings.Fists.ChargeSeconds, 1.0);
+
+		Settings->FistDamage = 20.0f;
+		Settings->FistChargeSeconds = 4.0f;
+		AMantlePlaceSettingsActor::SetFrom(World, Parsed.Place.Settings);
+		TestEqual(TEXT("loading a place sets the damage"), Settings->FistDamage, 35.0f);
+		TestEqual(TEXT("and resets what the file leaves out"), Settings->FistChargeSeconds, 1.0f);
+	}
+	else
+	{
+		AddError(TEXT("no settings actor"));
+	}
+	World->DestroyWorld(/*bInformEngineOfWorld*/ false);
+	if (World->IsRooted())
+	{
+		World->RemoveFromRoot();
+	}
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(

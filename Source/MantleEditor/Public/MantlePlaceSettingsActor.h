@@ -14,6 +14,7 @@ struct FMantleAudience;
 struct FMantleEnvironmentSettings;
 struct FMantlePlacingSettings;
 struct FMantleWorldItemsSettings;
+struct FMantleFistsSettings;
 struct FMantleMinimapSettings;
 struct FMantleStorageEntry;
 struct FMantleAvatarStorageEntry;
@@ -485,6 +486,25 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Mantle|Play Style")
 	bool bCombat = true;
 
+	// How bare hands hit (settings.fists): only the numbers that differ from the usual ones are published, and a place that sets
+	// one needs a Mantle client that reads settings.fists to load.
+
+	/** How much a punch hurts. 20 is the usual. */
+	UPROPERTY(EditAnywhere, Category = "Mantle|Play Style", meta = (DisplayName = "Punch Damage", ClampMin = 0, ClampMax = 1000, EditCondition = "bCombat"))
+	float FistDamage = 20.0f;
+
+	/** How far a punch reaches, in cm. 100 is the usual. */
+	UPROPERTY(EditAnywhere, Category = "Mantle|Play Style", meta = (DisplayName = "Punch Reach (cm)", ClampMin = 30, ClampMax = 1000, EditCondition = "bCombat"))
+	float FistReach = 100.0f;
+
+	/** A fully charged punch hurts this many times as much. 2 is the usual. */
+	UPROPERTY(EditAnywhere, Category = "Mantle|Play Style", meta = (DisplayName = "Charged Punch Multiplier", ClampMin = 1, ClampMax = 10, EditCondition = "bCombat"))
+	float FistHeavyMultiplier = 2.0f;
+
+	/** How many seconds a punch takes to charge fully. 1 is the usual. */
+	UPROPERTY(EditAnywhere, Category = "Mantle|Play Style", meta = (DisplayName = "Punch Charge Time (seconds)", ClampMin = 0.1, ClampMax = 10, EditCondition = "bCombat"))
+	float FistChargeSeconds = 1.0f;
+
 	// The play style (#232, #229): how every player's camera and movement work from the start. A script can change it for one
 	// player with Player:SetPlayStyle. Default publishes nothing.
 
@@ -856,6 +876,12 @@ public:
 
 	/** Sets the World Items fields from a place file's settings.worldItems. */
 	void SetWorldItemsFrom(const FMantleWorldItemsSettings& WorldItems);
+
+	/** The punch fields as settings.fists, each inside its limits. */
+	FMantleFistsSettings MakeFistsSettings() const;
+
+	/** Sets the punch fields from a place file's settings.fists. */
+	void SetFistsFrom(const FMantleFistsSettings& Fists);
 
 	/** Sets the Environment fields from a place file's settings.environment; a key it leaves out resets its field. */
 	void SetEnvironmentFrom(const FMantleEnvironmentSettings& Environment);
