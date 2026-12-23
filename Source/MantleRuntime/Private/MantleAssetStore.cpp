@@ -1617,7 +1617,7 @@ void FMantleAssetStore::SetPlaceDemand(const int64 Bytes)
 	bool bResize = false;
 	{
 		FScopeLock Guard(&Lock);
-		// The largest need yet, kept (and saved, see UpdateBudget) until EndPlaceDemand or the player clears the store.
+		// The largest need yet, kept (and saved, see UpdateBudget) until the player clears the store.
 		if (Bytes <= PlaceDemandBytes)
 		{
 			return;
@@ -1637,27 +1637,6 @@ void FMantleAssetStore::SetPlaceDemand(const int64 Bytes)
 	}
 }
 
-void FMantleAssetStore::EndPlaceDemand(const int64 StillNeededBytes)
-{
-	{
-		// Here, not in the task: a place joined right after this one sets its own need, which the task must not undo.
-		FScopeLock Guard(&Lock);
-		if (Settings.DiskBudgetBytes > 0 || (bDemandLoaded && PlaceDemandBytes <= StillNeededBytes))
-		{
-			return;
-		}
-		if (!bDemandLoaded)
-		{
-			// The need saved by an earlier run is over too: it is not read, and what stands now is written over it.
-			bDemandLoaded = true;
-			SavedDemandBytes = -1;
-		}
-		PlaceDemandBytes = StillNeededBytes;
-		DemandSizedFor = StillNeededBytes;
-	}
-	LaunchTask(TEXT("MantleAssetStoreBudget"), [this]() { UpdateBudget(/*bReadDisk*/ true, /*bEvict*/ false); }, /*bAfterScan*/ true);
-}
-
 void FMantleAssetStore::SetChosenBudget(const int64 Bytes)
 {
 	{
@@ -1673,7 +1652,7 @@ void FMantleAssetStore::SetChosenBudget(const int64 Bytes)
 
 void FMantleAssetStore::RefreshBudget()
 {
-	// Evicts nothing: the place being joined may be the big one whose files are here, and it has not said what it needs yet.
+	// Evicts nothing: joining or leaving a place never deletes downloaded files. They go when a new one needs the room.
 	LaunchTask(TEXT("MantleAssetStoreBudget"), [this]() { UpdateBudget(/*bReadDisk*/ true, /*bEvict*/ false); }, /*bAfterScan*/ true);
 }
 

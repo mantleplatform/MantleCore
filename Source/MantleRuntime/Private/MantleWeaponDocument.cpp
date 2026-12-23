@@ -1160,9 +1160,9 @@ namespace MantleWeaponDocumentPrivate
 			ReadMaterials(Obj, Path, Out.Materials);
 		}
 
-		/** A list of up to 8 unique names (hideAttachments, hideBones), set only when every entry reads. */
+		/** A list of up to Max unique names (hideAttachments, hideBones, weakSpotBones), set only when every entry reads. */
 		void ReadNameList(const TSharedPtr<FJsonObject>& Obj, const FString& Path, const TCHAR* Key, const EWeaponDocText Rule,
-			TMantleWeaponDocValue<TArray<FString>>& Out)
+			TMantleWeaponDocValue<TArray<FString>>& Out, const int32 Max = 8)
 		{
 			const TSharedPtr<FJsonValue> Names = Field(Obj, Key);
 			const FString ListPath = At(Path, Key);
@@ -1170,7 +1170,7 @@ namespace MantleWeaponDocumentPrivate
 			{
 				return;
 			}
-			if (const FWeaponDocItems* List = Items(Names, ListPath, 0, 8))
+			if (const FWeaponDocItems* List = Items(Names, ListPath, 0, Max))
 			{
 				UniqueStrings(*List, ListPath);
 				TArray<FString> Parsed;
@@ -1327,7 +1327,7 @@ namespace MantleWeaponDocumentPrivate
 		void ReadFire(const TSharedPtr<FJsonObject>& Obj, const FString& Path, FMantleWeaponDocFire& Out)
 		{
 			Keys(Obj, Path, { TEXT("interval"), TEXT("automatic"), TEXT("modes"), TEXT("damage"), TEXT("maxRange"), TEXT("traceSweepRadius"),
-				TEXT("pellets"), TEXT("pelletSpread"), TEXT("plainRecoil") }, { TEXT("interval") });
+				TEXT("pellets"), TEXT("pelletSpread"), TEXT("plainRecoil"), TEXT("burstShots"), TEXT("weakSpotBones") }, { TEXT("interval") });
 			if (const TSharedPtr<FJsonValue> Interval = Field(Obj, TEXT("interval")))
 			{
 				Number(Interval, At(Path, TEXT("interval")), 0.01, 10.0, Out.Interval);
@@ -1347,6 +1347,8 @@ namespace MantleWeaponDocumentPrivate
 			OptInteger(Obj, Path, TEXT("pellets"), 1, 32, Out.Pellets);
 			OptNumber(Obj, Path, TEXT("pelletSpread"), 0.0, 10.0, Out.PelletSpread);
 			OptNumber(Obj, Path, TEXT("plainRecoil"), 0.0, 30.0, Out.PlainRecoil);
+			OptInteger(Obj, Path, TEXT("burstShots"), 2, 10, Out.BurstShots);
+			ReadNameList(Obj, Path, TEXT("weakSpotBones"), EWeaponDocText::Any, Out.WeakSpotBones, 24);
 		}
 
 		void ReadMagazine(const TSharedPtr<FJsonObject>& Obj, const FString& Path, FMantleWeaponDocMagazine& Out)
@@ -1678,7 +1680,7 @@ namespace MantleWeaponDocumentPrivate
 
 		void ReadBipod(const TSharedPtr<FJsonObject>& Obj, const FString& Path, FMantleWeaponDocBipod& Out)
 		{
-			Keys(Obj, Path, { TEXT("folded"), TEXT("deployed") }, { TEXT("folded"), TEXT("deployed") });
+			Keys(Obj, Path, { TEXT("folded"), TEXT("deployed"), TEXT("swayScale"), TEXT("recoilScale") }, { TEXT("folded"), TEXT("deployed") });
 			if (const TSharedPtr<FJsonValue> Folded = Field(Obj, TEXT("folded")))
 			{
 				Text(Folded, At(Path, TEXT("folded")), EWeaponDocText::AttachmentName, Out.Folded);
@@ -1687,6 +1689,8 @@ namespace MantleWeaponDocumentPrivate
 			{
 				Text(Deployed, At(Path, TEXT("deployed")), EWeaponDocText::AttachmentName, Out.Deployed);
 			}
+			OptNumber(Obj, Path, TEXT("swayScale"), 0.0, 1.0, Out.SwayScale);
+			OptNumber(Obj, Path, TEXT("recoilScale"), 0.0, 1.0, Out.RecoilScale);
 		}
 
 		void ReadExtra(const TSharedPtr<FJsonObject>& Obj, const FString& Path, FMantleWeaponDocExtra& Out)
@@ -2487,6 +2491,8 @@ namespace MantleWeaponDocumentPrivate
 			Integer(Node, TEXT("pellets"), In.Pellets);
 			Number(Node, TEXT("pelletSpread"), In.PelletSpread);
 			Number(Node, TEXT("plainRecoil"), In.PlainRecoil);
+			Integer(Node, TEXT("burstShots"), In.BurstShots);
+			StringList(Node, TEXT("weakSpotBones"), In.WeakSpotBones);
 			return Node;
 		}
 
@@ -2620,6 +2626,8 @@ namespace MantleWeaponDocumentPrivate
 			FWeaponDocNodePtr Node = WeaponDocObjectNode();
 			WeaponDocPut(Node, TEXT("folded"), WeaponDocStringNode(In.Folded));
 			WeaponDocPut(Node, TEXT("deployed"), WeaponDocStringNode(In.Deployed));
+			Number(Node, TEXT("swayScale"), In.SwayScale);
+			Number(Node, TEXT("recoilScale"), In.RecoilScale);
 			return Node;
 		}
 

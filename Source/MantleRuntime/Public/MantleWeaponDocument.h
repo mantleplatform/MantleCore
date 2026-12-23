@@ -497,12 +497,16 @@ struct FMantleWeaponDocFire
 	double Interval = 0.1;
 	TMantleWeaponDocValue<bool> bAutomatic{ true };
 	TMantleWeaponDocValue<TArray<EMantleWeaponDocFireMode>> Modes;
+	/** Shots one pull fires in burst mode. */
+	TMantleWeaponDocValue<int32> BurstShots{ 3 };
 	TMantleWeaponDocValue<double> Damage{ 25.0 };
 	TMantleWeaponDocValue<double> MaxRange{ 25000.0 };
 	TMantleWeaponDocValue<double> TraceSweepRadius{ 0.0 };
 	TMantleWeaponDocValue<int32> Pellets{ 1 };
 	TMantleWeaponDocValue<double> PelletSpread{ 1.0 };
 	TMantleWeaponDocValue<double> PlainRecoil{ 0.5 };
+	/** Bones of the character struck that count as a headshot; a set but empty list: none. */
+	TMantleWeaponDocValue<TArray<FString>> WeakSpotBones{ TArray<FString>{ TEXT("head"), TEXT("neck_01"), TEXT("neck_02") } };
 };
 
 struct FMantleWeaponDocMagazine
@@ -526,6 +530,9 @@ struct FMantleWeaponDocBipod
 	FString Folded;
 	/** Shown while the bipod is deployed (required). */
 	FString Deployed;
+	/** How much of the sway and of the kick is left while deployed (0 to 1). */
+	TMantleWeaponDocValue<double> SwayScale{ 0.25 };
+	TMantleWeaponDocValue<double> RecoilScale{ 0.5 };
 };
 
 struct FMantleWeaponDocSounds

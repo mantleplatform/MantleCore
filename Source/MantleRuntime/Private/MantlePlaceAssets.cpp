@@ -1279,16 +1279,8 @@ FMantlePlaceAssets::~FMantlePlaceAssets()
 		FTSTicker::GetCoreTicker().RemoveTicker(TickerHandle);
 	}
 	MantlePlaceAssetsPrivate::GLiveSets.Remove(this);
-	// The place was left, so a big place's larger download size ends with it; the next place's set may already be here.
-	int64 StillNeeded = 0;
-	for (const FMantlePlaceAssets* Set : MantlePlaceAssetsPrivate::GLiveSets)
-	{
-		if (Set->Store == Store)
-		{
-			StillNeeded = FMath::Max(StillNeeded, Set->DemandBytes);
-		}
-	}
-	Store->EndPlaceDemand(StillNeeded);
+	// The place was left: size the budget for, and save, all it needed (a growing need is only saved in steps). The room stays.
+	Store->RefreshBudget();
 	for (TPair<FBuildKey, FBuild>& Pair : Builds)
 	{
 		FBuild& Build = Pair.Value;

@@ -307,20 +307,15 @@ public:
 	/**
 	 * The place being played needs about this many bytes on disk (what its asset set has asked for so far). A budget sized
 	 * from the drive rises to hold it, past DiskBudgetMaxBytes if need be, while the drive keeps MinFreeDiskBytes free. A
-	 * bigger need replaces a smaller one, and it stays until EndPlaceDemand. No effect on a fixed budget.
+	 * bigger need replaces a smaller one, and it stays, over a restart too, until the player clears the store
+	 * (ClearUnused). No effect on a fixed budget.
 	 */
 	void SetPlaceDemand(int64 Bytes);
-
-	/**
-	 * A place was left: the budget goes back to the player's (or the drive's) size, or to StillNeededBytes when another place
-	 * still needs more. Deletes nothing by itself: files go only when a new one needs the room, or at the next startup.
-	 */
-	void EndPlaceDemand(int64 StillNeededBytes = 0);
 
 	/** A player's own size for the store (Settings > Downloaded places), in place of the drive share; 0 for automatic. */
 	void SetChosenBudget(int64 Bytes);
 
-	/** Reads the drive's free space again and sizes the budget from it (a join calls it). Off the game thread. */
+	/** Reads the drive's free space again and sizes the budget from it (joining and leaving a place call it). Deletes nothing. Off the game thread. */
 	void RefreshBudget();
 
 	/** Deletes every stored file nothing is using (not pinned, read or downloading). OnDone gets the bytes freed, on the game thread, one Pump later. */
