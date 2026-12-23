@@ -1,8 +1,8 @@
 // Copyright Joshua Eger. All Rights Reserved.
-#include "MantlePlaceAssets.h"
-
 #include "MantlePlaceAssetsCoverage.h"
+
 #include "MantlePlaceAssetLoaderShared.h"
+#include "MantlePlaceAssets.h"
 #include "MantlePlaceStorage.h"
 #include "MantleTerrainSurface.h"
 

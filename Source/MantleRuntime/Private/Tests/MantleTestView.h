@@ -76,7 +76,8 @@ namespace MantleTestView
 
 		void MoveView(const FVector& Location) const
 		{
-			Controller->SetActorLocation(Location);
+			// A controller hides SetActorLocation; this is the public way to stand it somewhere.
+			Controller->SetInitialLocationAndRotation(Location, FRotator::ZeroRotator);
 		}
 
 		/** An actor with a movable root, at the origin. */
