@@ -105,6 +105,9 @@ namespace MantleWeaponBuilderLogic
 	 *  consumable or a usable item. */
 	MANTLEEDITOR_API bool HasStrike(const UMantleWeaponSource& Source);
 
+	/** The source has a power move on a held Melee key: a blade, a spear or fists, and a staff only when it fights with the Melee key. */
+	MANTLEEDITOR_API bool HasPowerMove(const UMantleWeaponSource& Source);
+
 	/** A hit of the source can be a headshot (the document's fire.weakSpotBones does something): a gun's shots, a bow's arrows and a staff's launched
 	 *  spells, never a beam. */
 	MANTLEEDITOR_API bool CanHeadshot(const UMantleWeaponSource& Source);

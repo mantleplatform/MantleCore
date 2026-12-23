@@ -124,6 +124,33 @@ struct MANTLERUNTIME_API FMantleWeaponSourceCharges
 	UPROPERTY(EditAnywhere, Category = "Mantle") float RefillSeconds = 4.f;
 };
 
+/** Telekinesis's numbers beyond its cooldown and heaviest prop (the document's extra block); each starts at its usual value. */
+USTRUCT()
+struct MANTLERUNTIME_API FMantleWeaponSourceTelekinesis
+{
+	GENERATED_BODY()
+	/** How far the crosshair reaches for a prop or a player, cm. */
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 100.0, ClampMax = 10000.0)) float LiftRange = 2000.0f;
+	/** Seconds a lifted prop is held before it drops by itself. */
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 1.0, ClampMax = 60.0)) float HoldSeconds = 5.0f;
+	/** Seconds a lifted player or NPC is held before they drop by themselves. */
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 1.0, ClampMax = 60.0)) float PlayerHoldSeconds = 3.0f;
+	/** How fast a thrown prop leaves, cm/s. */
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 100.0, ClampMax = 10000.0)) float ThrowSpeed = 2500.0f;
+	/** How fast a slammed prop goes down, cm/s. */
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 100.0, ClampMax = 10000.0)) float SlamSpeed = 3000.0f;
+	/** Damage a thrown prop does. */
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 0.0, ClampMax = 1000.0)) float ThrowDamage = 25.0f;
+	/** Damage a slammed prop does. */
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 0.0, ClampMax = 1000.0)) float SlamDamage = 25.0f;
+	/** Damage to a player thrown. */
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 0.0, ClampMax = 1000.0)) float PlayerThrowDamage = 20.0f;
+	/** Damage to a player slammed down. */
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 0.0, ClampMax = 1000.0)) float PlayerSlamDamage = 25.0f;
+	/** Damage of the choke. */
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 0.0, ClampMax = 1000.0)) float ChokeDamage = 20.0f;
+};
+
 /** A consumable's numbers (the document's consumable block). */
 USTRUCT()
 struct MANTLERUNTIME_API FMantleWeaponSourceConsumable
@@ -358,6 +385,21 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Mantle") bool bBreakOnHeavy = true;
 	/** Seconds a broken guard stuns the holder (0 to 5); 0 keeps the short guard break. */
 	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 0.0, ClampMax = 5.0)) float StunSeconds = 1.5f;
+	/** Raising the guard just before a melee hit lands parries it; off, the guard only blocks. */
+	UPROPERTY(EditAnywhere, Category = "Mantle") bool bParry = true;
+	/** Seconds after the guard is raised that it parries. */
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 0.0, ClampMax = 5.0)) float ParrySeconds = 0.3f;
+	/** Seconds the guard must have been down before raising it can parry. */
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 0.0, ClampMax = 10.0)) float ParryDownSeconds = 0.5f;
+	/** A shield: seconds after a parry that the next attack is the guard counter; 0 gives no counter. */
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 0.0, ClampMax = 10.0)) float CounterSeconds = 1.0f;
+	/** The plunging attack of a blade, a spear or fists: on or off, the least height over the ground, and how far from the landing it hits, cm. */
+	UPROPERTY(EditAnywhere, Category = "Mantle") bool bPlunge = true;
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 0.0, ClampMax = 5000.0)) float PlungeMinHeight = 200.0f;
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 50.0, ClampMax = 2000.0)) float PlungeRadius = 200.0f;
+	/** The power move on a held Melee key: on or off, and the seconds from one to the next. */
+	UPROPERTY(EditAnywhere, Category = "Mantle") bool bPowerMove = true;
+	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 0.0, ClampMax = 60.0)) float PowerCooldownSeconds = 3.0f;
 	/** A bow's bash on the Melee key: on by default; off, the Melee key does nothing with this bow. */
 	UPROPERTY(EditAnywhere, Category = "Mantle") bool bBash = true;
 	/** Damage of each hit of the bash (the bare-hands punch's 20). */
@@ -384,6 +426,8 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 1.0, ClampMax = 5000.0)) float ExtraMaxMass = 300.0f;
 	/** Telekinesis lifts players too (off writes liftPlayers false). */
 	UPROPERTY(EditAnywhere, Category = "Mantle") bool bExtraLiftPlayers = true;
+	/** Telekinesis's other numbers. */
+	UPROPERTY(EditAnywhere, Category = "Mantle") FMantleWeaponSourceTelekinesis Telekinesis;
 	/** Levitate's highest over the floor below, cm. */
 	UPROPERTY(EditAnywhere, Category = "Mantle", meta = (ClampMin = 100.0, ClampMax = 2000.0)) float ExtraMaxHeight = 500.0f;
 	/** How long levitate's float lasts, s. */

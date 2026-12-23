@@ -90,6 +90,15 @@ namespace MantleWeaponBuilderExportPrivate
 		}
 	}
 
+	/** Writes a number only when the creator changed it from the document's usual value. */
+	void SetIfChanged(TMantleWeaponDocValue<double>& Field, const float Chosen, const double Min, const double Max)
+	{
+		if (Chosen != static_cast<float>(Field.Value))
+		{
+			Field.Set(FMath::Clamp(static_cast<double>(Chosen), Min, Max));
+		}
+	}
+
 	/** Preserve existing files before any generated asset is replaced. Failed multi-asset builds remain recoverable. */
 	struct FOutputBackup
 	{
@@ -546,7 +555,48 @@ bool FMantleWeaponBuilderExport::BuildDocument(const UMantleWeaponSource& Source
 		Block.bEnabled.Set(true);
 		Block.bBreakOnHeavy.Set(Source.bBreakOnHeavy);
 		Block.StunSeconds = Source.StunSeconds;
+		if (!Source.bParry)
+		{
+			Block.bParry.Set(false);
+		}
+		else
+		{
+			SetIfChanged(Block.ParrySeconds, Source.ParrySeconds, 0.0, 5.0);
+			SetIfChanged(Block.ParryDownSeconds, Source.ParryDownSeconds, 0.0, 10.0);
+			if (Desc.GetHold() == EMantleWeaponDocHold::Shield)
+			{
+				SetIfChanged(Block.CounterSeconds, Source.CounterSeconds, 0.0, 10.0);
+			}
+		}
 		Desc.Block.Set(Block);
+	}
+	// The plunging attack and the power move: on with the usual numbers unless the creator changed them.
+	if (Info.bHasPlunge)
+	{
+		FMantleWeaponDocPlunge Plunge;
+		if (!Source.bPlunge)
+		{
+			Plunge.bEnabled.Set(false);
+		}
+		else
+		{
+			SetIfChanged(Plunge.MinHeight, Source.PlungeMinHeight, 0.0, 5000.0);
+			SetIfChanged(Plunge.Radius, Source.PlungeRadius, 50.0, 2000.0);
+		}
+		if (Plunge.bEnabled.bSet || Plunge.MinHeight.bSet || Plunge.Radius.bSet) Desc.Plunge.Set(Plunge);
+	}
+	if (HasPowerMove(Source))
+	{
+		FMantleWeaponDocPower Power;
+		if (!Source.bPowerMove)
+		{
+			Power.bEnabled.Set(false);
+		}
+		else
+		{
+			SetIfChanged(Power.CooldownSeconds, Source.PowerCooldownSeconds, 0.0, 60.0);
+		}
+		if (Power.bEnabled.bSet || Power.CooldownSeconds.bSet) Desc.Power.Set(Power);
 	}
 	// Round 3: a bow's bash is on by default (20 damage); only a creator's change is written.
 	if (Info.bHasBash && (!Source.bBash || !FMath::IsNearlyEqual(Source.BashDamage, 20.0f)))
@@ -610,6 +660,16 @@ bool FMantleWeaponBuilderExport::BuildDocument(const UMantleWeaponSource& Source
 			{
 				Extra.bLiftPlayers.Set(false);
 			}
+			SetIfChanged(Extra.LiftRange, Source.Telekinesis.LiftRange, 100.0, 10000.0);
+			SetIfChanged(Extra.HoldSeconds, Source.Telekinesis.HoldSeconds, 1.0, 60.0);
+			SetIfChanged(Extra.PlayerHoldSeconds, Source.Telekinesis.PlayerHoldSeconds, 1.0, 60.0);
+			SetIfChanged(Extra.ThrowSpeed, Source.Telekinesis.ThrowSpeed, 100.0, 10000.0);
+			SetIfChanged(Extra.SlamSpeed, Source.Telekinesis.SlamSpeed, 100.0, 10000.0);
+			SetIfChanged(Extra.ThrowDamage, Source.Telekinesis.ThrowDamage, 0.0, 1000.0);
+			SetIfChanged(Extra.SlamDamage, Source.Telekinesis.SlamDamage, 0.0, 1000.0);
+			SetIfChanged(Extra.PlayerThrowDamage, Source.Telekinesis.PlayerThrowDamage, 0.0, 1000.0);
+			SetIfChanged(Extra.PlayerSlamDamage, Source.Telekinesis.PlayerSlamDamage, 0.0, 1000.0);
+			SetIfChanged(Extra.ChokeDamage, Source.Telekinesis.ChokeDamage, 0.0, 1000.0);
 		}
 		else if (Picked == EMantleWeaponDocExtra::Blink)
 		{

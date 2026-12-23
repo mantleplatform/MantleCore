@@ -300,6 +300,12 @@ bool MantleWeaponBuilderLogic::IsBattleMage(const UMantleWeaponSource& Source)
 	return Source.Hold == EMantleWeaponHold::Staff && Source.Stance.ToString().Equals(FMantleWeaponDocument::GetBattleMageStance(), ESearchCase::CaseSensitive);
 }
 
+bool MantleWeaponBuilderLogic::HasPowerMove(const UMantleWeaponSource& Source)
+{
+	const FMantleWeaponDocHoldInfo& Info = FMantleWeaponDocument::GetHoldInfo(ToDocHold(Source.Hold));
+	return Info.bHasPower && (!Info.bHasStaffMelee || Source.bStaffMelee || IsBattleMage(Source));
+}
+
 bool MantleWeaponBuilderLogic::HasStrike(const UMantleWeaponSource& Source)
 {
 	return FMantleWeaponDocument::IsFirearmHold(ToDocHold(Source.Hold)) || Source.Hold == EMantleWeaponHold::Consumable || Source.Hold == EMantleWeaponHold::Item
