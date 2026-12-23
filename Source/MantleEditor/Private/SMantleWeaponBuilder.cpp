@@ -984,8 +984,22 @@ TArray<FMantleBuilderStep> SMantleWeaponBuilder::MakeSteps()
 		Step.MakeContent = [this] { return MakePointsStep(); };
 		Step.CanContinue = [this](FText& OutWhyNot) { return HasAllRequiredPoints(OutWhyNot); };
 	}
-	// A usable item has no attack or effect of its own, so nothing to set.
-	if (!bUsableItem)
+	if (bUsableItem)
+	{
+		// A usable item has no attack or effect of its own: only the strike every item without its own melee has.
+		FMantleBuilderStep& Step = Steps.AddDefaulted_GetRef();
+		Step.Title = LOCTEXT("StepStrike", "Melee strike");
+		Step.Help = LOCTEXT("StepStrikeHelp", "The Melee key strikes with this item in the hand. The settings start with the usual values; change them if you like.");
+		Step.MakeContent = [this]
+		{
+			return SNew(SScrollBox)
+				+ SScrollBox::Slot().Padding(0.f, 6.f)
+				[
+					MakeStrikeRows()
+				];
+		};
+	}
+	else
 	{
 		FMantleBuilderStep& Step = Steps.AddDefaulted_GetRef();
 		Step.Title = bWeapon ? LOCTEXT("StepTuning", "Attack and effect") : LOCTEXT("StepUse", "Use and effect");
@@ -2118,6 +2132,22 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakePointsStep()
 		];
 }
 
+TSharedRef<SWidget> SMantleWeaponBuilder::MakeStrikeRows()
+{
+	using namespace MantleWeaponBuilderPanelPrivate;
+	return SNew(SVerticalBox)
+		.Visibility_Lambda([this] { return MantleWeaponBuilderLogic::HasStrike(*Working) ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
+		+ SVerticalBox::Slot().AutoHeight()[MakeRow(LOCTEXT("StrikeDamage", "Melee strike damage (0–1000)"),
+			LOCTEXT("StrikeDamageTip", "How much a strike with the Melee key hurts. 100 is the usual."),
+			MakeFloatSpin(0.f, 1000.f, 1.f, [this] { return Working->StrikeDamage; }, [this](float V) { Working->StrikeDamage = FMath::Clamp(V, 0.f, 1000.f); }))]
+		+ SVerticalBox::Slot().AutoHeight()[MakeRow(LOCTEXT("StrikeReach", "Melee strike reach (50–1000 cm)"),
+			LOCTEXT("StrikeReachTip", "How far a strike with the Melee key reaches. 350 is the usual."),
+			MakeFloatSpin(50.f, 1000.f, 10.f, [this] { return Working->StrikeReach; }, [this](float V) { Working->StrikeReach = FMath::Clamp(V, 50.f, 1000.f); }))]
+		+ SVerticalBox::Slot().AutoHeight()[MakeRow(LOCTEXT("StrikeLaunch", "Melee strike knockback (0–5000 cm/s)"),
+			LOCTEXT("StrikeLaunchTip", "How hard a strike throws the character it hurts. 2200 is the usual; 0 throws no one."),
+			MakeFloatSpin(0.f, 5000.f, 50.f, [this] { return Working->StrikeLaunch; }, [this](float V) { Working->StrikeLaunch = FMath::Clamp(V, 0.f, 5000.f); }))];
+}
+
 TSharedRef<SWidget> SMantleWeaponBuilder::MakeTuningStep()
 {
 	using namespace MantleWeaponBuilderLogic;
@@ -2242,6 +2272,7 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeTuningStep()
 						SNew(STextBlock).Text(LOCTEXT("MoveWhileUsing", "Can walk while using"))
 					]
 				]
+				+ SVerticalBox::Slot().AutoHeight()[MakeStrikeRows()]
 			];
 	}
 	TSharedRef<SVerticalBox> Rows = SNew(SVerticalBox);
@@ -2747,16 +2778,7 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeTuningStep()
 		0.f, 60.f, 0.1f, [this] { return Working->PowerCooldownSeconds; }, [this](float V) { Working->PowerCooldownSeconds = FMath::Clamp(V, 0.f, 60.f); },
 		[this] { return MantleWeaponBuilderLogic::HasPowerMove(*Working) && Working->bPowerMove ? EVisibility::Visible : EVisibility::Collapsed; });
 	// The plain strike on the Melee key, of a weapon with no melee of its own.
-	const TFunction<EVisibility()> StrikeRows = [this] { return MantleWeaponBuilderLogic::HasStrike(*Working) ? EVisibility::Visible : EVisibility::Collapsed; };
-	AddFloatWhen(LOCTEXT("StrikeDamage", "Melee strike damage (0–1000)"),
-		LOCTEXT("StrikeDamageTip", "How much a strike with the Melee key hurts. 100 is the usual."),
-		0.f, 1000.f, 1.f, [this] { return Working->StrikeDamage; }, [this](float V) { Working->StrikeDamage = FMath::Clamp(V, 0.f, 1000.f); }, StrikeRows);
-	AddFloatWhen(LOCTEXT("StrikeReach", "Melee strike reach (50–1000 cm)"),
-		LOCTEXT("StrikeReachTip", "How far a strike with the Melee key reaches. 350 is the usual."),
-		50.f, 1000.f, 10.f, [this] { return Working->StrikeReach; }, [this](float V) { Working->StrikeReach = FMath::Clamp(V, 50.f, 1000.f); }, StrikeRows);
-	AddFloatWhen(LOCTEXT("StrikeLaunch", "Melee strike knockback (0–5000 cm/s)"),
-		LOCTEXT("StrikeLaunchTip", "How hard a strike throws the character it hurts. 2200 is the usual; 0 throws no one."),
-		0.f, 5000.f, 50.f, [this] { return Working->StrikeLaunch; }, [this](float V) { Working->StrikeLaunch = FMath::Clamp(V, 0.f, 5000.f); }, StrikeRows);
+	Rows->AddSlot().AutoHeight()[MakeStrikeRows()];
 	// Round 5 step 0: a staff's one extra on Q (gamepad D-pad up), none by default. All five are offered: telekinesis, blink, heal, the dash and
 	// levitate.
 	if (HoldInfo(Working->Hold).bHasExtra)
@@ -2774,7 +2796,7 @@ TSharedRef<SWidget> SMantleWeaponBuilder::MakeTuningStep()
 		Extras.Emplace(Dash, LOCTEXT("ExtraDash", "Dash"));
 		Extras.Emplace(Levitate, LOCTEXT("ExtraLevitate", "Levitate"));
 		AddRowWhen(LOCTEXT("Extra", "Extra on Q"),
-			LOCTEXT("ExtraTip", "What Q (gamepad D-pad up) does with this staff. Telekinesis: tap Q on a physics prop up to 20 m away to lift it; left mouse throws it where you aim, Q again slams it down, and after 5 seconds it drops by itself. Anchored props can't be lifted. Blink: vanish and reappear on the ground where you aim, up to its reach. Heal: bow over the staff and heal yourself about a second later, standing still until it lands; a dodge before then cancels it. Levitate: tap Q to float; jump rises, crouch sinks, the movement keys steer; Q again or the time limit drifts you down. Dash: Q dashes straight ahead the way the camera faces, on the ground or once per jump in the air; a wall stops it. None of them uses the staff's charges."),
+			LOCTEXT("ExtraTip", "What Q (gamepad D-pad up) does with this staff. Telekinesis: tap Q on a physics prop within the lift reach to lift it; left mouse throws it where you aim, Q again slams it down, and it drops by itself when its hold time is up. Anchored props can't be lifted. Blink: vanish and reappear on the ground where you aim, up to its reach. Heal: bow over the staff and heal yourself about a second later, standing still until it lands; a dodge before then cancels it. Levitate: tap Q to float; jump rises, crouch sinks, the movement keys steer; Q again or the time limit drifts you down. Dash: Q dashes straight ahead the way the camera faces, on the ground or once per jump in the air; a wall stops it. None of them uses the staff's charges."),
 			// Round 5 steps 3, 4 and 6: picking an extra puts the cooldown at that extra's own (telekinesis 3 s, blink 5, heal 20, the dash 4, levitate 8); the
 			// creator can change it after.
 			MakeChoiceControl<FName>(Extras, [this] { return Working->Extra; }, [this](FName Value)
