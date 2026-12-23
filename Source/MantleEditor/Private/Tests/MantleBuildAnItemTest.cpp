@@ -173,6 +173,8 @@ bool FMantleBuildAnItemStrikeRowsTest::RunTest(const FString& Parameters)
 			continue;
 		}
 		const TSharedRef<SWidget> Content = Step->MakeContent();
+		// A bound visibility is first asked for in the layout pass; before one, every row reads as visible.
+		Content->SlatePrepass(1.0f);
 		const bool bExpected = MantleWeaponBuilderLogic::HasStrike(*Builder->Working);
 		TestEqual(TEXT("only the sword has no strike"), bExpected, Screen.Key != EMantleWeaponHold::Melee1h);
 		for (const TCHAR* Label : { TEXT("Melee strike damage (0–1000)"), TEXT("Melee strike reach (50–1000 cm)"), TEXT("Melee strike knockback (0–5000 cm/s)") })
