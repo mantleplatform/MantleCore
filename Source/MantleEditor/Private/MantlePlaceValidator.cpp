@@ -1433,6 +1433,11 @@ namespace
 		{
 			PublishedScale = PublishedScale.GetAbs();
 		}
+		// These publish at a scale of one whatever the actor's: a capture's scale is its size, which is clamped with a warning.
+		if (Type == EMantleEntityType::ReflectionProbe || Type == EMantleEntityType::VoxelWorld)
+		{
+			PublishedScale = FVector::OneVector;
+		}
 		ValidatorCheckTransform(Label, FString(), FMantlePlaceExporter::PublishedTransform(Actor).GetLocation(), PublishedScale, Result);
 
 		FMantleEntity Values;

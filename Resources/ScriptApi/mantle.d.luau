@@ -1409,6 +1409,8 @@ declare extern type InventoryService with
 	Changed: Signal<(Player | Entity | WorldItem, string)>
 	--- The built-in inventory screen closed. (client only)
 	Closed: Signal<()>
+	--- The player's saved inventory can't be read (it is damaged, or a newer Mantle wrote it). It is kept as it was: the player starts this visit with an empty inventory that works but is not saved, moves between it and a saved box return "save_failed", and Mantle tells the player. Fires on the server just before Loaded, so a script can hold back a starter kit or anything else that counts on an empty inventory meaning a new player. Example: Inventory.LoadFailed:Connect(function(player) warn(player.Name .. "'s saved items can't be read") end) (server only)
+	LoadFailed: Signal<(Player)>
 	--- The player's saved inventory is in (it arrives a moment after Start). Before it fires, changes return "not_loaded" and the screen shows "Loading...". (server only)
 	Loaded: Signal<(Player)>
 	--- The local player's inventory changed (an entry, the slots or the weight), at most once a frame. Redraw from GetLocal. (client only)
@@ -1764,6 +1766,8 @@ declare Random: RandomService
 declare extern type RespawnService with
 	--- Whether a dead player respawns by themselves after Delay (true by default). Set it false and the dead stay dead until a script calls Player:Respawn on them. Applies to deaths from then on. (server only)
 	AutoRespawn: boolean
+	--- Seconds a dead player's body stays before it is removed (10 unless a script changes it). Setting it clamps to 0..600 (0 removes the body at once) and applies to deaths from then on, not to a body already lying there. The body stays after its player respawns by themselves, but Player:Respawn on a player who is still dead removes it at once. With AutoRespawn false it is not used: the body stays until a script respawns the player. Every body costs the server and the players about as much as a standing character, so use long times where deaths are rare. (server only)
+	BodyTime: number
 	--- Seconds a dead player waits before the game respawns them (5 unless the place or a script changes it). Setting it clamps to 0..600 and applies to deaths from then on, not to a respawn already counting down. (server only)
 	Delay: number
 	--- Choose where players spawn: picker(player) is asked for every spawn, the first one when they join and every one after (a death, Player:Respawn or Player:Spawn without a position), and the character appears straight there. Return a Vector3, or {Position = Vector3, Yaw = number?} to face a way too (degrees; the place's spawn point's way when left out), or nil to let the place's own spawn points pick (settings.respawnMode); a spot outside the world (below the kill floor or past its edge) is refused with a warning and the place's spawn points pick too. It runs inside the spawn, so it must answer at once: no waiting, and no Spawn or Respawn from inside it. Calling it again replaces the picker; nil removes it. Example: Respawn:SetSpawnPicker(function(player) return teamBases[player.Team] end) (server only)

@@ -2690,7 +2690,6 @@ void FMantlePlaceAssets::StartDecodes()
 			LLM_SCOPE_BYTAG(Mantle_PlaceAssets);
 			TSharedPtr<FMantleStaticMeshData> MeshV2;
 			TSharedPtr<FMantlePreparedStaticMesh> Prepared;
-			TSharedPtr<FMantleRuntimeMesh> MeshV1;
 			TSharedPtr<FMantleDecodedTexture> Texture;
 			TSharedPtr<FMantlePlaceMaterialDesc> Material;
 			TSharedPtr<const FMantleSoundData> Sound;
@@ -2737,41 +2736,20 @@ void FMantlePlaceAssets::StartDecodes()
 				break;
 
 			case EAssetKind::Mesh:
-				if (FMantleStaticMeshReader::HasMagic(View))
+				MeshV2 = MakeShared<FMantleStaticMeshData>();
+				if (!FMantleStaticMeshReader::Read(View, *MeshV2, &Error))
 				{
-					MeshV2 = MakeShared<FMantleStaticMeshData>();
-					if (!FMantleStaticMeshReader::Read(View, *MeshV2, &Error))
-					{
-						MeshV2.Reset();
-					}
-					else
-					{
-						// The mesh descriptions and their UV channels are made here, off the game thread (a 60,000-vertex mesh is 50 to 70 ms of it); the build there finishes from them.
-						Prepared = MakeShared<FMantlePreparedStaticMesh>();
-						if (!FMantleRuntimeStaticMeshBuilder::Prepare(*MeshV2, !IsRunningDedicatedServer(), *Prepared, &Error))
-						{
-							MeshV2.Reset();
-							Prepared.Reset();
-						}
-					}
-
-				}
-				else if (View.Num() >= 4 && FMemory::Memcmp(View.GetData(), "MRM1", 4) == 0 && Bytes.IsValid())
-				{
-					// Meshes cooked before MRM2 (F2): one section, the old axis convention.
-					FMantleRuntimeMeshResult Old = FMantleRuntimeMeshReader::Read(*Bytes);
-					if (Old.bSuccess)
-					{
-						MeshV1 = MakeShared<FMantleRuntimeMesh>(MoveTemp(Old.Mesh));
-					}
-					else
-					{
-						Error = Old.Error;
-					}
+					MeshV2.Reset();
 				}
 				else
 				{
-					Error = TEXT("is not a cooked Mantle mesh (MRM2 or MRM1)");
+					// The mesh descriptions and their UV channels are made here, off the game thread (a 60,000-vertex mesh is 50 to 70 ms of it); the build there finishes from them.
+					Prepared = MakeShared<FMantlePreparedStaticMesh>();
+					if (!FMantleRuntimeStaticMeshBuilder::Prepare(*MeshV2, !IsRunningDedicatedServer(), *Prepared, &Error))
+					{
+						MeshV2.Reset();
+						Prepared.Reset();
+					}
 				}
 				break;
 
@@ -2933,16 +2911,16 @@ void FMantlePlaceAssets::StartDecodes()
 			}
 			}
 
-			Queue->Push([Key, MeshV2, Prepared, MeshV1, Texture, Material, Sound, Skinned, Clip, Heightfield, TerrainWeights, Vehicle, Weapon, Wheel, Error](FMantlePlaceAssets& Self)
+			Queue->Push([Key, MeshV2, Prepared, Texture, Material, Sound, Skinned, Clip, Heightfield, TerrainWeights, Vehicle, Weapon, Wheel, Error](FMantlePlaceAssets& Self)
 			{
-				Self.OnDecoded(Key, MeshV2, Prepared, MeshV1, Texture, Material, Sound, Skinned, Clip, Heightfield, TerrainWeights, Vehicle, Weapon, Wheel, Error);
+				Self.OnDecoded(Key, MeshV2, Prepared, Texture, Material, Sound, Skinned, Clip, Heightfield, TerrainWeights, Vehicle, Weapon, Wheel, Error);
 			});
 		}, UE::Tasks::ETaskPriority::BackgroundNormal);
 	}
 	DecodeQueue.RemoveAt(0, Next, EAllowShrinking::No);
 }
 
-void FMantlePlaceAssets::OnDecoded(const FBuildKey& Key, TSharedPtr<FMantleStaticMeshData> MeshV2, TSharedPtr<FMantlePreparedStaticMesh> Prepared, TSharedPtr<FMantleRuntimeMesh> MeshV1,
+void FMantlePlaceAssets::OnDecoded(const FBuildKey& Key, TSharedPtr<FMantleStaticMeshData> MeshV2, TSharedPtr<FMantlePreparedStaticMesh> Prepared,
 	TSharedPtr<FMantleDecodedTexture> Texture, TSharedPtr<FMantlePlaceMaterialDesc> Material, TSharedPtr<const FMantleSoundData> Sound,
 	TSharedPtr<FMantleSkinnedMesh> Skinned, TSharedPtr<const FMantleAnimClip> Clip, TSharedPtr<const FMantleHeightfield> Heightfield,
 	TSharedPtr<const FMantleTerrainWeights> TerrainWeights, TSharedPtr<FMantleVehicleAsset> Vehicle, TSharedPtr<FMantleWeaponAsset> Weapon, TSharedPtr<FMantleWheelAsset> Wheel, const FString& Error)
@@ -3010,7 +2988,7 @@ void FMantlePlaceAssets::OnDecoded(const FBuildKey& Key, TSharedPtr<FMantleStati
 	}
 	Build->Streamed.Reset();
 	if (!Error.IsEmpty()
-		|| (!MeshV2 && !MeshV1 && !Texture && !Material && !Sound && !Skinned && !Clip && !Heightfield && !TerrainWeights && !Vehicle && !Weapon && !Wheel))
+		|| (!MeshV2 && !Texture && !Material && !Sound && !Skinned && !Clip && !Heightfield && !TerrainWeights && !Vehicle && !Weapon && !Wheel))
 	{
 		FailBuild(*Build, FString::Printf(TEXT("could not be read: %s"), Error.IsEmpty() ? TEXT("unknown error") : *Error));
 		return;
@@ -3025,7 +3003,6 @@ void FMantlePlaceAssets::OnDecoded(const FBuildKey& Key, TSharedPtr<FMantleStati
 	PendingBuildBytes += Build->PendingBytes;
 	Build->MeshV2 = MeshV2;
 	Build->Prepared = Prepared;
-	Build->MeshV1 = MeshV1;
 	Build->Texture = Texture;
 	Build->Material = Material;
 	Build->Sound = Sound;
@@ -3241,8 +3218,8 @@ void FMantlePlaceAssets::RunBuilds()
 			TRACE_CPUPROFILER_EVENT_SCOPE(MantlePlaceAssets_BuildOne);
 			MANTLE_TRACE_SCOPE_DETAIL("MantlePlaceAssetBuild", FString::Printf(TEXT("%s %s"), KindName(Key.Kind), *Build->Id));
 			// #500: a crash or freeze inside this build names the asset (MantleBuildRecord.h).
-			const int32 RecordVertices = Build->MeshV2 ? Build->MeshV2->VertexCount() : Build->MeshV1 ? Build->MeshV1->VertexCount() : -1;
-			const int32 RecordTriangles = Build->MeshV2 ? Build->MeshV2->TriangleCount() : Build->MeshV1 ? Build->MeshV1->TriangleCount() : -1;
+			const int32 RecordVertices = Build->MeshV2 ? Build->MeshV2->VertexCount() : -1;
+			const int32 RecordTriangles = Build->MeshV2 ? Build->MeshV2->TriangleCount() : -1;
 			const MantleBuildRecord::FScope BuildRecord(KindName(Key.Kind), *Build->Id, RecordVertices, RecordTriangles);
 			BuildOne(*Build);
 		}
@@ -3431,16 +3408,9 @@ void FMantlePlaceAssets::BuildOne(FBuild& Build)
 			Mesh = Build.Prepared ? FMantleRuntimeStaticMeshBuilder::BuildPrepared(*Build.MeshV2, MoveTemp(*Build.Prepared), Params, &Error)
 				: FMantleRuntimeStaticMeshBuilder::Build(*Build.MeshV2, Params, &Error);
 		}
-		else if (Build.MeshV1)
-		{
-			Build.Detail = FString::Printf(TEXT("MRM1, %d vertices, %d triangles, 1 section, collision %s"),
-				Build.MeshV1->VertexCount(), Build.MeshV1->TriangleCount(), bCollision ? TEXT("complex") : TEXT("none"));
-			Mesh = FMantleRuntimeStaticMeshBuilder::Build(*Build.MeshV1, Params, &Error);
-		}
 		Build.MeshV2.Reset();
 		Build.Prepared.Reset();
 		Build.NaniteRead.Reset();
-		Build.MeshV1.Reset();
 		ReleasePending(Build);
 		if (!Build.NaniteRecord.IsEmpty())
 		{
@@ -3907,7 +3877,6 @@ void FMantlePlaceAssets::FailBuild(FBuild& Build, const FString& Error)
 	Build.MeshV2.Reset();
 	Build.Prepared.Reset();
 	Build.NaniteRead.Reset();
-	Build.MeshV1.Reset();
 	Build.Texture.Reset();
 	Build.Streamed.Reset();
 	Build.Material.Reset();

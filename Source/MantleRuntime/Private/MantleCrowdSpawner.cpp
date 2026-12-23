@@ -192,7 +192,6 @@ bool AMantleCrowdSpawner::ReadProps(FMantleCrowdSpawnerProps& Out, FString& OutP
 	Out = FMantleCrowdSpawnerProps();
 	OutProblem.Reset();
 	// The first problem wins: one sentence the creator can act on, like the other readers.
-	// Not "Fail": MantleRuntimeMesh.cpp has an anonymous-namespace Fail() in the same unity build.
 	auto NoteProblem = [&OutProblem](const FString& Problem)
 	{
 		if (OutProblem.IsEmpty())

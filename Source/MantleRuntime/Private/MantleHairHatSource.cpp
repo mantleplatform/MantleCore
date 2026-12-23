@@ -3,7 +3,6 @@
 
 #include "MantleAccessoryPlacement.h"
 #include "MantleHairHeadFit.h"
-#include "MantleRuntimeMesh.h"
 #include "MantleStaticMeshReader.h"
 #include "Misc/Crc.h"
 
@@ -299,37 +298,15 @@ bool FMantleHairHatSource::ReadMesh(TArray<FVector3f>& OutPositions, TArray<uint
 		Error = TEXT("the hat's mesh is not loaded");
 		return false;
 	}
-	const TArray<uint8>& Bytes = *MeshBytes;
-	const TConstArrayView<uint8> View(Bytes);
-	if (FMantleStaticMeshReader::HasMagic(View))
+	FMantleStaticMeshData Data;
+	if (!FMantleStaticMeshReader::Read(*MeshBytes, Data, &Error))
 	{
-		FMantleStaticMeshData Data;
-		if (!FMantleStaticMeshReader::Read(View, Data, &Error))
-		{
-			return false;
-		}
-		OutPositions = MoveTemp(Data.Positions);
-		OutIndices = MoveTemp(Data.Indices);
-		OutBounds = Data.Bounds;
-		return true;
+		return false;
 	}
-	if (Bytes.Num() >= 4 && FMemory::Memcmp(Bytes.GetData(), "MRM1", 4) == 0)
-	{
-		// Accessories cooked before F2: MRM1's own axis convention, the way the assembler reads them.
-		FMantleRuntimeMeshResult Old = FMantleRuntimeMeshReader::Read(Bytes);
-		if (!Old.bSuccess)
-		{
-			Error = Old.Error;
-			return false;
-		}
-		OutPositions = MoveTemp(Old.Mesh.Positions);
-		OutIndices = MoveTemp(Old.Mesh.Indices);
-		// MRM1's header bounds are not checked against its positions; measure the positions themselves.
-		OutBounds = FBox3f(OutPositions.GetData(), OutPositions.Num());
-		return true;
-	}
-	Error = TEXT("the hat's mesh is not a cooked Mantle mesh (MRM4 or MRM1)");
-	return false;
+	OutPositions = MoveTemp(Data.Positions);
+	OutIndices = MoveTemp(Data.Indices);
+	OutBounds = Data.Bounds;
+	return true;
 }
 
 bool FMantleHairHatSource::ApplyTriangles(const TConstArrayView<FVector3f> HatPositions, const TConstArrayView<uint32> HatIndices,

@@ -3,6 +3,7 @@
 #include "MantleMeshLumenData.h"
 #include "MantleRuntimeTextureBuilder.h"
 #include "MantleStaticMeshReader.h"
+#include "MantleTestMesh.h"
 
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
@@ -13,7 +14,7 @@
 
 // #189 steps 5 and 5a: the cook compresses textures (MTX3, an Oodle Kraken stream per mip), meshes (MRM4) and Lumen files
 // (MLD3: the MRM2 or MLD1 in an envelope), read with the engine's FOodleDataCompression. The client reads only these: a file
-// cooked before (MTX1, MTX2, a bare MRM2, an MRM3) is refused, and its place is republished. A stream that does not unpack to
+// cooked before (MTX1, MTX2, an MRM1, a bare MRM2, an MRM3) is refused, and its place is republished. A stream that does not unpack to
 // its size is refused (backend/internal/cook/packed_test.go is the writer's side). A Kraken stream has no checksum: the asset
 // store's BLAKE3 check is what catches a changed byte, so these tests damage sizes and lengths, not single bytes.
 
@@ -239,6 +240,20 @@ bool FMantleCookedPackingMeshAndLumenTest::RunTest(const FString&)
 	using namespace MantleCookedPackingTest;
 
 	TestEqual(TEXT("an MRM4 unpacks to at most cook.StaticMeshMaxRawBytes"), FMantleStaticMeshReader::MaxPackedRawBytes, 512ll * 1024 * 1024);
+
+	// The first cooked format, whole and cut to its magic: refused with the reason, nothing read.
+	{
+		TArray<uint8> Mrm1 = MantleTestMesh::MakeMrm1File();
+		for (const int32 Bytes : { Mrm1.Num(), 4 })
+		{
+			Mrm1.SetNum(Bytes);
+			FMantleStaticMeshData OldMesh;
+			FString Error;
+			TestFalse(*FString::Printf(TEXT("an MRM1 of %d bytes is refused"), Bytes), FMantleStaticMeshReader::Read(Mrm1, OldMesh, &Error));
+			TestTrue(*FString::Printf(TEXT("as one to publish again (%s)"), *Error), Error.Contains(TEXT("published again")));
+			TestEqual(TEXT("and leaves no mesh"), OldMesh.VertexCount(), 0);
+		}
+	}
 
 	TArray<uint8> Mrm2;
 	const FString Path = FixturePath(TEXT("runtime-mesh-v2.mrm"));

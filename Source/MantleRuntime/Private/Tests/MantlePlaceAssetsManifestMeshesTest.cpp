@@ -12,8 +12,8 @@
 #include "MantlePlaceAssets.h"
 #include "MantlePlaceAssetsCoverage.h"
 #include "MantlePlaceParser.h"
+#include "MantleTestMesh.h"
 #include "Engine/StaticMesh.h"
-#include "Serialization/MemoryWriter.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -27,38 +27,6 @@ namespace MantlePlaceAssetsManifestMeshesTestPrivate
 	const TCHAR* const UsedMesh = TEXT("ast_u00000000000000000000000000000e01");
 	const TCHAR* const SpareMesh = TEXT("ast_u00000000000000000000000000000e02");
 	const TCHAR* const SomeMaterial = TEXT("ast_u00000000000000000000000000000e03");
-
-	/** A box as an MRM1 mesh, its corners at +-Half cm: another Half is other bytes, so the two meshes never stand in for each other. */
-	TArray<uint8> MakeMrm1Box(const float Half)
-	{
-		TArray<uint8> Bytes;
-		FMemoryWriter Ar(Bytes, true);
-		uint8 Magic[4] = { 'M', 'R', 'M', '1' };
-		Ar.Serialize(Magic, 4);
-		uint32 Version = 1, Flags = 0, Vertices = 8, Indices = 36;
-		Ar << Version << Flags << Vertices << Indices;
-		float Bounds[6] = { -Half, -Half, -Half, Half, Half, Half };
-		for (float& Value : Bounds)
-		{
-			Ar << Value;
-		}
-		for (int32 Corner = 0; Corner < 8; ++Corner)
-		{
-			float X = (Corner & 1) ? Half : -Half, Y = (Corner & 2) ? Half : -Half, Z = (Corner & 4) ? Half : -Half;
-			Ar << X << Y << Z;
-		}
-		const uint32 Triangles[12][3] = {
-			{ 0, 2, 1 }, { 1, 2, 3 }, { 4, 5, 6 }, { 5, 7, 6 }, { 0, 1, 4 }, { 1, 5, 4 },
-			{ 2, 6, 3 }, { 3, 6, 7 }, { 0, 4, 2 }, { 2, 4, 6 }, { 1, 3, 5 }, { 3, 7, 5 } };
-		for (const uint32 (&Triangle)[3] : Triangles)
-		{
-			for (uint32 Index : Triangle)
-			{
-				Ar << Index;
-			}
-		}
-		return Bytes;
-	}
 
 	/** The fake API: resolves the two meshes with the cooked hash of their bytes, writes down every id it is asked about. */
 	class FMeshResolver : public IMantleAssetResolver
@@ -176,8 +144,8 @@ bool FMantlePlaceAssetsManifestMeshesTest::RunTest(const FString& Parameters)
 	// Boxes of sizes unique to this run, so no set from an earlier run (or another test) has built the same bytes.
 	const float Size = 40.0f + static_cast<float>(GetTypeHash(Run) % 1000) / 100.0f;
 	const TSharedRef<FMeshResolver> Resolver = MakeShared<FMeshResolver>();
-	Resolver->Meshes.Add(UsedMesh, MakeMrm1Box(Size));
-	Resolver->Meshes.Add(SpareMesh, MakeMrm1Box(Size + 20.0f));
+	Resolver->Meshes.Add(UsedMesh, MantleTestMesh::PackBox(Size));
+	Resolver->Meshes.Add(SpareMesh, MantleTestMesh::PackBox(Size + 20.0f));
 
 	// The early set: every mesh in the manifest, the one no entity uses too, and nothing that is not a mesh.
 	const TSharedRef<FCountingFetcher> EarlyFetcher = MakeShared<FCountingFetcher>();
@@ -285,7 +253,7 @@ bool FMantlePlaceAssetsRetryTest::RunTest(const FString& Parameters)
 	const FString Run = FGuid::NewGuid().ToString();
 	const float Size = 70.0f + static_cast<float>(GetTypeHash(Run) % 1000) / 100.0f;
 	const TSharedRef<FMeshResolver> Resolver = MakeShared<FMeshResolver>();
-	Resolver->Meshes.Add(UsedMesh, MakeMrm1Box(Size));
+	Resolver->Meshes.Add(UsedMesh, MantleTestMesh::PackBox(Size));
 
 	// The connection drops the mesh's first download, and the store gives up on it (one attempt): the place asks again after a wait instead of going without the mesh.
 	const TSharedRef<FCountingFetcher> Fetcher = MakeShared<FCountingFetcher>();
@@ -302,7 +270,7 @@ bool FMantlePlaceAssetsRetryTest::RunTest(const FString& Parameters)
 	// A connection that stays down fails the asset in the end: a join does not wait for ever. It says so in two error lines, once each (none are expected before this point).
 	AddExpectedError(TEXT("MANTLE_PLACE_ASSETS FAIL mesh"), EAutomationExpectedErrorFlags::Contains, 1);
 	AddExpectedError(TEXT("MANTLE_PLACE_ASSETS READY with 1 failed"), EAutomationExpectedErrorFlags::Contains, 1);
-	Resolver->Meshes[UsedMesh] = MakeMrm1Box(Size + 20.0f);
+	Resolver->Meshes[UsedMesh] = MantleTestMesh::PackBox(Size + 20.0f);
 	const TSharedRef<FCountingFetcher> Down = MakeShared<FCountingFetcher>();
 	Down->Source = Resolver;
 	Down->DropFirst = MAX_int32;
@@ -312,6 +280,34 @@ bool FMantlePlaceAssetsRetryTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the set still completes"), Failing->WaitUntilComplete(60.0f));
 	TestFalse(TEXT("without its mesh"), Failing->GetResult().bSuccess);
 	TestEqual(TEXT("after the first try and one more"), Down->Drops, 2);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantlePlaceAssetsOldMeshFormatTest,
+	"Mantle.Runtime.PlaceAssets.OldMeshFormatRefused",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantlePlaceAssetsOldMeshFormatTest::RunTest(const FString& Parameters)
+{
+	using namespace MantlePlaceAssetsManifestMeshesTestPrivate;
+	const FString Run = FGuid::NewGuid().ToString();
+	const TSharedRef<FMeshResolver> Resolver = MakeShared<FMeshResolver>();
+	Resolver->Meshes.Add(UsedMesh, MantleTestMesh::MakeMrm1File());
+	const TSharedRef<FCountingFetcher> Fetcher = MakeShared<FCountingFetcher>();
+	Fetcher->Source = Resolver;
+
+	// A whole file of the first cooked format (MRM1): the mesh fails with a reason, and the place still finishes loading.
+	AddExpectedError(TEXT("MANTLE_PLACE_ASSETS FAIL mesh"), EAutomationExpectedErrorFlags::Contains, 1);
+	AddExpectedError(TEXT("MANTLE_PLACE_ASSETS READY with 1 failed"), EAutomationExpectedErrorFlags::Contains, 1);
+	const TSharedRef<FMantlePlaceAssets> Place = FMantlePlaceAssets::Prepare(MakeRoot(),
+		ServerSettings(Resolver, Fetcher, TEXT("OldMeshFormat") / Run), FMantlePlaceAssetsDone());
+	TestTrue(TEXT("the set completes"), Place->WaitUntilComplete(60.0f));
+	TestFalse(TEXT("without its mesh"), Place->GetResult().bSuccess);
+	const FString Summary = Place->GetResult().ErrorSummary();
+	TestTrue(*FString::Printf(TEXT("and says to publish it again: %s"), *Summary), Summary.Contains(TEXT("published again")));
+	FString Error;
+	TestNull(TEXT("no mesh is live"), FMantlePlaceAssets::FindLiveMesh(UsedMesh, Error));
 	return true;
 }
 
@@ -373,7 +369,7 @@ bool FMantlePlaceAssetsScriptedSolidTest::RunTest(const FString& Parameters)
 	const FString Run = FGuid::NewGuid().ToString();
 	const float Size = 100.0f + static_cast<float>(GetTypeHash(Run) % 1000) / 100.0f;
 	const TSharedRef<FMeshResolver> Resolver = MakeShared<FMeshResolver>();
-	Resolver->Meshes.Add(UsedMesh, MakeMrm1Box(Size));
+	Resolver->Meshes.Add(UsedMesh, MantleTestMesh::PackBox(Size));
 	const TSharedRef<FCountingFetcher> Fetcher = MakeShared<FCountingFetcher>();
 	Fetcher->Source = Resolver;
 

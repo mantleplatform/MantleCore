@@ -14,7 +14,6 @@
 #include "Serialization/BulkData.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "MantleRuntime.h"
-#include "MantleRuntimeMesh.h"
 #include "MantleStaticMeshReader.h"
 #include "MeshDescription.h"
 #include "Misc/App.h"
@@ -22,7 +21,6 @@
 #include "Rendering/NaniteResources.h"
 #include "RenderUtils.h"
 #include "StaticMeshAttributes.h"
-#include "StaticMeshOperations.h"
 #include "MeshCardBuild.h"
 #include "StaticMeshResources.h"
 #include "UObject/Package.h"
@@ -245,7 +243,7 @@ namespace MantleRuntimeStaticMeshBuilderPrivate
 	}
 
 	/**
-	 * The shared tail of both builds: the UStaticMesh, its slots, the fast build of every LOD, the
+	 * The tail of the build: the UStaticMesh, its slots, the fast build of every LOD, the
 	 * authored screen sizes and the collision. Each description must already hold its LOD's triangles.
 	 * Simple is the simple collision, or null.
 	 */
@@ -685,113 +683,6 @@ void FMantleRuntimeStaticMeshBuilder::SetVertexCPUAccess(FStaticMeshVertexBuffer
 	using namespace MantleRuntimeStaticMeshBuilderPrivate;
 	TrimTexCoordChannels(Buffers.StaticMeshVertexBuffer, AuthoredChannels, bNeedsCPUAccess);
 	SetPositionAndColorCPUAccess(Buffers, bNeedsCPUAccess);
-}
-
-UStaticMesh* FMantleRuntimeStaticMeshBuilder::Build(const FMantleRuntimeMesh& Mesh, const FMantleStaticMeshBuildParams& Params, FString* OutError)
-{
-	using namespace MantleRuntimeStaticMeshBuilderPrivate;
-
-	if (!IsInGameThread())
-	{
-		return FailStaticMeshBuild(OutError, TEXT("static meshes are built on the game thread"));
-	}
-	const int32 N = Mesh.Positions.Num();
-	const bool bNormals = Mesh.Normals.Num() > 0;
-	const bool bUVs = Mesh.UVs.Num() > 0;
-	if (N == 0 || Mesh.Indices.Num() == 0 || Mesh.Indices.Num() % 3 != 0)
-	{
-		return FailStaticMeshBuild(OutError, FString::Printf(TEXT("the mesh has %d vertices and %d indices"), N, Mesh.Indices.Num()));
-	}
-	if ((bNormals && Mesh.Normals.Num() != N) || (bUVs && Mesh.UVs.Num() != N))
-	{
-		return FailStaticMeshBuild(OutError, FString::Printf(TEXT("the mesh has %d vertices, %d normals and %d UVs"), N, Mesh.Normals.Num(), Mesh.UVs.Num()));
-	}
-	for (int32 Vertex = 0; Vertex < N; ++Vertex)
-	{
-		if (Mesh.Positions[Vertex].ContainsNaN() || (bNormals && Mesh.Normals[Vertex].ContainsNaN()) || (bUVs && Mesh.UVs[Vertex].ContainsNaN()))
-		{
-			return FailStaticMeshBuild(OutError, FString::Printf(TEXT("vertex %d is not finite"), Vertex));
-		}
-	}
-	for (const uint32 Index : Mesh.Indices)
-	{
-		if (Index >= static_cast<uint32>(N))
-		{
-			return FailStaticMeshBuild(OutError, FString::Printf(TEXT("an index is %u, out of range for %d vertices"), Index, N));
-		}
-	}
-
-	// The mesh description: one vertex instance per vertex (MRM1 vertices are already split where
-	// normals or UVs differ), one polygon group for the one section.
-	FMeshDescription Description;
-	FStaticMeshAttributes Attributes(Description);
-	Attributes.Register();
-	Description.ReserveNewVertices(N);
-	Description.ReserveNewVertexInstances(N);
-	Description.ReserveNewTriangles(Mesh.Indices.Num() / 3);
-	Description.ReserveNewPolygons(Mesh.Indices.Num() / 3);
-
-	TVertexAttributesRef<FVector3f> Positions = Attributes.GetVertexPositions();
-	TVertexInstanceAttributesRef<FVector3f> Normals = Attributes.GetVertexInstanceNormals();
-	TVertexInstanceAttributesRef<FVector2f> UVs = Attributes.GetVertexInstanceUVs();
-	TPolygonGroupAttributesRef<FName> SlotNames = Attributes.GetPolygonGroupMaterialSlotNames();
-
-	const FPolygonGroupID Group = Description.CreatePolygonGroup();
-	SlotNames[Group] = Params.MaterialSlotName;
-
-	TArray<FVertexInstanceID> Instances;
-	Instances.Reserve(N);
-	for (int32 Vertex = 0; Vertex < N; ++Vertex)
-	{
-		const FVertexID VertexID = Description.CreateVertex();
-		Positions[VertexID] = Mesh.Positions[Vertex];
-		const FVertexInstanceID Instance = Description.CreateVertexInstance(VertexID);
-		Normals[Instance] = bNormals ? Mesh.Normals[Vertex] : FVector3f::ZeroVector;
-		UVs.Set(Instance, 0, bUVs ? Mesh.UVs[Vertex] : FVector2f::ZeroVector);
-		Instances.Add(Instance);
-	}
-
-	int32 Dropped = 0;
-	for (int32 First = 0; First + 2 < Mesh.Indices.Num(); First += 3)
-	{
-		const uint32 A = Mesh.Indices[First];
-		const uint32 B = Mesh.Indices[First + 1];
-		const uint32 C = Mesh.Indices[First + 2];
-		if (A == B || B == C || A == C)
-		{
-			++Dropped;
-			continue;
-		}
-		const FVertexInstanceID Corners[3] = { Instances[A], Instances[B], Instances[C] };
-		Description.CreateTriangle(Group, MakeArrayView(Corners));
-	}
-	if (Description.Triangles().Num() == 0)
-	{
-		return FailStaticMeshBuild(OutError, TEXT("no triangle names three different vertices"));
-	}
-
-	// Tangents from the UVs always (MRM1 has none); normals too when the upload carried none.
-	FStaticMeshOperations::ComputeTriangleTangentsAndNormals(Description);
-	EComputeNTBsFlags Flags = EComputeNTBsFlags::Tangents | EComputeNTBsFlags::WeightedNTBs;
-	if (!bNormals)
-	{
-		Flags |= EComputeNTBsFlags::Normals;
-	}
-	FStaticMeshOperations::ComputeTangentsAndNormals(Description, Flags);
-
-	FMantleStaticMeshSlots Slots;
-	Slots.SlotNames.Add(Params.MaterialSlotName);
-	Slots.SlotByFirstIndex.AddDefaulted_GetRef().Add(0, 0);
-	const TArray<FMeshDescription*> Descriptions = { &Description };
-	const TArray<int32> AuthoredChannels = { FillUVChannels(Description) };
-	ComputeSlotUVDensities(TArray<const FMeshDescription*>{ &Description }, AuthoredChannels, Slots.SlotNames, Slots.UVDensities);
-	UStaticMesh* Built = FinishStaticMeshBuild(Descriptions, AuthoredChannels, Slots, TConstArrayView<float>(), nullptr, Params, OutError);
-	if (Built)
-	{
-		UE_LOG(LogMantle, Verbose, TEXT("MANTLE_STATICMESH built %s: %d vertices, %d triangles (%d degenerate dropped)"),
-			*Built->GetName(), N, Description.Triangles().Num(), Dropped);
-	}
-	return Built;
 }
 
 FMantlePreparedStaticMesh::FMantlePreparedStaticMesh() = default;

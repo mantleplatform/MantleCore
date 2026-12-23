@@ -11,7 +11,6 @@
 #include "MantleNaniteSideFile.h"
 #include "MantlePlaceMaterial.h"
 #include "MantlePlaceTypes.h"
-#include "MantleRuntimeMesh.h"
 
 #include "Algo/StableSort.h"
 #include "MantleRuntimeTextureBuilder.h"
@@ -289,7 +288,7 @@ DECLARE_DELEGATE_OneParam(FMantlePlaceAssetsDone, const FMantlePlaceAssetsResult
  *             again from its document, which is the truth.
  *   fetch     Through FMantleAssetStore: content-addressed, verified against the cooked BLAKE3,
  *             coalesced per hash, cached across joins, pinned while this set lives.
- *   decode    On background tasks: MRM2 (or MRM1) meshes, material documents, textures (with the
+ *   decode    On background tasks: MRM4 meshes, material documents, textures (with the
  *             material-slot fix-ups: normal green flipped to Unreal's, a BC4 ORM expanded).
  *   build     On the game thread in time slices: UStaticMesh with complex-as-simple collision
  *             cooked on a worker, UTexture2D, and a UMaterialInstanceDynamic of M_MantlePlace once
@@ -841,7 +840,6 @@ private:
 
 		/** A built texture's video memory (counted in HeldTextureBytes, taken out when the build is erased). */
 		int64 TextureBytes = 0;
-		TSharedPtr<FMantleRuntimeMesh> MeshV1;
 		TSharedPtr<FMantleDecodedTexture> Texture;
 
 		/**
@@ -1184,7 +1182,7 @@ private:
 	void StartFetches();
 	void OnFetched(const FBuildKey& Key, const FMantleAssetResult& Fetched);
 	void StartDecodes();
-	void OnDecoded(const FBuildKey& Key, TSharedPtr<FMantleStaticMeshData> MeshV2, TSharedPtr<FMantlePreparedStaticMesh> Prepared, TSharedPtr<FMantleRuntimeMesh> MeshV1,
+	void OnDecoded(const FBuildKey& Key, TSharedPtr<FMantleStaticMeshData> MeshV2, TSharedPtr<FMantlePreparedStaticMesh> Prepared,
 		TSharedPtr<FMantleDecodedTexture> Texture, TSharedPtr<FMantlePlaceMaterialDesc> Material, TSharedPtr<const FMantleSoundData> Sound,
 		TSharedPtr<FMantleSkinnedMesh> Skinned, TSharedPtr<const FMantleAnimClip> Clip, TSharedPtr<const FMantleHeightfield> Heightfield,
 		TSharedPtr<const FMantleTerrainWeights> TerrainWeights, TSharedPtr<FMantleVehicleAsset> Vehicle, TSharedPtr<FMantleWeaponAsset> Weapon, TSharedPtr<FMantleWheelAsset> Wheel, const FString& Error);

@@ -25,6 +25,7 @@
 #include "MantleRuntimeStaticMeshBuilder.h"
 #include "MantleRuntimeTextureBuilder.h"
 #include "MantleStaticMeshReader.h"
+#include "MantleTestMesh.h"
 #include "Matrix3x4.h"
 #include "RHI.h"
 #include "PhysicsEngine/BodySetup.h"
@@ -454,38 +455,6 @@ namespace MantleNaniteSideFileTestPrivate
 		}
 	};
 
-	/** A box as an MRM1 mesh: the header, 8 positions and 12 triangles, little-endian as the cook writes it. */
-	TArray<uint8> MakeMrm1Box()
-	{
-		TArray<uint8> Bytes;
-		FMemoryWriter Ar(Bytes, true);
-		uint8 Magic[4] = { 'M', 'R', 'M', '1' };
-		Ar.Serialize(Magic, 4);
-		uint32 Version = 1, Flags = 0, Vertices = 8, Indices = 36;
-		Ar << Version << Flags << Vertices << Indices;
-		float Bounds[6] = { -50.f, -50.f, -50.f, 50.f, 50.f, 50.f };
-		for (float& Value : Bounds)
-		{
-			Ar << Value;
-		}
-		for (int32 Corner = 0; Corner < 8; ++Corner)
-		{
-			float X = (Corner & 1) ? 50.f : -50.f, Y = (Corner & 2) ? 50.f : -50.f, Z = (Corner & 4) ? 50.f : -50.f;
-			Ar << X << Y << Z;
-		}
-		const uint32 Triangles[12][3] = {
-			{ 0, 2, 1 }, { 1, 2, 3 }, { 4, 5, 6 }, { 5, 7, 6 }, { 0, 1, 4 }, { 1, 5, 4 },
-			{ 2, 6, 3 }, { 3, 6, 7 }, { 0, 4, 2 }, { 2, 4, 6 }, { 1, 3, 5 }, { 3, 7, 5 } };
-		for (const uint32 (&Triangle)[3] : Triangles)
-		{
-			for (uint32 Index : Triangle)
-			{
-				Ar << Index;
-			}
-		}
-		return Bytes;
-	}
-
 	/** One uploaded mesh placed once, naming one Nanite file (the manifest's hash of the mesh is MeshTag's). */
 	FMantlePlace MakeOneMeshPlace()
 	{
@@ -507,7 +476,7 @@ namespace MantleNaniteSideFileTestPrivate
 		const TSharedRef<FServingResolver> Server = MakeShared<FServingResolver>();
 		FServedAsset Mesh;
 		Mesh.Kind = TEXT("mesh");
-		Mesh.Bytes = MakeMrm1Box();
+		Mesh.Bytes = MantleTestMesh::PackBox(50.0f);
 		Mesh.bServe = bMeshDownloads;
 		Server->Assets.Add(FlowMeshA, Mesh);
 		FServedAsset Nanite;
@@ -536,7 +505,7 @@ namespace MantleNaniteSideFileTestPrivate
 		return Assets;
 	}
 
-	/** Inner as the cook stores it (#189 step 5a): Magic, its size, and one Oodle Kraken stream of it (MRM4, MLD3). */
+	/** Inner as the cook stores it (#189 step 5a): Magic, its size, and one Oodle Kraken stream of it (MLD3). */
 	TArray<uint8> MakeEnvelope(const ANSICHAR* Magic, const TArray<uint8>& Inner)
 	{
 		const TArray<uint8> Packed = MantleCookedPacking::PackStream(Inner);
@@ -552,49 +521,15 @@ namespace MantleNaniteSideFileTestPrivate
 		return Bytes;
 	}
 
-	/**
-	 * The two-slot box as the cook stores it, MRM4: an MRM2 (one LOD, no extension blocks) in its envelope, its corners at +-Half cm.
-	 * Another Half is other bytes, so no earlier set's mesh is reused and the mesh is downloaded and decoded (MRM1 decodes to nothing
-	 * held, MRM4 to its description).
-	 */
-	TArray<uint8> MakeMrm3Box(const float Half)
+	/** The two-slot box as the cook stores it (MRM4), its corners at +-Half cm: another Half is other bytes, so no earlier set's mesh is reused. */
+	TArray<uint8> PackTwoSlotBox(const float Half)
 	{
 		FMantleStaticMeshData Mesh = MakeTwoSlotBox();
 		for (FVector3f& Position : Mesh.Positions)
 		{
 			Position = FVector3f(Position.X > 0.0f ? Half : -Half, Position.Y > 0.0f ? Half : -Half, Position.Z > 0.0f ? Half : -Half);
 		}
-		TArray<uint8> Bytes;
-		FMemoryWriter Ar(Bytes, true);
-		uint8 Magic[4] = { 'M', 'R', 'M', '2' };
-		Ar.Serialize(Magic, 4);
-		uint32 Version = FMantleStaticMeshReader::SupportedVersion, Flags = 0;
-		uint32 Vertices = static_cast<uint32>(Mesh.Positions.Num()), Indices = static_cast<uint32>(Mesh.Indices.Num());
-		Ar << Version << Flags << Vertices << Indices;
-		float Bounds[6] = { -Half, -Half, -Half, Half, Half, Half };
-		for (float& Value : Bounds)
-		{
-			Ar << Value;
-		}
-		uint32 SectionCount = static_cast<uint32>(Mesh.Sections.Num());
-		Ar << SectionCount;
-		for (const FMantleSkinnedMeshSection& Section : Mesh.Sections)
-		{
-			uint32 Slot = static_cast<uint32>(Section.MaterialIndex), First = static_cast<uint32>(Section.FirstIndex), Count = static_cast<uint32>(Section.IndexCount);
-			Ar << Slot << First << Count;
-			const FTCHARToUTF8 Name(*Section.MaterialName.ToString());
-			uint16 Length = static_cast<uint16>(Name.Length());
-			Ar << Length;
-			Ar.Serialize(const_cast<ANSICHAR*>(Name.Get()), Length);
-		}
-		Ar.Serialize(Mesh.Positions.GetData(), Mesh.Positions.Num() * sizeof(FVector3f));
-		Ar.Serialize(Mesh.Normals.GetData(), Mesh.Normals.Num() * sizeof(FVector3f));
-		Ar.Serialize(Mesh.Tangents.GetData(), Mesh.Tangents.Num() * sizeof(FVector4f));
-		Ar.Serialize(Mesh.UVs.GetData(), Mesh.UVs.Num() * sizeof(FVector2f));
-		Ar.Serialize(Mesh.Indices.GetData(), Mesh.Indices.Num() * sizeof(uint32));
-		uint32 Extensions = 0;
-		Ar << Extensions;
-		return MakeEnvelope("MRM4", Bytes);
+		return MantleTestMesh::Pack(MoveTemp(Mesh));
 	}
 
 	UStaticMesh* BuildBox(const TArray<uint8>* File, const FString& Tag)
@@ -1226,7 +1161,7 @@ bool FMantleNaniteBudgetWaitTest::RunTest(const FString& Parameters)
 	const TSharedRef<FServingResolver> Server = MakeShared<FServingResolver>();
 	FServedAsset Mesh;
 	Mesh.Kind = TEXT("mesh");
-	Mesh.Bytes = MakeMrm3Box(Half);
+	Mesh.Bytes = PackTwoSlotBox(Half);
 	FMantleStaticMeshData Check;
 	FString Error;
 	if (!TestTrue(TEXT("the test mesh is a good MRM4 file"), FMantleStaticMeshReader::Read(Mesh.Bytes, Check, &Error)))
@@ -1367,38 +1302,6 @@ namespace MantleStreamedAssetsTestPrivate
 		}
 	};
 
-	/** A box as an MRM1 mesh, Half cm to a side's middle: a different size is a different file, so a different cooked hash. */
-	TArray<uint8> MakeSizedBox(const float Half)
-	{
-		TArray<uint8> Bytes;
-		FMemoryWriter Ar(Bytes, true);
-		uint8 Magic[4] = { 'M', 'R', 'M', '1' };
-		Ar.Serialize(Magic, 4);
-		uint32 Version = 1, Flags = 0, Vertices = 8, Indices = 36;
-		Ar << Version << Flags << Vertices << Indices;
-		float Bounds[6] = { -Half, -Half, -Half, Half, Half, Half };
-		for (float& Value : Bounds)
-		{
-			Ar << Value;
-		}
-		for (int32 Corner = 0; Corner < 8; ++Corner)
-		{
-			float X = (Corner & 1) ? Half : -Half, Y = (Corner & 2) ? Half : -Half, Z = (Corner & 4) ? Half : -Half;
-			Ar << X << Y << Z;
-		}
-		const uint32 Triangles[12][3] = {
-			{ 0, 2, 1 }, { 1, 2, 3 }, { 4, 5, 6 }, { 5, 7, 6 }, { 0, 1, 4 }, { 1, 5, 4 },
-			{ 2, 6, 3 }, { 3, 6, 7 }, { 0, 4, 2 }, { 2, 4, 6 }, { 1, 3, 5 }, { 3, 7, 5 } };
-		for (const uint32 (&Triangle)[3] : Triangles)
-		{
-			for (uint32 Index : Triangle)
-			{
-				Ar << Index;
-			}
-		}
-		return Bytes;
-	}
-
 	/** A place whose manifest lists meshes A (with a Nanite file), B and F, and whose root has no entity: everything it uses is in cells. */
 	FMantlePlace MakeCellsOnlyPlace()
 	{
@@ -1464,15 +1367,15 @@ namespace MantleStreamedAssetsTestPrivate
 		{
 			FServedAsset A;
 			A.Kind = TEXT("mesh");
-			A.Bytes = MakeSizedBox(50.0f);
+			A.Bytes = MantleTestMesh::PackBox(50.0f);
 			Server->Assets.Add(FlowMeshA, A);
 			FServedAsset B;
 			B.Kind = TEXT("mesh");
-			B.Bytes = MakeSizedBox(60.0f);
+			B.Bytes = MantleTestMesh::PackBox(60.0f);
 			Server->Assets.Add(FlowMeshB, B);
 			FServedAsset F;
 			F.Kind = TEXT("mesh");
-			F.Bytes = MakeSizedBox(70.0f);
+			F.Bytes = MantleTestMesh::PackBox(70.0f);
 			F.bServe = false;
 			Server->Assets.Add(MeshF, F);
 			FServedAsset Nanite;
@@ -1482,21 +1385,22 @@ namespace MantleStreamedAssetsTestPrivate
 			// A second mesh with the very same bytes as A (one build between them) whose Nanite file is another file.
 			FServedAsset SameAsA;
 			SameAsA.Kind = TEXT("mesh");
-			SameAsA.Bytes = MakeSizedBox(50.0f);
+			SameAsA.Bytes = MantleTestMesh::PackBox(50.0f);
 			Server->Assets.Add(MeshA2, SameAsA);
 			FServedAsset NaniteTwo;
 			NaniteTwo.Kind = TEXT("nanite");
-			NaniteTwo.Bytes = MakeContainer(WriteFile(MeshTag, { 0 }));
+			// Three slots: neither file fits the one-slot box, so no hand-made Nanite data reaches the renderer here (these tests are about the files coming and going).
+			NaniteTwo.Bytes = MakeContainer(WriteFile(MeshTag, { 0, 1, 2 }));
 			Server->Assets.Add(NaniteA2, NaniteTwo);
 			// A material whose download is refused (so it fails before its document is read), and the texture its answer names (not a readable texture either).
 			FServedAsset Material;
 			Material.Kind = TEXT("material");
-			Material.Bytes = MakeSizedBox(80.0f);
+			Material.Bytes = MantleTestMesh::PackBox(80.0f);
 			Material.bServe = false;
 			Server->Assets.Add(MaterialM, Material);
 			FServedAsset Texture;
 			Texture.Kind = TEXT("texture");
-			Texture.Bytes = MakeSizedBox(90.0f);
+			Texture.Bytes = MantleTestMesh::PackBox(90.0f);
 			Server->Assets.Add(TextureT, Texture);
 
 			FMantleAssetStoreSettings StoreSettings;
@@ -1581,8 +1485,8 @@ bool FMantleStreamedAssetsFetchTiersTest::RunTest(const FString& Parameters)
 	Fixture.Assets->SetUrgentHolderSlot(2);
 	// Bytes no earlier test built: a mesh already built in this process is reused, never fetched, and so could not show the order.
 	const float Fresh = 40.0f + static_cast<float>(FPlatformTime::Cycles() % 1000) / 100.0f;
-	Fixture.Server->Assets[FlowMeshA].Bytes = MakeSizedBox(Fresh);
-	Fixture.Server->Assets[FlowMeshB].Bytes = MakeSizedBox(Fresh + 11.0f);
+	Fixture.Server->Assets[FlowMeshA].Bytes = MantleTestMesh::PackBox(Fresh);
+	Fixture.Server->Assets[FlowMeshB].Bytes = MantleTestMesh::PackBox(Fresh + 11.0f);
 	TArray<FMantleEntity> FarB;
 	FarB.Add(MeshEntity(TEXT("ent_far_b"), FlowMeshB, false));
 	TArray<FMantleEntity> PictureF;
@@ -2848,7 +2752,7 @@ bool FMantleTextureDetailByDistanceTest::RunTest(const FString& Parameters)
 	const TSharedRef<FServingResolver> Server = MakeShared<FServingResolver>();
 	FServedAsset Mesh;
 	Mesh.Kind = TEXT("mesh");
-	Mesh.Bytes = MakeMrm1Box();
+	Mesh.Bytes = MantleTestMesh::PackBox(50.0f);
 	Server->Assets.Add(DetailMesh, Mesh);
 	FServedAsset Material;
 	Material.Kind = TEXT("material");
@@ -2949,7 +2853,7 @@ bool FMantleTextureLowFallsBackToFullTest::RunTest(const FString& Parameters)
 	const TSharedRef<FServingResolver> Server = MakeShared<FServingResolver>();
 	FServedAsset Mesh;
 	Mesh.Kind = TEXT("mesh");
-	Mesh.Bytes = MakeMrm1Box();
+	Mesh.Bytes = MantleTestMesh::PackBox(50.0f);
 	Server->Assets.Add(DetailMesh, Mesh);
 	FServedAsset Material;
 	Material.Kind = TEXT("material");
@@ -3079,7 +2983,7 @@ bool FMantleTextureCutOnTheClientTest::RunTest(const FString& Parameters)
 		{
 			FServedAsset Mesh;
 			Mesh.Kind = TEXT("mesh");
-			Mesh.Bytes = MakeMrm1Box();
+			Mesh.Bytes = MantleTestMesh::PackBox(50.0f);
 			Server->Assets.Add(DetailMesh, Mesh);
 			FServedAsset Material;
 			Material.Kind = TEXT("material");
@@ -3270,7 +3174,7 @@ bool FMantleLumenInflatedOffTheGameThreadTest::RunTest(const FString& Parameters
 	FServedAsset Mesh;
 	Mesh.Kind = TEXT("mesh");
 	// Bytes of its own, so no build another test made is reused and this mesh is built here, reading its Lumen file.
-	Mesh.Bytes = MakeMrm3Box(41.0f);
+	Mesh.Bytes = PackTwoSlotBox(41.0f);
 	Server->Assets.Add(LumenMesh, Mesh);
 	FServedAsset Lumen;
 	Lumen.Kind = TEXT("lumen");

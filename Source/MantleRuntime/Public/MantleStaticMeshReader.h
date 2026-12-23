@@ -148,7 +148,7 @@ struct FMantleStaticMeshData : public FMantleStaticMeshLOD
 /**
  * Reads MRM4, the cook's MRM2 in an Oodle Kraken envelope (#189 step 5a, MantleCookedPacking.h: the size word
  * checked against MaxPackedRawBytes before anything is allocated, the stream unpacked to exactly that size), and
- * the MRM2 inside it strictly. A bare MRM2 or an MRM3, cooked before, is refused: its place is republished. The bytes were uploaded by a stranger and arrive over the network, so every
+ * the MRM2 inside it strictly. An MRM1, a bare MRM2 or an MRM3, cooked before, is refused: its place is republished. The bytes were uploaded by a stranger and arrive over the network, so every
  * count is checked against the format's caps and the bytes left before anything is allocated, every
  * float must be finite, a binormal sign must be exactly +1 or -1, the bounds must be exactly the
  * positions' extent, the sections must tile the index buffer in table order with non-empty unique
@@ -181,7 +181,7 @@ public:
 	/** What an MRM4 may unpack to: cook.StaticMeshMaxRawBytes. */
 	static constexpr int64 MaxPackedRawBytes = 512ll * 1024 * 1024;
 
-	/** True when the bytes start with MRM4's magic (the loader's MRM1/MRM4 dispatch). */
+	/** True when the bytes start with MRM4's magic. */
 	static bool HasMagic(TConstArrayView<uint8> Data);
 
 	/** False, with the reason in OutError and Out left empty, on anything it refuses. */

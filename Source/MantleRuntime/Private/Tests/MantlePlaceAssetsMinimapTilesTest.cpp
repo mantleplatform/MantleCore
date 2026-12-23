@@ -11,7 +11,7 @@
 #include "MantleAssetStore.h"
 #include "MantlePlaceAssets.h"
 #include "MantlePlaceParser.h"
-#include "Serialization/MemoryWriter.h"
+#include "MantleTestMesh.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -26,38 +26,6 @@ namespace MantlePlaceAssetsMinimapTilesTestPrivate
 	const TCHAR* const SpareMesh = TEXT("ast_u00000000000000000000000000000a02");
 	const TCHAR* const TileOne = TEXT("ast_u00000000000000000000000000000b01");
 	const TCHAR* const TileTwo = TEXT("ast_u00000000000000000000000000000b02");
-
-	/** A box as an MRM1 mesh, its corners at +-Half cm: another Half is other bytes, so two meshes never stand in for each other. */
-	TArray<uint8> MakeMrm1Box(const float Half)
-	{
-		TArray<uint8> Bytes;
-		FMemoryWriter Ar(Bytes, true);
-		uint8 Magic[4] = { 'M', 'R', 'M', '1' };
-		Ar.Serialize(Magic, 4);
-		uint32 Version = 1, Flags = 0, Vertices = 8, Indices = 36;
-		Ar << Version << Flags << Vertices << Indices;
-		float Bounds[6] = { -Half, -Half, -Half, Half, Half, Half };
-		for (float& Value : Bounds)
-		{
-			Ar << Value;
-		}
-		for (int32 Corner = 0; Corner < 8; ++Corner)
-		{
-			float X = (Corner & 1) ? Half : -Half, Y = (Corner & 2) ? Half : -Half, Z = (Corner & 4) ? Half : -Half;
-			Ar << X << Y << Z;
-		}
-		const uint32 Triangles[12][3] = {
-			{ 0, 2, 1 }, { 1, 2, 3 }, { 4, 5, 6 }, { 5, 7, 6 }, { 0, 1, 4 }, { 1, 5, 4 },
-			{ 2, 6, 3 }, { 3, 6, 7 }, { 0, 4, 2 }, { 2, 4, 6 }, { 1, 3, 5 }, { 3, 7, 5 } };
-		for (const uint32 (&Triangle)[3] : Triangles)
-		{
-			for (uint32 Index : Triangle)
-			{
-				Ar << Index;
-			}
-		}
-		return Bytes;
-	}
 
 	/** A Size x Size opaque PNG of one grey: what a tile is, apart from its cook (the builder reads a PNG as it reads a cooked file). */
 	TArray<uint8> MakePng(const int32 Size, const uint8 Grey)
@@ -202,9 +170,9 @@ bool FMantlePlaceAssetsMinimapTilesTest::RunTest(const FString& Parameters)
 	const FMantlePlace Place = MakePlace(true);
 	const TSharedRef<FTileResolver> Resolver = MakeShared<FTileResolver>();
 	const float Size = 40.0f + static_cast<float>(GetTypeHash(Run) % 1000) / 100.0f;
-	Resolver->Files.Add(UsedMesh, MakeMrm1Box(Size));
+	Resolver->Files.Add(UsedMesh, MantleTestMesh::PackBox(Size));
 	Resolver->Kinds.Add(UsedMesh, TEXT("mesh"));
-	Resolver->Files.Add(SpareMesh, MakeMrm1Box(Size + 20.0f));
+	Resolver->Files.Add(SpareMesh, MantleTestMesh::PackBox(Size + 20.0f));
 	Resolver->Kinds.Add(SpareMesh, TEXT("mesh"));
 	// Tiles of other greys each run, so no earlier run's built texture stands in for them.
 	const int32 Shade = static_cast<int32>(GetTypeHash(Run) % 100);

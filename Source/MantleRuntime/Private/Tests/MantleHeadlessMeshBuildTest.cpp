@@ -2,9 +2,9 @@
 #include "Engine/StaticMesh.h"
 #include "Interfaces/Interface_CollisionDataProvider.h"
 #include "MantleHeightfieldReader.h"
-#include "MantleRuntimeMesh.h"
 #include "MantleRuntimeStaticMeshBuilder.h"
 #include "MantleTerrainBuilder.h"
+#include "MantleTestMesh.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "StaticMeshResources.h"
 #include "UObject/StrongObjectPtr.h"
@@ -22,31 +22,6 @@
 // Named, not anonymous: MantleRuntime builds as a unity build.
 namespace MantleHeadlessMeshBuildTestPrivate
 {
-	/** A unit box (100 cm a side) as an MRM1 mesh: 8 shared vertices, 12 triangles, planar UVs, no normals. */
-	FMantleRuntimeMesh MakeBox()
-	{
-		FMantleRuntimeMesh Mesh;
-		for (int32 Corner = 0; Corner < 8; ++Corner)
-		{
-			const float X = (Corner & 1) ? 50.0f : -50.0f;
-			const float Y = (Corner & 2) ? 50.0f : -50.0f;
-			const float Z = (Corner & 4) ? 50.0f : -50.0f;
-			Mesh.Positions.Add(FVector3f(X, Y, Z));
-			Mesh.UVs.Add(FVector2f((X + 50.0f) / 100.0f, (Y + 50.0f) / 100.0f));
-		}
-		const uint32 Triangles[12][3] = {
-			{ 0, 2, 1 }, { 1, 2, 3 }, { 4, 5, 6 }, { 5, 7, 6 },
-			{ 0, 1, 4 }, { 1, 5, 4 }, { 2, 6, 3 }, { 3, 6, 7 },
-			{ 0, 4, 2 }, { 2, 4, 6 }, { 1, 3, 5 }, { 3, 7, 5 } };
-		for (const uint32 (&Triangle)[3] : Triangles)
-		{
-			Mesh.Indices.Add(Triangle[0]);
-			Mesh.Indices.Add(Triangle[1]);
-			Mesh.Indices.Add(Triangle[2]);
-		}
-		return Mesh;
-	}
-
 	/** A Size x Size heightfield, SpacingCm apart, rising SlopePerSample cm for each sample along X. */
 	FMantleHeightfield MakeHeadlessField(const int32 Size, const float SpacingCm, const uint16 SlopePerSample)
 	{
@@ -150,7 +125,7 @@ bool FMantleStaticMeshHeadlessBuildTest::RunTest(const FString& Parameters)
 {
 	using namespace MantleHeadlessMeshBuildTestPrivate;
 
-	const FMantleRuntimeMesh Box = MakeBox();
+	const FMantleStaticMeshData Box = MantleTestMesh::MakeBox(50.0f);
 
 	FMantleStaticMeshBuildParams Params;
 	Params.bComplexCollision = true;
@@ -279,7 +254,7 @@ bool FMantleStaticMeshVertexCPUCopiesTest::RunTest(const FString& Parameters)
 	}
 
 	// The builds: a mesh with no collision follows the rule, a mesh with complex collision keeps its copies and still cooks and reads its triangles back.
-	const FMantleRuntimeMesh Box = MakeBox();
+	const FMantleStaticMeshData Box = MantleTestMesh::MakeBox(50.0f);
 	FString Error;
 	FMantleStaticMeshBuildParams Picture;
 	Picture.bComplexCollision = false;

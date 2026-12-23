@@ -73,13 +73,13 @@ struct FMantleSkinnedMeshReadResult
  * Reads MSK1, the cooked skinned mesh (avatar bodies, avatar faces, skinned garments and hair), into
  * FMantleSkinnedMesh. Written by backend/internal/cook/skinnedmesh.go; layout in
  * the cook worker's code. Positions are Unreal centimeters in the
- * asset's own axes (Epic's glTF convention, not MRM1's rotated one); sections carry their material
+ * asset's own axes (Epic's glTF convention); sections carry their material
  * name, the only thing to bind materials by.
  *
  * Up to three LODs (A3.8). MSK1 has carried its LOD count since version 1, so a file cooked with one LOD
  * before LODs were generated reads exactly as before; a lower LOD must draw only LOD0's materials.
  *
- * Strict, like FMantleRuntimeMeshReader: these bytes were uploaded by a stranger and arrive over the
+ * Strict, like FMantleStaticMeshReader: these bytes were uploaded by a stranger and arrive over the
  * network. Every count is checked against the bytes left and against a sanity cap before anything is
  * allocated, every float is checked finite, strings may not hold a NUL, unknown flags and trailing
  * bytes are refused, unknown extension blocks are skipped, and the result must pass

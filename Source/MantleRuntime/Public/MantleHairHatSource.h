@@ -76,7 +76,7 @@ struct MANTLERUNTIME_API FMantleHairHatSource
 	FString SlotId;
 	/** The hat's cooked mesh hash text: names its geometry. */
 	FString MeshHash;
-	/** The hat's cooked mesh (MRM4, or MRM1 cooked before F2): the cache entry's bytes. Shared and read-only, so holding it keeps it alive for a task. */
+	/** The hat's cooked mesh (MRM4): the cache entry's bytes. Shared and read-only, so holding it keeps it alive for a task. */
 	TSharedPtr<const TArray<uint8>, ESPMode::ThreadSafe> MeshBytes;
 	/** The item's hairRule. LeaveAlone items are left out by the caller; HideAll for scalp hair is the caller's too (the hair is not fitted at all). */
 	EMantleHairHatRule Rule = EMantleHairHatRule::UnderIt;

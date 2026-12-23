@@ -1717,6 +1717,8 @@ class _InventoryService:
     changed: Signal
     # The built-in inventory screen closed. (client only)
     closed: Signal
+    # The player's saved inventory can't be read (it is damaged, or a newer Mantle wrote it). It is kept as it was: the player starts this visit with an empty inventory that works but is not saved, moves between it and a saved box return "save_failed", and Mantle tells the player. Fires on the server just before Loaded, so a script can hold back a starter kit or anything else that counts on an empty inventory meaning a new player. Example: Inventory.LoadFailed:Connect(function(player) warn(player.Name .. "'s saved items can't be read") end) (server only)
+    load_failed: Signal
     # The player's saved inventory is in (it arrives a moment after Start). Before it fires, changes return "not_loaded" and the screen shows "Loading...". (server only)
     loaded: Signal
     # The local player's inventory changed (an entry, the slots or the weight), at most once a frame. Redraw from GetLocal. (client only)
@@ -2185,6 +2187,8 @@ class _RespawnService:
     """How a death becomes a respawn. By default a dead player respawns on their own after a short wait at a spawn point the place picks. Change the wait, or turn automatic respawning off to run rounds where the dead stay down until you bring them back with Player:Respawn. The server decides; there is nothing for a client script here. Player.Respawned fires when a player gets a fresh character."""
     # Whether a dead player respawns by themselves after Delay (true by default). Set it false and the dead stay dead until a script calls Player:Respawn on them. Applies to deaths from then on. (server only)
     auto_respawn: bool
+    # Seconds a dead player's body stays before it is removed (10 unless a script changes it). Setting it clamps to 0..600 (0 removes the body at once) and applies to deaths from then on, not to a body already lying there. The body stays after its player respawns by themselves, but Player:Respawn on a player who is still dead removes it at once. With AutoRespawn false it is not used: the body stays until a script respawns the player. Every body costs the server and the players about as much as a standing character, so use long times where deaths are rare. (server only)
+    body_time: float
     # Seconds a dead player waits before the game respawns them (5 unless the place or a script changes it). Setting it clamps to 0..600 and applies to deaths from then on, not to a respawn already counting down. (server only)
     delay: float
     def set_spawn_picker(self, picker: Optional[Callable[..., Any]] = ..., /) -> None:

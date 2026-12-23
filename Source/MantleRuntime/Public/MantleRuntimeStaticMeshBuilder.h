@@ -13,7 +13,6 @@ class UMaterialInterface;
 class UObject;
 class UStaticMesh;
 struct FMantleMeshLumenData;
-struct FMantleRuntimeMesh;
 struct FStaticMeshVertexBuffers;
 class FStaticMeshRenderData;
 struct FMantleStaticMeshData;
@@ -95,9 +94,6 @@ struct FMantleStaticMeshBuildParams
 {
 	/** The material every slot starts with; the engine's default material when null. Place meshes get theirs per slot from the place file. */
 	UMaterialInterface* Material = nullptr;
-
-	/** MRM1's one material slot's name. MRM2 names each slot after its section's material. */
-	FName MaterialSlotName = TEXT("Material");
 
 	/** Keep CPU copies of the index buffer (collision or authority on a server reads them). */
 	bool bAllowCPUAccess = false;
@@ -189,11 +185,6 @@ struct FMantleStaticMeshBuildParams
  * runtime path: UStaticMesh::BuildFromMeshDescriptions with the fast build a non-editor client
  * requires. No editor code.
  *
- * MRM1 (FMantleRuntimeMeshReader): rigid avatar accessories cooked before F2, and place meshes cooked
- * before MRM2. One section, optional normals and optional UVs: missing normals are computed (smooth,
- * area and angle weighted), tangents are always computed from the UVs, positions and winding are used
- * as the worker wrote them (MRM1's own axis convention).
- *
  * MRM2 (FMantleStaticMeshReader): uploaded place meshes and rigid accessories. Every
  * attribute is taken as cooked: positions, normals, tangents with their binormal sign, UVs and vertex
  * colors; nothing is recomputed. Indices keep glTF's order, which in Epic's axis convention is
@@ -205,7 +196,7 @@ struct FMantleStaticMeshBuildParams
  * (FStaticMeshRenderData::ScreenSize); and the file's simple collision in the body setup
  * (bUseSimpleCollision).
  *
- * Either way, triangles naming a vertex twice are dropped (the mesh description refuses them).
+ * Triangles naming a vertex twice are dropped (the mesh description refuses them).
  *
  * Game thread (creates a UObject and its render resources). Under -NullRHI the mesh builds with its
  * CPU data and no GPU resources.
@@ -255,11 +246,9 @@ public:
 	/**
 	 * Null, with the reason logged as "MANTLE_STATICMESH FAIL ..." and returned in OutError, when the
 	 * mesh is empty, its arrays disagree, an index is out of range, a position is not finite, no
-	 * triangle survives, or it is called off the game thread.
+	 * triangle survives, or it is called off the game thread (FMantleStaticMeshReader's output is never
+	 * inconsistent). Prepare and BuildPrepared in one call.
 	 */
-	static UStaticMesh* Build(const FMantleRuntimeMesh& Mesh, const FMantleStaticMeshBuildParams& Params, FString* OutError = nullptr);
-
-	/** MRM2, as above. Null, with the same logging, on anything inconsistent (FMantleStaticMeshReader's output never is). Prepare and BuildPrepared in one call. */
 	static UStaticMesh* Build(const FMantleStaticMeshData& Mesh, const FMantleStaticMeshBuildParams& Params, FString* OutError = nullptr);
 
 	/**
