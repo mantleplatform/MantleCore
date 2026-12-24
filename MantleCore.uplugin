@@ -1,7 +1,7 @@
 {
 	"FileVersion": 3,
-	"Version": 10,
-	"VersionName": "0.10.0",
+	"Version": 11,
+	"VersionName": "0.10.1",
 	"EngineVersion": "5.8.0",
 	"FriendlyName": "Mantle Core",
 	"Description": "Build, test and publish worlds, avatars and items for Mantle.",
