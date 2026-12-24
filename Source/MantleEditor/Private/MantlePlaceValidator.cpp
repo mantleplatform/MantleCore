@@ -1237,7 +1237,7 @@ namespace
 			Result.Issues.Add(FMantleValidationIssue{
 				EMantleIssueSeverity::Error,
 				Label,
-				Subject + FString::Printf(TEXT("has a scale of %s; Mantle publishes scales up to %g."), *DescribeVector(Scale), FMantlePlaceLimits::MaxTransformScale),
+				Subject + FString::Printf(TEXT("has a scale of %s; Mantle publishes scales up to %.0f."), *DescribeVector(Scale), FMantlePlaceLimits::MaxTransformScale),
 				TEXT("Lower the scale, or use a larger mesh.") });
 		}
 		if (HasNonPositiveComponent(Scale))

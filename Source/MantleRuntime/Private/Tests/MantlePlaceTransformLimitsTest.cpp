@@ -29,7 +29,8 @@ bool FMantlePlaceTransformLimitsTest::RunTest(const FString& Parameters)
 	using MantlePlaceTransformLimitsTestPrivate::Parses;
 	TestTrue(TEXT("an ordinary place parses"), Parses(TEXT("[0,0,0]"), TEXT("[1,1,1]"), TEXT("980")));
 	TestFalse(TEXT("a location past the limit is refused"), Parses(TEXT("[1e300,0,0]"), TEXT("[1,1,1]"), TEXT("980")));
-	TestFalse(TEXT("so is a scale"), Parses(TEXT("[0,0,0]"), TEXT("[1,20000,1]"), TEXT("980")));
+	TestTrue(TEXT("a wide plane's scale parses, as live places hold one"), Parses(TEXT("[0,0,0]"), TEXT("[16000,16000,1]"), TEXT("980")));
+	TestFalse(TEXT("a scale past the limit is refused"), Parses(TEXT("[0,0,0]"), TEXT("[1,200000000,1]"), TEXT("980")));
 	TestFalse(TEXT("and a gravity"), Parses(TEXT("[0,0,0]"), TEXT("[1,1,1]"), TEXT("1e300")));
 	return true;
 }
