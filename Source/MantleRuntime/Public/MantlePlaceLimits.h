@@ -169,8 +169,12 @@ struct MANTLERUNTIME_API FMantlePlaceLimits
 	 * place, and low enough that nested values stay finite. The schema, the backend and validate.py apply the same numbers.
 	 */
 	static constexpr double MaxWorldCoordinate = 100000000.0;
-	/** The largest scale a transform or an instance may have on any axis. */
-	static constexpr double MaxTransformScale = 10000.0;
+	/**
+	 * The largest scale a transform or an instance may have on any axis: the schema's scale3 maximum. Not lower: places
+	 * published before the limit hold planes scaled past 10000 (a sea floor), and a server that refuses a published place
+	 * never becomes ready.
+	 */
+	static constexpr double MaxTransformScale = 100000000.0;
 	/** The largest trigger extent or decal size on any axis, cm. */
 	static constexpr double MaxVolumeExtent = 100000000.0;
 	/** settings.gravity, either direction, cm/s^2. */
