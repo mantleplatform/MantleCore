@@ -208,7 +208,7 @@ void FMantlePlaceAssets::OnFetched(const FBuildKey& Key, const FMantleAssetResul
 				}
 				UE_LOG(LogMantle, Log, TEXT("MANTLE_PLACE_ASSETS %s %s answered %d; resolving it again for a fresh URL"),
 					KindName(Key.Kind), *Build->Id, Fetched.StatusCode);
-				Builds.Remove(Key);
+				RemoveBuild(Key);
 				return;
 			}
 		}
@@ -671,7 +671,7 @@ void FMantlePlaceAssets::OnDecoded(const FBuildKey& Key, const FDecodedAsset& As
 		}
 		else
 		{
-			Again->PartRecords = Parts;
+			SetPartRecords(*Again, Parts);
 			Again->State = EBuildState::WaitingForTextures;
 			WaitingMaterials.Add(Key);
 		}
@@ -698,8 +698,8 @@ void FMantlePlaceAssets::OnDecoded(const FBuildKey& Key, const FDecodedAsset& As
 	if (Key.Kind == EAssetKind::Mesh && (!Build->LumenRecord.IsEmpty() || !Build->NaniteRecord.IsEmpty()))
 	{
 		// The Nanite file's record is in the second slot, so the mesh waits for both.
-		Build->TextureRecords[0] = Build->LumenRecord;
-		Build->TextureRecords[1] = Build->NaniteRecord;
+		SetTextureRecord(*Build, 0, Build->LumenRecord);
+		SetTextureRecord(*Build, 1, Build->NaniteRecord);
 		Build->State = EBuildState::WaitingForTextures;
 		WaitingMaterials.Add(Key);
 		return;
@@ -722,7 +722,7 @@ void FMantlePlaceAssets::OnDecoded(const FBuildKey& Key, const FDecodedAsset& As
 			continue;
 		}
 		const EMantlePlaceTextureSlot SlotEnum = static_cast<EMantlePlaceTextureSlot>(Slot);
-		Build->TextureRecords[Slot] = RecordKey(TextureId, EAssetKind::Texture, FMantlePlaceMaterials::RoleForSlot(SlotEnum));
+		SetTextureRecord(*Build, Slot, RecordKey(TextureId, EAssetKind::Texture, FMantlePlaceMaterials::RoleForSlot(SlotEnum)));
 		TextureUsers.FindOrAdd(Build->TextureRecords[Slot]).Emplace(Key, Slot);
 		SlotTextures.Add(FMantlePlaceMaterials::SlotName(SlotEnum), TextureId);
 	}

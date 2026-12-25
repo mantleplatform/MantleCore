@@ -834,7 +834,7 @@ void FMantlePlaceAssets::AddLumenRecordsFor(const TMap<FString, const FMantleAss
 			continue;
 		}
 		EnsureRecord((*Lumen)->Id, EAssetKind::Lumen);
-		MeshLumen.Add(MeshId, TPair<FString, FString>(RecordKey((*Lumen)->Id, EAssetKind::Lumen, EMantleTextureRole::Color), (*Mesh)->Hash));
+		SetSideFile(MeshLumen, MeshId, RecordKey((*Lumen)->Id, EAssetKind::Lumen, EMantleTextureRole::Color), (*Mesh)->Hash);
 	}
 	if (OtherEngine > 0 && !(bStreaming && bCompleted))
 	{
@@ -885,7 +885,7 @@ void FMantlePlaceAssets::AddNaniteRecordsFor(const TMap<FString, const FMantleAs
 			continue;
 		}
 		EnsureRecord((*Nanite)->Id, EAssetKind::Nanite);
-		MeshNanite.Add(MeshId, TPair<FString, FString>(RecordKey((*Nanite)->Id, EAssetKind::Nanite, EMantleTextureRole::Color), (*Mesh)->Hash));
+		SetSideFile(MeshNanite, MeshId, RecordKey((*Nanite)->Id, EAssetKind::Nanite, EMantleTextureRole::Color), (*Mesh)->Hash);
 	}
 	if (OtherEngine > 0 && !(bStreaming && bCompleted))
 	{

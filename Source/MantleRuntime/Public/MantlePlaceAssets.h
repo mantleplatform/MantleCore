@@ -2,6 +2,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/ArrayView.h"
 #include "Containers/Ticker.h"
 #include "MantleApiClient.h"
 #include "MantleAssetStore.h"
@@ -560,6 +561,9 @@ public:
 	/** One line a record of a mesh, side file or texture: what the set holds and why (for the tests and for finding a leak). */
 	FString DescribeStreamedRecords() const;
 
+	/** Whether the kept count of who names each record (RecordNames) is what a full search of the builds and the side-file lists finds; false with the first difference (tests). */
+	bool CheckRecordNames(FString& OutError) const;
+
 	/** The API resolver: the server route on a dedicated server (bServer), else the batch route with a per-id fallback. */
 	static TSharedRef<IMantleAssetResolver> CreateApiResolver(bool bServer);
 
@@ -1112,7 +1116,36 @@ private:
 	/** A texture or side-file record that only a dropped record named: dropped with it unless another build names it (a root's record only when bForce). */
 	void DropDependentRecord(const FString& Key, bool bForce);
 
+	/** Who names one record: how many build slots, wheel parts and side-file entries, and the meshes whose Nanite file it is. */
+	struct FRecordNames
+	{
+		int32 Count = 0;
+		TArray<FString> NaniteMeshes;
+	};
+
+	/**
+	 * Every record (by key) that something names; one nobody names has no entry. Kept as names come and go, because the search it replaces went through every build for each
+	 * record let go or built again (over 30,000 builds in RP City). Only AddRecordName and RemoveRecordName change it, and they are called only by the
+	 * setters below: write TextureRecords, PartRecords, MeshNanite and MeshLumen, and remove from Builds, through those.
+	 */
+	TMap<FString, FRecordNames> RecordNames;
+	void AddRecordName(const FString& Key, const FString& NaniteMesh = FString());
+	void RemoveRecordName(const FString& Key, const FString& NaniteMesh = FString());
+
+	/** One of a build's TextureRecords (empty: none). */
+	void SetTextureRecord(FBuild& Build, int32 Slot, const FString& Key);
+	void SetPartRecords(FBuild& Build, const TArray<FString>& Keys);
+	/** Takes a build out of Builds, with the names it gave. */
+	void RemoveBuild(const FBuildKey& Key);
+	/** A mesh's entry in MeshNanite or MeshLumen: the side file's record and the mesh's upload hash the file must name. */
+	void SetSideFile(TMap<FString, TPair<FString, FString>>& Side, const FString& MeshId, const FString& Key, const FString& MeshTag);
+	void ClearSideFile(TMap<FString, TPair<FString, FString>>& Side, const FString& MeshId);
+
 	/** Another build, or a mesh's side-file entry, names this record. */
+	bool HasRecordName(const FString& Key) const { return RecordNames.Contains(Key); }
+	/** The meshes whose Nanite file this record is. Valid until a name changes. */
+	TConstArrayView<FString> NaniteMeshesNaming(const FString& Key) const;
+	/** HasRecordName by the full search, for CheckRecordNames only: it goes through every build. */
 	bool IsRecordNamed(const FString& Key) const;
 
 	/** The records waiting on a build in flight (drops and collision upgrades), tried again. */

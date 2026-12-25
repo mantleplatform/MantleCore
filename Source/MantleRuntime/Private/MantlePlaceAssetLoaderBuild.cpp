@@ -25,6 +25,7 @@
 #include "Tasks/Task.h"
 #include "UObject/Package.h"
 #include "UObject/WeakObjectPtrTemplates.h"
+#include "UObject/GarbageCollection.h"
 
 // ---- Build --------------------------------------------------------------------------------------------
 
@@ -737,7 +738,12 @@ void FMantlePlaceAssets::MarkReady(FBuild& Build, UObject* Object)
 		const FString ObjectKey = FString::Printf(TEXT("%s:%d:%d"), *Build.Key.Hash.ToHex(),
 			static_cast<int32>(Build.Key.Kind), static_cast<int32>(Build.Key.Variant));
 		TMap<FString, TWeakObjectPtr<UObject>>& Built = MantlePlaceAssetsPrivate::GBuiltObjects;
-		if (Built.Num() >= 4096)
+		// Nothing in it dies but at a garbage collection, so it is gone through once after each, not at every build while thousands are alive.
+		static double SweptAfterGC = 0.0;
+		const double LastGC = GetLastGCTime();
+		const bool bSweep = Built.Num() >= 4096 && LastGC > SweptAfterGC;
+		SweptAfterGC = bSweep ? LastGC : SweptAfterGC;
+		if (bSweep)
 		{
 			const double SweepStart = FPlatformTime::Seconds();
 			// Forget what has been collected since, so the map tracks what is alive, not every hash ever loaded.
@@ -855,13 +861,9 @@ void FMantlePlaceAssets::DropNaniteFileIfUnused(const FString& NaniteRecordKey, 
 		++PumpTimes.NaniteWalks;
 		PumpTimes.NaniteWalkSeconds += FPlatformTime::Seconds() - WalkStart;
 	};
-	for (const TPair<FString, TPair<FString, FString>>& Mesh : MeshNanite)
+	for (const FString& MeshId : NaniteMeshesNaming(NaniteRecordKey))
 	{
-		if (Mesh.Value.Key != NaniteRecordKey)
-		{
-			continue;
-		}
-		const FRecord* MeshRecord = Records.Find(RecordKey(Mesh.Key, EAssetKind::Mesh, EMantleTextureRole::Color));
+		const FRecord* MeshRecord = Records.Find(RecordKey(MeshId, EAssetKind::Mesh, EMantleTextureRole::Color));
 		if (!MeshRecord || MeshRecord->bFailed)
 		{
 			continue;
