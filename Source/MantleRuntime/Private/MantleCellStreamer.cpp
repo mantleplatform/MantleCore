@@ -656,6 +656,14 @@ void FMantleCellStreamer::Refresh()
 	}
 	PartLap(FMantleCellTickReport::PlanNear);
 
+	// While the loading screen is up the squares past the join's radius wait, so they take none of the download the join's own squares need.
+	const bool bJoinHolding = bHolding && bJoinPending && !Settings.bKeepEveryCell;
+	const bool bAskPast = bJoinHolding && MayAskPastJoin(Candidates);
+	if (bJoinHolding)
+	{
+		HastenNeededLater();
+	}
+
 	struct FWanted
 	{
 		int32 CellIndex;
@@ -670,6 +678,10 @@ void FMantleCellStreamer::Refresh()
 			continue;
 		}
 		const FMantleCellInfo& Info = Index.Cells[CellIndex];
+		if (bJoinHolding && !bAskPast && !IsJoinCell(Info) && !IsHeldNear(CellIndex))
+		{
+			continue;
+		}
 		if (Settings.bKeepEveryCell || FMantleCellStreamPlan::IsWanted(Info, Path, Settings) || IsHeldNear(CellIndex))
 		{
 			Pool.Add(FWanted{ CellIndex, RankFor(CellIndex) });
@@ -688,7 +700,21 @@ void FMantleCellStreamer::Refresh()
 	PartLap(FMantleCellTickReport::PlanPool);
 
 	// The nearest few are read; the rest wait their turn. Cells read and waiting to be built count against the read-ahead, so memory stays bounded.
-	const int32 Room = FMath::Max(Settings.MaxCellsReadAhead - ReadyCells.Num() - AssetCells.Num(), 0);
+	int32 Room = FMath::Max(Settings.MaxCellsReadAhead - ReadyCells.Num() - AssetCells.Num(), 0);
+	if (bAskPast)
+	{
+		// The join's own squares, waiting for their files, fill the read-ahead: the next ones have a little room of their own, or the download would run dry at the end.
+		constexpr int32 MaxLaterCells = 4;
+		int32 Waiting = 0;
+		for (const TArray<int32>* List : { &ReadyCells, &AssetCells })
+		{
+			for (const int32 CellIndex : *List)
+			{
+				Waiting += Cells.FindChecked(CellIndex).bLater ? 1 : 0;
+			}
+		}
+		Room = FMath::Max(Room, MaxLaterCells - Waiting);
+	}
 	TArray<int32> WantList;
 	WantList.Reserve(Room);
 	TSet<int32> InList;
@@ -724,6 +750,7 @@ void FMantleCellStreamer::Refresh()
 		if (!InList.Contains(CellIndex))
 		{
 			// Pushed out by nearer ones: given up (a download in flight is cancelled by the loader).
+			LaterDropped += Cells.FindChecked(CellIndex).bLater ? 1 : 0;
 			Cells.Remove(CellIndex);
 			LoadingCells.RemoveSingle(CellIndex);
 		}
@@ -734,6 +761,8 @@ void FMantleCellStreamer::Refresh()
 		{
 			FCell& Cell = Cells.Add(CellIndex);
 			Cell.State = ECellState::Loading;
+			Cell.bLater = bJoinHolding && !IsJoinCell(InfoOf(CellIndex)) && !IsHeldNear(CellIndex);
+			LaterAsked += Cell.bLater ? 1 : 0;
 			LoadingCells.Add(CellIndex);
 			if (MarksGround() && InfoOf(CellIndex).Solid > 0)
 			{
@@ -845,7 +874,14 @@ void FMantleCellStreamer::TakeFinishedCells()
 			{
 				FMantleCellPartClock Clock(TickReport, FMantleCellTickReport::TakeAcquire);
 				const int64 AskedBefore = CellAssets->GetAssetsAsked();
-				CellAssets->Acquire(CellIndex, Cell.Content.Entities);
+				if (Cell.bLater && bJoinPending)
+				{
+					CellAssets->AcquireLater(CellIndex, Cell.Content.Entities);
+				}
+				else
+				{
+					CellAssets->Acquire(CellIndex, Cell.Content.Entities);
+				}
 				if (FMantleFrameWork::MarksAll())
 				{
 					TickReport.TakenAsks += FString::Printf(TEXT(" cell %d entities %d asked %lld,"), CellIndex, Cell.Content.Entities.Num(), CellAssets->GetAssetsAsked() - AskedBefore);
@@ -1464,6 +1500,73 @@ void FMantleCellStreamer::LogStall(const double QuietSeconds) const
 	}
 }
 
+double FMantleCellStreamer::JoinReachFor(const FMantleCellInfo& Info) const
+{
+	const FMantleCellIndex& Index = Loader->GetIndex();
+	const bool bLargest = Index.Levels.IsValidIndex(Info.Level) && static_cast<double>(Index.Levels[Info.Level].CellSize) >= Settings.JoinFarSquareSizeCm;
+	return bLargest ? FMath::Max(Settings.JoinHoldRadiusCm, Settings.JoinFarSquareRadiusCm) : Settings.JoinHoldRadiusCm;
+}
+
+bool FMantleCellStreamer::IsJoinCell(const FMantleCellInfo& Info) const
+{
+	return FMantleCellStreamPlan::DistanceToCell(Info, View.Location) <= JoinReachFor(Info);
+}
+
+bool FMantleCellStreamer::MayAskPastJoin(const TArray<int32>& Candidates) const
+{
+	const FMantleCellIndex& Index = Loader->GetIndex();
+	FMantleCellStreamPlan::FPath Path;
+	Path.Add(View.Location);
+	for (const int32 CellIndex : Candidates)
+	{
+		const FMantleCellInfo& Info = Index.Cells[CellIndex];
+		if (!IsJoinCell(Info) || !FMantleCellStreamPlan::IsWanted(Info, Path, Settings) || Loader->IsCellFailed(CellIndex) || Loader->IsCellDelayed(CellIndex))
+		{
+			continue;
+		}
+		const FCell* Cell = Cells.Find(CellIndex);
+		if (!Cell || Cell->State == ECellState::Loading)
+		{
+			return false;
+		}
+	}
+	return !CellAssets.IsValid() || !CellAssets->HasUnstartedDownloads();
+}
+
+void FMantleCellStreamer::HastenNeededLater()
+{
+	for (TPair<int32, FCell>& Pair : Cells)
+	{
+		if (!Pair.Value.bLater || (!IsJoinCell(InfoOf(Pair.Key)) && !IsHeldNear(Pair.Key)))
+		{
+			continue;
+		}
+		if (Pair.Value.State == ECellState::Assets && CellAssets.IsValid())
+		{
+			CellAssets->Hasten(Pair.Key);
+		}
+		Pair.Value.bLater = false;
+		++LaterHastened;
+	}
+}
+
+void FMantleCellStreamer::NoteJoinDone()
+{
+	bJoinPending = false;
+	bRefreshNeeded = true;
+	for (TPair<int32, FCell>& Pair : Cells)
+	{
+		if (Pair.Value.bLater && Pair.Value.State == ECellState::Assets && CellAssets.IsValid())
+		{
+			CellAssets->Hasten(Pair.Key);
+			++LaterHastened;
+		}
+		Pair.Value.bLater = false;
+	}
+	UE_LOG(LogMantle, Log, TEXT("MANTLE_CELLS_JOIN_PAST %s: squares past the join asked %d, given up before they were read %d, brought forward %d"),
+		BuildsOnlySolids(Settings.Entities) ? TEXT("collision") : TEXT("picture"), LaterAsked, LaterDropped, LaterHastened);
+}
+
 bool FMantleCellStreamer::IsHoldAreaBuilt() const
 {
 	return Settings.bKeepEveryCell ? IsEverythingBuilt() : IsAreaBuilt(View.Location, HoldRadiusNow());
@@ -1521,9 +1624,12 @@ FMantleCellStreamer::FAreaCount FMantleCellStreamer::CountArea(const FVector& Po
 	// No cell is wanted from farther than its level's largest drawDistance, so a radius without a limit (the join's) looks no farther than that.
 	TArray<double> Radii;
 	Radii.SetNumUninitialized(Index.Levels.Num());
+	// The join's area reaches farther for the largest squares.
+	const bool bJoinArea = bJoinPending && RadiusCm == Settings.JoinHoldRadiusCm;
+	const double Widest = bJoinArea ? FMath::Max(RadiusCm, Settings.JoinFarSquareRadiusCm) : RadiusCm;
 	for (int32 Level = 0; Level < Index.Levels.Num(); ++Level)
 	{
-		Radii[Level] = LevelRadii.IsValidIndex(Level) ? FMath::Min(RadiusCm, LevelRadii[Level]) : RadiusCm;
+		Radii[Level] = LevelRadii.IsValidIndex(Level) ? FMath::Min(Widest, LevelRadii[Level]) : Widest;
 	}
 	TArray<int32> Near;
 	FMantleCellStreamPlan::CellsNear(Index, LevelOverhangs, Radii, Path, Near);
@@ -1532,7 +1638,7 @@ FMantleCellStreamer::FAreaCount FMantleCellStreamer::CountArea(const FVector& Po
 		const FMantleCellInfo& Info = Index.Cells[CellIndex];
 		const double Distance = FMantleCellStreamPlan::DistanceToCell(Info, Point);
 		// A cell the streamer wants at all from here: within its reach, which a live budget (stage 8) may have shortened, so a hold never waits for a cell that is not wanted.
-		if (Distance > RadiusCm || Distance > FMantleCellStreamPlan::ReachOf(Info, Settings))
+		if (Distance > (bJoinArea ? JoinReachFor(Info) : RadiusCm) || Distance > FMantleCellStreamPlan::ReachOf(Info, Settings))
 		{
 			continue;
 		}

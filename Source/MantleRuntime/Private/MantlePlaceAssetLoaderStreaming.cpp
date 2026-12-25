@@ -33,7 +33,7 @@ uint8 MantleAssetTiers::TierOfHolder(const int64 Holder, const TSet<int32>& Urge
 	return UrgentSlots.Contains(static_cast<int32>(Holder >> 32)) ? Urgent : Normal;
 }
 
-void FMantlePlaceAssets::AcquireEntityAssets(const int64 Holder, const TArray<FMantleEntity>& Entities)
+void FMantlePlaceAssets::AcquireEntityAssets(const int64 Holder, const TArray<FMantleEntity>& Entities, const bool bLater)
 {
 	check(IsInGameThread());
 	if (!bStreaming)
@@ -54,7 +54,7 @@ void FMantlePlaceAssets::AcquireEntityAssets(const int64 Holder, const TArray<FM
 	TArray<FMantleCellAssetNeed> Started;
 	CellUse.Acquire(Holder, Needs, Started);
 	SettleCursors.Remove(Holder);
-	const uint8 Tier = MantleAssetTiers::TierOfHolder(Holder, UrgentSlots);
+	const uint8 Tier = bLater ? static_cast<uint8>(MantleAssetTiers::Last) : MantleAssetTiers::TierOfHolder(Holder, UrgentSlots);
 	TGuardValue<uint8> Creating(CreatingTier, Tier);
 	StartRecordsFor(Started);
 	// Needs another holder asked for first keep their records: a sooner holder hastens them (and what they name) in the download.
@@ -68,6 +68,38 @@ void FMantlePlaceAssets::AcquireEntityAssets(const int64 Holder, const TArray<FM
 			}
 		}
 	}
+}
+
+void FMantlePlaceAssets::HastenHolder(const int64 Holder)
+{
+	check(IsInGameThread());
+	const auto* Needs = CellUse.NeedsOf(Holder);
+	if (!Needs)
+	{
+		return;
+	}
+	const uint8 Tier = MantleAssetTiers::TierOfHolder(Holder, UrgentSlots);
+	for (const FMantleCellAssetNeed& Need : *Needs)
+	{
+		if (FRecord* Record = Records.Find(RecordKey(Need.Id, Need.bMaterial ? EAssetKind::Material : EAssetKind::Mesh, EMantleTextureRole::Color)))
+		{
+			HastenRecord(*Record, Tier);
+		}
+	}
+}
+
+bool FMantlePlaceAssets::HasUnstartedDownloads() const
+{
+	const double Now = FPlatformTime::Seconds();
+	for (const auto& Pair : Builds)
+	{
+		// A file waiting out a failed download does not use the line now: it holds the next squares back no more than it holds other files.
+		if (Pair.Value.State == EBuildState::Queued && Pair.Key.Kind != EAssetKind::Sound && Pair.Value.LineTier < MantleAssetTiers::Last && Pair.Value.NextFetchAt <= Now)
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 void FMantlePlaceAssets::HastenRecord(FRecord& Record, const uint8 Tier)

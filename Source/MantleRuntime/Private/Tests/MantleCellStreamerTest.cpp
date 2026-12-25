@@ -199,6 +199,20 @@ namespace MantleCellStreamerTestPrivate
 		bool bDownloadsMoving = false;
 		mutable int64 Mark = 0;
 
+		/** Cells asked for behind everything else (AcquireLater), and those brought forward again (Hasten). */
+		TArray<int32> AskedLater;
+		TArray<int32> Hastened;
+		/** True: files of the cells asked for are still waiting to start. */
+		bool bUnstarted = false;
+
+		virtual void AcquireLater(int32 CellIndex, const TArray<FMantleEntity>& Entities) override
+		{
+			AskedLater.Add(CellIndex);
+			Acquire(CellIndex, Entities);
+		}
+		virtual void Hasten(int32 CellIndex) override { Hastened.Add(CellIndex); }
+		virtual bool HasUnstartedDownloads() const override { return bUnstarted; }
+
 		virtual void Acquire(int32 CellIndex, const TArray<FMantleEntity>& Entities) override
 		{
 			Acquired.Add(CellIndex);
@@ -1413,7 +1427,7 @@ bool FMantleCellStreamerJoinWaitsForNearbyAreaTest::RunTest(const FString& Param
 {
 	using namespace MantleCellStreamerTestPrivate;
 	// City Sample (#189): the join let the player in once the cells within 100 m stood, and the buildings that draw from farther popped in over a black view. The join is behind the
-	// loading screen, so it waits for every cell the spot wants within JoinHoldRadiusCm (600 m; this row's cells all draw from 150 m, so all of them); a teleport afterwards
+	// loading screen, so it waits for every cell the spot wants within JoinHoldRadiusCm (200 m; this row's cells all draw from 150 m, so all of them); a teleport afterwards
 	// (no screen) waits for the 100 m round the player, as before. Last, a join radius shorter than a wanted cell's distance leaves that cell to stream in after the screen.
 	FFixture Fixture;
 	if (!TestNotNull(TEXT("a world"), Fixture.World))
@@ -1499,6 +1513,49 @@ bool FMantleCellStreamerJoinWaitsForNearbyAreaTest::RunTest(const FString& Param
 		TestTrue(TEXT("once cells 0 and 1 stand"), Near.Built(0) && Near.Built(1));
 		TestFalse(TEXT("with cell 2 still on its way"), Near.Built(2));
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleCellStreamerJoinAsksPastItsRadiusLastTest,
+	"Mantle.Runtime.CellStream.Streamer.JoinAsksPastItsRadiusLast",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleCellStreamerJoinAsksPastItsRadiusLastTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCellStreamerTestPrivate;
+	// A first visit: the squares past the join's radius are not asked for while a file of the join's own waits to start, so they take none of its download. Once nothing is left
+	// to start they are asked, behind everything else, and brought forward when the join goes on. As above, cell 2 is 127 m off: past a 120 m join.
+	FFixture Fixture;
+	if (!TestNotNull(TEXT("a world"), Fixture.World))
+	{
+		return false;
+	}
+	Fixture.bJoinDoneOnFirstRelease = false;
+	Fixture.CellAssets = MakeShared<FFakeCellAssets>();
+	Fixture.CellAssets->SlowCells = { 0, 2 };
+	Fixture.CellAssets->bUnstarted = true;
+	FMantleCellStreamSettings Settings = SteadySettings();
+	Settings.JoinHoldRadiusCm = 12000.0;
+	Fixture.StartStreamer(Settings);
+	for (int32 Tick = 0; Tick < 200; ++Tick)
+	{
+		Fixture.Tick();
+	}
+	TestTrue(TEXT("the join's cells are asked for"), Fixture.CellAssets->Acquired.Contains(0) && Fixture.CellAssets->Acquired.Contains(1));
+	TestFalse(TEXT("cell 2 is not, while a file waits to start"), Fixture.CellAssets->Acquired.Contains(2));
+
+	Fixture.CellAssets->bUnstarted = false;
+	for (int32 Tick = 0; Tick < 2000 && !Fixture.CellAssets->Acquired.Contains(2); ++Tick)
+	{
+		Fixture.Tick();
+	}
+	TestTrue(TEXT("with nothing left to start cell 2 is asked for, behind the rest"), Fixture.CellAssets->AskedLater.Contains(2));
+	TestFalse(TEXT("the join's own are asked for as usual"), Fixture.CellAssets->AskedLater.Contains(0) || Fixture.CellAssets->AskedLater.Contains(1));
+	TestTrue(TEXT("the join still holds for cell 0"), Fixture.Streamer->IsHolding());
+
+	Fixture.Streamer->NoteJoinDone();
+	TestTrue(TEXT("the join done, cell 2 comes forward"), Fixture.CellAssets->Hastened.Contains(2));
 	return true;
 }
 
