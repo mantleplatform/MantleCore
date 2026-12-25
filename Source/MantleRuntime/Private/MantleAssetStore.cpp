@@ -14,7 +14,9 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Guid.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 #include "Misc/ScopeLock.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Serialization/Archive.h"
 
 // Helpers carry a MantleAssetStore prefix: Unity builds put this file and its test in one
@@ -873,11 +875,14 @@ void FMantleAssetStore::Resolve(TSharedRef<FJob> Job)
 
 		// Corrupt or gone: forget it, delete it, and fetch it again.
 		{
-			FScopeLock Guard(&Lock);
-			if (const FEntry* Entry = Index.Find(Hash))
+			FScopeLock FileGuard(&FileLock);
 			{
-				StoredBytes -= Entry->Size;
-				Index.Remove(Hash);
+				FScopeLock Guard(&Lock);
+				if (const FEntry* Entry = Index.Find(Hash))
+				{
+					StoredBytes -= Entry->Size;
+					Index.Remove(Hash);
+				}
 			}
 			MantleAssetStoreFiles().DeleteFile(*Path);
 		}
@@ -963,8 +968,15 @@ void FMantleAssetStore::Pump()
 		FString Url;
 	};
 	TArray<FStart> Starts;
+	const double AskedSeconds = FPlatformTime::Seconds();
+	double WaitedSeconds = 0.0;
 	{
-		FScopeLock Guard(&Lock);
+		{
+			TRACE_CPUPROFILER_EVENT_SCOPE(MantleAssetStore_PumpLockWait);
+			Lock.Lock();
+		}
+		ON_SCOPE_EXIT { Lock.Unlock(); };
+		WaitedSeconds = FPlatformTime::Seconds() - AskedSeconds;
 		const double Now = FPlatformTime::Seconds();
 		// Waiting out a failed attempt: they keep their place and hold nobody else up.
 		TArray<FMantleContentHash> NotYet;
@@ -1002,10 +1014,16 @@ void FMantleAssetStore::Pump()
 		}
 	}
 
+	if (WaitedSeconds > 0.005)
+	{
+		UE_LOG(LogMantle, Log, TEXT("Asset store: the pump waited %.0f ms for the store's lock"), WaitedSeconds * 1000.0);
+	}
+
 	// Outside the lock: a fetcher may complete synchronously, and completion takes the lock.
 	const TWeakPtr<FMantleAssetStore> Weak = AsShared();
 	for (const FStart& Start : Starts)
 	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(MantleAssetStore_PumpStart);
 		UE_LOG(LogMantle, Verbose, TEXT("Asset store: downloading %s"), *Start.Job->Hash.ToString());
 		const TSharedRef<FJob> Job = Start.Job;
 		const TSharedRef<FMantleAssetSink> Sink = Start.Sink;
@@ -1038,6 +1056,7 @@ void FMantleAssetStore::Pump()
 	}
 	for (TFunction<void()>& Completion : Ready)
 	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(MantleAssetStore_PumpCompletion);
 		Completion();
 	}
 }
@@ -1079,6 +1098,30 @@ bool FMantleAssetStore::WaitUntilIdle(float TimeoutSeconds)
 
 // ---------------------------------------------------------------------------------------------
 // Finishing a download
+
+bool FMantleAssetStore::RenameIntoPlace(const FMantleContentHash& Hash, const FString& To, const FString& From)
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(MantleAssetStore_Rename);
+	const double StartSeconds = FPlatformTime::Seconds();
+	if (Settings.BeforeRenameForTests)
+	{
+		Settings.BeforeRenameForTests(Hash);
+	}
+	// Windows' rename refuses to replace; a leftover file under this name is either an
+	// evicted copy not deleted yet or another process's. Both are replaceable.
+	IPlatformFile& Files = MantleAssetStoreFiles();
+	if (Files.FileExists(*To))
+	{
+		Files.DeleteFile(*To);
+	}
+	const bool bMoved = Files.MoveFile(*To, *From);
+	const double Seconds = FPlatformTime::Seconds() - StartSeconds;
+	if (Seconds > 0.05)
+	{
+		UE_LOG(LogMantle, Log, TEXT("Asset store: renaming %s into place took %.0f ms"), *Hash.ToString(), Seconds * 1000.0);
+	}
+	return bMoved;
+}
 
 void FMantleAssetStore::Finalize(
 	const TSharedRef<FJob>& Job, const TSharedRef<FMantleAssetSink>& Sink, const FMantleAssetFetchResult& Result)
@@ -1165,53 +1208,49 @@ void FMantleAssetStore::Finalize(
 		return;
 	}
 
-	// Verified: rename into place. Under the lock, so eviction's deletes (also under it) can
-	// never interleave with this rename for the same name.
-	const FString FinalPath = PathFor(Hash);
-	bool bMoved = false;
+	// Verified: rename into place.
 	{
 		FScopeLock Guard(&Lock);
 		--ActiveDownloads;
 		Job->Sink.Reset();
 		Job->State = EJobState::Finalizing;
-
-		// Windows' rename refuses to replace; a leftover file under this name is either an
-		// evicted copy not deleted yet or another process's. Both are replaceable.
-		if (Settings.BeforeRenameForTests)
-		{
-			Settings.BeforeRenameForTests(Hash);
-		}
-		if (Files.FileExists(*FinalPath))
-		{
-			Files.DeleteFile(*FinalPath);
-		}
-		bMoved = Files.MoveFile(*FinalPath, *Sink->GetPath());
 	}
-
-	if (!bMoved)
+	const FString FinalPath = PathFor(Hash);
+	bool bUsable = false;
 	{
-		Files.DeleteFile(*Sink->GetPath());
-
-		// Another process holding its own verified copy open (Windows) blocks both the delete
-		// and the rename. Its copy is as good as ours if it hashes right.
-		FBlake3Hash Existing;
-		int64 ExistingSize = 0;
-		if (!MantleAssetStoreHashFile(FinalPath, Settings.MaxAssetBytes, Existing, ExistingSize, nullptr)
-			|| Existing != Hash.Digest)
 		{
-			Fail(Job, FString::Printf(TEXT("could not move the download into %s"), *FinalPath), 0);
-			return;
+			TRACE_CPUPROFILER_EVENT_SCOPE(MantleAssetStore_FinalizeFileLockWait);
+			FileLock.Lock();
 		}
-		Size = ExistingSize;
-	}
+		ON_SCOPE_EXIT { FileLock.Unlock(); };
 
+		bUsable = RenameIntoPlace(Hash, FinalPath, Sink->GetPath());
+		if (!bUsable)
+		{
+			Files.DeleteFile(*Sink->GetPath());
+
+			// Another process holding its own verified copy open (Windows) blocks both the delete
+			// and the rename. Its copy is as good as ours if it hashes right.
+			FBlake3Hash Existing;
+			int64 ExistingSize = 0;
+			bUsable = MantleAssetStoreHashFile(FinalPath, Settings.MaxAssetBytes, Existing, ExistingSize, nullptr) && Existing == Hash.Digest;
+			Size = ExistingSize;
+		}
+		// Still under FileLock, so no delete of this name can come between the rename and the entry.
+		if (bUsable)
+		{
+			FScopeLock Guard(&Lock);
+			FEntry& Entry = Index.FindOrAdd(Hash);
+			StoredBytes += Size - Entry.Size;
+			Entry.Size = Size;
+			Entry.UseSerial = NextUseSerial++;
+			Entry.bVerified = true;
+		}
+	}
+	if (!bUsable)
 	{
-		FScopeLock Guard(&Lock);
-		FEntry& Entry = Index.FindOrAdd(Hash);
-		StoredBytes += Size - Entry.Size;
-		Entry.Size = Size;
-		Entry.UseSerial = NextUseSerial++;
-		Entry.bVerified = true;
+		Fail(Job, FString::Printf(TEXT("could not move the download into %s"), *FinalPath), 0);
+		return;
 	}
 
 	// Where this file's time went: waiting for a slot, the transfer, and the work after it (hash, move, index), in ms. Then the wire:
@@ -1473,26 +1512,25 @@ FMantleAssetResult FMantleAssetStore::SeedFromFile(const FMantleStoredAssetRef& 
 		return Result;
 	}
 
-	// Into place under the lock, as Finalize does: a download of the same hash may have landed meanwhile.
+	// Into place under FileLock, as Finalize does: a download of the same hash may have landed meanwhile.
 	bool bMoved = false;
 	bool bRaced = false;
 	{
-		FScopeLock Guard(&Lock);
-		if (const FEntry* Existing = Index.Find(Hash))
+		FScopeLock FileGuard(&FileLock);
 		{
-			bRaced = true;
-			Size = Existing->Size;
-		}
-		else
-		{
-			const FString FinalPath = PathFor(Hash);
-			if (Files.FileExists(*FinalPath))
+			FScopeLock Guard(&Lock);
+			if (const FEntry* Existing = Index.Find(Hash))
 			{
-				Files.DeleteFile(*FinalPath);
+				bRaced = true;
+				Size = Existing->Size;
 			}
-			bMoved = Files.MoveFile(*FinalPath, *PartialPath);
+		}
+		if (!bRaced)
+		{
+			bMoved = RenameIntoPlace(Hash, PathFor(Hash), PartialPath);
 			if (bMoved)
 			{
+				FScopeLock Guard(&Lock);
 				FEntry& Entry = Index.Add(Hash);
 				Entry.Size = Size;
 				Entry.UseSerial = NextUseSerial++;
@@ -1603,45 +1641,58 @@ void FMantleAssetStore::UpdateBudget(const bool bReadDisk, const bool bEvict)
 	int64 DemandToSave = -1;
 	bool bOver = false;
 	{
-		FScopeLock Guard(&Lock);
-		if (!bDemandLoaded)
+		// FileLock keeps one budget update at a time on .place-demand, so an older value never overwrites a newer one.
+		FScopeLock FileGuard(&FileLock);
+		bool bLoad = false;
 		{
-			bDemandLoaded = true;
+			FScopeLock Guard(&Lock);
+			bLoad = !bDemandLoaded;
+		}
+		int64 LoadedBytes = 0;
+		if (bLoad)
+		{
 			FString Saved;
-			int64 SavedBytes = 0;
-			if (FFileHelper::LoadFileToString(Saved, *DemandPath) && LexTryParseString(SavedBytes, *Saved.TrimStartAndEnd()) && SavedBytes > PlaceDemandBytes)
+			if (!FFileHelper::LoadFileToString(Saved, *DemandPath) || !LexTryParseString(LoadedBytes, *Saved.TrimStartAndEnd()))
 			{
-				PlaceDemandBytes = SavedBytes;
+				LoadedBytes = 0;
 			}
-			SavedDemandBytes = PlaceDemandBytes;
 		}
-		if (PlaceDemandBytes != SavedDemandBytes)
 		{
-			SavedDemandBytes = PlaceDemandBytes;
-			DemandToSave = PlaceDemandBytes;
+			FScopeLock Guard(&Lock);
+			if (bLoad)
+			{
+				bDemandLoaded = true;
+				PlaceDemandBytes = FMath::Max(PlaceDemandBytes, LoadedBytes);
+				SavedDemandBytes = PlaceDemandBytes;
+			}
+			if (PlaceDemandBytes != SavedDemandBytes)
+			{
+				SavedDemandBytes = PlaceDemandBytes;
+				DemandToSave = PlaceDemandBytes;
+			}
+			if (Free >= 0)
+			{
+				FreeDiskBytes = Free;
+			}
+			const int64 Before = BudgetBytes;
+			BudgetBytes = ComputeBudgetLocked(FreeDiskBytes);
+			DemandSizedFor = PlaceDemandBytes;
+			if (BudgetBytes != Before)
+			{
+				bWarnedOverBudget = false;
+				// GB as Windows counts them (1024^3), like the Settings line.
+				auto Gb = [](const int64 Bytes) { return static_cast<double>(Bytes) / (1024.0 * 1024.0 * 1024.0); };
+				UE_LOG(LogMantle, Log, TEXT("Asset store: budget %.1f GB (was %.1f GB): drive free %.1f GB, stored %.1f GB, place needs %.1f GB, player's size %s, keeps %.0f GB free"),
+					Gb(BudgetBytes), Gb(Before), Gb(FreeDiskBytes), Gb(StoredBytes), Gb(PlaceDemandBytes),
+					ChosenBudgetBytes > 0 ? *FString::Printf(TEXT("%.0f GB"), Gb(ChosenBudgetBytes)) : TEXT("automatic"),
+					Gb(Settings.MinFreeDiskBytes));
+			}
+			bOver = bEvict && StoredBytes > BudgetBytes;
 		}
-		if (Free >= 0)
+		if (DemandToSave >= 0)
 		{
-			FreeDiskBytes = Free;
+			FFileHelper::SaveStringToFile(LexToString(DemandToSave), *DemandPath);
 		}
-		const int64 Before = BudgetBytes;
-		BudgetBytes = ComputeBudgetLocked(FreeDiskBytes);
-		DemandSizedFor = PlaceDemandBytes;
-		if (BudgetBytes != Before)
-		{
-			bWarnedOverBudget = false;
-			// GB as Windows counts them (1024^3), like the Settings line.
-			auto Gb = [](const int64 Bytes) { return static_cast<double>(Bytes) / (1024.0 * 1024.0 * 1024.0); };
-			UE_LOG(LogMantle, Log, TEXT("Asset store: budget %.1f GB (was %.1f GB): drive free %.1f GB, stored %.1f GB, place needs %.1f GB, player's size %s, keeps %.0f GB free"),
-				Gb(BudgetBytes), Gb(Before), Gb(FreeDiskBytes), Gb(StoredBytes), Gb(PlaceDemandBytes),
-				ChosenBudgetBytes > 0 ? *FString::Printf(TEXT("%.0f GB"), Gb(ChosenBudgetBytes)) : TEXT("automatic"),
-				Gb(Settings.MinFreeDiskBytes));
-		}
-		bOver = bEvict && StoredBytes > BudgetBytes;
-	}
-	if (DemandToSave >= 0)
-	{
-		FFileHelper::SaveStringToFile(LexToString(DemandToSave), *DemandPath);
 	}
 	if (bOver)
 	{
@@ -1789,10 +1840,19 @@ int64 FMantleAssetStore::EvictDownTo(const int64 TargetBytes, int32& OutFiles)
 	IPlatformFile& Files = MantleAssetStoreFiles();
 	for (const FMantleContentHash& Victim : Victims)
 	{
-		// One file per lock, so the game thread is never held behind a long run of deletes. A
+		if (Settings.BeforeEvictForTests)
+		{
+			Settings.BeforeEvictForTests(Victim);
+		}
+		// One file per FileLock, so a download waiting to be renamed is not held behind a long run of deletes. A
 		// download of the same hash that finished meanwhile is back in the index: keep its file.
-		FScopeLock Guard(&Lock);
-		if (!Index.Contains(Victim))
+		FScopeLock FileGuard(&FileLock);
+		bool bGone = false;
+		{
+			FScopeLock Guard(&Lock);
+			bGone = !Index.Contains(Victim);
+		}
+		if (bGone)
 		{
 			Files.DeleteFile(*PathFor(Victim));
 		}

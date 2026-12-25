@@ -126,4 +126,45 @@ bool FMantleAssetStorePumpDuringRenameTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleAssetStoreDownloadDuringEvictionTest,
+	"Mantle.Runtime.AssetStore.DownloadDuringAnEviction",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleAssetStoreDownloadDuringEvictionTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleAssetStoreRenameTestPrivate;
+
+	const TSharedRef<FInstantFetcher> Fetcher = MakeShared<FInstantFetcher>();
+	const FMantleStoredAssetRef Ref = Fetcher->Add(TEXT("test://evicted"), 2);
+	const TSharedRef<FGate> Gate = MakeShared<FGate>();
+	FMantleAssetStoreSettings Settings = MakeSettings();
+	Settings.BeforeEvictForTests = [Gate](const FMantleContentHash&) { Gate->Hold(); };
+	const TSharedRef<FMantleAssetStore> Store = FMantleAssetStore::Create(Settings, Fetcher);
+
+	Store->Request(Ref, EMantleAssetLoad::PathOnly, FMantleAssetDone());
+	TestTrue(TEXT("first stored"), Store->WaitUntilIdle(30.0f) && Store->Contains(Ref.Hash));
+
+	// The eviction has dropped the entry and not yet deleted the file when the same file is downloaded again.
+	Store->ClearUnused(nullptr);
+	if (!TestTrue(TEXT("the eviction is waiting"), WaitFor([&Gate]() { return Gate->bReached.load(); })))
+	{
+		return false;
+	}
+	TestFalse(TEXT("the entry is gone"), Store->Contains(Ref.Hash));
+	Store->Request(Ref, EMantleAssetLoad::PathOnly, FMantleAssetDone());
+	if (!TestTrue(TEXT("the second download is in the line"), WaitFor([&Store]() { return Queued(Store); })))
+	{
+		return false;
+	}
+	Store->Pump();
+	TestTrue(TEXT("stored again"), WaitFor([&Store, &Ref]() { return Store->Contains(Ref.Hash); }));
+
+	Gate->bOpen = true;
+	TestTrue(TEXT("finishes"), Store->WaitUntilIdle(30.0f));
+	TestTrue(TEXT("the entry survives"), Store->Contains(Ref.Hash));
+	TestTrue(TEXT("the file survives"), FPlatformFileManager::Get().GetPlatformFile().FileExists(*Store->PathFor(Ref.Hash)));
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS
