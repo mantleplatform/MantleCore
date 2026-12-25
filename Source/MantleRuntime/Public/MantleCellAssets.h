@@ -34,6 +34,9 @@ public:
 		return Pending.IsEmpty();
 	}
 
+	/** A hold that has stopped moving: says in the log what the waiting cells' assets are doing. Nothing where nothing counts them (tests). */
+	virtual void LogStall(TConstArrayView<int32> CellIndexes, TConstArrayView<FString> CellNames, int32 MaxLines) {}
+
 	/** Assets ever started for cells (the slow tick's line says how many each taken cell added). Zero where nothing counts them (tests). */
 	virtual int64 GetAssetsAsked() const { return 0; }
 
@@ -89,6 +92,16 @@ public:
 	}
 
 	virtual bool IsSettled(int32 CellIndex) override { return Set->IsHolderSettled(HolderOf(CellIndex)); }
+
+	virtual void LogStall(TConstArrayView<int32> CellIndexes, TConstArrayView<FString> CellNames, int32 MaxLines) override
+	{
+		TArray<TPair<int64, FString>> Holders;
+		for (int32 At = 0; At < CellIndexes.Num() && At < CellNames.Num(); ++At)
+		{
+			Holders.Emplace(HolderOf(CellIndexes[At]), CellNames[At]);
+		}
+		Set->LogStall(Holders, MaxLines);
+	}
 
 	virtual int64 GetAssetsAsked() const override { return Set->GetAssetsAsked(); }
 

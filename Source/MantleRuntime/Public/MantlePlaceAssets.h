@@ -489,6 +489,12 @@ public:
 	 */
 	bool IsHolderSettled(int64 Holder) const;
 
+	/**
+	 * For a hold that has stopped moving: one log line about the loader's queues, then one for each file the holders (with their cells' names) still wait for, MaxLines at
+	 * most, saying where it stands and what it waits for (MANTLE_STALL).
+	 */
+	void LogStall(TConstArrayView<TPair<int64, FString>> Holders, int32 MaxLines) const;
+
 	/** Needs IsHolderSettled has looked at, ever (tests: what a waiting holder costs). */
 	int64 GetSettleLookups() const { return SettleLookups; }
 

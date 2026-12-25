@@ -1398,6 +1398,13 @@ void FMantleCellStreamer::CheckHold()
 		return;
 	}
 	const double Now = FPlatformTime::Seconds();
+	// What a quiet hold waits for is logged at this many seconds of nothing arriving, and again if it gives up.
+	constexpr double StallLogSeconds = 20.0;
+	const double Quiet = Now - FMath::Max(HoldStartSeconds, LastProgressSeconds);
+	if (Quiet < StallLogSeconds)
+	{
+		bStallLogged = false;
+	}
 	if (IsHoldAreaBuilt())
 	{
 		SetHolding(false, TEXT("built"));
@@ -1407,9 +1414,53 @@ void FMantleCellStreamer::CheckHold()
 		const FAreaCount Area = CountHoldArea();
 		UE_LOG(LogMantle, Warning, TEXT("MANTLE_CELLS_HOLD gave up after %.0f s: nothing arrived for %.0f s with the area not built (%d of %d cells stand, %d pending): the player is let go"),
 			Now - HoldStartSeconds, Now - FMath::Max(HoldStartSeconds, LastProgressSeconds), Area.Done, Area.Cells, PendingCells.Num());
+		LogStall(Quiet);
 		bOwnGroundGaveUp = bOwnGroundGaveUp || HoldReason == TEXT("ground");
 		bJoinHoldGaveUp = bJoinHoldGaveUp || bJoinPending;
 		SetHolding(false, TEXT("timeout"));
+	}
+	else if (Quiet >= StallLogSeconds && !bStallLogged)
+	{
+		bStallLogged = true;
+		LogStall(Quiet);
+	}
+}
+
+void FMantleCellStreamer::LogStall(const double QuietSeconds) const
+{
+	constexpr int32 MaxFileLines = 20;
+	constexpr int32 MaxCellLines = 8;
+	int32 NotAsked = 0;
+	for (const int32 CellIndex : PendingCells)
+	{
+		NotAsked += !AssetCells.Contains(CellIndex) && !ReadyCells.Contains(CellIndex) && !LoadingCells.Contains(CellIndex) ? 1 : 0;
+	}
+	UE_LOG(LogMantle, Log, TEXT("MANTLE_STALL %s hold, %.0f s with nothing arriving: pending %d, reading their file %d, waiting for assets %d, ready to build %d, not asked %d"),
+		BuildsOnlySolids(Settings.Entities) ? TEXT("collision") : TEXT("picture"), QuietSeconds, PendingCells.Num(), LoadingCells.Num(), AssetCells.Num(), ReadyCells.Num(), NotAsked);
+	int32 CellLines = 0;
+	for (const int32 CellIndex : LoadingCells)
+	{
+		if (CellLines++ < MaxCellLines)
+		{
+			UE_LOG(LogMantle, Log, TEXT("MANTLE_STALL cell=%s: its file is being read"), *InfoOf(CellIndex).KeyString());
+		}
+	}
+	for (const int32 CellIndex : ReadyCells)
+	{
+		if (CellLines++ < MaxCellLines)
+		{
+			const FCell& Cell = Cells.FindChecked(CellIndex);
+			UE_LOG(LogMantle, Log, TEXT("MANTLE_STALL cell=%s: ready, built %d of %d entities"), *InfoOf(CellIndex).KeyString(), Cell.Cursor, Cell.Content.Entities.Num());
+		}
+	}
+	if (CellAssets.IsValid())
+	{
+		TArray<FString> Names;
+		for (const int32 CellIndex : AssetCells)
+		{
+			Names.Add(InfoOf(CellIndex).KeyString());
+		}
+		CellAssets->LogStall(AssetCells, Names, MaxFileLines);
 	}
 }
 
