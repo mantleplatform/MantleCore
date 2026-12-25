@@ -2298,7 +2298,11 @@ bool FMantleStreamedAssetsPartsUnpackApartTest::RunTest(const FString& Parameter
 	}
 	const int32 FileAt = Unpacks.IndexOfByKey(TEXT("mesh ") + FileIds[0]);
 	TestTrue(TEXT("the file was unpacked"), FileAt != INDEX_NONE);
-	TestTrue(TEXT("and most of the parts after it: it did not wait behind them"), PartsIn(FMath::Max(FileAt, 0)) > 150);
+	// Its own wait, not where it landed in the whole run: the unpacks that began between it joining the line and its turn. Parts were still queued when it began, or this proves nothing.
+	const int32 PartDecodes = FMantlePlaceAssetSettings().MaxConcurrentPartDecodes;
+	const int32 Ahead = Fixture.Assets->DescribeGround(3).Last.Times.Ahead;
+	TestTrue(FString::Printf(TEXT("the file waited at most one pump's parts (%d began ahead of it)"), Ahead), Ahead <= PartDecodes);
+	TestTrue(TEXT("and parts were still waiting when it began"), PartsIn(FMath::Max(FileAt, 0)) > PartDecodes);
 	TestTrue(TEXT("more than four parts unpack in a pump"), MostParts > 4);
 	TestTrue(TEXT("and no more than their own count"), MostParts <= FMantlePlaceAssetSettings().MaxConcurrentPartDecodes);
 	TestTrue(TEXT("the bodies are still made inside the build slice"), MostBuilds <= 1);
