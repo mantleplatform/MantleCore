@@ -13,7 +13,6 @@
 #include "MantlePlaceMaterial.h"
 #include "MantlePlaceTypes.h"
 
-#include "Algo/StableSort.h"
 #include "MantleRuntimeTextureBuilder.h"
 #include "MantleSoundReader.h"
 #include "MantleStaticMeshReader.h"
@@ -352,11 +351,21 @@ namespace MantleAssetTiers
 	/** A holder of a streamer's slot (FMantlePlaceCellAssets: slot << 32 | cell): Last for a far set, Urgent for a slot in UrgentSlots, else Normal. Pure. */
 	MANTLERUNTIME_API uint8 TierOfHolder(int64 Holder, const TSet<int32>& UrgentSlots);
 
-	/** A queue put in tier order, soonest first, first asked first within a tier (a stable sort by TierOf). */
+	/** A queue put in tier order, soonest first, first asked first within a tier. TierOf is asked once per item (it is not cheap, and a sort asks it at every comparison). */
 	template <typename T, typename FTierOf>
 	void OrderByTier(TArray<T>& Queue, FTierOf TierOf)
 	{
-		Algo::StableSortBy(Queue, TierOf);
+		TArray<T> Tiers[Last + 1];
+		for (T& Item : Queue)
+		{
+			const uint8 Tier = FMath::Min<uint8>(TierOf(Item), Last);
+			Tiers[Tier].Add(MoveTemp(Item));
+		}
+		Queue.Reset();
+		for (TArray<T>& Tier : Tiers)
+		{
+			Queue.Append(MoveTemp(Tier));
+		}
 	}
 }
 

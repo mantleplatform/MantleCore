@@ -2,7 +2,6 @@
 #include "MantlePlaceAssets.h"
 #include "MantleFrameMarks.h"
 
-#include "Algo/StableSort.h"
 #include "MantleMemoryTags.h"
 
 #include "Async/TaskGraphInterfaces.h"

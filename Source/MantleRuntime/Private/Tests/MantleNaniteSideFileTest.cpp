@@ -1,6 +1,7 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleCellAssets.h"
 #include "MantleCookedPacking.h"
+#include "Algo/StableSort.h"
 #include "Async/TaskGraphInterfaces.h"
 #include "Components/SceneCaptureComponent2D.h"
 #include "Components/StaticMeshComponent.h"
@@ -1518,6 +1519,24 @@ bool FMantleStreamedAssetsFetchTiersTest::RunTest(const FString& Parameters)
 		Asked.Add(Item.Key);
 	}
 	TestTrue(TEXT("urgent 2 and 5, normal 1 and 3, last 0 and 4"), Asked == TArray<int32>({ 2, 5, 1, 3, 0, 4 }));
+
+	// A long line: the same order a stable sort by tier gives, with each item's tier asked exactly once.
+	FRandomStream Random(20261225);
+	TArray<TPair<int32, uint8>> Long;
+	for (int32 Index = 0; Index < 4000; ++Index)
+	{
+		Long.Emplace(Index, static_cast<uint8>(Random.RandRange(MantleAssetTiers::Urgent, MantleAssetTiers::Last)));
+	}
+	TArray<TPair<int32, uint8>> Sorted = Long;
+	Algo::StableSortBy(Sorted, [](const TPair<int32, uint8>& Item) { return Item.Value; });
+	int32 TierAsks = 0;
+	MantleAssetTiers::OrderByTier(Long, [&TierAsks](const TPair<int32, uint8>& Item)
+	{
+		++TierAsks;
+		return Item.Value;
+	});
+	TestTrue(TEXT("a long line: the order of a stable sort by tier"), Long == Sorted);
+	TestEqual(TEXT("a long line: each item's tier asked exactly once"), TierAsks, Long.Num());
 
 	// The set itself, one download at a time: a far set asks for B first, a picture cell for F, then the collision cell for A. A (with its Nanite file) is fetched first,
 	// then F, then B: a join's far ask never queues ahead of the near cells.
