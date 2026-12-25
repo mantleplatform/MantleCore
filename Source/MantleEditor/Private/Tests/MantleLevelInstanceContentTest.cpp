@@ -1,23 +1,32 @@
 // Copyright Joshua Eger. All Rights Reserved.
+#include "MantleBrushBake.h"
 #include "MantleCoverage.h"
 #include "MantleExportedEntities.h"
 #include "MantlePlaceExporter.h"
 #include "MantlePlaceValidator.h"
 #include "MantlePlaceWorldPartition.h"
 
+#include "Builders/CubeBuilder.h"
+#include "Camera/CameraComponent.h"
+#include "Components/BrushComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/TextRenderComponent.h"
+#include "Engine/Brush.h"
+#include "Engine/Polys.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/TextRenderActor.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "HAL/FileManager.h"
 #include "LevelInstance/LevelInstanceActor.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "Model.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
 
@@ -132,7 +141,63 @@ namespace MantleLevelInstanceContentTestPrivate
 		return Crates;
 	}
 
-	/** One of each kind of content the exporter asks the flag about, and a mesh actor, which it never lost. */
+	ATextRenderActor* SpawnSign(UWorld* World, const TCHAR* Label, const TCHAR* Text, const double Y)
+	{
+		ATextRenderActor* Sign = World->SpawnActor<ATextRenderActor>(FVector(0.0, Y, 0.0), FRotator::ZeroRotator);
+		if (Sign)
+		{
+			Sign->SetActorLabel(Label);
+			Sign->GetTextRender()->SetText(FText::FromString(Text));
+		}
+		return Sign;
+	}
+
+	/** Gives a brush the shape of a cube, as the editor's builder brush has. */
+	void ShapeBrush(UWorld* World, ABrush* Brush, const EBrushType Type)
+	{
+		if (!Brush->Brush)
+		{
+			Brush->Brush = NewObject<UModel>(Brush, NAME_None, RF_Transactional);
+			Brush->Brush->Initialize(Brush, /*InRootOutside*/ true);
+			Brush->GetBrushComponent()->Brush = Brush->Brush;
+		}
+		Brush->BrushType = Type;
+		UCubeBuilder* Builder = NewObject<UCubeBuilder>();
+		Builder->X = Builder->Y = Builder->Z = 256.0f;
+		Builder->Build(World, Brush);
+	}
+
+	/** What a level holds that a player never meets: its builder brush, a copy of one, a camera's editor mesh, PCG's debug output, and texts with nothing to read. */
+	void BuildEditorOnlyThings(UWorld* World)
+	{
+		if (ABrush* Builder = World->GetDefaultBrush())
+		{
+			ShapeBrush(World, Builder, Brush_Default);
+		}
+		if (ABrush* Copied = World->SpawnActor<ABrush>())
+		{
+			Copied->SetActorLabel(TEXT("Copied builder brush"));
+			ShapeBrush(World, Copied, Brush_Default);
+		}
+		if (AActor* Rig = World->SpawnActor<AActor>())
+		{
+			Rig->SetActorLabel(TEXT("Rig"));
+			AddInstanceSubobject<USceneComponent>(Rig, TEXT("DefaultSceneRoot"));
+			AddInstanceSubobject<UStaticMeshComponent>(Rig, TEXT("Tripod"))->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, ConePath));
+			AddInstanceSubobject<UCameraComponent>(Rig, TEXT("Camera"));
+		}
+		if (UInstancedStaticMeshComponent* Debug = SpawnCrates(World, TEXT("Debug"), ConePath, 9))
+		{
+			Debug->ComponentTags.Add(TEXT("PCG Generated Debug Component"));
+		}
+		SpawnSign(World, TEXT("Blank sign"), TEXT("   "), 3000.0);
+		if (ATextRenderActor* Hidden = SpawnSign(World, TEXT("Hidden sign"), TEXT("Closed"), 4000.0))
+		{
+			Hidden->GetTextRender()->SetHiddenInGame(true);
+		}
+	}
+
+	/** One of each kind of content the exporter asks the flag about, a mesh actor, which it never lost, and what must stay out. */
 	void BuildDistrict(UWorld* World)
 	{
 		SpawnCrates(World, TEXT("Crates"), CubePath, CrateCount);
@@ -150,10 +215,23 @@ namespace MantleLevelInstanceContentTestPrivate
 			AddInstanceSubobject<UStaticMeshComponent>(Stall, TEXT("Roof"))->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, ConePath));
 			AddInstanceSubobject<UPointLightComponent>(Stall, TEXT("Lamp"));
 		}
-		if (ATextRenderActor* Sign = World->SpawnActor<ATextRenderActor>(FVector(0.0, 2000.0, 0.0), FRotator::ZeroRotator))
+		SpawnSign(World, TEXT("Sign"), TEXT("Warehouse 9"), 2000.0);
+		BuildEditorOnlyThings(World);
+	}
+
+	/** The names the coverage report gives Outcome in Category, with their reasons. */
+	TArray<FString> Reasons(const FMantleExportResult& Result, const FString& Category, const EMantleCoverageOutcome Outcome)
+	{
+		TArray<FString> Out;
+		if (const FMantleCoverageCategory* Found = Result.Coverage.Find(Category))
 		{
-			Sign->SetActorLabel(TEXT("Sign"));
+			for (const FMantleCoverageExample& Example : Found->Get(Outcome).Examples)
+			{
+				Out.Add(Example.Name + TEXT(": ") + Example.Detail);
+			}
 		}
+		Out.Sort();
+		return Out;
 	}
 
 	TMap<EMantleEntityType, int32> CountTypes(const FMantleExportResult& Result)
@@ -218,6 +296,7 @@ bool FMantleLevelInstanceContentTest::RunTest(const FString& Parameters)
 	}
 
 	// The premise: the engine marked the crates transient, and they are still part of the level. If this fails the engine changed.
+	// The debug output beside them is not a source.
 	const TArray<UInstancedStaticMeshComponent*> Sources = FMantlePlaceExporter::CollectInstanceSources(City.World);
 	if (TestEqual(TEXT("the crates' component is a source"), Sources.Num(), 1))
 	{
@@ -238,6 +317,47 @@ bool FMantleLevelInstanceContentTest::RunTest(const FString& Parameters)
 		TestEqual(*FString::Printf(TEXT("as many entities of type %d"), static_cast<int32>(Pair.Key)), Types.FindRef(Pair.Key), Pair.Value);
 	}
 	TestEqual(TEXT("as many errors"), Result.Errors.Num(), Expected.Errors.Num());
+
+	// Text: the sign publishes once; the blank and the hidden one are left out, for the reason they are in the open level.
+	TestEqual(TEXT("one text"), Types.FindRef(EMantleEntityType::Text), 1);
+	const TArray<FString> DroppedTexts = Reasons(Result, MantleCoverageCategory::Text, EMantleCoverageOutcome::Dropped);
+	TestEqual(TEXT("two texts are left out"), DroppedTexts.Num(), 2);
+	TestTrue(TEXT("for the open level's reasons"), DroppedTexts == Reasons(Expected, MantleCoverageCategory::Text, EMantleCoverageOutcome::Dropped));
+
+	// No builder brush becomes a mesh, the level's own or the copy.
+	int32 Brushes = 0;
+	for (TActorIterator<ABrush> It(City.World); It; ++It)
+	{
+		++Brushes;
+		TestFalse(*FString::Printf(TEXT("%s is not baked"), *It->GetActorLabel()), FMantleBrushBake::IsBakeSource(*It));
+	}
+	TestTrue(TEXT("the Level Instance brought its builder brush and the copy"), Brushes >= 3);
+
+	// What is made in the loaded Level Instance and never saved (a preview, a tool's output) stays out, and leaves the rest as it was.
+	AActor* Stall = nullptr;
+	for (TActorIterator<AActor> It(City.World); It; ++It)
+	{
+		Stall = It->GetActorLabel() == TEXT("Stall") ? *It : Stall;
+	}
+	if (TestNotNull(TEXT("the stall is in the city"), Stall))
+	{
+		UStaticMeshComponent* Preview = NewObject<UStaticMeshComponent>(Stall, TEXT("Preview"), RF_Transient);
+		Preview->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, ConePath));
+		Preview->SetupAttachment(Stall->GetRootComponent());
+		Preview->RegisterComponent();
+		UInstancedStaticMeshComponent* PreviewCrates = NewObject<UInstancedStaticMeshComponent>(Stall, TEXT("PreviewCrates"), RF_Transient);
+		PreviewCrates->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, ConePath));
+		PreviewCrates->SetupAttachment(Stall->GetRootComponent());
+		PreviewCrates->RegisterComponent();
+		PreviewCrates->AddInstance(FTransform::Identity);
+		PreviewCrates->AddInstance(FTransform(FVector(300.0, 0.0, 0.0)));
+		TestTrue(TEXT("a preview mesh there is temporary"), FMantlePlaceExporter::IsTemporary(Preview));
+
+		const FMantleExportResult WithPreview = FMantlePlaceExporter::Export(City.World, FMantleExportOptions());
+		TestTrue(TEXT("the same entities publish"), CountTypes(WithPreview).OrderIndependentCompareEqual(Types));
+		TestEqual(TEXT("and the same crates"), CountInstances(WithPreview), static_cast<int64>(CrateCount));
+		TestEqual(TEXT("and the preview's two copies are counted as left out"), WithPreview.InstancesLeftOut, static_cast<int64>(2));
+	}
 
 	FMantlePlaceWorldPartition::ReleaseLoaded(City.World, Loaded);
 	return true;

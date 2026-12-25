@@ -725,8 +725,8 @@ public:
 
 	/**
 	 * Whether Object (an actor or a component) is not part of the saved level: a preview, runtime generation, what the engine spawns
-	 * itself. Ask this, never RF_Transient alone: Unreal sets that flag on everything inside a loaded Level Instance, saved or not. The one
-	 * thing it cannot tell is an object a tool spawned as transient into a Level Instance before the flag was set, which reads as saved.
+	 * itself. Ask this, never RF_Transient alone: Unreal sets that flag on everything inside a loaded Level Instance, saved or not. There,
+	 * what the level's file held, what a class always has and what a construction script made count as saved, and nothing else.
 	 */
 	static bool IsTemporary(const UObject* Object);
 

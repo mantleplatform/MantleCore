@@ -500,6 +500,11 @@ bool FMantleBrushBake::IsBakeSource(const ABrush* Brush)
 	{
 		return false;
 	}
+	// A builder brush neither adds nor cuts: every level has one, a Level Instance's too, and a copied one is no longer where the check above looks.
+	if (Brush->BrushType == Brush_Default)
+	{
+		return false;
+	}
 	const UWorld* World = Brush->GetWorld();
 	if (!World || World->GetDefaultBrush() == Brush || !Brush->GetLevel())
 	{

@@ -75,6 +75,7 @@
 #include "Camera/CameraActor.h"
 #include "Components/ArrowComponent.h"
 #include "Components/AudioComponent.h"
+#include "Components/ChildActorComponent.h"
 #include "Components/BillboardComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/DecalComponent.h"
@@ -2048,7 +2049,7 @@ bool FMantlePlaceExporter::DescribeUnpublishedContent(const AActor* Actor, FStri
 	if (const ABrush* Brush = Cast<ABrush>(Actor))
 	{
 		// The builder brush is the editor's own tool, present in every level.
-		if (FActorEditorUtils::IsABuilderBrush(Brush) || (Brush->GetWorld() && Brush->GetWorld()->GetDefaultBrush() == Brush))
+		if (FActorEditorUtils::IsABuilderBrush(Brush) || (Brush->GetWorld() && Brush->GetWorld()->GetDefaultBrush() == Brush) || Brush->BrushType == Brush_Default)
 		{
 			return false;
 		}
@@ -4729,25 +4730,36 @@ bool FMantlePlaceExporter::IsTemporary(const UObject* Object)
 		return false;
 	}
 #if WITH_EDITOR
-	const AActor* Actor = Cast<AActor>(Object);
-	if (!Actor)
-	{
-		const UActorComponent* Component = Cast<UActorComponent>(Object);
-		Actor = Component ? Component->GetOwner() : nullptr;
-	}
+	const UActorComponent* Component = Cast<UActorComponent>(Object);
+	const AActor* Actor = Component ? Component->GetOwner() : Cast<AActor>(Object);
 	// Unreal sets the flag on everything in a Level Instance once it is loaded in the editor (ULevelStreamingLevelInstance::OnCurrentStateChanged),
 	// so there it says nothing about the object. One open for editing is not marked, so its flags still mean what they say.
-	if (Actor && Actor->GetLevelInstanceType() == ELevelInstanceType::LevelInstance)
+	if (!Actor || Actor->GetLevelInstanceType() != ELevelInstanceType::LevelInstance)
 	{
-		// What is temporary whatever level it is in: a transient class (the engine's own Level Instance pivot actor), a component its
-		// class makes as transient, and the grass a landscape grows (made again on every load; FMantleTerrainGrassExport publishes its settings).
-		const UObject* Archetype = Object->GetArchetype();
-		return Object->GetClass()->HasAnyClassFlags(CLASS_Transient)
-			|| (Archetype && Archetype->HasAnyFlags(RF_Transient))
-			|| IsOrDerivesFromClassNamed(Object->GetClass(), TEXT("GrassInstancedStaticMeshComponent"));
+		return true;
 	}
-#endif
+	// A transient class, or a component its class makes as transient, is temporary whatever level it is in.
+	const UObject* Archetype = Object->GetArchetype();
+	if (Object->GetClass()->HasAnyClassFlags(CLASS_Transient) || (Archetype && Archetype->HasAnyFlags(RF_Transient)))
+	{
+		return true;
+	}
+	// What the level's file held, and a part its actor's class always has.
+	if (Object->HasAnyFlags(RF_WasLoaded | RF_DefaultSubObject))
+	{
+		return false;
+	}
+	// Made since the level loaded. Construction scripts make their components again on every load, and a Child Actor Component its
+	// actor: those are the level's. Anything else is a preview, a tool's or the engine's own (a landscape's grass).
+	if (Component)
+	{
+		return !Component->IsCreatedByConstructionScript();
+	}
+	const UChildActorComponent* Parent = Actor->GetParentComponent();
+	return !Parent || IsTemporary(Parent);
+#else
 	return true;
+#endif
 }
 
 EMantleInstanceSourceResult FMantlePlaceExporter::ClassifyInstanceSource(const UInstancedStaticMeshComponent* Component)
@@ -4771,6 +4783,13 @@ EMantleInstanceSourceResult FMantlePlaceExporter::ClassifyInstanceSource(const U
 	{
 		return EResult::NothingToPublish;
 	}
+#if WITH_EDITORONLY_DATA
+	// The editor's own drawing of something else, never content.
+	if (Component->IsVisualizationComponent())
+	{
+		return EResult::NothingToPublish;
+	}
+#endif
 	if (Component->IsEditorOnly())
 	{
 		return EResult::EditorOnly;
