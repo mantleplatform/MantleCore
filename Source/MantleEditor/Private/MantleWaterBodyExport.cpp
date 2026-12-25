@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleWaterBodyExport.h"
+#include "MantleMeshBounds.h"
 
 #include "MantleCoverage.h"
 #include "MantlePlaceAssets.h"
@@ -911,7 +912,7 @@ bool FMantleWaterBodyExport::ReadFlatWaterMesh(const AActor* Actor, FTransform& 
 	}
 
 	// The footprint in the mesh's yaw frame (the rotation a pond is placed with), and the height in the world.
-	const FBox Local = Mesh->GetBoundingBox();
+	const FBox Local = FMantleMeshBounds::Of(Mesh).GetBox();
 	if (!Local.IsValid)
 	{
 		return false;

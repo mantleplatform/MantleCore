@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantlePlaceExporter.h"
+#include "MantleMeshBounds.h"
 #include "MantleActorDecompose.h"
 #include "MantleBlockingVolumeExport.h"
 #include "MantleMirrorBake.h"
@@ -988,7 +989,7 @@ namespace
 		FMantleDrawDistance::Apply(FMantleDrawDistance::ReadComponent(Component, FMantleSlotSplit::WholeOf(Mesh)), FMantleTargetFeatures::Current(), Props);
 		if (Mesh && !Props.Mesh.IsEmpty() && !Uploads.MeshBounds.Contains(Props.Mesh))
 		{
-			Uploads.MeshBounds.Add(Props.Mesh, Mesh->GetBounds().GetBox());
+			Uploads.MeshBounds.Add(Props.Mesh, FMantleMeshBounds::Of(Mesh).GetBox());
 		}
 	}
 

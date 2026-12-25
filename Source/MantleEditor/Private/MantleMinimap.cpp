@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleMinimap.h"
+#include "MantleMeshBounds.h"
 #include "MantlePlaceAssetConverter.h"
 #include "MantlePlaceAssets.h"
 #include "MantlePlaceExporter.h"
@@ -54,7 +55,7 @@ namespace MantleMinimapPrivate
 		{
 			return false;
 		}
-		const FBox Box = Component->Bounds.GetBox();
+		const FBox Box = FMantleMeshBounds::WorldBox(Component, Component->Bounds.GetBox());
 		return Box.IsValid != 0 && Box.GetExtent().GetMax() <= MaxPieceHalfExtentCm;
 	}
 
@@ -450,7 +451,7 @@ FBox FMantleMinimap::Area(UWorld* World)
 		{
 			if (IsDrawnMesh(Component))
 			{
-				const FBox Box = Component->Bounds.GetBox();
+				const FBox Box = FMantleMeshBounds::WorldBox(Component, Component->Bounds.GetBox());
 				Everything += Box;
 				if (Collides(Component))
 				{

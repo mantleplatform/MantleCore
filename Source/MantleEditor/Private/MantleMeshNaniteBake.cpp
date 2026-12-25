@@ -705,6 +705,20 @@ bool FMantleMeshNaniteBake::Bake(const UStaticMesh* Mesh, const TConstArrayView<
 	}
 	Copy->SetFlags(RF_Transient);
 	FStaticMeshCompilingManager::Get().FinishCompilation({ Copy });
+	// A mesh made with Unreal's fast build option (FMantleMeshBounds) keeps it, and its copy with it; a fast build makes no Nanite data.
+	// The copy alone is built the normal way, from what the fast build draws: the mesh's own normals and tangents, at no build scale.
+	if (Copy->bDoFastBuild)
+	{
+		Copy->bDoFastBuild = false;
+		for (int32 Lod = 0; Lod < Copy->GetNumSourceModels(); ++Lod)
+		{
+			FMeshBuildSettings& Build = Copy->GetSourceModel(Lod).BuildSettings;
+			Build.bRecomputeNormals = false;
+			Build.bRecomputeTangents = false;
+			Build.bGenerateLightmapUVs = false;
+			Build.BuildScale3D = FVector::OneVector;
+		}
+	}
 
 	bool bWritten = false;
 	if (ConformToPublished(Copy, PublishedSlots, OutReason, &bRetryable))
