@@ -248,7 +248,8 @@ namespace MantleCoverageSurveyPrivate
 
 			if (FMantleEnvironmentExport::IsInsideLevelInstance(Actor))
 			{
-				Coverage.Add(Actor->IsA(AExponentialHeightFog::StaticClass()) ? Cat::Fog : Cat::Sky, EOutcome::Dropped, Label,
+				Coverage.Add(Actor->IsA(AExponentialHeightFog::StaticClass()) ? Cat::Fog : Actor->IsA(APostProcessVolume::StaticClass()) ? Cat::PostProcess : Cat::Sky,
+					EOutcome::Dropped, Label,
 					TEXT("left out: it is inside a Level Instance, and only the open level's own sky, fog and post process set the look of the place."));
 				continue;
 			}

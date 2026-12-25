@@ -1993,6 +1993,12 @@ bool FMantlePlaceExporter::DescribeUnpublishedContent(const AActor* Actor, FStri
 		{
 			return false;
 		}
+		if (FMantleEnvironmentExport::IsInsideLevelInstance(Actor))
+		{
+			OutWhat = TEXT("is a Post Process Volume inside a Level Instance, which is left out: only the open level's own set the look of the place.");
+			OutRemedy = TEXT("Nothing to change. To choose a look on purpose, set Exposure, Saturation, Bloom or Color Tint in Mantle Place Settings.");
+			return true;
+		}
 		OutWhat = TEXT("is a Post Process Volume: Mantle's own post-process is used, so the volume's saturation, bloom and white balance are left out, and its exposure too unless the place is indoor or a sealed level.");
 		OutRemedy = TEXT("Nothing to change: the export reports what it leaves out. To choose a look on purpose, set Exposure, Saturation, Bloom or Color Tint in Mantle Place Settings.");
 		return true;

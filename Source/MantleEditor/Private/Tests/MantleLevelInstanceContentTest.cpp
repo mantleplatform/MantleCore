@@ -9,13 +9,20 @@
 #include "Builders/CubeBuilder.h"
 #include "Camera/CameraComponent.h"
 #include "Components/BrushComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/SceneComponent.h"
+#include "Components/SkyAtmosphereComponent.h"
+#include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
+#include "Dom/JsonObject.h"
 #include "Engine/Brush.h"
+#include "Engine/ExponentialHeightFog.h"
 #include "Engine/Polys.h"
+#include "Engine/PostProcessVolume.h"
+#include "Engine/SkyLight.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/TextRenderActor.h"
@@ -26,7 +33,11 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 #include "Model.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
 
@@ -67,6 +78,35 @@ namespace MantleLevelInstanceContentTestPrivate
 			}
 		}
 	};
+
+	/** Check's findings about the level's actors, without those about the Level Instance actor itself, in an order that can be compared. */
+	TArray<FString> CheckFindings(UWorld* World, const AActor* Wrapper = nullptr)
+	{
+		TArray<FString> Out;
+		for (const FMantleValidationIssue& Issue : FMantlePlaceValidator::Validate(World).Issues)
+		{
+			if (!Wrapper || Issue.Actor != Wrapper->GetActorLabel())
+			{
+				Out.Add(FString::Printf(TEXT("%s | %s | %s"), Issue.Severity == EMantleIssueSeverity::Error ? TEXT("error") : TEXT("warning"), *Issue.Actor, *Issue.Problem));
+			}
+		}
+		Out.Sort();
+		return Out;
+	}
+
+	/** The place file's settings, the look of the place among them, as text. */
+	FString SettingsOf(const FMantleExportResult& Result)
+	{
+		TSharedPtr<FJsonObject> Root;
+		const TSharedPtr<FJsonObject>* Settings = nullptr;
+		FString Out;
+		if (FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(FMantlePlaceExporter::ToJson(Result.Place)), Root) && Root
+			&& Root->TryGetObjectField(TEXT("settings"), Settings))
+		{
+			FJsonSerializer::Serialize(Settings->ToSharedRef(), TJsonWriterFactory<>::Create(&Out));
+		}
+		return Out;
+	}
 
 	/** The level file a Level Instance reads, deleted with the object. */
 	struct FSavedLevel
@@ -185,6 +225,9 @@ namespace MantleLevelInstanceContentTestPrivate
 			AddInstanceSubobject<USceneComponent>(Rig, TEXT("DefaultSceneRoot"));
 			AddInstanceSubobject<UStaticMeshComponent>(Rig, TEXT("Tripod"))->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, ConePath));
 			AddInstanceSubobject<UCameraComponent>(Rig, TEXT("Camera"));
+			UStaticMeshComponent* Guide = AddInstanceSubobject<UStaticMeshComponent>(Rig, TEXT("Guide"));
+			Guide->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, CubePath));
+			Guide->bIsEditorOnly = true;
 		}
 		if (UInstancedStaticMeshComponent* Debug = SpawnCrates(World, TEXT("Debug"), ConePath, 9))
 		{
@@ -318,6 +361,16 @@ bool FMantleLevelInstanceContentTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("as many errors"), Result.Errors.Num(), Expected.Errors.Num());
 
+	// Check says the same about the actors as in the open level: no new warnings for a place made of many Level Instances.
+	Placed->SetActorLabel(TEXT("Placed district"));
+	const TArray<FString> OpenFindings = CheckFindings(Open.World);
+	const TArray<FString> Findings = CheckFindings(City.World, Placed);
+	if (!TestTrue(TEXT("Check finds the same"), Findings == OpenFindings))
+	{
+		AddInfo(TEXT("open level:\n") + FString::Join(OpenFindings, TEXT("\n")));
+		AddInfo(TEXT("Level Instance:\n") + FString::Join(Findings, TEXT("\n")));
+	}
+
 	// Text: the sign publishes once; the blank and the hidden one are left out, for the reason they are in the open level.
 	TestEqual(TEXT("one text"), Types.FindRef(EMantleEntityType::Text), 1);
 	const TArray<FString> DroppedTexts = Reasons(Result, MantleCoverageCategory::Text, EMantleCoverageOutcome::Dropped);
@@ -341,6 +394,16 @@ bool FMantleLevelInstanceContentTest::RunTest(const FString& Parameters)
 	}
 	if (TestNotNull(TEXT("the stall is in the city"), Stall))
 	{
+		// A component its class makes as transient is temporary though the level's file held its actor: stood in for by the class default's flag.
+		if (const UPointLightComponent* Lamp = Stall->FindComponentByClass<UPointLightComponent>(); TestNotNull(TEXT("the stall's lamp"), Lamp))
+		{
+			TestFalse(TEXT("the lamp is part of the level"), FMantlePlaceExporter::IsTemporary(Lamp));
+			UObject* Archetype = Lamp->GetArchetype();
+			Archetype->SetFlags(RF_Transient);
+			ON_SCOPE_EXIT { Archetype->ClearFlags(RF_Transient); };
+			TestTrue(TEXT("one its class makes as transient is not"), FMantlePlaceExporter::IsTemporary(Lamp));
+		}
+
 		UStaticMeshComponent* Preview = NewObject<UStaticMeshComponent>(Stall, TEXT("Preview"), RF_Transient);
 		Preview->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, ConePath));
 		Preview->SetupAttachment(Stall->GetRootComponent());
@@ -358,6 +421,68 @@ bool FMantleLevelInstanceContentTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("and the same crates"), CountInstances(WithPreview), static_cast<int64>(CrateCount));
 		TestEqual(TEXT("and the preview's two copies are counted as left out"), WithPreview.InstancesLeftOut, static_cast<int64>(2));
 	}
+
+	FMantlePlaceWorldPartition::ReleaseLoaded(City.World, Loaded);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleLevelInstanceLookTest,
+	"Mantle.Editor.LevelInstanceContent.ItsSkyDoesNotSetTheLook",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleLevelInstanceLookTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleLevelInstanceContentTestPrivate;
+
+	FSavedLevel District;
+	const bool bSaved = District.Save([](UWorld* World)
+	{
+		SpawnCrates(World, TEXT("Crates"), CubePath, CrateCount);
+		if (ASkyAtmosphere* Sky = World->SpawnActor<ASkyAtmosphere>())
+		{
+			Sky->SetActorLabel(TEXT("District sky"));
+		}
+		if (ASkyLight* SkyLight = World->SpawnActor<ASkyLight>())
+		{
+			SkyLight->SetActorLabel(TEXT("District sky light"));
+			SkyLight->GetLightComponent()->Intensity = 7.0f;
+		}
+		if (AExponentialHeightFog* Fog = World->SpawnActor<AExponentialHeightFog>())
+		{
+			Fog->SetActorLabel(TEXT("District fog"));
+			Fog->GetComponent()->FogDensity = 0.5f;
+		}
+		if (APostProcessVolume* Grade = World->SpawnActor<APostProcessVolume>())
+		{
+			Grade->SetActorLabel(TEXT("District grade"));
+			Grade->bUnbound = true;
+			Grade->Settings.bOverride_BloomIntensity = true;
+			Grade->Settings.BloomIntensity = 5.0f;
+		}
+	});
+	FTestWorld City;
+	ALevelInstance* Placed = City.World ? City.World->SpawnActor<ALevelInstance>() : nullptr;
+	if (!TestTrue(TEXT("the district level saved"), bSaved) || !TestNotNull(TEXT("the Level Instance was placed"), Placed)
+		|| !TestTrue(TEXT("and takes the level"), Placed->SetWorldAsset(District.Asset())))
+	{
+		return false;
+	}
+	const FString Before = SettingsOf(FMantlePlaceExporter::Export(City.World, FMantleExportOptions()));
+	FMantlePlaceWorldPartition::FLoadResult Loaded;
+	FMantlePlaceWorldPartition::LoadLevelInstances(City.World, Loaded);
+	if (!TestEqual(TEXT("Publish loads it"), Loaded.LevelInstances.Num(), 1))
+	{
+		return false;
+	}
+	const FMantleExportResult Result = FMantlePlaceExporter::Export(City.World, FMantleExportOptions());
+	TestEqual(TEXT("the level is read: its crates publish"), CountInstances(Result), static_cast<int64>(CrateCount));
+	TestFalse(TEXT("the place has settings to compare"), Before.IsEmpty());
+	TestEqual(TEXT("and the look of the place is as it was without it"), SettingsOf(Result), Before);
+	TestEqual(TEXT("its sky and sky light are named as left out"),
+		Reasons(Result, MantleCoverageCategory::Sky, EMantleCoverageOutcome::Dropped).FilterByPredicate([](const FString& Line) { return Line.StartsWith(TEXT("District sky")); }).Num(), 2);
+	TestEqual(TEXT("its fog is"), Result.Coverage.Count(MantleCoverageCategory::Fog, EMantleCoverageOutcome::Dropped), static_cast<int64>(1));
+	TestEqual(TEXT("and its post process"), Result.Coverage.Count(MantleCoverageCategory::PostProcess, EMantleCoverageOutcome::Dropped), static_cast<int64>(1));
 
 	FMantlePlaceWorldPartition::ReleaseLoaded(City.World, Loaded);
 	return true;
