@@ -77,10 +77,13 @@ void FMantlePlaceAssets::HastenRecord(FRecord& Record, const uint8 Tier)
 		return;
 	}
 	Record.Tier = Tier;
-	if (Record.Build.IsSet() || Record.SolidBuild.IsSet())
+	if (Record.Build.IsSet())
 	{
-		// Its build may be queued: StartFetches puts the queue back in order.
-		bFetchOrderStale = true;
+		PromoteQueued(Record.Build.GetValue(), Tier);
+	}
+	if (Record.SolidBuild.IsSet())
+	{
+		PromoteQueued(Record.SolidBuild.GetValue(), Tier);
 	}
 	// A mesh is built with its Nanite and Lumen data, and a material with its textures: what it waits for comes as soon as it does.
 	if (Record.Kind == EAssetKind::Mesh)
@@ -111,8 +114,30 @@ void FMantlePlaceAssets::HastenRecord(FRecord& Record, const uint8 Tier)
 	}
 }
 
+void FMantlePlaceAssets::AddToFetchLine(const FBuildKey& Key)
+{
+	const uint8 Tier = FMath::Min<uint8>(TierOfBuild(Key), MantleAssetTiers::Last);
+	if (FBuild* Build = Builds.Find(Key))
+	{
+		Build->LineTier = Tier;
+	}
+	FetchLines[Tier].Add(Key);
+}
+
+void FMantlePlaceAssets::PromoteQueued(const FBuildKey& Key, const uint8 Tier)
+{
+	FBuild* Build = Builds.Find(Key);
+	if (!Build || Build->State != EBuildState::Queued || Key.Kind == EAssetKind::Sound || Tier >= Build->LineTier)
+	{
+		return;
+	}
+	Build->LineTier = Tier;
+	FetchLines[Tier].Add(Key);
+}
+
 uint8 FMantlePlaceAssets::TierOfBuild(const FBuildKey& Key) const
 {
+	++TierLookups;
 	const FBuild* Build = Builds.Find(Key);
 	if (!Build)
 	{
@@ -735,7 +760,11 @@ void FMantlePlaceAssets::EraseBuild(const FBuildKey& Key)
 	Build->NaniteRootPages = 0;
 	HeldTextureBytes -= Build->TextureBytes;
 	Build->TextureBytes = 0;
-	FetchQueue.RemoveSingle(Key);
+	for (TArray<FBuildKey>& Line : FetchLines)
+	{
+		// Every entry: one that moved up left an old one behind.
+		Line.Remove(Key);
+	}
 	SoundFetchQueue.RemoveSingle(Key);
 	DecodeQueue.RemoveSingle(Key);
 	PartDecodeQueue.RemoveSingle(Key);
@@ -1495,4 +1524,207 @@ void FMantlePlaceAssets::ProcessPendingSolids()
 			}
 		}
 	}
+}
+
+// What a loading hold that has stopped moving is waiting for: a few log lines, written only then (FMantleCellStreamer::LogStall).
+
+void FMantlePlaceAssets::LogStall(TConstArrayView<TPair<int64, FString>> Holders, const int32 MaxLines) const
+{
+	const double Now = FPlatformTime::Seconds();
+	static const TCHAR* TierNames[] = { TEXT("urgent"), TEXT("normal"), TEXT("last") };
+
+	// The queues' lengths, and how many of their entries no longer count.
+	FString Lines;
+	for (int32 Tier = 0; Tier <= MantleAssetTiers::Last; ++Tier)
+	{
+		int32 Dead = 0;
+		for (const FBuildKey& Key : FetchLines[Tier])
+		{
+			const FBuild* Build = Builds.Find(Key);
+			Dead += !Build || Build->State != EBuildState::Queued || Build->LineTier != Tier ? 1 : 0;
+		}
+		Lines += FString::Printf(TEXT("%s %d (%d dead), "), TierNames[Tier], FetchLines[Tier].Num(), Dead);
+	}
+	const auto DeadIn = [this](const TArray<FBuildKey>& Line, const EBuildState State)
+	{
+		int32 Dead = 0;
+		for (const FBuildKey& Key : Line)
+		{
+			const FBuild* Build = Builds.Find(Key);
+			Dead += !Build || Build->State != State ? 1 : 0;
+		}
+		return Dead;
+	};
+	Lines += FString::Printf(TEXT("near %d+%d, unpack %d+%d near %d+%d, build %d (%d dead) near %d+%d, waiting %d (%d dead), sounds %d, to resolve %d"),
+		NearFetch[0].Num(), NearFetch[1].Num(), DecodeQueue.Num(), PartDecodeQueue.Num(), NearDecode[0].Num() + NearDecode[1].Num(), NearPartDecode[0].Num() + NearPartDecode[1].Num(),
+		BuildQueue.Num(), DeadIn(BuildQueue, EBuildState::Building), NearBuild[0].Num(), NearBuild[1].Num(), WaitingMaterials.Num(), DeadIn(WaitingMaterials, EBuildState::WaitingForTextures),
+		SoundFetchQueue.Num(), ResolveWaiting.Num());
+	UE_LOG(LogMantle, Log, TEXT("MANTLE_STALL loader: held %.0f of %.0f MB, in flight: downloads %d, unpacks %d+%d, resolves %d; drops waiting %d, solids waiting %d; lines: %s"),
+		PendingBuildBytes / 1048576.0, Settings.MaxPendingBuildBytes / 1048576.0, FetchesInFlight, DecodesInFlight, PartDecodesInFlight, ResolvesInFlight,
+		PendingDrops.Num(), PendingSolids.Num(), *Lines);
+
+	// Where a queued or waiting build is listed: by it only, a build in no line is never looked at again.
+	const auto LineOf = [this](const FBuildKey& Key, const FBuild& Build) -> FString
+	{
+		const auto InNear = [&Key](const TArray<FBuildKey>* Rows) { return Rows[0].Contains(Key) || Rows[1].Contains(Key); };
+		FString Where;
+		switch (Build.State)
+		{
+		case EBuildState::Queued:
+			if (InNear(NearFetch)) { Where = TEXT("near "); }
+			if (Key.Kind == EAssetKind::Sound && SoundFetchQueue.Contains(Key)) { Where += TEXT("sounds"); }
+			else if (Build.LineTier <= MantleAssetTiers::Last && FetchLines[Build.LineTier].Contains(Key)) { Where += TierNames[Build.LineTier]; }
+			break;
+		case EBuildState::Fetched:
+			if (InNear(NearDecode) || InNear(NearPartDecode)) { Where = TEXT("near "); }
+			if (DecodeQueue.Contains(Key) || PartDecodeQueue.Contains(Key)) { Where += TEXT("unpack"); }
+			break;
+		case EBuildState::WaitingForTextures:
+			if (WaitingMaterials.Contains(Key)) { Where = TEXT("waiting"); }
+			break;
+		case EBuildState::Building:
+			if (InNear(NearBuild)) { Where = TEXT("near "); }
+			if (BuildQueue.Contains(Key)) { Where += TEXT("build"); }
+			break;
+		default:
+			return TEXT("-");
+		}
+		return Where.IsEmpty() ? FString(TEXT("NO line")) : Where;
+	};
+
+	// One record: its state and, when it waits for another file, that record's key.
+	const auto Describe = [this, Now, &LineOf](const FRecord& Record, const TOptional<FBuildKey>& BuildKey, FString& OutBlocker) -> FString
+	{
+		const FBuild* Build = BuildKey.IsSet() ? Builds.Find(BuildKey.GetValue()) : nullptr;
+		if (!Build)
+		{
+			if (Record.bFailed)
+			{
+				return TEXT("failed");
+			}
+			return FString::Printf(TEXT("%s, no build, tier %s, %.0f s, resolving %d, attempts %d, retry in %.0f s, in resolve list %d"),
+				Record.bResolved ? TEXT("resolved") : TEXT("unresolved"), TierNames[FMath::Min<int32>(Record.Tier, MantleAssetTiers::Last)], Now - Record.AskedAt, Record.bResolving ? 1 : 0,
+				Record.ResolveAttempts, FMath::Max(Record.NextResolveAt - Now, 0.0), ResolveWaiting.Contains(RecordKey(Record.Id, Record.Kind, Record.Role)) ? 1 : 0);
+		}
+		const TCHAR* State = TEXT("?");
+		double Since = 0.0;
+		switch (Build->State)
+		{
+		case EBuildState::Queued: State = TEXT("queued"); Since = Build->Times.Resolved; break;
+		case EBuildState::Fetching: State = TEXT("fetching"); Since = Build->FetchStartedAt; break;
+		case EBuildState::Fetched: State = TEXT("downloaded, not unpacking yet"); Since = Build->Times.Fetched; break;
+		case EBuildState::Decoding: State = TEXT("unpacking"); Since = Build->Times.Unpack; break;
+		case EBuildState::WaitingForTextures: State = TEXT("waiting for a file"); Since = Build->Times.Unpacked; break;
+		case EBuildState::Building: State = TEXT("ready but not built"); Since = Build->Times.Unpacked; break;
+		case EBuildState::CookingCollision: State = TEXT("cooking collision"); Since = Build->Times.Unpacked; break;
+		case EBuildState::Ready: State = TEXT("built"); Since = Build->Times.Built; break;
+		case EBuildState::Failed: State = TEXT("failed"); break;
+		}
+		if (Build->State == EBuildState::WaitingForTextures)
+		{
+			// The first file it names that has not settled, as PromoteMaterials reads it.
+			const auto Unsettled = [this](const FString& Key)
+			{
+				const FRecord* Other = Key.IsEmpty() ? nullptr : Records.Find(Key);
+				const FBuild* OtherBuild = Other && Other->Build.IsSet() ? Builds.Find(Other->Build.GetValue()) : nullptr;
+				return Other && !Other->bFailed && (!OtherBuild || !OtherBuild->IsTerminal());
+			};
+			for (const FString& Key : Build->TextureRecords)
+			{
+				if (OutBlocker.IsEmpty() && Unsettled(Key))
+				{
+					OutBlocker = Key;
+				}
+			}
+			for (const FString& Key : Build->PartRecords)
+			{
+				if (OutBlocker.IsEmpty() && Unsettled(Key))
+				{
+					OutBlocker = Key;
+				}
+			}
+		}
+		return FString::Printf(TEXT("%s, line %s, %.0f s, %lld bytes, held %lld, failures %d, retry in %.0f s%s"), State, *LineOf(BuildKey.GetValue(), *Build),
+			Since > 0.0 ? Now - Since : -1.0, Build->Ref.Bytes, Build->PendingBytes, Build->FetchFailures, FMath::Max(Build->NextFetchAt - Now, 0.0),
+			Build->State == EBuildState::Building && Build->NaniteRead.IsValid() ? TEXT(", has a Nanite read") : TEXT(""));
+	};
+
+	TSet<FString> Seen;
+	int32 Written = 0;
+	int32 Pending = 0;
+	for (const TPair<int64, FString>& Holder : Holders)
+	{
+		const TArray<FMantleCellAssetNeed>* Needs = CellUse.NeedsOf(Holder.Key);
+		if (!Needs)
+		{
+			continue;
+		}
+		for (const FMantleCellAssetNeed& Need : *Needs)
+		{
+			if (NeedStateOf(Need) != ENeedState::Pending)
+			{
+				continue;
+			}
+			const FString Key = RecordKey(Need.Id, Need.bMaterial ? EAssetKind::Material : EAssetKind::Mesh, EMantleTextureRole::Color);
+			bool bSeen = false;
+			Seen.Add(Key, &bSeen);
+			if (bSeen)
+			{
+				continue;
+			}
+			++Pending;
+			if (Written >= MaxLines)
+			{
+				continue;
+			}
+			++Written;
+			const FRecord* Record = Records.Find(Key);
+			FString State = TEXT("NO record");
+			if (Record)
+			{
+				FString Blocker;
+				State = Describe(*Record, Record->Build, Blocker);
+				if (Need.bCollision && !Need.bMaterial)
+				{
+					const FBuild* Mesh = Record->Build.IsSet() ? Builds.Find(Record->Build.GetValue()) : nullptr;
+					State += FString::Printf(TEXT("; collision: solid %d, want %d, pass %d, failed %d"), Mesh && Mesh->bSolid ? 1 : 0, Record->bWantSolid ? 1 : 0, Record->bSolidPass ? 1 : 0, Record->bSolidFailed ? 1 : 0);
+					if (Record->SolidBuild.IsSet())
+					{
+						FString Unused;
+						State += TEXT("; its part: ") + Describe(*Record, Record->SolidBuild, Unused);
+					}
+				}
+				const FBuild* Own = Record->Build.IsSet() ? Builds.Find(Record->Build.GetValue()) : nullptr;
+				// A material that is built and still pending waits for a texture at full detail.
+				if (Need.bMaterial && Own && Own->State == EBuildState::Ready)
+				{
+					for (const FString& TextureKey : Own->TextureRecords)
+					{
+						const FRecord* Texture = TextureKey.IsEmpty() ? nullptr : Records.Find(TextureKey);
+						const FBuild* Full = Texture && Texture->bWantFull && Texture->FullBuild.IsSet() ? Builds.Find(Texture->FullBuild.GetValue()) : nullptr;
+						if (Full && !Full->IsTerminal())
+						{
+							FString Unused;
+							State += FString::Printf(TEXT("; full texture %s: %s"), *TextureKey, *Describe(*Texture, Texture->FullBuild, Unused));
+							break;
+						}
+					}
+				}
+				// Follow what it waits for, and what that waits for.
+				for (int32 Depth = 0; Depth < 2 && !Blocker.IsEmpty(); ++Depth)
+				{
+					const FRecord* Other = Records.Find(Blocker);
+					const FString Named = Blocker;
+					Blocker.Reset();
+					if (Other)
+					{
+						State += FString::Printf(TEXT("; for %s %s: %s"), KindName(Other->Kind), *Named, *Describe(*Other, Other->Build, Blocker));
+					}
+				}
+			}
+			UE_LOG(LogMantle, Log, TEXT("MANTLE_STALL file cell=%s %s %s, holders %d: %s"), *Holder.Value, Need.bMaterial ? TEXT("material") : TEXT("mesh"), *Need.Id,
+				CellUse.Users(Need.Id, Need.bMaterial), *State);
+		}
+	}
+	UE_LOG(LogMantle, Log, TEXT("MANTLE_STALL files pending %d in %d waiting cells, %d written"), Pending, Holders.Num(), Written);
 }

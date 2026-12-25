@@ -766,6 +766,8 @@ private:
 	/** Notes progress for the holds and the asset waits: this streamer's own work every tick, the place's downloads (CellAssets->GetProgressMark) every ProgressSampleSeconds while something waits on them. */
 	void SampleProgress(double DeltaSeconds);
 	void CheckHold();
+	/** Why a hold is not moving, in the log: the pending cells and the files they wait for. */
+	void LogStall(double QuietSeconds) const;
 	void SetHolding(bool bNow, const TCHAR* Reason);
 
 	const FMantleCellInfo& InfoOf(int32 CellIndex) const { return Loader->GetIndex().Cells[CellIndex]; }
@@ -866,6 +868,8 @@ private:
 	int64 LastOwnProgressMark = -1;
 	int64 LastAssetProgressMark = 0;
 	bool bAssetProgressMarkKnown = false;
+	/** This quiet spell of a hold has been logged (LogStall). */
+	bool bStallLogged = false;
 	double SecondsSinceAssetSample = 0.0;
 	/** Cells handed to QueueRemoval since the start (GetTakeDownSerial). */
 	uint64 TakeDownSerial = 0;

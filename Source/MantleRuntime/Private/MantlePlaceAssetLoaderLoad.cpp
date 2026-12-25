@@ -11,6 +11,7 @@
 #include "MantleSkinnedMeshReader.h"
 #include "MantleTerrainSurface.h"
 
+#include "Algo/AllOf.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/ScopeExit.h"
 #include "Misc/FileHelper.h"
@@ -81,11 +82,20 @@ TArray<FString> FMantlePlaceAssets::GetFetchLineForTests(int32& OutNotWaiting) c
 {
 	TArray<FString> Ids;
 	OutNotWaiting = 0;
-	for (const FBuildKey& Key : FetchQueue)
+	for (int32 Tier = 0; Tier <= MantleAssetTiers::Last; ++Tier)
 	{
-		const FBuild* Build = Builds.Find(Key);
-		OutNotWaiting += !Build || Build->State != EBuildState::Queued ? 1 : 0;
-		Ids.Add(Build ? Build->Id : FString());
+		for (const FBuildKey& Key : FetchLines[Tier])
+		{
+			const FBuild* Build = Builds.Find(Key);
+			if (Build && Build->State == EBuildState::Queued && Build->LineTier == Tier)
+			{
+				Ids.Add(Build->Id);
+			}
+			else
+			{
+				++OutNotWaiting;
+			}
+		}
 	}
 	return Ids;
 }
@@ -98,12 +108,14 @@ void FMantlePlaceAssets::StartFetches()
 	TSet<FBuildKey> Needed;
 	bool bNeededKnown = false;
 	const double Now = FPlatformTime::Seconds();
-	// Row -1: a usual queue. Starts at most Most, under Limit bytes held, and returns how many it started.
-	auto StartFrom = [this, &Needed, &bNeededKnown, Now](TArray<FBuildKey>& Queue, const int32 Row, const int64 Limit, const int32 Most)
+	// Row -1: a usual queue. LineTier -1: not one of FetchLines. Starts at most Most, under Limit bytes held, and returns how many it started.
+	auto StartFrom = [this, &Needed, &bNeededKnown, Now](TArray<FBuildKey>& Queue, const int32 Row, const int32 LineTier, const int64 Limit, const int32 Most)
 	{
 		int32 Started = 0;
 		// Skipped for the budget, or waiting to be tried again: they keep their place at the front of the queue.
 		TArray<FBuildKey> Held;
+		// Their tier became later (a sooner holder's record left): they go to the front of that line.
+		TArray<TPair<FBuildKey, uint8>> Later;
 		int32 Next = 0;
 		while (Next < Queue.Num() && Started < Most && FetchesInFlight < Settings.MaxOutstandingFetches)
 		{
@@ -120,14 +132,20 @@ void FMantlePlaceAssets::StartFetches()
 				}
 			}
 			const FBuildKey Key = Queue[Next++];
+			FBuild* Build = Builds.Find(Key);
+			// An entry that no longer counts is dropped here, before the budget: none of a FetchLines entry is ever held, so none keeps the sounds waiting.
+			if (!Build || Build->State != EBuildState::Queued || (LineTier >= 0 && Build->LineTier != LineTier))
+			{
+				continue;
+			}
 			const bool bOverBudget = PendingBuildBytes >= Limit;
 			if (bOverBudget && !Needed.Contains(Key))
 			{
 				Held.Add(Key);
 				continue;
 			}
-			FBuild* Build = Builds.Find(Key);
-			if (!Build || Build->State != EBuildState::Queued || (Row >= 0 && NearRowOf(Key) != Row))
+			// After the budget: it builds text keys, too much for every held near file every frame.
+			if (Row >= 0 && NearRowOf(Key) != Row)
 			{
 				continue;
 			}
@@ -135,6 +153,13 @@ void FMantlePlaceAssets::StartFetches()
 			{
 				// Waiting out a failed download: it keeps its place and holds nobody else up.
 				Held.Add(Key);
+				continue;
+			}
+			// Asked once, for a file about to start.
+			if (const uint8 Tier = LineTier >= 0 ? TierOfBuild(Key) : 0; LineTier >= 0 && Tier > LineTier)
+			{
+				Build->LineTier = Tier;
+				Later.Emplace(Key, Tier);
 				continue;
 			}
 			if (bOverBudget)
@@ -167,29 +192,25 @@ void FMantlePlaceAssets::StartFetches()
 		}
 		Queue.RemoveAt(0, Next, EAllowShrinking::No);
 		Queue.Insert(Held, 0);
+		for (int32 Index = Later.Num() - 1; Index >= 0; --Index)
+		{
+			FetchLines[Later[Index].Value].Insert(Later[Index].Key, 0);
+		}
 		return Started;
 	};
-	const double SortStart = FPlatformTime::Seconds();
-	if (bFetchOrderStale)
-	{
-		// A queued build's tier became sooner (a nearer holder asked for it): back in tier order, first asked first within a tier.
-		bFetchOrderStale = false;
-		// The near line starts files without taking them out of this one: drop those (and dropped builds) rather than tier and sort them every time.
-		const int32 Dropped = FetchQueue.RemoveAll([this](const FBuildKey& Key)
-		{
-			const FBuild* Build = Builds.Find(Key);
-			return !Build || Build->State != EBuildState::Queued;
-		});
-		MantleAssetTiers::OrderByTier(FetchQueue, [this](const FBuildKey& Key) { return TierOfBuild(Key); });
-		FPumpStepTime& Sort = PumpTimes.Steps[static_cast<int32>(EPumpStep::FetchSort)];
-		Sort.Items = FetchQueue.Num();
-		Sort.Dropped = Dropped;
-	}
 	const double FetchStart = FPlatformTime::Seconds();
-	PumpTimes.Steps[static_cast<int32>(EPumpStep::FetchSort)].Seconds += FetchStart - SortStart;
 	// Near first, NearFetchRound of them to one of the usual queue. The count carries over frames: with one slot freeing at a time the usual queue still has its turn.
 	// A queue that started none is not tried again this frame.
 	const int64 Limit = Settings.MaxPendingBuildBytes;
+	const auto StartUsual = [this, &StartFrom, Limit](const int32 Most)
+	{
+		int32 Started = 0;
+		for (int32 Tier = 0; Tier <= MantleAssetTiers::Last && Started < Most; ++Tier)
+		{
+			Started += StartFrom(FetchLines[Tier], -1, Tier, Limit, Most - Started);
+		}
+		return Started;
+	};
 	bool bTryFront = !NearFetch[0].IsEmpty();
 	bool bTryNext = !NearFetch[1].IsEmpty();
 	bool bTryMain = true;
@@ -200,27 +221,27 @@ void FMantlePlaceAssets::StartFetches()
 			NearFetchesInRound = 0;
 			if (bTryMain)
 			{
-				bTryMain = StartFrom(FetchQueue, -1, Limit, 1) > 0;
+				bTryMain = StartUsual(1) > 0;
 			}
 			continue;
 		}
 		const int32 Room = NearFetchRound - NearFetchesInRound;
 		if (bTryFront)
 		{
-			const int32 Started = StartFrom(NearFetch[0], 0, Limit + NearFrontExtraBytes, Room);
+			const int32 Started = StartFrom(NearFetch[0], 0, -1, Limit + NearFrontExtraBytes, Room);
 			NearFetchesInRound += Started;
 			bTryFront = Started > 0;
 			continue;
 		}
-		const int32 Started = StartFrom(NearFetch[1], 1, Limit, Room);
+		const int32 Started = StartFrom(NearFetch[1], 1, -1, Limit, Room);
 		NearFetchesInRound += Started;
 		bTryNext = Started > 0;
 	}
-	StartFrom(FetchQueue, -1, Limit, MAX_int32);
+	StartUsual(MAX_int32);
 	// Sounds only once everything the place waits for has started: audio never delays a join.
-	if (FetchQueue.IsEmpty())
+	if (Algo::AllOf(FetchLines, [](const TArray<FBuildKey>& Line) { return Line.IsEmpty(); }))
 	{
-		StartFrom(SoundFetchQueue, -1, Limit, MAX_int32);
+		StartFrom(SoundFetchQueue, -1, -1, Limit, MAX_int32);
 	}
 	PumpTimes.Steps[static_cast<int32>(EPumpStep::Fetches)].Seconds += FPlatformTime::Seconds() - FetchStart;
 }
@@ -312,9 +333,15 @@ void FMantlePlaceAssets::OnFetched(const FBuildKey& Key, const FMantleAssetResul
 			const double Wait = FMantleAssetStoreSettings::RetryDelay(Build->FetchFailures, 2.0, 30.0, Fetched.RetryAfterSeconds);
 			Build->NextFetchAt = FPlatformTime::Seconds() + Wait;
 			Build->State = EBuildState::Queued;
-			(Key.Kind == EAssetKind::Sound ? SoundFetchQueue : FetchQueue).Add(Key);
+			if (Key.Kind == EAssetKind::Sound)
+			{
+				SoundFetchQueue.Add(Key);
+			}
+			else
+			{
+				AddToFetchLine(Key);
+			}
 			AddNear(Key);
-			bFetchOrderStale = true;
 			UE_LOG(LogMantle, Log, TEXT("MANTLE_PLACE_ASSETS %s %s could not be downloaded (%s); trying again in %.0f s"), KindName(Key.Kind), *Build->Id, *Fetched.Error, Wait);
 			return;
 		}
@@ -375,9 +402,11 @@ void FMantlePlaceAssets::StartDecodes()
 		return (DecodesInFlight < Settings.MaxConcurrentDecodes && TakeNearTurn(NearDecode[0], NearDecode[1], DecodeQueue, NearDecodeTurn, Unpackable, Key, bNear))
 			|| (PartDecodesInFlight < Settings.MaxConcurrentPartDecodes && TakeNearTurn(NearPartDecode[0], NearPartDecode[1], PartDecodeQueue, PartDecodeTurn, Unpackable, Key, bNear));
 	};
+	int32 FilesStarted = 0;
 	while (TakeOne())
 	{
 		const bool bPart = Key.Kind == EAssetKind::MeshCollision;
+		FilesStarted += bPart ? 0 : 1;
 		++(bPart ? PartDecodeTurn : NearDecodeTurn);
 		FBuild* Build = Builds.Find(Key);
 		Build->State = EBuildState::Decoding;
@@ -671,6 +700,12 @@ void FMantlePlaceAssets::StartDecodes()
 				Self.OnDecoded(Key, Asset);
 			});
 		}, UE::Tasks::ETaskPriority::BackgroundNormal);
+	}
+	// Each new high is logged once, so a run's log shows whether the limit was reached and what it was.
+	if (FilesStarted > MostFilesStartedInAPump)
+	{
+		MostFilesStartedInAPump = FilesStarted;
+		UE_LOG(LogMantle, Log, TEXT("MANTLE_PLACE_ASSETS most files started unpacking in one pump so far: %d (limit %d)"), FilesStarted, Settings.MaxConcurrentDecodes);
 	}
 }
 

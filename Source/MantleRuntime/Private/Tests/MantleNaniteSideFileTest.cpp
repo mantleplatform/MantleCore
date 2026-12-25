@@ -1510,34 +1510,6 @@ bool FMantleStreamedAssetsFetchTiersTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("a far set of an urgent slot: still last"), static_cast<int32>(MantleAssetTiers::TierOfHolder(HolderOf(2, MantleAssetTiers::FarHolderBase + 7), Urgent)), static_cast<int32>(MantleAssetTiers::Last));
 	TestEqual(TEXT("no urgent slot set: normal"), static_cast<int32>(MantleAssetTiers::TierOfHolder(HolderOf(2, 7), TSet<int32>())), static_cast<int32>(MantleAssetTiers::Normal));
 
-	// The order: soonest tier first, first asked first within a tier.
-	TArray<TPair<int32, uint8>> Queue = { { 0, 2 }, { 1, 1 }, { 2, 0 }, { 3, 1 }, { 4, 2 }, { 5, 0 } };
-	MantleAssetTiers::OrderByTier(Queue, [](const TPair<int32, uint8>& Item) { return Item.Value; });
-	TArray<int32> Asked;
-	for (const TPair<int32, uint8>& Item : Queue)
-	{
-		Asked.Add(Item.Key);
-	}
-	TestTrue(TEXT("urgent 2 and 5, normal 1 and 3, last 0 and 4"), Asked == TArray<int32>({ 2, 5, 1, 3, 0, 4 }));
-
-	// A long line: the same order a stable sort by tier gives, with each item's tier asked exactly once.
-	FRandomStream Random(20261225);
-	TArray<TPair<int32, uint8>> Long;
-	for (int32 Index = 0; Index < 4000; ++Index)
-	{
-		Long.Emplace(Index, static_cast<uint8>(Random.RandRange(MantleAssetTiers::Urgent, MantleAssetTiers::Last)));
-	}
-	TArray<TPair<int32, uint8>> Sorted = Long;
-	Algo::StableSortBy(Sorted, [](const TPair<int32, uint8>& Item) { return Item.Value; });
-	int32 TierAsks = 0;
-	MantleAssetTiers::OrderByTier(Long, [&TierAsks](const TPair<int32, uint8>& Item)
-	{
-		++TierAsks;
-		return Item.Value;
-	});
-	TestTrue(TEXT("a long line: the order of a stable sort by tier"), Long == Sorted);
-	TestEqual(TEXT("a long line: each item's tier asked exactly once"), TierAsks, Long.Num());
-
 	// The set itself, one download at a time: a far set asks for B first, a picture cell for F, then the collision cell for A. A (with its Nanite file) is fetched first,
 	// then F, then B: a join's far ask never queues ahead of the near cells.
 	FStreamingFixture Fixture(TEXT("StreamedTiers") / FGuid::NewGuid().ToString(), true, [](FMantlePlaceAssetSettings& Settings)
@@ -2106,14 +2078,15 @@ namespace MantleNearRowsTestPrivate
 	/** Count meshes the manifest does not list, each with bytes no earlier test built, as one holder's entities. */
 	TArray<FMantleEntity> Fillers(FStreamingFixture& Fixture, const int32 Set, const int32 Count, TArray<FString>& OutIds)
 	{
-		const float Base = 100.0f + static_cast<float>(FPlatformTime::Cycles() % 100000) / 100.0f + static_cast<float>(Set) * 2000.0f;
 		TArray<FMantleEntity> Entities;
 		for (int32 Index = 0; Index < Count; ++Index)
 		{
 			const FString Id = FString::Printf(TEXT("ast_u%024x%08x"), Set, Index + 1);
 			FServedAsset Mesh;
 			Mesh.Kind = TEXT("mesh");
-			Mesh.Bytes = MantleTestMesh::PackBox(Base + static_cast<float>(Index) * 0.5f);
+			// A size no other call in this process has used: a mesh with the same bytes as one still alive is reused, never downloaded.
+			static int32 Made = 0;
+			Mesh.Bytes = MantleTestMesh::PackBox(1000.0f + static_cast<float>(Made++) * 0.25f);
 			Fixture.Server->Assets.Add(Id, Mesh);
 			OutIds.Add(Id);
 			Entities.Add(MeshEntity(TEXT("ent_") + Id, Id, false));
@@ -2141,6 +2114,61 @@ namespace MantleNearRowsTestPrivate
 	{
 		return Fixture.PumpUntil([&Fixture]() { return Fixture.Assets->IsComplete(); });
 	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedAssetsLineNeedsNoSortTest,
+	"Mantle.Runtime.Place.StreamedAssets.LineNeedsNoSort",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedAssetsLineNeedsNoSortTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleNearRowsTestPrivate;
+	FStreamingFixture Fixture(TEXT("NoSort") / FGuid::NewGuid().ToString(), true, [](FMantlePlaceAssetSettings& Settings)
+	{
+		Settings.MaxOutstandingFetches = 1;
+	});
+	if (!TestTrue(TEXT("the root completes"), Completes(Fixture)))
+	{
+		return false;
+	}
+	Fixture.Assets->SetUrgentHolderSlot(2);
+	TArray<FString> UsualIds;
+	TArray<FString> UrgentIds;
+	const TArray<FMantleEntity> Usual = Fillers(Fixture, 1, 300, UsualIds);
+	const TArray<FMantleEntity> Urgent = Fillers(Fixture, 3, 1, UrgentIds);
+	Fixture.Assets->AcquireEntityAssets(1, Usual);
+	// The store is not pumped: the one download stays out, so the line holds still.
+	int32 NotWaiting = 0;
+	const auto PumpUntilLine = [&Fixture, &NotWaiting](TFunctionRef<bool(const TArray<FString>&)> Done)
+	{
+		for (int32 Pass = 0; Pass < 200; ++Pass)
+		{
+			Fixture.Assets->Pump();
+			if (Done(Fixture.Assets->GetFetchLineForTests(NotWaiting)))
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+	if (!TestTrue(TEXT("the line fills"), PumpUntilLine([](const TArray<FString>& Line) { return Line.Num() >= 299; })))
+	{
+		return false;
+	}
+	const int32 Before = Fixture.Assets->GetTierLookupsForTests();
+	const int64 UrgentHolder = (static_cast<int64>(2) << 32) | 1;
+	Fixture.Assets->AcquireEntityAssets(UrgentHolder, Urgent);
+	TestTrue(TEXT("the sooner file goes first"), PumpUntilLine([&UrgentIds](const TArray<FString>& Line) { return Line.Num() > 0 && Line[0] == UrgentIds[0]; }));
+	// A file already in the line that a sooner holder asks for moves up behind it.
+	TArray<FMantleEntity> Again;
+	Again.Add(Usual[150]);
+	Fixture.Assets->AcquireEntityAssets(UrgentHolder + 1, Again);
+	TestTrue(TEXT("a file a sooner holder asks for moves up"), PumpUntilLine([&UsualIds](const TArray<FString>& Line) { return Line.Num() > 1 && Line[1] == UsualIds[150]; }));
+	const int32 Lookups = Fixture.Assets->GetTierLookupsForTests() - Before;
+	TestTrue(FString::Printf(TEXT("neither looks up the whole line's tiers (%d lookups)"), Lookups), Lookups < 20);
+	TestTrue(TEXT("everything arrives"), Fixture.Settle(1) && Fixture.Settle(UrgentHolder) && Fixture.Settle(UrgentHolder + 1));
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
@@ -2187,11 +2215,11 @@ bool FMantleStreamedAssetsSortDropsStartedTest::RunTest(const FString& Parameter
 	}
 	const TArray<FString> Before = Fixture.Assets->GetFetchLineForTests(NotWaiting);
 
-	// A sooner file in the line puts it out of order, so the next pump sorts it.
+	// A sooner file goes ahead of the line.
 	const int64 UrgentHolder = (static_cast<int64>(2) << 32) | 1;
 	Fixture.Assets->AcquireEntityAssets(UrgentHolder, Solid);
 	TArray<FString> After;
-	if (!TestTrue(TEXT("sorted"), Fixture.PumpUntil([&Fixture, &After, &NotWaiting, &Urgent]()
+	if (!TestTrue(TEXT("the sooner file is first"), Fixture.PumpUntil([&Fixture, &After, &NotWaiting, &Urgent]()
 	{
 		After = Fixture.Assets->GetFetchLineForTests(NotWaiting);
 		return After.Num() > 0 && After[0] == Urgent[0];
@@ -2199,7 +2227,6 @@ bool FMantleStreamedAssetsSortDropsStartedTest::RunTest(const FString& Parameter
 	{
 		return false;
 	}
-	TestEqual(TEXT("nothing left in the line that is not waiting"), NotWaiting, 0);
 	for (const FString& Id : Near)
 	{
 		TestFalse(FString::Printf(TEXT("%s left the line"), *Id), After.Contains(Id));
@@ -2312,6 +2339,48 @@ bool FMantleStreamedAssetsPartsUnpackApartTest::RunTest(const FString& Parameter
 		const int32 At = Parts.IndexOfByKey(TEXT("collision ") + Id);
 		TestTrue(FString::Printf(TEXT("the near square's part %s is among the first"), *Id), At != INDEX_NONE && At < 100);
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedAssetsFilesUnpackTogetherTest,
+	"Mantle.Runtime.Place.StreamedAssets.FilesUnpackTogether",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedAssetsFilesUnpackTogetherTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleNearRowsTestPrivate;
+	FStreamingFixture Fixture(TEXT("FilesTogether") / FGuid::NewGuid().ToString(), true, [](FMantlePlaceAssetSettings& Settings)
+	{
+		Settings.MaxOutstandingFetches = 1000;
+	});
+	if (!TestTrue(TEXT("the root completes"), Completes(Fixture)))
+	{
+		return false;
+	}
+	constexpr int32 Files = 40;
+	TArray<FString> Ids;
+	TArray<FString> Unpacks;
+	Fixture.Assets->LogDecodeStartsForTests(&Unpacks);
+	Fixture.Assets->AcquireEntityAssets(1, Fillers(Fixture, 1, Files, Ids));
+	// Resolved and asked for, with the store not yet answering.
+	for (int32 Pass = 0; Pass < 4; ++Pass)
+	{
+		Fixture.Assets->Pump();
+	}
+	// Then every download arrives between two frames of the set.
+	for (int32 Pass = 0; Pass < 1000; ++Pass)
+	{
+		Fixture.Store->Pump();
+		FPlatformProcess::Sleep(0.001f);
+	}
+	const int32 Before = Unpacks.Num();
+	Fixture.Assets->Pump();
+	const int32 Started = Unpacks.Num() - Before;
+	TestTrue(FString::Printf(TEXT("more than four files start unpacking in one pump (%d did)"), Started), Started > 4);
+	TestTrue(TEXT("and no more than their own count"), Started <= FMantlePlaceAssetSettings().MaxConcurrentDecodes);
+	TestTrue(TEXT("everything arrives"), Fixture.Settle(1));
+	Fixture.Assets->LogDecodeStartsForTests(nullptr);
 	return true;
 }
 

@@ -90,6 +90,11 @@ FMantlePlaceAssetSettings FMantlePlaceAssetSettings::ForThisProcess()
 	Settings.bRenderAssets = !IsRunningDedicatedServer();
 	// Nanite files are for a process that draws and whose graphics run Nanite; any other never downloads one.
 	Settings.bLoadNanite = Settings.bRenderAssets && FMantleNaniteSideFile::CanRunNanite();
+	// A dedicated server keeps 4: several can share one machine, and nothing measured says one needs more.
+	if (!Settings.bRenderAssets)
+	{
+		Settings.MaxConcurrentDecodes = 4;
+	}
 	if (GConfig)
 	{
 		const TCHAR* Section = TEXT("Mantle.PlaceAssets");
@@ -983,7 +988,6 @@ const TCHAR* FMantlePlaceAssets::PumpStepName(const EPumpStep Step)
 	case EPumpStep::SolidAttaches: return TEXT("solid-attaches");
 	case EPumpStep::TextureDetail: return TEXT("texture-detail");
 	case EPumpStep::Resolves: return TEXT("resolves");
-	case EPumpStep::FetchSort: return TEXT("fetch-sort");
 	case EPumpStep::Fetches: return TEXT("fetches");
 	case EPumpStep::Decodes: return TEXT("decodes");
 	case EPumpStep::Materials: return TEXT("materials");
@@ -1025,10 +1029,6 @@ void FMantlePlaceAssets::LogSlowPump(const double Took, const int32 HeldBack)
 			continue;
 		}
 		Line += FString::Printf(TEXT(" | %s %.1f ms n=%d"), PumpStepName(static_cast<EPumpStep>(Index)), Time.Seconds * 1000.0, Time.Items);
-		if (static_cast<EPumpStep>(Index) == EPumpStep::FetchSort)
-		{
-			Line += FString::Printf(TEXT(" dropped=%d"), Time.Dropped);
-		}
 		if (!Time.Worst.IsEmpty())
 		{
 			Line += FString::Printf(TEXT(" worst %s %.1f ms"), *Time.Worst, Time.WorstSeconds * 1000.0);
@@ -1356,7 +1356,7 @@ void FMantlePlaceAssets::LogProgress()
 	UE_LOG(LogMantle, Log, TEXT("MANTLE_PLACE_ASSETS progress %d of %d assets ready (%d failed), %.1f of %.1f MB; downloads active %d, queued %d; waiting for the game thread %.1f of %.1f MB, %d not started, %d started over it"),
 		Progress.ReadyCount, Progress.TotalCount, Progress.FailedCount,
 		MantlePlaceAssetsPrivate::Megabytes(Progress.DoneBytes), MantlePlaceAssetsPrivate::Megabytes(Progress.TotalBytes), ActiveDownloads, QueuedDownloads,
-		MantlePlaceAssetsPrivate::Megabytes(PendingBuildBytes), MantlePlaceAssetsPrivate::Megabytes(Settings.MaxPendingBuildBytes), FetchQueue.Num(), FetchesOverBudget);
+		MantlePlaceAssetsPrivate::Megabytes(PendingBuildBytes), MantlePlaceAssetsPrivate::Megabytes(Settings.MaxPendingBuildBytes), FetchLines[0].Num() + FetchLines[1].Num() + FetchLines[2].Num(), FetchesOverBudget);
 }
 
 // ---- Sounds -------------------------------------------------------------------------------------------
