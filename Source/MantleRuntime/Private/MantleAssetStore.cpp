@@ -920,12 +920,12 @@ void FMantleAssetStore::QueueLocked(const TSharedRef<FJob>& Job)
 	if (Job->bFront)
 	{
 		At = 0;
-		for (int32 Index = DownloadQueue.Num() - 1; Index >= 0; --Index)
+		for (int32 Queued = DownloadQueue.Num() - 1; Queued >= 0; --Queued)
 		{
-			const TSharedRef<FJob>* Other = Jobs.Find(DownloadQueue[Index]);
+			const TSharedRef<FJob>* Other = Jobs.Find(DownloadQueue[Queued]);
 			if (Other && (*Other)->bFront)
 			{
-				At = Index + 1;
+				At = Queued + 1;
 				break;
 			}
 		}
