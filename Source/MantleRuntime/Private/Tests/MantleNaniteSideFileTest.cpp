@@ -3905,23 +3905,4 @@ bool FMantleCollisionPartOldBodyTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-// Temporary: does the Nanite picture crash the drawing with no attach at all?
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(
-	FMantleCollisionPartNaniteDrawCheckTest,
-	"Mantle.Runtime.Mesh.CollisionPartCheck.NanitePictureDraws",
-	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
-
-bool FMantleCollisionPartNaniteDrawCheckTest::RunTest(const FString& Parameters)
-{
-	using namespace MantleStreamedAssetsTestPrivate;
-	FDrawnPicture Picture(TEXT("NaniteDrawCheck"));
-	if (!TestNotNull(TEXT("a drawn picture"), Picture.Component))
-	{
-		return false;
-	}
-	AddInfo(TEXT("MANTLE_OLDBODY drawing a Nanite picture with no attach"));
-	Picture.DrawCollisionViews();
-	return true;
-}
-
 #endif // WITH_DEV_AUTOMATION_TESTS
