@@ -77,6 +77,19 @@ TSet<FMantlePlaceAssets::FBuildKey> FMantlePlaceAssets::QueuedFilesWaitedFor() c
 	return Needed;
 }
 
+TArray<FString> FMantlePlaceAssets::GetFetchLineForTests(int32& OutNotWaiting) const
+{
+	TArray<FString> Ids;
+	OutNotWaiting = 0;
+	for (const FBuildKey& Key : FetchQueue)
+	{
+		const FBuild* Build = Builds.Find(Key);
+		OutNotWaiting += !Build || Build->State != EBuildState::Queued ? 1 : 0;
+		Ids.Add(Build ? Build->Id : FString());
+	}
+	return Ids;
+}
+
 void FMantlePlaceAssets::StartFetches()
 {
 	// Above MaxPendingBuildBytes only what a waiting build names starts (a mesh's Lumen and Nanite files): a decoded mesh holds its
@@ -161,8 +174,16 @@ void FMantlePlaceAssets::StartFetches()
 	{
 		// A queued build's tier became sooner (a nearer holder asked for it): back in tier order, first asked first within a tier.
 		bFetchOrderStale = false;
+		// The near line starts files without taking them out of this one: drop those (and dropped builds) rather than tier and sort them every time.
+		const int32 Dropped = FetchQueue.RemoveAll([this](const FBuildKey& Key)
+		{
+			const FBuild* Build = Builds.Find(Key);
+			return !Build || Build->State != EBuildState::Queued;
+		});
 		MantleAssetTiers::OrderByTier(FetchQueue, [this](const FBuildKey& Key) { return TierOfBuild(Key); });
-		PumpTimes.Steps[static_cast<int32>(EPumpStep::FetchSort)].Items = FetchQueue.Num();
+		FPumpStepTime& Sort = PumpTimes.Steps[static_cast<int32>(EPumpStep::FetchSort)];
+		Sort.Items = FetchQueue.Num();
+		Sort.Dropped = Dropped;
 	}
 	const double FetchStart = FPlatformTime::Seconds();
 	PumpTimes.Steps[static_cast<int32>(EPumpStep::FetchSort)].Seconds += FetchStart - SortStart;

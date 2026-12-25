@@ -400,6 +400,8 @@ namespace MantleNaniteSideFileTestPrivate
 		bool bServeLow = true;
 		/** This many of the first fetches of the file answer 403, as an expired link does. */
 		int32 RefuseFirst = 0;
+		/** Answered 503 (the server's trouble, asked for again) this many times first. */
+		int32 BusyFirst = 0;
 	};
 
 	/** Resolves the served assets as approved, with the cooked hash of their bytes; any other id is unknown. */
@@ -461,6 +463,13 @@ namespace MantleNaniteSideFileTestPrivate
 			Order.Add(Url);
 			const bool bLow = Url.EndsWith(TEXT("#low"));
 			FServedAsset* Served = Source->Assets.Find(bLow ? Url.RightChop(7).LeftChop(4) : Url.RightChop(7));
+			if (Served && Served->BusyFirst > 0)
+			{
+				--Served->BusyFirst;
+				Result.StatusCode = 503;
+				OnDone(Result);
+				return;
+			}
 			if (Served && Served->RefuseFirst > 0)
 			{
 				--Served->RefuseFirst;
@@ -2113,6 +2122,76 @@ namespace MantleNearRowsTestPrivate
 	{
 		return Fixture.PumpUntil([&Fixture]() { return Fixture.Assets->IsComplete(); });
 	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedAssetsSortDropsStartedTest,
+	"Mantle.Runtime.Place.StreamedAssets.SortDropsStartedFiles",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedAssetsSortDropsStartedTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleNearRowsTestPrivate;
+	FStreamingFixture Fixture(TEXT("SortDrops") / FGuid::NewGuid().ToString(), true, [](FMantlePlaceAssetSettings& Settings)
+	{
+		Settings.MaxOutstandingFetches = 1;
+	});
+	if (!TestTrue(TEXT("the root completes"), Completes(Fixture)))
+	{
+		return false;
+	}
+	Fixture.Assets->SetUrgentHolderSlot(2);
+	TArray<FString> Usual;
+	TArray<FString> Near;
+	TArray<FString> Urgent;
+	const TArray<FMantleEntity> Waiting = Fillers(Fixture, 1, 40, Usual);
+	const TArray<FMantleEntity> Square = Fillers(Fixture, 2, 3, Near);
+	const TArray<FMantleEntity> Solid = Fillers(Fixture, 3, 1, Urgent);
+	// The first of the line fails once with the server's trouble: it waits, then is asked for again.
+	Fixture.Server->Assets[Usual[0]].BusyFirst = 1;
+	Fixture.Assets->AcquireEntityAssets(1, Waiting);
+	Fixture.Assets->AcquireEntityAssets(2, Square);
+	Fixture.Assets->SetNearHolders(TArray<int64>({ 2 }), TArray<int64>());
+	int32 NotWaiting = 0;
+	const auto AllNearAsked = [&Fixture, &Near]()
+	{
+		return !Near.ContainsByPredicate([&Fixture](const FString& Id) { return FetchedAt(Fixture, Id) == INDEX_NONE; });
+	};
+	// Back in the line after being asked for: its download failed and it waits to be tried again.
+	if (!TestTrue(TEXT("the near files are asked for, and the failed one waits in the line"),
+		Fixture.PumpUntil([&Fixture, &Usual, &AllNearAsked, &NotWaiting]()
+		{
+			return AllNearAsked() && FetchedAt(Fixture, Usual[0]) != INDEX_NONE && Fixture.Assets->GetFetchLineForTests(NotWaiting).Contains(Usual[0]);
+		})))
+	{
+		return false;
+	}
+	const TArray<FString> Before = Fixture.Assets->GetFetchLineForTests(NotWaiting);
+
+	// A sooner file in the line puts it out of order, so the next pump sorts it.
+	const int64 UrgentHolder = (static_cast<int64>(2) << 32) | 1;
+	Fixture.Assets->AcquireEntityAssets(UrgentHolder, Solid);
+	TArray<FString> After;
+	if (!TestTrue(TEXT("sorted"), Fixture.PumpUntil([&Fixture, &After, &NotWaiting, &Urgent]()
+	{
+		After = Fixture.Assets->GetFetchLineForTests(NotWaiting);
+		return After.Num() > 0 && After[0] == Urgent[0];
+	})))
+	{
+		return false;
+	}
+	TestEqual(TEXT("nothing left in the line that is not waiting"), NotWaiting, 0);
+	for (const FString& Id : Near)
+	{
+		TestFalse(FString::Printf(TEXT("%s left the line"), *Id), After.Contains(Id));
+	}
+	TestTrue(TEXT("the file waiting to be tried again keeps a place"), After.Contains(Usual[0]));
+	TArray<FString> Expected = Before.FilterByPredicate([&After](const FString& Id) { return After.Contains(Id); });
+	Expected.Insert(Urgent[0], 0);
+	TestEqual(TEXT("the rest in the order first asked for"), FString::Join(After, TEXT(" ")), FString::Join(Expected, TEXT(" ")));
+	TestTrue(TEXT("everything arrives"), Fixture.Settle(1) && Fixture.Settle(2) && Fixture.Settle(UrgentHolder));
+	TestEqual(TEXT("the failed one was asked for twice"), Fixture.Fetcher->Fetched.FindRef(TEXT("test://") + Usual[0]), 2);
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(

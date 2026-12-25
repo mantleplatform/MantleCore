@@ -507,6 +507,9 @@ public:
 	void HoldBuildsForTests(TSet<FString> MeshIds) { HeldBuildsForTests = MoveTemp(MeshIds); }
 	int32 GetNearBuildTurns() const { return NearBuildTurn; }
 
+	/** Tests: the ids in the usual download line, in order, and how many of its entries no longer wait to be downloaded. */
+	TArray<FString> GetFetchLineForTests(int32& OutNotWaiting) const;
+
 	/** The time a pump spends marking (tests; 0 marks one mesh a pump). */
 	void SetNearSliceSeconds(const double Seconds) { NearSliceSeconds = Seconds; }
 	/** The time a pump may spend starting parts, and attaching those not near (ProcessPendingSolids). */
@@ -1146,6 +1149,8 @@ private:
 	{
 		double Seconds = 0.0;
 		int32 Items = 0;
+		/** Fetch-sort only: entries taken out of the line before the sort. */
+		int32 Dropped = 0;
 		double WorstSeconds = 0.0;
 		/** The slowest item, kept only when it took a millisecond or more. */
 		FString Worst;

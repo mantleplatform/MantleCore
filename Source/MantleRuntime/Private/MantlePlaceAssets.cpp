@@ -1024,6 +1024,10 @@ void FMantlePlaceAssets::LogSlowPump(const double Took, const int32 HeldBack)
 			continue;
 		}
 		Line += FString::Printf(TEXT(" | %s %.1f ms n=%d"), PumpStepName(static_cast<EPumpStep>(Index)), Time.Seconds * 1000.0, Time.Items);
+		if (static_cast<EPumpStep>(Index) == EPumpStep::FetchSort)
+		{
+			Line += FString::Printf(TEXT(" dropped=%d"), Time.Dropped);
+		}
 		if (!Time.Worst.IsEmpty())
 		{
 			Line += FString::Printf(TEXT(" worst %s %.1f ms"), *Time.Worst, Time.WorstSeconds * 1000.0);
