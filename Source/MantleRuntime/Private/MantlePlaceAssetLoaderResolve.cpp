@@ -196,6 +196,7 @@ void FMantlePlaceAssets::FlushResolves()
 	{
 		// The soonest tier first (MantleAssetTiers): the ground near the player, then near cells, far sets last; in the records' order within a tier.
 		TArray<FString> ByTier[MantleAssetTiers::Last + 1];
+		TArray<FString> Near[NearRows];
 		TSet<FString> Seen;
 		// Only the records waiting for an answer: a big place holds thousands of settled ones, and this runs every frame.
 		for (auto It = ResolveWaiting.CreateIterator(); It; ++It)
@@ -215,11 +216,33 @@ void FMantlePlaceAssets::FlushResolves()
 			Seen.Add(Record.Id, &bAlreadySeen);
 			if (!bAlreadySeen)
 			{
-				ByTier[FMath::Min<uint8>(Record.Tier, MantleAssetTiers::Last)].Add(Record.Id);
+				if (NearCount[0].Contains(*It))
+				{
+					Near[0].Add(Record.Id);
+				}
+				else if (NearCount[1].Contains(*It))
+				{
+					Near[1].Add(Record.Id);
+				}
+				else
+				{
+					ByTier[FMath::Min<uint8>(Record.Tier, MantleAssetTiers::Last)].Add(Record.Id);
+				}
 			}
 		}
 		TArray<FString> Ids;
 		TSet<FString> Asked;
+		for (const TArray<FString>& Row : Near)
+		{
+			for (const FString& Id : Row)
+			{
+				if (Ids.Num() < FMantleApiClient::MaxIdsPerResolve)
+				{
+					Ids.Add(Id);
+					Asked.Add(Id);
+				}
+			}
+		}
 		for (const TArray<FString>& Tier : ByTier)
 		{
 			for (const FString& Id : Tier)
@@ -439,6 +462,21 @@ void FMantlePlaceAssets::ApplyResolved(FRecord& Record, const FMantleUploadedAss
 	if (FBuild* Existing = Builds.Find(Key))
 	{
 		Existing->RecordIds.AddUnique(RecordId);
+		// A model already near moves the build it joins up, with that build's side files.
+		if (const FString Joined = RecordKey(RecordId, EAssetKind::Mesh, EMantleTextureRole::Color); RecordKind == EAssetKind::Mesh || RecordKind == EAssetKind::MeshCollision)
+		{
+			if (NearCount[0].Contains(Joined) || NearCount[1].Contains(Joined))
+			{
+				for (FNearHolder& Near : NearHolders)
+				{
+					if (!Near.bLeaving && Near.Marked.Contains(Joined))
+					{
+						MarkMesh(Near, RecordId);
+					}
+				}
+				AddNear(Key);
+			}
+		}
 		if (Existing->State == EBuildState::Queued)
 		{
 			Existing->Ref.Url = Asset.Url;
@@ -529,6 +567,7 @@ void FMantlePlaceAssets::ApplyResolved(FRecord& Record, const FMantleUploadedAss
 		bFetchOrderStale = true;
 	}
 	FetchQueue.Add(Key);
+	AddNear(Key);
 }
 
 void FMantlePlaceAssets::QueueTexturesOf(const FString& MaterialId, const TMap<FString, FString>& SlotTextures)

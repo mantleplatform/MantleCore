@@ -35,6 +35,7 @@ struct FMantleGroundTimes
 	double Solid = 0.0;
 	int32 Ahead = 0;
 	int32 AheadTextures = 0;
+	int32 AheadNear = 0;
 };
 
 /** Ground markers: one model of a square. */

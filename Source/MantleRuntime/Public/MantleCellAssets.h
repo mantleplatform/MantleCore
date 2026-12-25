@@ -37,6 +37,9 @@ public:
 	/** The cell no longer needs them: an asset no other cell wants is let go. */
 	virtual void Release(int32 CellIndex) = 0;
 
+	/** The cells whose models go first: what the player's gate can ask about next, then the ones around. Nothing by default. */
+	virtual void SetNearCells(TConstArrayView<int32> Front, TConstArrayView<int32> Next) {}
+
 	/** Ground markers: what the cell's assets are doing. */
 	virtual FMantleGroundAssets DescribeGround(int32 CellIndex) const { return FMantleGroundAssets(); }
 
@@ -85,6 +88,21 @@ public:
 	virtual bool IsSettled(int32 CellIndex) override { return Set->IsHolderSettled(HolderOf(CellIndex)); }
 
 	virtual void Release(int32 CellIndex) override { Set->ReleaseEntityAssets(HolderOf(CellIndex)); }
+
+	virtual void SetNearCells(TConstArrayView<int32> Front, TConstArrayView<int32> Next) override
+	{
+		TArray<int64> FrontHolders;
+		TArray<int64> NextHolders;
+		for (const int32 CellIndex : Front)
+		{
+			FrontHolders.Add(HolderOf(CellIndex));
+		}
+		for (const int32 CellIndex : Next)
+		{
+			NextHolders.Add(HolderOf(CellIndex));
+		}
+		Set->SetNearHolders(FrontHolders, NextHolders);
+	}
 
 	virtual void SetBuildSlice(double Seconds) override { Set->SetStreamBuildSlice(Seconds); }
 

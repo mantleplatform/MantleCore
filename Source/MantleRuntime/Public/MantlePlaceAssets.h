@@ -493,6 +493,30 @@ public:
 	 */
 	void SetUrgentHolderSlot(int32 Slot) { UrgentSlots.Add(Slot); }
 
+	/**
+	 * The holders whose models go ahead of everything else still waiting to download, unpack and build: Front (what the player's gate can ask about next) before
+	 * Next, and both before the usual lines, which keep their order and take one turn in NearTurns. The call replaces the last list; a holder let go leaves at once.
+	 * Only holders that changed cost anything, marked a slice a pump.
+	 */
+	void SetNearHolders(TConstArrayView<int64> Front, TConstArrayView<int64> Next);
+
+	/** The row (0 front, 1 next) a mesh is marked in, or INDEX_NONE (tests). */
+	int32 GetNearRowOfMesh(const FString& MeshId) const;
+
+	/** Tests: these meshes are set aside as if their Nanite reads were not done, and the starts the near turn has counted. */
+	void HoldBuildsForTests(TSet<FString> MeshIds) { HeldBuildsForTests = MoveTemp(MeshIds); }
+	int32 GetNearBuildTurns() const { return NearBuildTurn; }
+
+	/** The time a pump spends marking (tests; 0 marks one mesh a pump). */
+	void SetNearSliceSeconds(const double Seconds) { NearSliceSeconds = Seconds; }
+
+	/** Unpacks and builds: one start in this many goes to the usual line first. */
+	static constexpr int32 NearTurns = 8;
+	/** Downloads: this many near starts, then one of the usual line. */
+	static constexpr int32 NearFetchRound = 7;
+	/** What front downloads may hold past MaxPendingBuildBytes. */
+	static constexpr int64 NearFrontExtraBytes = 128ll * 1024 * 1024;
+
 	/** Holder gives its assets back: an id nobody else wants is dropped from the set (its object, its Nanite and Lumen data, its textures), as soon as its build is not in flight. */
 	void ReleaseEntityAssets(int64 Holder);
 
@@ -1428,6 +1452,47 @@ private:
 	TArray<FMantleParseError> CollisionErrors;
 
 	int64 DownloadedBytes = 0;
+
+	static constexpr int32 NearRows = 2;	// 0 front, 1 next
+	/** A near line in front of each of the three queues. The main entry always stays: a near one counts only while its build is in that state and still near in that row. */
+	TArray<FBuildKey> NearFetch[NearRows];
+	TArray<FBuildKey> NearDecode[NearRows];
+	TArray<FBuildKey> NearBuild[NearRows];
+	struct FNearHolder
+	{
+		int64 Holder = 0;
+		int32 Row = 0;
+		/** The next of the holder's needs to look at. */
+		int32 Cursor = 0;
+		bool bLeaving = false;
+		/** The record keys this holder counts in NearCount: leaving undoes exactly these, whatever has become of the mesh. */
+		TSet<FString> Marked;
+	};
+	/** In the order the streamer sent them, leaving ones last. */
+	TArray<FNearHolder> NearHolders;
+	/** Record key -> how many holders mark it, per row. */
+	TMap<FString, int32> NearCount[NearRows];
+	double NearSliceSeconds = 0.001;
+	TSet<FString> HeldBuildsForTests;
+	/** Starts since the set began, unpacks and builds: every NearTurns-th takes the usual line first. */
+	int32 NearDecodeTurn = 0;
+	int32 NearBuildTurn = 0;
+	/** Near downloads started since the usual queue's last turn. */
+	int32 NearFetchesInRound = 0;
+	/** Near files that began unpacking (ground markers). */
+	int32 NearDecodesStarted = 0;
+
+	/** Marks the meshes of new near holders and unmarks those of leaving ones, within NearSliceSeconds (at least one mesh). */
+	void WalkNear();
+	/** Holder's mesh MeshId goes near: its own record, its side files' records, and those its build names. */
+	void MarkMesh(FNearHolder& Near, const FString& MeshId);
+	void UnmarkNear(FNearHolder& Near, const FString& RecordKey);
+	/** The lowest row any of the build's records is marked in, or INDEX_NONE. */
+	int32 NearRowOf(const FBuildKey& Key) const;
+	/** A near build joins the near line of its state (a download under way is raised in the store). Sounds never. */
+	void AddNear(const FBuildKey& Key);
+	/** The next key to start, from the front line, the next line or the usual one, in the turn's order; Ready says whether a key still counts (row -1: the usual line). */
+	static bool TakeNearTurn(TArray<FBuildKey>& Front, TArray<FBuildKey>& Next, TArray<FBuildKey>& Main, int32 Turn, TFunctionRef<bool(const FBuildKey&, int32)> Ready, FBuildKey& OutKey, bool& bOutNear);
 
 	TArray<FBuildKey> FetchQueue;
 	/** FetchQueue's order is out of date (a queued build's tier became sooner): StartFetches puts it back in tier order, first asked first within a tier. */

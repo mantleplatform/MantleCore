@@ -208,6 +208,10 @@ void FMantlePlaceAssets::ReleaseEntityAssets(const int64 Holder)
 	TArray<FMantleCellAssetNeed> Ended;
 	CellUse.Release(Holder, Ended);
 	SettleCursors.Remove(Holder);
+	for (FNearHolder& Near : NearHolders)
+	{
+		Near.bLeaving |= Near.Holder == Holder;
+	}
 	for (const FMantleCellAssetNeed& Need : Ended)
 	{
 		const FString Key = RecordKey(Need.Id, Need.bMaterial ? EAssetKind::Material : EAssetKind::Mesh, EMantleTextureRole::Color);
@@ -365,6 +369,7 @@ FMantleGroundAssets FMantlePlaceAssets::DescribeGround(const int64 Holder) const
 				const bool bInLine = Times.Fetched > 0.0;
 				Out.Last.Times.Ahead = bInLine ? DecodesStarted - Times.Ahead : -1;
 				Out.Last.Times.AheadTextures = bInLine ? TextureDecodesStarted - Times.AheadTextures : -1;
+				Out.Last.Times.AheadNear = bInLine ? NearDecodesStarted - Times.AheadNear : -1;
 			}
 		}
 	}

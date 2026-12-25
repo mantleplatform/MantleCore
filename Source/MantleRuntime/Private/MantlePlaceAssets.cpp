@@ -1089,6 +1089,7 @@ void FMantlePlaceAssets::Pump()
 	StepStart = FPlatformTime::Seconds();
 	UpdateTextureDetail();
 	Lap(EPumpStep::TextureDetail);
+	WalkNear();
 	FlushResolves();
 	Lap(EPumpStep::Resolves);
 	// Times the queue's sort apart from the requests.

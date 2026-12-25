@@ -36,6 +36,7 @@ void FMantlePlaceAssets::QueueBuild(const FBuildKey& Key)
 	{
 		Build->State = EBuildState::Building;
 		BuildQueue.Add(Key);
+		AddNear(Key);
 	}
 }
 
@@ -96,42 +97,65 @@ void FMantlePlaceAssets::RunBuilds()
 	TRACE_CPUPROFILER_EVENT_SCOPE(MantlePlaceAssets_RunBuilds);
 	const double Slice = (bStreaming && bCompleted && StreamSliceSeconds >= 0.0) ? StreamSliceSeconds : Settings.BuildSliceMs / 1000.0;
 	const double Deadline = FPlatformTime::Seconds() + Slice;
-	int32 Next = 0;
 	bool bFirst = true;
-	// Meshes that wait for the next frame (their Nanite file is still being read on a worker, or the frame has taken its Nanite bytes): they go back to the front of the queue, in order.
-	TArray<FBuildKey> Waiting;
+	// Meshes that wait for the next frame (their Nanite file is still being read on a worker, or the frame has taken its Nanite bytes): they go back to the front of their own queue, in order.
+	// The queues: front, next, the usual one.
+	TArray<FBuildKey>* const Lines[3] = { &NearBuild[0], &NearBuild[1], &BuildQueue };
+	int32 Next[3] = {};
+	TArray<FBuildKey> Waiting[3];
 	int64 NaniteTaken = 0;
 	int64 NaniteLargest = 0;
 	int32 NaniteMeshes = 0;
 	int32 NaniteLimited = 0;
-	bool bNaniteWaiting = false;
-	while (Next < BuildQueue.Num() && (bFirst || FPlatformTime::Seconds() < Deadline))
+	// Near and usual apart, so a far mesh the frame has no room for does not hold up a near one.
+	bool bNaniteWaiting[2] = {};
+	while (bFirst || FPlatformTime::Seconds() < Deadline)
 	{
-		const FBuildKey Key = BuildQueue[Next++];
-		FBuild* Build = Builds.Find(Key);
-		if (!Build || Build->State != EBuildState::Building)
-		{
-			continue;
-		}
+		FBuildKey Key;
+		FBuild* Build = nullptr;
 		int64 NaniteBytes = 0;
-		if (Build->Key.Kind == EAssetKind::Mesh)
+		const bool bMainFirst = NearBuildTurn % NearTurns == NearTurns - 1;
+		for (int32 At = 0; At < 3 && !Build; ++At)
 		{
-			NaniteBytes = NaniteRootBytesOf(*Build);
-			if (!FMantleNaniteFrameLimit::MayBuild(NaniteTaken, NaniteBytes, bNaniteWaiting))
+			const int32 Line = bMainFirst ? (At + 2) % 3 : At;
+			const int32 Usual = Line == 2 ? 1 : 0;
+			while (Next[Line] < Lines[Line]->Num())
 			{
-				// The frame has taken its Nanite data (the engine registers a frame's meshes in one go): this one and every later one with Nanite data wait.
-				bNaniteWaiting = true;
-				++NaniteLimited;
-				Waiting.Add(Key);
-				continue;
+				Key = (*Lines[Line])[Next[Line]++];
+				FBuild* Found = Builds.Find(Key);
+				if (!Found || Found->State != EBuildState::Building || (Line < 2 && NearRowOf(Key) != Line))
+				{
+					continue;
+				}
+				NaniteBytes = 0;
+				if (Found->Key.Kind == EAssetKind::Mesh)
+				{
+					NaniteBytes = NaniteRootBytesOf(*Found);
+					if (!FMantleNaniteFrameLimit::MayBuild(NaniteTaken, NaniteBytes, bNaniteWaiting[Usual]))
+					{
+						// The frame has taken its Nanite data (the engine registers a frame's meshes in one go): this one and every later one with Nanite data wait.
+						bNaniteWaiting[Usual] = true;
+						++NaniteLimited;
+						Waiting[Line].Add(Key);
+						continue;
+					}
+					if (!NaniteReadReady(*Found))
+					{
+						Waiting[Line].Add(Key);
+						continue;
+					}
+				}
+				Build = Found;
+				break;
 			}
-			if (!NaniteReadReady(*Build))
-			{
-				Waiting.Add(Key);
-				continue;
-			}
+		}
+		if (!Build)
+		{
+			break;
 		}
 		bFirst = false;
+		// A turn counts only when something builds: a mesh set aside does not use it.
+		++NearBuildTurn;
 		// The game-thread half of an uploaded asset: the downloads and decodes ran off it.
 		const double BuildStart = FPlatformTime::Seconds();
 		{
@@ -162,8 +186,11 @@ void FMantlePlaceAssets::RunBuilds()
 		const FBuild* Done = Builds.Find(Key);
 		NotePumpItem(EPumpStep::Builds, Elapsed, KindName(Key.Kind), Done ? Done->Id : FString(TEXT("-")));
 	}
-	BuildQueue.RemoveAt(0, Next, EAllowShrinking::No);
-	BuildQueue.Insert(Waiting, 0);
+	for (int32 Line = 0; Line < 3; ++Line)
+	{
+		Lines[Line]->RemoveAt(0, Next[Line], EAllowShrinking::No);
+		Lines[Line]->Insert(Waiting[Line], 0);
+	}
 	if (NaniteMeshes > 0)
 	{
 		// What this frame registers with the engine's Nanite streaming manager, to put a stall beside its bytes.
@@ -214,6 +241,10 @@ int64 FMantlePlaceAssets::NaniteRootBytesOf(FBuild& Build)
 
 bool FMantlePlaceAssets::NaniteReadReady(FBuild& Build)
 {
+	if (!HeldBuildsForTests.IsEmpty() && HeldBuildsForTests.Contains(Build.Id))
+	{
+		return false;
+	}
 	if (Build.NaniteRead)
 	{
 		return Build.NaniteRead->bDone;

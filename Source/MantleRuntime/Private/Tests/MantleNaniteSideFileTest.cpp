@@ -1,4 +1,5 @@
 // Copyright Joshua Eger. All Rights Reserved.
+#include "MantleCellAssets.h"
 #include "MantleCookedPacking.h"
 #include "Async/TaskGraphInterfaces.h"
 #include "Components/SceneCaptureComponent2D.h"
@@ -2065,6 +2066,421 @@ bool FMantleNaniteRootPageBudgetTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("its 1 root page"), Pages, 1);
 		TestEqual(TEXT("its 37 root bytes"), Bytes, static_cast<int64>(37));
 	}
+	return true;
+}
+
+// ---- Near rows ----------------------------------------------------------------------------------------
+
+namespace MantleNearRowsTestPrivate
+{
+	using namespace MantleStreamedAssetsTestPrivate;
+
+	/** Count meshes the manifest does not list, each with bytes no earlier test built, as one holder's entities. */
+	TArray<FMantleEntity> Fillers(FStreamingFixture& Fixture, const int32 Set, const int32 Count, TArray<FString>& OutIds)
+	{
+		const float Base = 100.0f + static_cast<float>(FPlatformTime::Cycles() % 100000) / 100.0f + static_cast<float>(Set) * 2000.0f;
+		TArray<FMantleEntity> Entities;
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			const FString Id = FString::Printf(TEXT("ast_u%024x%08x"), Set, Index + 1);
+			FServedAsset Mesh;
+			Mesh.Kind = TEXT("mesh");
+			Mesh.Bytes = MantleTestMesh::PackBox(Base + static_cast<float>(Index) * 0.5f);
+			Fixture.Server->Assets.Add(Id, Mesh);
+			OutIds.Add(Id);
+			Entities.Add(MeshEntity(TEXT("ent_") + Id, Id, false));
+		}
+		return Entities;
+	}
+
+	/** Where Id's download was asked for, or INDEX_NONE. */
+	int32 FetchedAt(const FStreamingFixture& Fixture, const FString& Id)
+	{
+		return Fixture.Fetcher->Order.IndexOfByKey(TEXT("test://") + Id);
+	}
+
+	int32 MarkedCount(const FStreamingFixture& Fixture, const TArray<FString>& Ids)
+	{
+		int32 Marked = 0;
+		for (const FString& Id : Ids)
+		{
+			Marked += Fixture.Assets->GetNearRowOfMesh(Id) != INDEX_NONE ? 1 : 0;
+		}
+		return Marked;
+	}
+
+	bool Completes(FStreamingFixture& Fixture)
+	{
+		return Fixture.PumpUntil([&Fixture]() { return Fixture.Assets->IsComplete(); });
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedAssetsNearPassesTheLineTest,
+	"Mantle.Runtime.Place.StreamedAssets.NearPassesTheLine",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedAssetsNearPassesTheLineTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleNearRowsTestPrivate;
+	FStreamingFixture Fixture(TEXT("NearLine") / FGuid::NewGuid().ToString(), true, [](FMantlePlaceAssetSettings& Settings)
+	{
+		Settings.MaxOutstandingFetches = 1;
+		Settings.MaxConcurrentDecodes = 1;
+	});
+	if (!TestTrue(TEXT("the root completes"), Completes(Fixture)))
+	{
+		return false;
+	}
+	TArray<FString> Waiting;
+	TArray<FString> Near;
+	Fixture.Assets->AcquireEntityAssets(1, Fillers(Fixture, 1, 300, Waiting));
+	TArray<FMantleEntity> Square = Fillers(Fixture, 2, 3, Near);
+	Square.Add(MeshEntity(TEXT("ent_near_a"), FlowMeshA, true));
+	Near.Add(FlowMeshA);
+	Fixture.Assets->AcquireEntityAssets(2, Square);
+	Fixture.Assets->SetNearHolders(TArray<int64>({ 2 }), TArray<int64>());
+	if (!TestTrue(TEXT("the near square arrives"), Fixture.Settle(2)))
+	{
+		return false;
+	}
+	for (const FString& Id : Near)
+	{
+		TestTrue(FString::Printf(TEXT("%s is downloaded among the first few"), *Id), FetchedAt(Fixture, Id) != INDEX_NONE && FetchedAt(Fixture, Id) < 8);
+	}
+	TestTrue(TEXT("its Nanite file too"), FetchedAt(Fixture, FlowNaniteA) != INDEX_NONE && FetchedAt(Fixture, FlowNaniteA) < 8);
+	TestFalse(TEXT("the line asked for first is still waiting"), Fixture.Assets->GetHolderAssets(1).IsSettled());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedAssetsFrontBeforeNextTest,
+	"Mantle.Runtime.Place.StreamedAssets.FrontBeforeNext",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedAssetsFrontBeforeNextTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleNearRowsTestPrivate;
+	FStreamingFixture Fixture(TEXT("NearRowsOrder") / FGuid::NewGuid().ToString(), true, [](FMantlePlaceAssetSettings& Settings)
+	{
+		Settings.MaxOutstandingFetches = 1;
+	});
+	if (!TestTrue(TEXT("the root completes"), Completes(Fixture)))
+	{
+		return false;
+	}
+	TArray<FString> Next;
+	TArray<FString> Front;
+	TArray<FString> Later;
+	Fixture.Assets->AcquireEntityAssets(1, Fillers(Fixture, 1, 5, Next));
+	Fixture.Assets->AcquireEntityAssets(2, Fillers(Fixture, 2, 5, Front));
+	Fixture.Assets->AcquireEntityAssets(3, Fillers(Fixture, 3, 40, Later));
+	Fixture.Assets->SetNearHolders(TArray<int64>({ 2 }), TArray<int64>({ 1, 3 }));
+	Fixture.PumpUntil([&Fixture]() { return Fixture.Fetcher->Order.Num() >= 7; });
+	int32 LastFront = 0;
+	for (const FString& Id : Front)
+	{
+		TestTrue(TEXT("a front mesh is downloaded"), FetchedAt(Fixture, Id) != INDEX_NONE);
+		LastFront = FMath::Max(LastFront, FetchedAt(Fixture, Id));
+	}
+	for (const FString& Id : Next)
+	{
+		TestTrue(TEXT("the next square's meshes come after the front's, though asked for first"), FetchedAt(Fixture, Id) == INDEX_NONE || FetchedAt(Fixture, Id) > LastFront);
+	}
+	// Square 3 was last in line: as front it moves up.
+	const int32 Before = Fixture.Fetcher->Order.Num();
+	Fixture.Assets->SetNearHolders(TArray<int64>({ 3 }), TArray<int64>({ 1 }));
+	Fixture.PumpUntil([&Fixture, Before]() { return Fixture.Fetcher->Order.Num() >= Before + 10; });
+	int32 Moved = 0;
+	for (const FString& Id : Later)
+	{
+		Moved += FetchedAt(Fixture, Id) >= Before ? 1 : 0;
+	}
+	TestTrue(TEXT("most of the next downloads are the new front square's"), Moved >= 6);
+	TestTrue(TEXT("everything arrives"), Fixture.Settle(1) && Fixture.Settle(2) && Fixture.Settle(3));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedAssetsSameBytesMovesUpTest,
+	"Mantle.Runtime.Place.StreamedAssets.SameBytesMovesUp",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedAssetsSameBytesMovesUpTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleNearRowsTestPrivate;
+	FStreamingFixture Fixture(TEXT("NearSameBytes") / FGuid::NewGuid().ToString(), true, [](FMantlePlaceAssetSettings& Settings)
+	{
+		Settings.MaxOutstandingFetches = 1;
+	});
+	if (!TestTrue(TEXT("the root completes"), Completes(Fixture)))
+	{
+		return false;
+	}
+	// A and A2 are the same bytes. A waits at the end of a long line.
+	const TArray<uint8> Fresh = MantleTestMesh::PackBox(40.0f + static_cast<float>(FPlatformTime::Cycles() % 1000) / 100.0f);
+	Fixture.Server->Assets[FlowMeshA].Bytes = Fresh;
+	Fixture.Server->Assets[MeshA2].Bytes = Fresh;
+	TArray<FString> Waiting;
+	TArray<FMantleEntity> Line = Fillers(Fixture, 1, 100, Waiting);
+	Line.Add(MeshEntity(TEXT("ent_a"), FlowMeshA, false));
+	Fixture.Assets->AcquireEntityAssets(1, Line);
+	Fixture.PumpUntil([&Fixture]() { return Fixture.Fetcher->Order.Num() >= 3; });
+	if (!TestTrue(TEXT("A is still waiting"), FetchedAt(Fixture, FlowMeshA) == INDEX_NONE))
+	{
+		return false;
+	}
+	const int32 Before = Fixture.Fetcher->Order.Num();
+	TArray<FMantleEntity> Twin;
+	Twin.Add(MeshEntity(TEXT("ent_a2"), MeshA2, false));
+	Fixture.Assets->AcquireEntityAssets(2, Twin);
+	Fixture.Assets->SetNearHolders(TArray<int64>({ 2 }), TArray<int64>());
+	Fixture.PumpUntil([&Fixture, Before]() { return Fixture.Fetcher->Order.Num() >= Before + 8; });
+	const int32 At = FetchedAt(Fixture, FlowMeshA);
+	TestTrue(TEXT("the build the near id joined is downloaded next"), At != INDEX_NONE && At < Before + 6);
+	TestTrue(TEXT("with the Nanite file of the id that made it"), FetchedAt(Fixture, FlowNaniteA) != INDEX_NONE && FetchedAt(Fixture, FlowNaniteA) < Before + 6);
+	Fixture.Assets->SetNearHolders(TArray<int64>(), TArray<int64>());
+	Fixture.PumpUntil([&Fixture]() { return Fixture.Assets->GetNearRowOfMesh(MeshA2) == INDEX_NONE; });
+	TestEqual(TEXT("the square left: not near"), Fixture.Assets->GetNearRowOfMesh(MeshA2), static_cast<int32>(INDEX_NONE));
+	TestTrue(TEXT("both arrive"), Fixture.Settle(1) && Fixture.Settle(2));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedAssetsNearDuringEveryStateTest,
+	"Mantle.Runtime.Place.StreamedAssets.NearDuringEveryState",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedAssetsNearDuringEveryStateTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleNearRowsTestPrivate;
+	FStreamingFixture Fixture(TEXT("NearStates") / FGuid::NewGuid().ToString(), true, [](FMantlePlaceAssetSettings& Settings)
+	{
+		Settings.MaxOutstandingFetches = 2;
+		Settings.MaxConcurrentDecodes = 1;
+		Settings.BuildSliceMs = 0.0f;
+	});
+	if (!TestTrue(TEXT("the root completes"), Completes(Fixture)))
+	{
+		return false;
+	}
+	TArray<FString> First;
+	TArray<FString> Second;
+	TArray<FMantleEntity> One = Fillers(Fixture, 1, 30, First);
+	One.Add(MeshEntity(TEXT("ent_a"), FlowMeshA, true));
+	Fixture.Assets->AcquireEntityAssets(1, One);
+	Fixture.Assets->AcquireEntityAssets(2, Fillers(Fixture, 2, 30, Second));
+	// A square becomes near, changes row and leaves while its models are asked for, fetched, unpacked and built.
+	int32 Turn = 0;
+	const bool bSettled = Fixture.PumpUntil([&Fixture, &Turn]()
+	{
+		switch (Turn++ % 9)
+		{
+		case 0: Fixture.Assets->SetNearHolders(TArray<int64>({ 1 }), TArray<int64>({ 2 })); break;
+		case 3: Fixture.Assets->SetNearHolders(TArray<int64>({ 2 }), TArray<int64>({ 1 })); break;
+		case 6: Fixture.Assets->SetNearHolders(TArray<int64>(), TArray<int64>()); break;
+		default: break;
+		}
+		return Fixture.Assets->GetHolderAssets(1).IsSettled() && Fixture.Assets->GetHolderAssets(2).IsSettled();
+	});
+	TestTrue(TEXT("everything arrives"), bSettled);
+	TestEqual(TEXT("nothing failed"), Fixture.Assets->GetHolderAssets(1).FailedIds.Num() + Fixture.Assets->GetHolderAssets(2).FailedIds.Num(), 0);
+	for (const TPair<FString, int32>& Fetch : Fixture.Fetcher->Fetched)
+	{
+		TestEqual(FString::Printf(TEXT("%s was downloaded once"), *Fetch.Key), Fetch.Value, 1);
+	}
+	Fixture.Assets->SetNearHolders(TArray<int64>(), TArray<int64>());
+	Fixture.PumpUntil([&Fixture, &First, &Second]() { return MarkedCount(Fixture, First) + MarkedCount(Fixture, Second) == 0; });
+	TestEqual(TEXT("nothing stays marked"), MarkedCount(Fixture, First) + MarkedCount(Fixture, Second), 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedAssetsNearMarkIsSlicedTest,
+	"Mantle.Runtime.Place.StreamedAssets.NearMarkIsSliced",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedAssetsNearMarkIsSlicedTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleNearRowsTestPrivate;
+	// No downloads: every model stays wanted.
+	FStreamingFixture Fixture(TEXT("NearSliced") / FGuid::NewGuid().ToString(), true, [](FMantlePlaceAssetSettings& Settings)
+	{
+		Settings.MaxOutstandingFetches = 0;
+	});
+	if (!TestTrue(TEXT("the root completes"), Completes(Fixture)))
+	{
+		return false;
+	}
+	TArray<FString> Ids;
+	Fixture.Assets->AcquireEntityAssets(1, Fillers(Fixture, 1, 100, Ids));
+	Fixture.Assets->SetNearSliceSeconds(0.0);
+	Fixture.Assets->SetNearHolders(TArray<int64>({ 1 }), TArray<int64>());
+	TestEqual(TEXT("sending the list marks nothing"), MarkedCount(Fixture, Ids), 0);
+	for (int32 Pump = 1; Pump <= 50; ++Pump)
+	{
+		Fixture.Assets->Pump();
+		TestEqual(TEXT("one mesh a pump"), MarkedCount(Fixture, Ids), Pump);
+	}
+	Fixture.Assets->SetNearHolders(TArray<int64>(), TArray<int64>());
+	for (int32 Pump = 0; Pump < 60; ++Pump)
+	{
+		Fixture.Assets->Pump();
+	}
+	TestEqual(TEXT("leaving half way leaves nothing marked"), MarkedCount(Fixture, Ids), 0);
+	Fixture.Assets->SetNearHolders(TArray<int64>({ 1 }), TArray<int64>());
+	for (int32 Pump = 0; Pump < 100; ++Pump)
+	{
+		Fixture.Assets->Pump();
+	}
+	TestEqual(TEXT("all end near"), MarkedCount(Fixture, Ids), 100);
+	Fixture.Assets->ReleaseEntityAssets(1);
+	for (int32 Pump = 0; Pump < 110; ++Pump)
+	{
+		Fixture.Assets->Pump();
+	}
+	TestEqual(TEXT("a square let go is not near"), MarkedCount(Fixture, Ids), 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedAssetsNearPastTheMemoryLimitTest,
+	"Mantle.Runtime.Place.StreamedAssets.NearPastTheMemoryLimit",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedAssetsNearPastTheMemoryLimitTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleNearRowsTestPrivate;
+	// Nothing unpacks, so one downloaded file holds the whole limit.
+	FStreamingFixture Fixture(TEXT("NearMemory") / FGuid::NewGuid().ToString(), true, [](FMantlePlaceAssetSettings& Settings)
+	{
+		Settings.MaxPendingBuildBytes = 1;
+		Settings.MaxConcurrentDecodes = 0;
+	});
+	if (!TestTrue(TEXT("the root completes"), Completes(Fixture)))
+	{
+		return false;
+	}
+	TArray<FString> Waiting;
+	Fixture.Assets->AcquireEntityAssets(1, Fillers(Fixture, 1, 1, Waiting));
+	Fixture.PumpUntil([&Fixture]() { return Fixture.Fetcher->Order.Num() >= 1; });
+	TArray<FString> Front;
+	TArray<FString> Next;
+	Fixture.Assets->AcquireEntityAssets(2, Fillers(Fixture, 2, 4, Front));
+	Fixture.Assets->AcquireEntityAssets(3, Fillers(Fixture, 3, 4, Next));
+	Fixture.Assets->SetNearHolders(TArray<int64>({ 2 }), TArray<int64>({ 3 }));
+	Fixture.PumpUntil([]() { return false; }, 0.5);
+	for (const FString& Id : Front)
+	{
+		TestTrue(TEXT("a front file starts past the limit"), FetchedAt(Fixture, Id) != INDEX_NONE);
+	}
+	for (const FString& Id : Next)
+	{
+		TestTrue(TEXT("a next file does not"), FetchedAt(Fixture, Id) == INDEX_NONE);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedAssetsNothingStarvesTest,
+	"Mantle.Runtime.Place.StreamedAssets.NothingStarves",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedAssetsNothingStarvesTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleNearRowsTestPrivate;
+	// One download at a time: the usual line's turn has to carry over frames.
+	FStreamingFixture Fixture(TEXT("NearStarve") / FGuid::NewGuid().ToString(), true, [](FMantlePlaceAssetSettings& Settings)
+	{
+		Settings.MaxOutstandingFetches = 1;
+	});
+	if (!TestTrue(TEXT("the root completes"), Completes(Fixture)))
+	{
+		return false;
+	}
+	TArray<FString> Usual;
+	TArray<FString> Near;
+	Fixture.Assets->AcquireEntityAssets(1, Fillers(Fixture, 1, 20, Usual));
+	Fixture.Assets->AcquireEntityAssets(2, Fillers(Fixture, 2, 60, Near));
+	Fixture.Assets->SetNearHolders(TArray<int64>({ 2 }), TArray<int64>());
+	Fixture.PumpUntil([&Fixture]() { return Fixture.Fetcher->Order.Num() >= 32; });
+	int32 Turns = 0;
+	for (const FString& Id : Usual)
+	{
+		const int32 At = FetchedAt(Fixture, Id);
+		Turns += At != INDEX_NONE && At < 32 ? 1 : 0;
+	}
+	TestTrue(TEXT("the usual line has about one start in eight while near never runs out"), Turns >= 3 && Turns <= 6);
+	TestTrue(TEXT("everything arrives"), Fixture.Settle(1) && Fixture.Settle(2));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedAssetsSetAsideKeepsTheTurnTest,
+	"Mantle.Runtime.Place.StreamedAssets.SetAsideKeepsTheTurn",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedAssetsSetAsideKeepsTheTurnTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleNearRowsTestPrivate;
+	FStreamingFixture Fixture(TEXT("NearSetAside") / FGuid::NewGuid().ToString());
+	if (!TestTrue(TEXT("the root completes"), Completes(Fixture)))
+	{
+		return false;
+	}
+	TArray<FString> Held;
+	TArray<FString> Ready;
+	TArray<FMantleEntity> Square = Fillers(Fixture, 1, 10, Held);
+	Square.Append(Fillers(Fixture, 2, 1, Ready));
+	Fixture.Assets->HoldBuildsForTests(TSet<FString>(Held));
+	Fixture.Assets->AcquireEntityAssets(1, Square);
+	Fixture.Assets->SetNearHolders(TArray<int64>({ 1 }), TArray<int64>());
+	const auto IsBuilt = [](const FString& Id)
+	{
+		FString Error;
+		return FMantlePlaceAssets::FindLiveMesh(Id, Error) != nullptr;
+	};
+	TestTrue(TEXT("the ready mesh behind ten set-aside ones builds"), Fixture.PumpUntil([&IsBuilt, &Ready]() { return IsBuilt(Ready[0]); }));
+	Fixture.PumpUntil([]() { return false; }, 0.2);
+	TestFalse(TEXT("a set-aside one does not"), IsBuilt(Held[0]));
+	TestEqual(TEXT("only the build used a turn"), Fixture.Assets->GetNearBuildTurns(), 1);
+	Fixture.Assets->HoldBuildsForTests(TSet<FString>());
+	TestTrue(TEXT("the rest build once their reads are done"), Fixture.Settle(1));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedAssetsNearThroughTheCellAssetsTest,
+	"Mantle.Runtime.Place.StreamedAssets.NearThroughTheCellAssets",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedAssetsNearThroughTheCellAssetsTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleNearRowsTestPrivate;
+	FStreamingFixture Fixture(TEXT("NearCellAssets") / FGuid::NewGuid().ToString(), true, [](FMantlePlaceAssetSettings& Settings)
+	{
+		Settings.MaxOutstandingFetches = 0;
+	});
+	if (!TestTrue(TEXT("the root completes"), Completes(Fixture)))
+	{
+		return false;
+	}
+	FMantlePlaceCellAssets Solids(Fixture.Assets.ToSharedRef(), 2);
+	FMantlePlaceCellAssets Pictures(Fixture.Assets.ToSharedRef(), 1);
+	TArray<FString> Ids;
+	Solids.Acquire(3, Fillers(Fixture, 1, 2, Ids));
+	Pictures.SetNearCells(TArray<int32>({ 3 }), TArray<int32>());
+	Fixture.Assets->Pump();
+	TestEqual(TEXT("the same cell of another streamer is not this one"), MarkedCount(Fixture, Ids), 0);
+	Solids.SetNearCells(TArray<int32>({ 3 }), TArray<int32>());
+	Fixture.PumpUntil([&Fixture, &Ids]() { return MarkedCount(Fixture, Ids) == 2; }, 5.0);
+	TestEqual(TEXT("its models are in the front row"), Fixture.Assets->GetNearRowOfMesh(Ids[0]), 0);
+	Solids.SetNearCells(TArray<int32>(), TArray<int32>({ 3 }));
+	Fixture.PumpUntil([&Fixture, &Ids]() { return Fixture.Assets->GetNearRowOfMesh(Ids[0]) == 1; }, 5.0);
+	TestEqual(TEXT("moved to next"), Fixture.Assets->GetNearRowOfMesh(Ids[0]), 1);
+	Solids.SetNearCells(TArray<int32>(), TArray<int32>());
+	Fixture.PumpUntil([&Fixture, &Ids]() { return MarkedCount(Fixture, Ids) == 0; }, 5.0);
+	TestEqual(TEXT("clearing the list puts them back"), MarkedCount(Fixture, Ids), 0);
 	return true;
 }
 

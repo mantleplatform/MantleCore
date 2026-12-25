@@ -85,14 +85,16 @@ void FMantlePlaceAssets::StartFetches()
 	TSet<FBuildKey> Needed;
 	bool bNeededKnown = false;
 	const double Now = FPlatformTime::Seconds();
-	auto StartFrom = [this, &Needed, &bNeededKnown, Now](TArray<FBuildKey>& Queue)
+	// Row -1: a usual queue. Starts at most Most, under Limit bytes held, and returns how many it started.
+	auto StartFrom = [this, &Needed, &bNeededKnown, Now](TArray<FBuildKey>& Queue, const int32 Row, const int64 Limit, const int32 Most)
 	{
+		int32 Started = 0;
 		// Skipped for the budget, or waiting to be tried again: they keep their place at the front of the queue.
 		TArray<FBuildKey> Held;
 		int32 Next = 0;
-		while (Next < Queue.Num() && FetchesInFlight < Settings.MaxOutstandingFetches)
+		while (Next < Queue.Num() && Started < Most && FetchesInFlight < Settings.MaxOutstandingFetches)
 		{
-			if (PendingBuildBytes >= Settings.MaxPendingBuildBytes)
+			if (PendingBuildBytes >= Limit)
 			{
 				if (!bNeededKnown)
 				{
@@ -105,14 +107,14 @@ void FMantlePlaceAssets::StartFetches()
 				}
 			}
 			const FBuildKey Key = Queue[Next++];
-			const bool bOverBudget = PendingBuildBytes >= Settings.MaxPendingBuildBytes;
+			const bool bOverBudget = PendingBuildBytes >= Limit;
 			if (bOverBudget && !Needed.Contains(Key))
 			{
 				Held.Add(Key);
 				continue;
 			}
 			FBuild* Build = Builds.Find(Key);
-			if (!Build || Build->State != EBuildState::Queued)
+			if (!Build || Build->State != EBuildState::Queued || (Row >= 0 && NearRowOf(Key) != Row))
 			{
 				continue;
 			}
@@ -144,9 +146,15 @@ void FMantlePlaceAssets::StartFetches()
 						Pinned->OnFetched(Key, Fetched);
 					}
 				}));
+			if (Row >= 0)
+			{
+				Store->Raise(Build->Ref.Hash);
+			}
+			++Started;
 		}
 		Queue.RemoveAt(0, Next, EAllowShrinking::No);
 		Queue.Insert(Held, 0);
+		return Started;
 	};
 	const double SortStart = FPlatformTime::Seconds();
 	if (bFetchOrderStale)
@@ -158,11 +166,40 @@ void FMantlePlaceAssets::StartFetches()
 	}
 	const double FetchStart = FPlatformTime::Seconds();
 	PumpTimes.Steps[static_cast<int32>(EPumpStep::FetchSort)].Seconds += FetchStart - SortStart;
-	StartFrom(FetchQueue);
+	// Near first, NearFetchRound of them to one of the usual queue. The count carries over frames: with one slot freeing at a time the usual queue still has its turn.
+	// A queue that started none is not tried again this frame.
+	const int64 Limit = Settings.MaxPendingBuildBytes;
+	bool bTryFront = !NearFetch[0].IsEmpty();
+	bool bTryNext = !NearFetch[1].IsEmpty();
+	bool bTryMain = true;
+	while (FetchesInFlight < Settings.MaxOutstandingFetches && (bTryFront || bTryNext))
+	{
+		if (NearFetchesInRound >= NearFetchRound)
+		{
+			NearFetchesInRound = 0;
+			if (bTryMain)
+			{
+				bTryMain = StartFrom(FetchQueue, -1, Limit, 1) > 0;
+			}
+			continue;
+		}
+		const int32 Room = NearFetchRound - NearFetchesInRound;
+		if (bTryFront)
+		{
+			const int32 Started = StartFrom(NearFetch[0], 0, Limit + NearFrontExtraBytes, Room);
+			NearFetchesInRound += Started;
+			bTryFront = Started > 0;
+			continue;
+		}
+		const int32 Started = StartFrom(NearFetch[1], 1, Limit, Room);
+		NearFetchesInRound += Started;
+		bTryNext = Started > 0;
+	}
+	StartFrom(FetchQueue, -1, Limit, MAX_int32);
 	// Sounds only once everything the place waits for has started: audio never delays a join.
 	if (FetchQueue.IsEmpty())
 	{
-		StartFrom(SoundFetchQueue);
+		StartFrom(SoundFetchQueue, -1, Limit, MAX_int32);
 	}
 	PumpTimes.Steps[static_cast<int32>(EPumpStep::Fetches)].Seconds += FPlatformTime::Seconds() - FetchStart;
 }
@@ -255,6 +292,7 @@ void FMantlePlaceAssets::OnFetched(const FBuildKey& Key, const FMantleAssetResul
 			Build->NextFetchAt = FPlatformTime::Seconds() + Wait;
 			Build->State = EBuildState::Queued;
 			(Key.Kind == EAssetKind::Sound ? SoundFetchQueue : FetchQueue).Add(Key);
+			AddNear(Key);
 			bFetchOrderStale = true;
 			UE_LOG(LogMantle, Log, TEXT("MANTLE_PLACE_ASSETS %s %s could not be downloaded (%s); trying again in %.0f s"), KindName(Key.Kind), *Build->Id, *Fetched.Error, Wait);
 			return;
@@ -292,7 +330,9 @@ void FMantlePlaceAssets::OnFetched(const FBuildKey& Key, const FMantleAssetResul
 	Build->Times.Unpack = 0.0;
 	Build->Times.Ahead = DecodesStarted;
 	Build->Times.AheadTextures = TextureDecodesStarted;
+	Build->Times.AheadNear = NearDecodesStarted;
 	DecodeQueue.Add(Key);
+	AddNear(Key);
 }
 
 // ---- Decode -------------------------------------------------------------------------------------------
@@ -301,19 +341,23 @@ void FMantlePlaceAssets::StartDecodes()
 {
 	using namespace MantlePlaceAssetsPrivate;
 
-	int32 Next = 0;
-	while (Next < DecodeQueue.Num() && DecodesInFlight < Settings.MaxConcurrentDecodes)
+	const auto Unpackable = [this](const FBuildKey& Candidate, const int32 Row)
 	{
-		const FBuildKey Key = DecodeQueue[Next++];
+		const FBuild* Found = Builds.Find(Candidate);
+		return Found && Found->State == EBuildState::Fetched && (Row < 0 || NearRowOf(Candidate) == Row);
+	};
+	FBuildKey Key;
+	bool bNear = false;
+	while (DecodesInFlight < Settings.MaxConcurrentDecodes && TakeNearTurn(NearDecode[0], NearDecode[1], DecodeQueue, NearDecodeTurn, Unpackable, Key, bNear))
+	{
+		++NearDecodeTurn;
 		FBuild* Build = Builds.Find(Key);
-		if (!Build || Build->State != EBuildState::Fetched)
-		{
-			continue;
-		}
 		Build->State = EBuildState::Decoding;
 		Build->Times.Unpack = FPlatformTime::Seconds();
 		Build->Times.Ahead = DecodesStarted - Build->Times.Ahead;
 		Build->Times.AheadTextures = TextureDecodesStarted - Build->Times.AheadTextures;
+		Build->Times.AheadNear = NearDecodesStarted - Build->Times.AheadNear;
+		NearDecodesStarted += bNear ? 1 : 0;
 		++DecodesStarted;
 		TextureDecodesStarted += Key.Kind == EAssetKind::Texture ? 1 : 0;
 		++DecodesInFlight;
@@ -596,7 +640,6 @@ void FMantlePlaceAssets::StartDecodes()
 			});
 		}, UE::Tasks::ETaskPriority::BackgroundNormal);
 	}
-	DecodeQueue.RemoveAt(0, Next, EAllowShrinking::No);
 }
 
 void FMantlePlaceAssets::OnDecoded(const FBuildKey& Key, const FDecodedAsset& Asset)
