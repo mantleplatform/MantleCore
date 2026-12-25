@@ -26,6 +26,7 @@
 #include "MeshCardBuild.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Guid.h"
+#include "Misc/OutputDeviceRedirector.h"
 #include "Misc/Paths.h"
 #include "MantleAssetStore.h"
 #include "MantleNaniteSideFile.h"
@@ -3980,6 +3981,19 @@ namespace MantleSolidPartTestPrivate
 		return Test.TestTrue(TEXT("the part is under way"), Fixture.PumpUntil([&Fixture]() { return Fixture.Assets->GetStreamedCounts().SolidsInFlight > 0; }));
 	}
 
+	/** Counts the "built collision" lines while it lives. The framework's expected messages see warnings and errors only, never a Log line. */
+	struct FBuiltPartLines : public FOutputDevice
+	{
+		int32 Count = 0;
+
+		FBuiltPartLines() { GLog->AddOutputDevice(this); }
+		virtual ~FBuiltPartLines() override { GLog->RemoveOutputDevice(this); }
+		virtual void Serialize(const TCHAR* Line, ELogVerbosity::Type Verbosity, const FName& Category) override
+		{
+			Count += FCString::Strstr(Line, TEXT("MANTLE_PLACE_ASSETS built collision")) ? 1 : 0;
+		}
+	};
+
 	bool NothingLeft(FStreamingFixture& Fixture)
 	{
 		return Fixture.PumpUntil([&Fixture]() { return Fixture.Assets->GetStreamedCounts().Meshes == 0 && Fixture.Assets->GetStreamedCounts().DropsWaiting == 0; });
@@ -4041,7 +4055,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 bool FMantleStreamedSolidTwoIdsTest::RunTest(const FString& Parameters)
 {
 	using namespace MantleSolidPartTestPrivate;
-	AddExpectedMessage(TEXT("MANTLE_PLACE_ASSETS built collision"), ELogVerbosity::Log, EAutomationExpectedMessageFlags::Contains, 1);
+	FBuiltPartLines Parts;
 	const TUniquePtr<FStreamingFixture> Fixture = MakeFixture(*this);
 	Fixture->Assets->AcquireEntityAssets(1, Cell(FlowMeshA, false));
 	Fixture->Assets->AcquireEntityAssets(11, Cell(MeshA2, false));
@@ -4053,7 +4067,7 @@ bool FMantleStreamedSolidTwoIdsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("both ids are solid"), IsSolid(FlowMeshA) && IsSolid(MeshA2));
 	TestTrue(TEXT("one object"), Live(FlowMeshA) == Live(MeshA2));
 
-	// Solid from the start under one id: the other id takes that object, as a picture and then solid, and no part is made (the count of "built collision" lines stays at one).
+	// Solid from the start under one id: the other id takes that object, as a picture and then solid, and no part is made.
 	const TUniquePtr<FStreamingFixture> SolidFirst = MakeFixture(*this);
 	SolidFirst->Assets->AcquireEntityAssets(1, Cell(FlowMeshA, true));
 	TestTrue(TEXT("A arrives solid"), SolidFirst->Settle(1));
@@ -4063,6 +4077,8 @@ bool FMantleStreamedSolidTwoIdsTest::RunTest(const FString& Parameters)
 	SolidFirst->Assets->AcquireEntityAssets(12, Cell(MeshA2, true));
 	TestTrue(TEXT("and solid at once"), SolidFirst->Assets->GetHolderAssets(12).IsSettled() && IsSolid(MeshA2));
 	TestEqual(TEXT("no part"), SolidFirst->Assets->GetStreamedCounts().SolidsStarted, static_cast<int64>(0));
+	GLog->Flush();
+	TestEqual(TEXT("one part built in all of it"), Parts.Count, 1);
 	return true;
 }
 
