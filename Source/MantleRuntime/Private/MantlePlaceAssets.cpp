@@ -992,7 +992,7 @@ void FMantlePlaceAssets::NotePumpItem(const EPumpStep Step, const double Seconds
 	}
 }
 
-void FMantlePlaceAssets::LogSlowPump(const double Took)
+void FMantlePlaceAssets::LogSlowPump(const double Took, const int32 HeldBack)
 {
 	FString Line;
 	double Named = 0.0;
@@ -1016,10 +1016,10 @@ void FMantlePlaceAssets::LogSlowPump(const double Took)
 		}
 	}
 	UE_LOG(LogMantle, Log,
-		TEXT("MANTLE_PLACE_ASSETS_PUMP frame %llu %.1f ms streaming=%d (slowest: %s %.1f ms; unnamed %.1f ms; inside the steps: %d searches %.1f ms, %d nanite walks %.1f ms, %d built sweeps %.1f ms)%s"),
+		TEXT("MANTLE_PLACE_ASSETS_PUMP frame %llu %.1f ms streaming=%d (slowest: %s %.1f ms; unnamed %.1f ms; inside the steps: %d searches %.1f ms, %d nanite walks %.1f ms, %d built sweeps %.1f ms)%s held_back=%d"),
 		static_cast<uint64>(GFrameCounter), Took * 1000.0, bStreaming && bCompleted ? 1 : 0, PumpStepName(static_cast<EPumpStep>(Slowest)), PumpTimes.Steps[Slowest].Seconds * 1000.0,
 		FMath::Max(0.0, Took - Named) * 1000.0, PumpTimes.Searches, PumpTimes.SearchSeconds * 1000.0, PumpTimes.NaniteWalks, PumpTimes.NaniteWalkSeconds * 1000.0,
-		PumpTimes.Sweeps, PumpTimes.SweepSeconds * 1000.0, *Line);
+		PumpTimes.Sweeps, PumpTimes.SweepSeconds * 1000.0, *Line, HeldBack);
 }
 
 void FMantlePlaceAssets::Pump()
@@ -1121,9 +1121,10 @@ void FMantlePlaceAssets::Pump()
 	}
 	TotalSearches += PumpTimes.Searches;
 	TotalSearchSeconds += PumpTimes.SearchSeconds;
-	if (Took > SlowPumpSeconds)
+	int32 HeldBack = 0;
+	if (Took > SlowPumpSeconds && FMantleFrameWork::TakeLoadingLine(Took, HeldBack))
 	{
-		LogSlowPump(Took);
+		LogSlowPump(Took, HeldBack);
 	}
 }
 

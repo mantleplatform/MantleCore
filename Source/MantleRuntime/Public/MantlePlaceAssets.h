@@ -1073,12 +1073,12 @@ private:
 		double NaniteWalkSeconds = 0.0;
 		double SweepSeconds = 0.0;
 	};
-	/** A Pump longer than this logs its steps. */
+	/** A Pump longer than this may log its steps (FMantleFrameWork::TakeLoadingLine decides). */
 	static constexpr double SlowPumpSeconds = 0.016;
 	static const TCHAR* PumpStepName(EPumpStep Step);
 	/** One item of a step took Seconds. Kind may be null. */
 	void NotePumpItem(EPumpStep Step, double Seconds, const TCHAR* Kind, const FString& Name);
-	void LogSlowPump(double Took);
+	void LogSlowPump(double Took, int32 HeldBack);
 
 	/** The pump in progress; mutable for the const searches that count themselves. */
 	mutable FPumpTimes PumpTimes;

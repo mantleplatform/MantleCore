@@ -679,11 +679,12 @@ void FMantlePlaceAssets::OnCollisionCooked(const FBuildKey& Key, const bool bSuc
 	ON_SCOPE_EXIT
 	{
 		const double Took = FPlatformTime::Seconds() - CookedStart;
-		if (Took > SlowPumpSeconds)
+		int32 HeldBack = 0;
+		if (Took > SlowPumpSeconds && FMantleFrameWork::TakeLoadingLine(Took, HeldBack))
 		{
 			const FBuild* Done = Builds.Find(Key);
-			UE_LOG(LogMantle, Log, TEXT("MANTLE_PLACE_ASSETS_PUMP frame %llu %.1f ms outside the pump (slowest: collision-cooked mesh %s)"),
-				static_cast<uint64>(GFrameCounter), Took * 1000.0, Done ? *Done->Id : TEXT("-"));
+			UE_LOG(LogMantle, Log, TEXT("MANTLE_PLACE_ASSETS_PUMP frame %llu %.1f ms outside the pump (slowest: collision-cooked mesh %s) held_back=%d"),
+				static_cast<uint64>(GFrameCounter), Took * 1000.0, Done ? *Done->Id : TEXT("-"), HeldBack);
 		}
 	};
 	FBuild* Build = Builds.Find(Key);
