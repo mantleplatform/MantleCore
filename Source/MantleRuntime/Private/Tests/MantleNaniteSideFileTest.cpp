@@ -2592,6 +2592,8 @@ bool FMantleNaniteStreamedAttachTest::RunTest(const FString& Parameters)
 	Params.NaniteTable = MakeShared<const FMantleNaniteTable, ESPMode::ThreadSafe>(TableOf(File.Head, File.Pages));
 	Params.NanitePath = Path;
 	Params.NaniteMeshTag = MeshTag;
+	// Stores of meshes an earlier test let be collected go at the next registration: drop them first, so the count below is this mesh's alone.
+	FMantleNanitePageSource::Get().Prune();
 	const int32 StoresBefore = FMantleNanitePageSource::Get().GetStats().Stores;
 	TStrongObjectPtr<UStaticMesh> Mesh(FMantleRuntimeStaticMeshBuilder::Build(MakeTwoSlotBox(), Params));
 	if (!TestNotNull(TEXT("the mesh builds"), Mesh.Get()))
