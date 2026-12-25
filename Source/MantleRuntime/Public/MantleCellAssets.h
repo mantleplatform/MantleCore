@@ -43,7 +43,7 @@ public:
 	/** Ground markers: what the cell's assets are doing. */
 	virtual FMantleGroundAssets DescribeGround(int32 CellIndex) const { return FMantleGroundAssets(); }
 
-	/** How long the assets may spend building this tick (seconds): the streamer shares its budget with them. */
+	/** How long the assets may spend building this tick (seconds): the streamer shares its budget with them. Negative: it stopped and no longer says. */
 	virtual void SetBuildSlice(double Seconds) { (void)Seconds; }
 
 	/** #189: where the view is, for how much texture detail the cells' materials get (FMantlePlaceAssets::SetTextureView). Every tick. */
@@ -104,7 +104,7 @@ public:
 		Set->SetNearHolders(FrontHolders, NextHolders);
 	}
 
-	virtual void SetBuildSlice(double Seconds) override { Set->SetStreamBuildSlice(Seconds); }
+	virtual void SetBuildSlice(double Seconds) override { Set->SetStreamBuildSlice(Slot, Seconds); }
 
 	virtual FMantleGroundAssets DescribeGround(int32 CellIndex) const override { return Set->DescribeGround(HolderOf(CellIndex)); }
 

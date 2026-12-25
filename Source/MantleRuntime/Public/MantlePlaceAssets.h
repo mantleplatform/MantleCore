@@ -567,8 +567,34 @@ public:
 	/**
 	 * Streaming sets: how long a Pump may spend building (seconds, at least one build is always made). The cell streamer sets it every tick so that asset builds and cell
 	 * pieces share one budget; until it does, and for any set that is not streaming, Settings.BuildSliceMs.
+	 * Each streamer's cells (slot) say their own; negative: none any more (it stopped).
 	 */
-	void SetStreamBuildSlice(double Seconds) { StreamSliceSeconds = Seconds; }
+	void SetStreamBuildSlice(int32 Slot, double Seconds)
+	{
+		StreamSliceSeconds = Seconds;
+		if (Seconds < 0.0)
+		{
+			SlotSliceSeconds.Remove(Slot);
+		}
+		else
+		{
+			SlotSliceSeconds.Add(Slot, Seconds);
+		}
+	}
+	/** What the builds of a streaming set may take a pump, negative when no streamer has said. With an urgent slot (a joined player's collision streamer beside the pictures') the largest: its idle half millisecond no longer overwrites the pictures' share. Else the last said. */
+	double GetStreamBuildSlice() const
+	{
+		if (UrgentSlots.IsEmpty())
+		{
+			return StreamSliceSeconds;
+		}
+		double Largest = -1.0;
+		for (const TPair<int32, double>& Pair : SlotSliceSeconds)
+		{
+			Largest = FMath::Max(Largest, Pair.Value);
+		}
+		return Largest;
+	}
 	FStreamedCounts GetStreamedCounts() const;
 
 	/**
@@ -1107,6 +1133,7 @@ private:
 	int32 StreamedTexturesBuilt = 0;
 	int32 NaniteFileMisses = 0;
 	double StreamSliceSeconds = -1.0;
+	TMap<int32, double> SlotSliceSeconds;
 
 	// ---- Pump timing: where a slow frame's loading time went (MANTLE_PLACE_ASSETS_PUMP) ----
 

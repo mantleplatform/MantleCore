@@ -5092,4 +5092,30 @@ bool FMantleStreamedSolidNearAttachesFirstTest::RunTest(const FString& Parameter
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedAssetsBuildTimeIsTheLargestTest,
+	"Mantle.Runtime.Place.StreamedAssets.BuildTimeIsTheLargest",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedAssetsBuildTimeIsTheLargestTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleNearRowsTestPrivate;
+	FStreamingFixture Fixture(TEXT("BuildTime") / FGuid::NewGuid().ToString());
+	FMantlePlaceAssets& Assets = *Fixture.Assets;
+	// A solo game has no urgent slot: the last one said, as before.
+	Assets.SetStreamBuildSlice(1, 0.004);
+	Assets.SetStreamBuildSlice(2, 0.0005);
+	TestEqual(TEXT("solo: the last one"), Assets.GetStreamBuildSlice(), 0.0005);
+	Assets.SetUrgentHolderSlot(2);
+	TestEqual(TEXT("joined: the largest"), Assets.GetStreamBuildSlice(), 0.004);
+	Assets.SetStreamBuildSlice(2, 0.0005);
+	Assets.SetStreamBuildSlice(1, 0.004);
+	TestEqual(TEXT("in either order"), Assets.GetStreamBuildSlice(), 0.004);
+	Assets.SetStreamBuildSlice(1, -1.0);
+	TestEqual(TEXT("a stopped streamer no longer counts"), Assets.GetStreamBuildSlice(), 0.0005);
+	Assets.SetStreamBuildSlice(2, -1.0);
+	TestTrue(TEXT("none left"), Assets.GetStreamBuildSlice() < 0.0);
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

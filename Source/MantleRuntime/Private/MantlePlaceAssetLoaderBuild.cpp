@@ -95,7 +95,8 @@ void FMantlePlaceAssets::PromoteMaterials()
 void FMantlePlaceAssets::RunBuilds()
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(MantlePlaceAssets_RunBuilds);
-	const double Slice = (bStreaming && bCompleted && StreamSliceSeconds >= 0.0) ? StreamSliceSeconds : Settings.BuildSliceMs / 1000.0;
+	const double Streamed = GetStreamBuildSlice();
+	const double Slice = (bStreaming && bCompleted && Streamed >= 0.0) ? Streamed : Settings.BuildSliceMs / 1000.0;
 	const double Deadline = FPlatformTime::Seconds() + Slice;
 	bool bFirst = true;
 	// Meshes that wait for the next frame (their Nanite file is still being read on a worker, or the frame has taken its Nanite bytes): they go back to the front of their own queue, in order.

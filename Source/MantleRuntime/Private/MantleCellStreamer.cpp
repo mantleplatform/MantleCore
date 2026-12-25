@@ -1901,6 +1901,10 @@ void FMantleCellStreamer::Stop()
 	bIndexReady = false;
 	ExtraViews.Reset();
 	Ground.Reset();
+	if (CellAssets.IsValid())
+	{
+		CellAssets->SetBuildSlice(-1.0);
+	}
 	int32 Destroyed = 0;
 	for (TPair<int32, FCell>& Pair : Cells)
 	{
