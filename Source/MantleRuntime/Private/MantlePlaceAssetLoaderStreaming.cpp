@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantlePlaceAssets.h"
+#include "MantleFrameMarks.h"
 
 #include "MantlePlaceAssetLoaderShared.h"
 #include "MantleRuntime.h"
@@ -344,6 +345,10 @@ FMantlePlaceAssets::FStreamedCounts FMantlePlaceAssets::GetStreamedCounts() cons
 	Counts.WorstPumpSeconds = StreamWorstPumpSeconds;
 	Counts.NaniteFilesBuilt = NaniteFilesBuiltCount;
 	Counts.NaniteFileMisses = NaniteFileMisses;
+	Counts.SlowestStep = SlowestStepName;
+	Counts.SlowestStepSeconds = SlowestStepSeconds;
+	Counts.RebuildsStarted = RebuildsStarted;
+	Counts.RebuildsFinished = RebuildsFinished;
 	for (const TPair<FString, FRecord>& Pair : Records)
 	{
 		const FBuild* Build = Pair.Value.Build.IsSet() ? Builds.Find(Pair.Value.Build.GetValue()) : nullptr;
@@ -364,7 +369,7 @@ FString FMantlePlaceAssets::DescribeStreamedRecords() const
 		const FRecord& Record = Pair.Value;
 		const FBuild* Build = Record.Build.IsSet() ? Builds.Find(Record.Build.GetValue()) : nullptr;
 		Out += FString::Printf(TEXT("[%s %s streamed=%d state=%d named=%d] "), KindName(Record.Kind), *Record.Id.Right(4), Record.bStreamed ? 1 : 0, Build ? static_cast<int32>(Build->State) : -1,
-			IsRecordNamed(Pair.Key) ? 1 : 0);
+			HasRecordName(Pair.Key) ? 1 : 0);
 	}
 	return Out;
 }
@@ -433,6 +438,164 @@ bool FMantlePlaceAssets::IsRecordNamed(const FString& Key) const
 	return false;
 }
 
+void FMantlePlaceAssets::AddRecordName(const FString& Key, const FString& NaniteMesh)
+{
+	if (Key.IsEmpty())
+	{
+		return;
+	}
+	FRecordNames& Names = RecordNames.FindOrAdd(Key);
+	++Names.Count;
+	if (!NaniteMesh.IsEmpty())
+	{
+		Names.NaniteMeshes.Add(NaniteMesh);
+	}
+}
+
+void FMantlePlaceAssets::RemoveRecordName(const FString& Key, const FString& NaniteMesh)
+{
+	if (Key.IsEmpty())
+	{
+		return;
+	}
+	FRecordNames* Names = RecordNames.Find(Key);
+	if (!ensureMsgf(Names, TEXT("MANTLE_PLACE_ASSETS record %s lost a name it never had"), *Key))
+	{
+		return;
+	}
+	if (!NaniteMesh.IsEmpty())
+	{
+		Names->NaniteMeshes.RemoveSingleSwap(NaniteMesh);
+	}
+	if (--Names->Count <= 0)
+	{
+		RecordNames.Remove(Key);
+	}
+}
+
+void FMantlePlaceAssets::SetTextureRecord(FBuild& Build, const int32 Slot, const FString& Key)
+{
+	RemoveRecordName(Build.TextureRecords[Slot]);
+	Build.TextureRecords[Slot] = Key;
+	AddRecordName(Key);
+}
+
+void FMantlePlaceAssets::SetPartRecords(FBuild& Build, const TArray<FString>& Keys)
+{
+	for (const FString& Old : Build.PartRecords)
+	{
+		RemoveRecordName(Old);
+	}
+	Build.PartRecords = Keys;
+	for (const FString& Key : Keys)
+	{
+		AddRecordName(Key);
+	}
+}
+
+void FMantlePlaceAssets::RemoveBuild(const FBuildKey& Key)
+{
+	if (FBuild* Build = Builds.Find(Key))
+	{
+		for (int32 Slot = 0; Slot < MantlePlaceMaterialTextureCount; ++Slot)
+		{
+			SetTextureRecord(*Build, Slot, FString());
+		}
+		SetPartRecords(*Build, TArray<FString>());
+		Builds.Remove(Key);
+	}
+}
+
+void FMantlePlaceAssets::SetSideFile(TMap<FString, TPair<FString, FString>>& Side, const FString& MeshId, const FString& Key, const FString& MeshTag)
+{
+	ClearSideFile(Side, MeshId);
+	Side.Add(MeshId, TPair<FString, FString>(Key, MeshTag));
+	AddRecordName(Key, &Side == &MeshNanite ? MeshId : FString());
+}
+
+void FMantlePlaceAssets::ClearSideFile(TMap<FString, TPair<FString, FString>>& Side, const FString& MeshId)
+{
+	TPair<FString, FString> Old;
+	if (Side.RemoveAndCopyValue(MeshId, Old))
+	{
+		RemoveRecordName(Old.Key, &Side == &MeshNanite ? MeshId : FString());
+	}
+}
+
+TConstArrayView<FString> FMantlePlaceAssets::NaniteMeshesNaming(const FString& Key) const
+{
+	const FRecordNames* Names = RecordNames.Find(Key);
+	return Names ? TConstArrayView<FString>(Names->NaniteMeshes) : TConstArrayView<FString>();
+}
+
+bool FMantlePlaceAssets::CheckRecordNames(FString& OutError) const
+{
+	// Counted again from everything that can name a record, as the table should have it.
+	TMap<FString, FRecordNames> Counted;
+	const auto Count = [&Counted](const FString& Key, const FString& NaniteMesh)
+	{
+		if (!Key.IsEmpty())
+		{
+			FRecordNames& Names = Counted.FindOrAdd(Key);
+			++Names.Count;
+			if (!NaniteMesh.IsEmpty())
+			{
+				Names.NaniteMeshes.Add(NaniteMesh);
+			}
+		}
+	};
+	for (const TPair<FBuildKey, FBuild>& Pair : Builds)
+	{
+		for (const FString& Name : Pair.Value.TextureRecords)
+		{
+			Count(Name, FString());
+		}
+		for (const FString& Name : Pair.Value.PartRecords)
+		{
+			Count(Name, FString());
+		}
+	}
+	for (const TPair<FString, TPair<FString, FString>>& Pair : MeshNanite)
+	{
+		Count(Pair.Value.Key, Pair.Key);
+	}
+	for (const TPair<FString, TPair<FString, FString>>& Pair : MeshLumen)
+	{
+		Count(Pair.Value.Key, FString());
+	}
+	for (TPair<FString, FRecordNames>& Pair : Counted)
+	{
+		const FRecordNames* Names = RecordNames.Find(Pair.Key);
+		if (!Names || Names->Count != Pair.Value.Count)
+		{
+			OutError = FString::Printf(TEXT("record %s is named %d time(s), the table says %d"), *Pair.Key, Pair.Value.Count, Names ? Names->Count : 0);
+			return false;
+		}
+		TArray<FString> Kept = Names->NaniteMeshes;
+		Kept.Sort();
+		Pair.Value.NaniteMeshes.Sort();
+		if (Kept != Pair.Value.NaniteMeshes)
+		{
+			OutError = FString::Printf(TEXT("Nanite record %s is named by meshes [%s], the table says [%s]"), *Pair.Key, *FString::Join(Pair.Value.NaniteMeshes, TEXT(",")), *FString::Join(Kept, TEXT(",")));
+			return false;
+		}
+	}
+	if (RecordNames.Num() != Counted.Num())
+	{
+		OutError = FString::Printf(TEXT("%d record(s) are named, the table holds %d"), Counted.Num(), RecordNames.Num());
+		return false;
+	}
+	for (const TPair<FString, FRecord>& Pair : Records)
+	{
+		if (HasRecordName(Pair.Key) != IsRecordNamed(Pair.Key))
+		{
+			OutError = FString::Printf(TEXT("record %s: the table and the full search disagree"), *Pair.Key);
+			return false;
+		}
+	}
+	return true;
+}
+
 void FMantlePlaceAssets::EraseBuild(const FBuildKey& Key)
 {
 	FBuild* Build = Builds.Find(Key);
@@ -475,13 +638,13 @@ void FMantlePlaceAssets::EraseBuild(const FBuildKey& Key)
 			}
 		}
 	}
-	Builds.Remove(Key);
+	RemoveBuild(Key);
 }
 
 void FMantlePlaceAssets::DropDependentRecord(const FString& Key, const bool bForce)
 {
 	const FRecord* Dependent = Records.Find(Key);
-	if (!Dependent || (!Dependent->bStreamed && !bForce) || (IsRecordNamed(Key) && !bForce))
+	if (!Dependent || (!Dependent->bStreamed && !bForce) || (HasRecordName(Key) && !bForce))
 	{
 		return;
 	}
@@ -514,7 +677,7 @@ bool FMantlePlaceAssets::DropRecord(const FString& Key)
 	const EAssetKind Kind = Record->Kind;
 	const bool bMeshOrMaterial = Kind == EAssetKind::Mesh || Kind == EAssetKind::Material;
 	// Wanted again, or named again by a build that came after: nothing to drop.
-	if (bMeshOrMaterial ? CellUse.Users(Record->Id, Kind == EAssetKind::Material) > 0 : (!ForcedDrops.Contains(Key) && IsRecordNamed(Key)))
+	if (bMeshOrMaterial ? CellUse.Users(Record->Id, Kind == EAssetKind::Material) > 0 : (!ForcedDrops.Contains(Key) && HasRecordName(Key)))
 	{
 		ForcedDrops.Remove(Key);
 		return true;
@@ -592,8 +755,8 @@ bool FMantlePlaceAssets::DropRecord(const FString& Key)
 		{
 			Dependents.Add(Nanite->Key);
 		}
-		MeshLumen.Remove(Id);
-		MeshNanite.Remove(Id);
+		ClearSideFile(MeshLumen, Id);
+		ClearSideFile(MeshNanite, Id);
 		// Two ids with the same bytes share one build, which names the side files of the id that made it: they go when the build does (not before another still names them).
 		if (Build)
 		{
@@ -686,8 +849,8 @@ bool FMantlePlaceAssets::UpgradeToCollision(FRecord& Record)
 	{
 		Dependents.Add(Nanite->Key);
 	}
-	MeshLumen.Remove(Id);
-	MeshNanite.Remove(Id);
+	ClearSideFile(MeshLumen, Id);
+	ClearSideFile(MeshNanite, Id);
 	for (const FString& Dependent : Dependents)
 	{
 		DropDependentRecord(Dependent, /*bForce*/ true);
@@ -1008,6 +1171,7 @@ bool FMantlePlaceAssets::StopFullTexture(FRecord& Record)
 
 void FMantlePlaceAssets::ShowTextureDetail(const FString& Key, const FRecord& Record, const bool bFull)
 {
+	++FMantleFrameWork::Current().TextureSwaps;
 	const FBuild* Low = Record.Build.IsSet() ? Builds.Find(Record.Build.GetValue()) : nullptr;
 	const FBuild* Full = Record.FullBuild.IsSet() ? Builds.Find(Record.FullBuild.GetValue()) : nullptr;
 	UTexture* LowTexture = Low && Low->State == EBuildState::Ready ? Cast<UTexture>(Low->Object.Get()) : nullptr;
@@ -1043,18 +1207,22 @@ void FMantlePlaceAssets::ProcessStreamedRecords()
 		// Inside a time slice, at least one a pump (a record whose build is still in flight stays and costs nothing, so a stuck one never holds the rest up).
 		const double DropDeadline = FPlatformTime::Seconds() + MantlePlaceAssetsPrivate::DropSliceSeconds;
 		bool bDroppedOne = false;
+		const double DropStart = FPlatformTime::Seconds();
 		for (const FString& Key : PendingDrops.Array())
 		{
 			if (bDroppedOne && FPlatformTime::Seconds() >= DropDeadline)
 			{
 				break;
 			}
+			const double ItemStart = FPlatformTime::Seconds();
 			if (DropRecord(Key))
 			{
 				PendingDrops.Remove(Key);
 				bDroppedOne = true;
+				NotePumpItem(EPumpStep::Drops, FPlatformTime::Seconds() - ItemStart, nullptr, Key);
 			}
 		}
+		PumpTimes.Steps[static_cast<int32>(EPumpStep::Drops)].Seconds += FPlatformTime::Seconds() - DropStart;
 	}
 	if (!PendingUpgrades.IsEmpty())
 	{
@@ -1073,14 +1241,31 @@ void FMantlePlaceAssets::ProcessStreamedRecords()
 					PendingUpgrades.Remove(Key);
 					continue;
 				}
-				if (!UpgradeToCollision(*Record))
+				const double StartStart = FPlatformTime::Seconds();
+				const bool bRebuilding = UpgradeToCollision(*Record);
+				const double StartTook = FPlatformTime::Seconds() - StartStart;
+				PumpTimes.Steps[static_cast<int32>(EPumpStep::RebuildStarts)].Seconds += StartTook;
+				if (!bRebuilding)
 				{
 					continue;
 				}
+				++RebuildsStarted;
+				NotePumpItem(EPumpStep::RebuildStarts, StartTook, nullptr, Key);
 				Record = Records.Find(Key);
 			}
-			if (!Record || !Record->UpgradeBuild.IsSet() || FinishUpgrade(*Record))
+			if (!Record || !Record->UpgradeBuild.IsSet())
 			{
+				PendingUpgrades.Remove(Key);
+				continue;
+			}
+			const double FinishStart = FPlatformTime::Seconds();
+			const bool bFinished = FinishUpgrade(*Record);
+			const double FinishTook = FPlatformTime::Seconds() - FinishStart;
+			PumpTimes.Steps[static_cast<int32>(EPumpStep::RebuildFinishes)].Seconds += FinishTook;
+			if (bFinished)
+			{
+				++RebuildsFinished;
+				NotePumpItem(EPumpStep::RebuildFinishes, FinishTook, nullptr, Key);
 				PendingUpgrades.Remove(Key);
 			}
 		}

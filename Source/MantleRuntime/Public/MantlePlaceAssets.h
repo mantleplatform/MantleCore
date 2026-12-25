@@ -2,6 +2,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/ArrayView.h"
 #include "Containers/Ticker.h"
 #include "MantleApiClient.h"
 #include "MantleAssetStore.h"
@@ -520,6 +521,11 @@ public:
 		int32 LowTextures = 0;
 		int32 FullTexturesWanted = 0;
 		int32 FullTexturesShown = 0;
+		/** The slowest single loading step of any one pump since the set was made (its name, seconds), and builds with collision started and finished. */
+		const TCHAR* SlowestStep = TEXT("-");
+		double SlowestStepSeconds = 0.0;
+		int64 RebuildsStarted = 0;
+		int64 RebuildsFinished = 0;
 	};
 
 	/**
@@ -552,6 +558,9 @@ public:
 
 	/** One line a record of a mesh, side file or texture: what the set holds and why (for the tests and for finding a leak). */
 	FString DescribeStreamedRecords() const;
+
+	/** Whether the kept count of who names each record (RecordNames) is what a full search of the builds and the side-file lists finds; false with the first difference (tests). */
+	bool CheckRecordNames(FString& OutError) const;
 
 	/** The API resolver: the server route on a dedicated server (bServer), else the batch route with a per-id fallback. */
 	static TSharedRef<IMantleAssetResolver> CreateApiResolver(bool bServer);
@@ -1036,6 +1045,44 @@ private:
 	int32 NaniteFileMisses = 0;
 	double StreamSliceSeconds = -1.0;
 
+	// ---- Pump timing: where a slow frame's loading time went (MANTLE_PLACE_ASSETS_PUMP) ----
+
+	/** The steps of Pump, in the order they run. */
+	enum class EPumpStep : uint8
+	{
+		Completions, Queued, Drops, RebuildStarts, RebuildFinishes, TextureDetail, Resolves, FetchSort, Fetches, Decodes, Materials, Builds, Complete, Count
+	};
+	struct FPumpStepTime
+	{
+		double Seconds = 0.0;
+		int32 Items = 0;
+		double WorstSeconds = 0.0;
+		/** The slowest item, kept only when it took a millisecond or more. */
+		FString Worst;
+	};
+	struct FPumpTimes
+	{
+		FPumpStepTime Steps[static_cast<int32>(EPumpStep::Count)];
+		/** Costs inside the steps above: walks of the Nanite file list, sweeps of the built-object list. */
+		int32 NaniteWalks = 0;
+		int32 Sweeps = 0;
+		double NaniteWalkSeconds = 0.0;
+		double SweepSeconds = 0.0;
+	};
+	/** A Pump longer than this may log its steps (FMantleFrameWork::TakeLoadingLine decides). */
+	static constexpr double SlowPumpSeconds = 0.016;
+	static const TCHAR* PumpStepName(EPumpStep Step);
+	/** One item of a step took Seconds. Kind may be null. */
+	void NotePumpItem(EPumpStep Step, double Seconds, const TCHAR* Kind, const FString& Name);
+	void LogSlowPump(double Took, int32 HeldBack);
+
+	/** The pump in progress. */
+	FPumpTimes PumpTimes;
+	const TCHAR* SlowestStepName = TEXT("-");
+	double SlowestStepSeconds = 0.0;
+	int64 RebuildsStarted = 0;
+	int64 RebuildsFinished = 0;
+
 	/** Meshes (by id) that some cell has needed with collision: a mesh made again is made with it, so it is built again at most once. */
 	TSet<FString> MeshesNeedingCollision;
 
@@ -1063,7 +1110,36 @@ private:
 	/** A texture or side-file record that only a dropped record named: dropped with it unless another build names it (a root's record only when bForce). */
 	void DropDependentRecord(const FString& Key, bool bForce);
 
+	/** Who names one record: how many build slots, wheel parts and side-file entries, and the meshes whose Nanite file it is. */
+	struct FRecordNames
+	{
+		int32 Count = 0;
+		TArray<FString> NaniteMeshes;
+	};
+
+	/**
+	 * Every record (by key) that something names; one nobody names has no entry. Kept as names come and go, because the search it replaces went through every build for each
+	 * record let go or built again (over 30,000 builds in RP City). Only AddRecordName and RemoveRecordName change it, and they are called only by the
+	 * setters below: write TextureRecords, PartRecords, MeshNanite and MeshLumen, and remove from Builds, through those.
+	 */
+	TMap<FString, FRecordNames> RecordNames;
+	void AddRecordName(const FString& Key, const FString& NaniteMesh = FString());
+	void RemoveRecordName(const FString& Key, const FString& NaniteMesh = FString());
+
+	/** One of a build's TextureRecords (empty: none). */
+	void SetTextureRecord(FBuild& Build, int32 Slot, const FString& Key);
+	void SetPartRecords(FBuild& Build, const TArray<FString>& Keys);
+	/** Takes a build out of Builds, with the names it gave. */
+	void RemoveBuild(const FBuildKey& Key);
+	/** A mesh's entry in MeshNanite or MeshLumen: the side file's record and the mesh's upload hash the file must name. */
+	void SetSideFile(TMap<FString, TPair<FString, FString>>& Side, const FString& MeshId, const FString& Key, const FString& MeshTag);
+	void ClearSideFile(TMap<FString, TPair<FString, FString>>& Side, const FString& MeshId);
+
 	/** Another build, or a mesh's side-file entry, names this record. */
+	bool HasRecordName(const FString& Key) const { return RecordNames.Contains(Key); }
+	/** The meshes whose Nanite file this record is. Valid until a name changes. */
+	TConstArrayView<FString> NaniteMeshesNaming(const FString& Key) const;
+	/** HasRecordName by the full search, for CheckRecordNames only: it goes through every build. */
 	bool IsRecordNamed(const FString& Key) const;
 
 	/** The records waiting on a build in flight (drops and collision upgrades), tried again. */

@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleTerrainStream.h"
+#include "MantleFrameMarks.h"
 
 #include "Async/Async.h"
 #include "Components/StaticMeshComponent.h"
@@ -501,6 +502,7 @@ void UMantleTerrainStreamComponent::StartBuild(const int32 Index)
 	Chunk.State = EMantleTerrainChunkState::Building;
 	++BuildingCount;
 	++Stats.BuildsStarted;
+	++FMantleFrameWork::Current().TerrainBuilds;
 	++Stats.BuildingNow;
 }
 
@@ -533,6 +535,7 @@ void UMantleTerrainStreamComponent::FinishPrepared(const int32 Index)
 	Job.Phase = FJob::EPhase::Made;
 	const double Seconds = FPlatformTime::Seconds() - Start;
 	Stats.FinishSeconds += Seconds;
+	FMantleFrameWork::Current().TerrainSeconds += Seconds;
 	Stats.WorstFinishSeconds = FMath::Max(Stats.WorstFinishSeconds, Seconds);
 }
 
@@ -562,6 +565,8 @@ void UMantleTerrainStreamComponent::SwapIn(const int32 Index)
 	++Stats.SwapsToNear;
 	const double Seconds = FPlatformTime::Seconds() - Start;
 	Stats.SwapInSeconds += Seconds;
+	++FMantleFrameWork::Current().TerrainSwapsIn;
+	FMantleFrameWork::Current().TerrainSeconds += Seconds;
 	Stats.WorstSwapInSeconds = FMath::Max(Stats.WorstSwapInSeconds, Seconds);
 	Stats.LongestBuildSeconds = FMath::Max(Stats.LongestBuildSeconds, BuildSeconds);
 	const FIntPoint Coord = Grid.CoordOf(Index);
@@ -590,6 +595,8 @@ void UMantleTerrainStreamComponent::Release(const int32 Index)
 	++Stats.SwapsToFar;
 	const double Seconds = FPlatformTime::Seconds() - Start;
 	Stats.SwapOutSeconds += Seconds;
+	++FMantleFrameWork::Current().TerrainSwapsOut;
+	FMantleFrameWork::Current().TerrainSeconds += Seconds;
 	Stats.WorstSwapOutSeconds = FMath::Max(Stats.WorstSwapOutSeconds, Seconds);
 	const FIntPoint Coord = Grid.CoordOf(Index);
 	UE_LOG(LogMantle, Log, TEXT("MANTLE_TERRAIN_SWAP terrain=%s chunk=%d,%d to=far frame=%llu far_drawn=%d near_drawn=%d swap_ms=%.2f near=%d"),

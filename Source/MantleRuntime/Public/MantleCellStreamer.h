@@ -802,6 +802,8 @@ private:
 	bool bJoinHoldGaveUp = false;
 	/** The own-ground hold timed out with its cells still not standing: no new one starts until they do (a cell stuck on its assets must not freeze the player again every minute). */
 	bool bOwnGroundGaveUp = false;
+	/** The solid instances already counted into a frame's work (MANTLE_FRAME_SLOW). */
+	int64 FrameSolidsSeen = 0;
 	/** Progress (SampleProgress), on the platform clock: the last time anything moved, and the last time the place's downloads did; the marks they were last seen at. */
 	double LastProgressSeconds = 0.0;
 	double LastAssetProgressSeconds = 0.0;

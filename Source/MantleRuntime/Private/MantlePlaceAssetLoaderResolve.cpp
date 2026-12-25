@@ -7,6 +7,7 @@
 #include "MantleRuntime.h"
 
 #include "HAL/PlatformTime.h"
+#include "Misc/ScopeExit.h"
 #include "UObject/WeakObjectPtrTemplates.h"
 
 namespace MantlePlaceAssetsPrivate
@@ -188,6 +189,7 @@ TSharedRef<IMantleAssetResolver> FMantlePlaceAssets::CreateApiResolver(const boo
 void FMantlePlaceAssets::FlushResolves()
 {
 	const double Now = FPlatformTime::Seconds();
+	PumpTimes.Steps[static_cast<int32>(EPumpStep::Resolves)].Items = ResolveWaiting.Num();
 	while (ResolvesInFlight < Settings.MaxConcurrentResolves)
 	{
 		// The soonest tier first (MantleAssetTiers): the ground near the player, then near cells, far sets last; in the records' order within a tier.
@@ -254,6 +256,10 @@ void FMantlePlaceAssets::OnResolved(const TArray<FString>& Ids, const FMantleAss
 {
 	--ResolvesInFlight;
 	const double Now = FPlatformTime::Seconds();
+	ON_SCOPE_EXIT
+	{
+		NotePumpItem(EPumpStep::Completions, FPlatformTime::Seconds() - Now, nullptr, FString::Printf(TEXT("resolve answer for %d ids"), Ids.Num()));
+	};
 
 	TMap<FString, const FMantleUploadedAsset*> ById;
 	for (const FMantleUploadedAsset& Asset : Resolved.Assets)

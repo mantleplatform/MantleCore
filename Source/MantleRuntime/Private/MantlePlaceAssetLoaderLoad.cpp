@@ -12,6 +12,7 @@
 #include "MantleTerrainSurface.h"
 
 #include "HAL/PlatformTime.h"
+#include "Misc/ScopeExit.h"
 #include "Misc/FileHelper.h"
 #include "Tasks/Task.h"
 
@@ -133,6 +134,7 @@ void FMantlePlaceAssets::StartFetches()
 			Build->FetchStartedAt = FPlatformTime::Seconds();
 			// #189: so is a full-detail texture: the engine's streamer reads its top mips from the file when it wants them (a client-cut copy is decoded from the bytes).
 			const bool bPathOnly = Key.Kind == EAssetKind::Nanite || (Key.Kind == EAssetKind::Texture && !MantlePlaceAssetsPrivate::IsTextureCut(Key.Variant));
+			++PumpTimes.Steps[static_cast<int32>(EPumpStep::Fetches)].Items;
 			Build->RequestId = Store->Request(Build->Ref, bPathOnly ? EMantleAssetLoad::PathOnly : EMantleAssetLoad::Bytes, FMantleAssetDone::CreateLambda(
 				[Weak, Key](const FMantleAssetResult& Fetched)
 				{
@@ -145,18 +147,23 @@ void FMantlePlaceAssets::StartFetches()
 		Queue.RemoveAt(0, Next, EAllowShrinking::No);
 		Queue.Insert(Held, 0);
 	};
+	const double SortStart = FPlatformTime::Seconds();
 	if (bFetchOrderStale)
 	{
 		// A queued build's tier became sooner (a nearer holder asked for it): back in tier order, first asked first within a tier.
 		bFetchOrderStale = false;
 		MantleAssetTiers::OrderByTier(FetchQueue, [this](const FBuildKey& Key) { return TierOfBuild(Key); });
+		PumpTimes.Steps[static_cast<int32>(EPumpStep::FetchSort)].Items = FetchQueue.Num();
 	}
+	const double FetchStart = FPlatformTime::Seconds();
+	PumpTimes.Steps[static_cast<int32>(EPumpStep::FetchSort)].Seconds += FetchStart - SortStart;
 	StartFrom(FetchQueue);
 	// Sounds only once everything the place waits for has started: audio never delays a join.
 	if (FetchQueue.IsEmpty())
 	{
 		StartFrom(SoundFetchQueue);
 	}
+	PumpTimes.Steps[static_cast<int32>(EPumpStep::Fetches)].Seconds += FPlatformTime::Seconds() - FetchStart;
 }
 
 void FMantlePlaceAssets::OnFetched(const FBuildKey& Key, const FMantleAssetResult& Fetched)
@@ -201,7 +208,7 @@ void FMantlePlaceAssets::OnFetched(const FBuildKey& Key, const FMantleAssetResul
 				}
 				UE_LOG(LogMantle, Log, TEXT("MANTLE_PLACE_ASSETS %s %s answered %d; resolving it again for a fresh URL"),
 					KindName(Key.Kind), *Build->Id, Fetched.StatusCode);
-				Builds.Remove(Key);
+				RemoveBuild(Key);
 				return;
 			}
 		}
@@ -266,6 +273,7 @@ void FMantlePlaceAssets::StartDecodes()
 		}
 		Build->State = EBuildState::Decoding;
 		++DecodesInFlight;
+		++PumpTimes.Steps[static_cast<int32>(EPumpStep::Decodes)].Items;
 
 		const TSharedPtr<const TArray<uint8>, ESPMode::ThreadSafe> Bytes = MoveTemp(Build->Bytes);
 		Build->Bytes.Reset();
@@ -534,6 +542,12 @@ void FMantlePlaceAssets::StartDecodes()
 
 void FMantlePlaceAssets::OnDecoded(const FBuildKey& Key, const FDecodedAsset& Asset)
 {
+	const double DecodedStart = FPlatformTime::Seconds();
+	ON_SCOPE_EXIT
+	{
+		const FBuild* Decoded = Builds.Find(Key);
+		NotePumpItem(EPumpStep::Completions, FPlatformTime::Seconds() - DecodedStart, KindName(Key.Kind), Decoded ? Decoded->Id : FString(TEXT("-")));
+	};
 	--DecodesInFlight;
 	FBuild* Build = Builds.Find(Key);
 	if (!Build || Build->State != EBuildState::Decoding)
@@ -657,7 +671,7 @@ void FMantlePlaceAssets::OnDecoded(const FBuildKey& Key, const FDecodedAsset& As
 		}
 		else
 		{
-			Again->PartRecords = Parts;
+			SetPartRecords(*Again, Parts);
 			Again->State = EBuildState::WaitingForTextures;
 			WaitingMaterials.Add(Key);
 		}
@@ -684,8 +698,8 @@ void FMantlePlaceAssets::OnDecoded(const FBuildKey& Key, const FDecodedAsset& As
 	if (Key.Kind == EAssetKind::Mesh && (!Build->LumenRecord.IsEmpty() || !Build->NaniteRecord.IsEmpty()))
 	{
 		// The Nanite file's record is in the second slot, so the mesh waits for both.
-		Build->TextureRecords[0] = Build->LumenRecord;
-		Build->TextureRecords[1] = Build->NaniteRecord;
+		SetTextureRecord(*Build, 0, Build->LumenRecord);
+		SetTextureRecord(*Build, 1, Build->NaniteRecord);
 		Build->State = EBuildState::WaitingForTextures;
 		WaitingMaterials.Add(Key);
 		return;
@@ -708,7 +722,7 @@ void FMantlePlaceAssets::OnDecoded(const FBuildKey& Key, const FDecodedAsset& As
 			continue;
 		}
 		const EMantlePlaceTextureSlot SlotEnum = static_cast<EMantlePlaceTextureSlot>(Slot);
-		Build->TextureRecords[Slot] = RecordKey(TextureId, EAssetKind::Texture, FMantlePlaceMaterials::RoleForSlot(SlotEnum));
+		SetTextureRecord(*Build, Slot, RecordKey(TextureId, EAssetKind::Texture, FMantlePlaceMaterials::RoleForSlot(SlotEnum)));
 		TextureUsers.FindOrAdd(Build->TextureRecords[Slot]).Emplace(Key, Slot);
 		SlotTextures.Add(FMantlePlaceMaterials::SlotName(SlotEnum), TextureId);
 	}

@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantlePlaceAssets.h"
+#include "MantleFrameMarks.h"
 
 #include "Algo/StableSort.h"
 #include "MantleMemoryTags.h"
@@ -833,7 +834,7 @@ void FMantlePlaceAssets::AddLumenRecordsFor(const TMap<FString, const FMantleAss
 			continue;
 		}
 		EnsureRecord((*Lumen)->Id, EAssetKind::Lumen);
-		MeshLumen.Add(MeshId, TPair<FString, FString>(RecordKey((*Lumen)->Id, EAssetKind::Lumen, EMantleTextureRole::Color), (*Mesh)->Hash));
+		SetSideFile(MeshLumen, MeshId, RecordKey((*Lumen)->Id, EAssetKind::Lumen, EMantleTextureRole::Color), (*Mesh)->Hash);
 	}
 	if (OtherEngine > 0 && !(bStreaming && bCompleted))
 	{
@@ -884,7 +885,7 @@ void FMantlePlaceAssets::AddNaniteRecordsFor(const TMap<FString, const FMantleAs
 			continue;
 		}
 		EnsureRecord((*Nanite)->Id, EAssetKind::Nanite);
-		MeshNanite.Add(MeshId, TPair<FString, FString>(RecordKey((*Nanite)->Id, EAssetKind::Nanite, EMantleTextureRole::Color), (*Mesh)->Hash));
+		SetSideFile(MeshNanite, MeshId, RecordKey((*Nanite)->Id, EAssetKind::Nanite, EMantleTextureRole::Color), (*Mesh)->Hash);
 	}
 	if (OtherEngine > 0 && !(bStreaming && bCompleted))
 	{
@@ -956,6 +957,71 @@ void FMantlePlaceAssets::DrainCompletions()
 	}
 }
 
+const TCHAR* FMantlePlaceAssets::PumpStepName(const EPumpStep Step)
+{
+	switch (Step)
+	{
+	case EPumpStep::Completions: return TEXT("completions");
+	case EPumpStep::Queued: return TEXT("queued-parts");
+	case EPumpStep::Drops: return TEXT("drops");
+	case EPumpStep::RebuildStarts: return TEXT("rebuild-starts");
+	case EPumpStep::RebuildFinishes: return TEXT("rebuild-finishes");
+	case EPumpStep::TextureDetail: return TEXT("texture-detail");
+	case EPumpStep::Resolves: return TEXT("resolves");
+	case EPumpStep::FetchSort: return TEXT("fetch-sort");
+	case EPumpStep::Fetches: return TEXT("fetches");
+	case EPumpStep::Decodes: return TEXT("decodes");
+	case EPumpStep::Materials: return TEXT("materials");
+	case EPumpStep::Builds: return TEXT("builds");
+	case EPumpStep::Complete: return TEXT("complete");
+	default: return TEXT("-");
+	}
+}
+
+void FMantlePlaceAssets::NotePumpItem(const EPumpStep Step, const double Seconds, const TCHAR* Kind, const FString& Name)
+{
+	FPumpStepTime& Time = PumpTimes.Steps[static_cast<int32>(Step)];
+	++Time.Items;
+	if (Seconds > Time.WorstSeconds)
+	{
+		Time.WorstSeconds = Seconds;
+		if (Seconds >= 0.001)
+		{
+			Time.Worst = Kind ? FString::Printf(TEXT("%s %s"), Kind, *Name) : Name;
+		}
+	}
+}
+
+void FMantlePlaceAssets::LogSlowPump(const double Took, const int32 HeldBack)
+{
+	FString Line;
+	double Named = 0.0;
+	int32 Slowest = 0;
+	for (int32 Index = 0; Index < static_cast<int32>(EPumpStep::Count); ++Index)
+	{
+		const FPumpStepTime& Time = PumpTimes.Steps[Index];
+		Named += Time.Seconds;
+		if (Time.Seconds > PumpTimes.Steps[Slowest].Seconds)
+		{
+			Slowest = Index;
+		}
+		if (Time.Seconds < 0.0005)
+		{
+			continue;
+		}
+		Line += FString::Printf(TEXT(" | %s %.1f ms n=%d"), PumpStepName(static_cast<EPumpStep>(Index)), Time.Seconds * 1000.0, Time.Items);
+		if (!Time.Worst.IsEmpty())
+		{
+			Line += FString::Printf(TEXT(" worst %s %.1f ms"), *Time.Worst, Time.WorstSeconds * 1000.0);
+		}
+	}
+	UE_LOG(LogMantle, Log,
+		TEXT("MANTLE_PLACE_ASSETS_PUMP frame %llu %.1f ms streaming=%d (slowest: %s %.1f ms; unnamed %.1f ms; inside the steps: %d nanite walks %.1f ms, %d built sweeps %.1f ms)%s held_back=%d"),
+		static_cast<uint64>(GFrameCounter), Took * 1000.0, bStreaming && bCompleted ? 1 : 0, PumpStepName(static_cast<EPumpStep>(Slowest)), PumpTimes.Steps[Slowest].Seconds * 1000.0,
+		FMath::Max(0.0, Took - Named) * 1000.0, PumpTimes.NaniteWalks, PumpTimes.NaniteWalkSeconds * 1000.0,
+		PumpTimes.Sweeps, PumpTimes.SweepSeconds * 1000.0, *Line, HeldBack);
+}
+
 void FMantlePlaceAssets::Pump()
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(MantlePlaceAssets_Pump);
@@ -965,18 +1031,31 @@ void FMantlePlaceAssets::Pump()
 	{
 		return;
 	}
-	const double PumpStart = bStreaming && bCompleted ? FPlatformTime::Seconds() : 0.0;
+	const double PumpStart = FPlatformTime::Seconds();
+	const bool bCountAsStreamPump = bStreaming && bCompleted;
+	PumpTimes = FPumpTimes();
+	// Each step's time; the steps that go item by item also name their slowest (NotePumpItem).
+	double StepStart = PumpStart;
+	const auto Lap = [this, &StepStart](const EPumpStep Step)
+	{
+		const double Now = FPlatformTime::Seconds();
+		PumpTimes.Steps[static_cast<int32>(Step)].Seconds += Now - StepStart;
+		StepStart = Now;
+	};
 	DrainCompletions();
+	Lap(EPumpStep::Completions);
 	if (PendingVehicleLooks.Num() > 0)
 	{
 		const TArray<FPendingVehicleLooks> Pending = MoveTemp(PendingVehicleLooks);
 		PendingVehicleLooks.Reset();
 		for (const FPendingVehicleLooks& Looks : Pending)
 		{
+			const double ItemStart = FPlatformTime::Seconds();
 			QueueMaterialsOf(Looks.VehicleId, Looks.MaterialIds);
 			QueueLiveriesOf(Looks.VehicleId, Looks.LiveryIds);
 			QueueMeshesOf(Looks.VehicleId, Looks.MeshIds);
 			QueueSoundsOf(Looks.VehicleId, Looks.SoundIds);
+			NotePumpItem(EPumpStep::Queued, FPlatformTime::Seconds() - ItemStart, TEXT("vehicle"), Looks.VehicleId);
 		}
 	}
 	while (PendingMaterialTextures.Num() > 0)
@@ -985,26 +1064,65 @@ void FMantlePlaceAssets::Pump()
 		PendingMaterialTextures.Reset();
 		for (const TPair<FString, TMap<FString, FString>>& Material : Pending)
 		{
+			const double ItemStart = FPlatformTime::Seconds();
 			QueueTexturesOf(Material.Key, Material.Value);
+			NotePumpItem(EPumpStep::Queued, FPlatformTime::Seconds() - ItemStart, TEXT("material"), Material.Key);
 		}
 	}
+	Lap(EPumpStep::Queued);
+	// Times its own three parts (drops, rebuild starts, rebuild finishes).
 	ProcessStreamedRecords();
+	StepStart = FPlatformTime::Seconds();
 	UpdateTextureDetail();
+	Lap(EPumpStep::TextureDetail);
 	FlushResolves();
+	Lap(EPumpStep::Resolves);
+	// Times the queue's sort apart from the requests.
 	StartFetches();
+	StepStart = FPlatformTime::Seconds();
 	StartDecodes();
+	Lap(EPumpStep::Decodes);
 	PromoteMaterials();
+	Lap(EPumpStep::Materials);
 	RunBuilds();
+	Lap(EPumpStep::Builds);
 	CheckComplete();
 	SettleSounds();
 	NotifySoundWaiters();
 	LogProgress();
-	if (PumpStart > 0.0 && bStreaming && bCompleted)
+	Lap(EPumpStep::Complete);
+	const double Took = StepStart - PumpStart;
+	if (bCountAsStreamPump && bStreaming && bCompleted)
 	{
-		const double Took = FPlatformTime::Seconds() - PumpStart;
 		++StreamPumps;
 		StreamPumpSeconds += Took;
 		StreamWorstPumpSeconds = FMath::Max(StreamWorstPumpSeconds, Took);
+	}
+	for (int32 Index = 0; Index < static_cast<int32>(EPumpStep::Count); ++Index)
+	{
+		if (PumpTimes.Steps[Index].Seconds > SlowestStepSeconds)
+		{
+			SlowestStepSeconds = PumpTimes.Steps[Index].Seconds;
+			SlowestStepName = PumpStepName(static_cast<EPumpStep>(Index));
+		}
+	}
+	{
+		const auto Items = [this](const EPumpStep Step) { return PumpTimes.Steps[static_cast<int32>(Step)].Items; };
+		FMantleFrameWork& Frame = FMantleFrameWork::Current();
+		Frame.PumpSeconds += Took;
+		Frame.ModelBuilds += Items(EPumpStep::Builds);
+		Frame.RecordDrops += Items(EPumpStep::Drops);
+		Frame.RebuildStarts += Items(EPumpStep::RebuildStarts);
+		Frame.RebuildFinishes += Items(EPumpStep::RebuildFinishes);
+		Frame.Fetches += Items(EPumpStep::Fetches);
+		Frame.Decodes += Items(EPumpStep::Decodes);
+		Frame.Answers += Items(EPumpStep::Completions);
+		Frame.TextureDetailSeconds += PumpTimes.Steps[static_cast<int32>(EPumpStep::TextureDetail)].Seconds;
+	}
+	int32 HeldBack = 0;
+	if (Took > SlowPumpSeconds && FMantleFrameWork::TakeLoadingLine(Took, HeldBack))
+	{
+		LogSlowPump(Took, HeldBack);
 	}
 }
 

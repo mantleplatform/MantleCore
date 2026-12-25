@@ -3211,6 +3211,259 @@ bool FMantleLumenInflatedOffTheGameThreadTest::RunTest(const FString& Parameters
 	return true;
 }
 
+// ---- Who names each record (RecordNames): the kept count against the full search, whatever the order things come and go in ----
+
+namespace MantleRecordNamesTestPrivate
+{
+	using namespace MantleStreamedAssetsTestPrivate;
+
+	// One and Two are the same bytes (one build) with a Nanite file each; Three names One's Nanite and Lumen files; Plain has neither; Refused's download fails and it names Two's file.
+	const TCHAR* const MeshOne = TEXT("ast_u00000000000000000000000000000b01");
+	const TCHAR* const MeshTwo = TEXT("ast_u00000000000000000000000000000b02");
+	const TCHAR* const MeshThree = TEXT("ast_u00000000000000000000000000000b03");
+	const TCHAR* const MeshPlain = TEXT("ast_u00000000000000000000000000000b04");
+	const TCHAR* const MeshRefused = TEXT("ast_u00000000000000000000000000000b05");
+	const TCHAR* const NaniteOne = TEXT("ast_u00000000000000000000000000000b11");
+	const TCHAR* const NaniteTwo = TEXT("ast_u00000000000000000000000000000b12");
+	const TCHAR* const LumenOne = TEXT("ast_u00000000000000000000000000000b21");
+	// Red and RedToo are the same document (one build), RedBothSides another that draws the same texture; Blue draws the other; Refused never arrives, but its answer names Blue's.
+	const TCHAR* const PaintRed = TEXT("ast_u00000000000000000000000000000b31");
+	const TCHAR* const PaintRedToo = TEXT("ast_u00000000000000000000000000000b32");
+	const TCHAR* const PaintRedBothSides = TEXT("ast_u00000000000000000000000000000b33");
+	const TCHAR* const PaintBlue = TEXT("ast_u00000000000000000000000000000b34");
+	const TCHAR* const PaintRefused = TEXT("ast_u00000000000000000000000000000b35");
+	const TCHAR* const TextureRed = TEXT("ast_u00000000000000000000000000000b41");
+	const TCHAR* const TextureBlue = TEXT("ast_u00000000000000000000000000000b42");
+
+	/** The fake API, which says which texture each material names, as the real one does. */
+	class FPaintResolver : public FServingResolver
+	{
+	public:
+		virtual void Resolve(const TArray<FString>& Ids, TFunction<void(const FMantleAssetResolveResult&)> OnDone) override
+		{
+			FServingResolver::Resolve(Ids, [OnDone](const FMantleAssetResolveResult& Answer)
+			{
+				FMantleAssetResolveResult Changed = Answer;
+				for (FMantleUploadedAsset& Asset : Changed.Assets)
+				{
+					if (Asset.Kind == TEXT("material"))
+					{
+						Asset.MaterialTextures.Add(TEXT("baseColor"), Asset.Id == PaintBlue || Asset.Id == PaintRefused ? TextureBlue : TextureRed);
+					}
+				}
+				OnDone(Changed);
+			});
+		}
+	};
+
+	FMantlePlace MakePlace()
+	{
+		FString Entries;
+		const auto Add = [&Entries](const TCHAR* Id, const TCHAR* Kind, const FString& More)
+		{
+			Entries += FString::Printf(TEXT("%s{\"id\":\"%s\",\"kind\":\"%s\",\"hash\":\"%s\",\"bytes\":100%s}"), Entries.IsEmpty() ? TEXT("") : TEXT(","), Id, Kind, *MeshTag, *More);
+		};
+		const auto Names = [](const TCHAR* Field, const FString& Value) { return FString::Printf(TEXT(",\"%s\":\"%s\""), Field, *Value); };
+		Add(MeshOne, TEXT("StaticMesh"), Names(TEXT("nanite"), NaniteOne) + Names(TEXT("lumen"), LumenOne));
+		Add(MeshTwo, TEXT("StaticMesh"), Names(TEXT("nanite"), NaniteTwo));
+		Add(MeshThree, TEXT("StaticMesh"), Names(TEXT("nanite"), NaniteOne) + Names(TEXT("lumen"), LumenOne));
+		Add(MeshPlain, TEXT("StaticMesh"), FString());
+		Add(MeshRefused, TEXT("StaticMesh"), Names(TEXT("nanite"), NaniteTwo));
+		Add(NaniteOne, TEXT("Nanite"), Names(TEXT("engine"), FMantleNaniteSideFile::EngineTag()));
+		Add(NaniteTwo, TEXT("Nanite"), Names(TEXT("engine"), FMantleNaniteSideFile::EngineTag()));
+		Add(LumenOne, TEXT("Lumen"), Names(TEXT("engine"), FMantleMeshLumenFile::EngineTag()));
+		for (const TCHAR* Paint : { PaintRed, PaintRedToo, PaintRedBothSides, PaintBlue, PaintRefused })
+		{
+			Add(Paint, TEXT("Material"), FString());
+		}
+		Add(TextureRed, TEXT("Texture"), FString());
+		Add(TextureBlue, TEXT("Texture"), FString());
+		const FMantleParseResult Parsed = FMantlePlaceParser::ParseFromString(
+			TEXT("{\"schemaVersion\":1,\"placeId\":\"plc_recnames01\",\"revision\":{\"number\":1,\"state\":\"draft\"},")
+			TEXT("\"metadata\":{\"name\":\"Names\",\"authorId\":\"usr_4b1d\"},\"settings\":{},\"assets\":[") + Entries + TEXT("],\"entities\":[]}"));
+		check(Parsed.bSuccess);
+		return Parsed.Place;
+	}
+
+	/** Size makes the meshes' bytes this round's own, so that no build of another round or test is reused and every one is really made. */
+	TSharedRef<FServingResolver> MakePaintServer(const float Size)
+	{
+		const TSharedRef<FServingResolver> Server = MakeShared<FPaintResolver>();
+		const auto Serve = [&Server](const TCHAR* Id, const TCHAR* Kind, const TArray<uint8>& Bytes, const bool bServe)
+		{
+			FServedAsset Asset;
+			Asset.Kind = Kind;
+			Asset.Bytes = Bytes;
+			Asset.bServe = bServe;
+			Server->Assets.Add(Id, Asset);
+		};
+		const auto Paint = [](const TCHAR* Texture, const TCHAR* DoubleSided)
+		{
+			const FTCHARToUTF8 Document(*FString::Printf(TEXT("{\"schemaVersion\":1,\"alphaMode\":\"opaque\",\"doubleSided\":%s,\"textures\":{\"baseColor\":\"%s\"}}"), DoubleSided, Texture));
+			return TArray<uint8>(reinterpret_cast<const uint8*>(Document.Get()), Document.Length());
+		};
+		Serve(MeshOne, TEXT("mesh"), MantleTestMesh::PackBox(Size), true);
+		Serve(MeshTwo, TEXT("mesh"), MantleTestMesh::PackBox(Size), true);
+		Serve(MeshThree, TEXT("mesh"), MantleTestMesh::PackBox(Size + 20.0f), true);
+		Serve(MeshPlain, TEXT("mesh"), MantleTestMesh::PackBox(Size + 40.0f), true);
+		Serve(MeshRefused, TEXT("mesh"), MantleTestMesh::PackBox(Size + 60.0f), false);
+		// Neither fits the one-slot box, so no hand-made Nanite data reaches the renderer (as in FStreamingFixture).
+		Serve(NaniteOne, TEXT("nanite"), MakeContainer(WriteFile(MeshTag, { 0, 1 })), true);
+		Serve(NaniteTwo, TEXT("nanite"), MakeContainer(WriteFile(MeshTag, { 0, 1, 2 })), true);
+		Serve(LumenOne, TEXT("lumen"), MakeEnvelope("MLD3", MantleLumenDecodeTestPrivate::MakeMld1()), true);
+		Serve(PaintRed, TEXT("material"), Paint(TextureRed, TEXT("false")), true);
+		Serve(PaintRedToo, TEXT("material"), Paint(TextureRed, TEXT("false")), true);
+		Serve(PaintRedBothSides, TEXT("material"), Paint(TextureRed, TEXT("true")), true);
+		Serve(PaintBlue, TEXT("material"), Paint(TextureBlue, TEXT("false")), true);
+		Serve(PaintRefused, TEXT("material"), Paint(TextureBlue, TEXT("true")), false);
+		Serve(TextureRed, TEXT("texture"), MantleTextureDetailTestPrivate::MakeMtx3(256, 11), true);
+		Serve(TextureBlue, TEXT("texture"), MantleTextureDetailTestPrivate::MakeMtx3(256, 12), true);
+		return Server;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedAssetsRecordNamesTest,
+	"Mantle.Runtime.Place.StreamedAssets.RecordNamesMatchTheSearch",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedAssetsRecordNamesTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleRecordNamesTestPrivate;
+	AddExpectedError(TEXT("MANTLE_PLACE_ASSETS FAIL"), EAutomationExpectedErrorFlags::Contains, 0);
+	const TCHAR* const Meshes[] = { MeshOne, MeshTwo, MeshThree, MeshPlain, MeshRefused };
+	const TCHAR* const Paints[] = { PaintRed, PaintRedToo, PaintRedBothSides, PaintBlue, PaintRefused };
+	constexpr int32 Rounds = 6;
+	constexpr int32 StepsEach = 60;
+	constexpr int32 Holders = 5;
+	const float Base = 100.0f + static_cast<float>(FPlatformTime::Cycles() % 4096) / 64.0f;
+	const FMantlePlace Place = MakePlace();
+	int32 PumpsWithARebuild = 0;
+	int32 PumpsWithANamedRecord = 0;
+
+	// A mesh is built again with collision once in a set, so each round is a set of its own. The round is the seed: a failure says which.
+	for (int32 Round = 0; Round < Rounds; ++Round)
+	{
+		const TSharedRef<FServingResolver> Server = MakePaintServer(Base + 100.0f * static_cast<float>(Round));
+		FMantleAssetStoreSettings StoreSettings;
+		StoreSettings.RootDir = FPaths::AutomationTransientDir() / TEXT("RecordNames") / FGuid::NewGuid().ToString();
+		StoreSettings.MaxAttempts = 1;
+		const TSharedRef<FServingFetcher> Fetcher = MakeShared<FServingFetcher>();
+		Fetcher->Source = Server;
+		FMantlePlaceAssetSettings Settings;
+		Settings.bAutoPump = false;
+		Settings.bRenderAssets = true;
+		Settings.bLoadNanite = true;
+		Settings.bAsyncCollisionCook = false;
+		Settings.Resolver = Server;
+		const TSharedRef<FMantleAssetStore> Store = FMantleAssetStore::Create(StoreSettings, Fetcher);
+		Settings.Store = Store;
+		const TSharedRef<FMantlePlaceAssets> Assets = FMantlePlaceAssets::PrepareStreaming(Place, Settings, FMantlePlaceAssetsDone());
+
+		FString Trail;
+		const auto Matches = [this, &Assets, &Trail, Round]()
+		{
+			FString Why;
+			if (Assets->CheckRecordNames(Why))
+			{
+				return true;
+			}
+			AddError(FString::Printf(TEXT("round %d, after%s: %s"), Round, *Trail, *Why));
+			return false;
+		};
+		// Pumps until Done or the time is up, checking after every pump; false when a check failed.
+		const auto Pump = [&](TFunctionRef<bool()> Done, const double Seconds)
+		{
+			const double Deadline = FPlatformTime::Seconds() + Seconds;
+			while (!Done() && FPlatformTime::Seconds() < Deadline)
+			{
+				Store->Pump();
+				Assets->Pump();
+				if (!Matches())
+				{
+					return false;
+				}
+				const FMantlePlaceAssets::FStreamedCounts Counts = Assets->GetStreamedCounts();
+				PumpsWithARebuild += Counts.UpgradesInFlight > 0 ? 1 : 0;
+				PumpsWithANamedRecord += Counts.NaniteFiles + Counts.Textures > 0 ? 1 : 0;
+				FPlatformProcess::Sleep(0.001f);
+			}
+			return true;
+		};
+		if (!Pump([&Assets]() { return Assets->IsComplete(); }, 30.0) || !TestTrue(TEXT("the root completes"), Assets->IsComplete()))
+		{
+			return false;
+		}
+
+		FRandomStream Random(Round + 1);
+		for (int32 Step = 0; Step < StepsEach; ++Step)
+		{
+			const int64 Holder = 200 + Random.RandRange(0, Holders - 1);
+			if (Random.FRand() < 0.4f)
+			{
+				Trail += FString::Printf(TEXT(" -%lld"), Holder);
+				Assets->ReleaseEntityAssets(Holder);
+			}
+			else
+			{
+				// A holder that has a cell already gives it back first (AcquireEntityAssets).
+				Trail += FString::Printf(TEXT(" +%lld("), Holder);
+				TArray<FMantleEntity> Cell;
+				const int32 Entities = Random.RandRange(1, 3);
+				for (int32 Index = 0; Index < Entities; ++Index)
+				{
+					const int32 Mesh = Random.RandRange(0, static_cast<int32>(UE_ARRAY_COUNT(Meshes)) - 1);
+					const bool bSolid = Random.FRand() < 0.35f;
+					FMantleEntity Entity = MeshEntity(FString::Printf(TEXT("ent_%d_%d"), Step, Index), Meshes[Mesh], bSolid);
+					Trail += FString::Printf(TEXT("m%d%s"), Mesh, bSolid ? TEXT("s") : TEXT(""));
+					if (Random.FRand() < 0.6f)
+					{
+						const int32 Paint = Random.RandRange(0, static_cast<int32>(UE_ARRAY_COUNT(Paints)) - 1);
+						Entity.Props.Get<FMantleStaticMeshProps>().Materials.Add(Paints[Paint]);
+						Trail += FString::Printf(TEXT("p%d"), Paint);
+					}
+					Trail += TEXT(" ");
+					Cell.Add(Entity);
+				}
+				Trail += TEXT(")");
+				Assets->AcquireEntityAssets(Holder, Cell);
+			}
+			if (!Matches())
+			{
+				return false;
+			}
+			// Mostly a few pumps, so that things leave while others are still being fetched, read and built; now and then until the holder has everything.
+			int32 Left = Random.RandRange(0, 5);
+			const bool bSettle = Random.FRand() < 0.2f;
+			if (!Pump([&]() { return bSettle ? Assets->GetHolderAssets(Holder).IsSettled() : Left-- <= 0; }, 10.0))
+			{
+				return false;
+			}
+			if (Step % 20 == 19)
+			{
+				// What was let go is really gone after this, so it is built again when it comes back, not taken as it is.
+				CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+			}
+		}
+
+		// Everything let go: no record is kept, so nothing was held by a name that was never taken back.
+		for (int32 Index = 0; Index < Holders; ++Index)
+		{
+			Assets->ReleaseEntityAssets(200 + Index);
+		}
+		Trail += TEXT(" all released");
+		if (!Pump([&Assets]() { return Assets->DescribeStreamedRecords().IsEmpty(); }, 30.0))
+		{
+			return false;
+		}
+		const FString Kept = Assets->DescribeStreamedRecords();
+		TestTrue(*FString::Printf(TEXT("round %d: no record is left (%s)"), Round, *Kept), Kept.IsEmpty());
+	}
+	TestTrue(TEXT("meshes were built again with collision along the way"), PumpsWithARebuild > 0);
+	TestTrue(TEXT("and side files and textures were named"), PumpsWithANamedRecord > 0);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FMantleStreamedAssetsWaitingHolderCostsOneLookTest,
 	"Mantle.Runtime.Place.StreamedAssets.WaitingHolderCostsOneLook",

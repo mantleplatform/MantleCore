@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleCellStreamer.h"
+#include "MantleFrameMarks.h"
 #include "HAL/PlatformMemory.h"
 
 #include "MantleMergedInstancesComponent.h"
@@ -302,6 +303,22 @@ void FMantleCellStreamer::Tick(const double DeltaSeconds)
 	Stats.LastWorkSeconds = PhaseMark - TickStart;
 	Stats.WorstWorkSeconds = FMath::Max(Stats.WorstWorkSeconds, Stats.LastWorkSeconds);
 	TickReport.TotalSeconds = PhaseMark - ReportStart;
+	{
+		FMantleFrameWork& Frame = FMantleFrameWork::Current();
+		Frame.TickSeconds += TickReport.TotalSeconds;
+		Frame.RemoveSeconds += TickReport.Seconds[FPhase::Remove] + TickReport.Seconds[FPhase::FarRemove];
+		Frame.BuildSeconds += TickReport.Seconds[FPhase::Build] + TickReport.Seconds[FPhase::FarBuild];
+		Frame.CellsBuilt += TickReport.CellsBuilt;
+		Frame.PiecesBuilt += TickReport.PiecesBuilt;
+		Frame.FarSetsBuilt += TickReport.FarSetsBuilt;
+		Frame.CellsReleased += TickReport.CellsReleased;
+		Frame.ActorsRemoved += TickReport.ActorsRemoved + TickReport.TwinsRemoved;
+		Frame.FarSetsReleased += TickReport.FarSetsReleased;
+		Frame.CellFiles += TickReport.CellsTaken + TickReport.FarCellsTaken;
+		Frame.SolidsBuilt += Stats.SolidBuilt - FrameSolidsSeen;
+		FrameSolidsSeen = Stats.SolidBuilt;
+		Frame.At = View.Location;
+	}
 	if (TickReport.TotalSeconds >= Settings.SlowTickLogSeconds)
 	{
 		// Only now is anything counted or written: a fast tick ends at the comparison above.

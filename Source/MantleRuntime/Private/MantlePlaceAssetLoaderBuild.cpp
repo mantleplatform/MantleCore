@@ -18,11 +18,14 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "HAL/PlatformTime.h"
+#include "Misc/ScopeExit.h"
+#include "MantleFrameMarks.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "Tasks/Task.h"
 #include "UObject/Package.h"
 #include "UObject/WeakObjectPtrTemplates.h"
+#include "UObject/GarbageCollection.h"
 
 // ---- Build --------------------------------------------------------------------------------------------
 
@@ -37,6 +40,7 @@ void FMantlePlaceAssets::QueueBuild(const FBuildKey& Key)
 
 void FMantlePlaceAssets::PromoteMaterials()
 {
+	PumpTimes.Steps[static_cast<int32>(EPumpStep::Materials)].Items = WaitingMaterials.Num();
 	for (int32 Index = WaitingMaterials.Num() - 1; Index >= 0; --Index)
 	{
 		const FBuildKey Key = WaitingMaterials[Index];
@@ -154,6 +158,8 @@ void FMantlePlaceAssets::RunBuilds()
 			const FBuild* Built = Builds.Find(Key);
 			LongestBuildId = Built ? FString::Printf(TEXT("%s %s"), KindName(Key.Kind), *Built->Id) : FString(KindName(Key.Kind));
 		}
+		const FBuild* Done = Builds.Find(Key);
+		NotePumpItem(EPumpStep::Builds, Elapsed, KindName(Key.Kind), Done ? Done->Id : FString(TEXT("-")));
 	}
 	BuildQueue.RemoveAt(0, Next, EAllowShrinking::No);
 	BuildQueue.Insert(Waiting, 0);
@@ -667,6 +673,20 @@ void FMantlePlaceAssets::BuildOne(FBuild& Build)
 
 void FMantlePlaceAssets::OnCollisionCooked(const FBuildKey& Key, const bool bSucceeded)
 {
+	// Runs outside Pump (the engine's cook answers in its own task): a slow one logs itself.
+	const double CookedStart = FPlatformTime::Seconds();
+	++FMantleFrameWork::Current().CollisionCooked;
+	ON_SCOPE_EXIT
+	{
+		const double Took = FPlatformTime::Seconds() - CookedStart;
+		int32 HeldBack = 0;
+		if (Took > SlowPumpSeconds && FMantleFrameWork::TakeLoadingLine(Took, HeldBack))
+		{
+			const FBuild* Done = Builds.Find(Key);
+			UE_LOG(LogMantle, Log, TEXT("MANTLE_PLACE_ASSETS_PUMP frame %llu %.1f ms outside the pump (slowest: collision-cooked mesh %s) held_back=%d"),
+				static_cast<uint64>(GFrameCounter), Took * 1000.0, Done ? *Done->Id : TEXT("-"), HeldBack);
+		}
+	};
 	FBuild* Build = Builds.Find(Key);
 	if (!Build || Build->State != EBuildState::CookingCollision)
 	{
@@ -719,8 +739,14 @@ void FMantlePlaceAssets::MarkReady(FBuild& Build, UObject* Object)
 		const FString ObjectKey = FString::Printf(TEXT("%s:%d:%d"), *Build.Key.Hash.ToHex(),
 			static_cast<int32>(Build.Key.Kind), static_cast<int32>(Build.Key.Variant));
 		TMap<FString, TWeakObjectPtr<UObject>>& Built = MantlePlaceAssetsPrivate::GBuiltObjects;
-		if (Built.Num() >= 4096)
+		// Nothing in it dies but at a garbage collection, so it is gone through once after each, not at every build while thousands are alive.
+		static double SweptAfterGC = 0.0;
+		const double LastGC = GetLastGCTime();
+		const bool bSweep = Built.Num() >= 4096 && LastGC > SweptAfterGC;
+		SweptAfterGC = bSweep ? LastGC : SweptAfterGC;
+		if (bSweep)
 		{
+			const double SweepStart = FPlatformTime::Seconds();
 			// Forget what has been collected since, so the map tracks what is alive, not every hash ever loaded.
 			for (auto It = Built.CreateIterator(); It; ++It)
 			{
@@ -729,6 +755,8 @@ void FMantlePlaceAssets::MarkReady(FBuild& Build, UObject* Object)
 					It.RemoveCurrent();
 				}
 			}
+			++PumpTimes.Sweeps;
+			PumpTimes.SweepSeconds += FPlatformTime::Seconds() - SweepStart;
 		}
 		Built.Add(ObjectKey, Object);
 	}
@@ -828,13 +856,15 @@ void FMantlePlaceAssets::DropNaniteFileIfUnused(const FString& NaniteRecordKey, 
 {
 	// A Nanite file is the whole mesh's Nanite data, up to 100 MB inflated: kept only while a mesh that names it still has to read it.
 	// A mesh record needs it until its build has run (a record not resolved yet, or its build not past Building, still does).
-	for (const TPair<FString, TPair<FString, FString>>& Mesh : MeshNanite)
+	const double WalkStart = FPlatformTime::Seconds();
+	ON_SCOPE_EXIT
 	{
-		if (Mesh.Value.Key != NaniteRecordKey)
-		{
-			continue;
-		}
-		const FRecord* MeshRecord = Records.Find(RecordKey(Mesh.Key, EAssetKind::Mesh, EMantleTextureRole::Color));
+		++PumpTimes.NaniteWalks;
+		PumpTimes.NaniteWalkSeconds += FPlatformTime::Seconds() - WalkStart;
+	};
+	for (const FString& MeshId : NaniteMeshesNaming(NaniteRecordKey))
+	{
+		const FRecord* MeshRecord = Records.Find(RecordKey(MeshId, EAssetKind::Mesh, EMantleTextureRole::Color));
 		if (!MeshRecord || MeshRecord->bFailed)
 		{
 			continue;
