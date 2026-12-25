@@ -352,7 +352,7 @@ void FMantlePlaceAssets::OnFetched(const FBuildKey& Key, const FMantleAssetResul
 	Build->Times.Ahead = DecodesStarted;
 	Build->Times.AheadTextures = TextureDecodesStarted;
 	Build->Times.AheadNear = NearDecodesStarted;
-	DecodeQueue.Add(Key);
+	(Key.Kind == EAssetKind::MeshCollision ? PartDecodeQueue : DecodeQueue).Add(Key);
 	AddNear(Key);
 }
 
@@ -369,9 +369,16 @@ void FMantlePlaceAssets::StartDecodes()
 	};
 	FBuildKey Key;
 	bool bNear = false;
-	while (DecodesInFlight < Settings.MaxConcurrentDecodes && TakeNearTurn(NearDecode[0], NearDecode[1], DecodeQueue, NearDecodeTurn, Unpackable, Key, bNear))
+	// Files and collision parts have their own counts and lines, each near first.
+	const auto TakeOne = [this, &Unpackable, &Key, &bNear]()
 	{
-		++NearDecodeTurn;
+		return (DecodesInFlight < Settings.MaxConcurrentDecodes && TakeNearTurn(NearDecode[0], NearDecode[1], DecodeQueue, NearDecodeTurn, Unpackable, Key, bNear))
+			|| (PartDecodesInFlight < Settings.MaxConcurrentPartDecodes && TakeNearTurn(NearPartDecode[0], NearPartDecode[1], PartDecodeQueue, PartDecodeTurn, Unpackable, Key, bNear));
+	};
+	while (TakeOne())
+	{
+		const bool bPart = Key.Kind == EAssetKind::MeshCollision;
+		++(bPart ? PartDecodeTurn : NearDecodeTurn);
 		FBuild* Build = Builds.Find(Key);
 		Build->State = EBuildState::Decoding;
 		Build->Times.Unpack = FPlatformTime::Seconds();
@@ -381,7 +388,11 @@ void FMantlePlaceAssets::StartDecodes()
 		NearDecodesStarted += bNear ? 1 : 0;
 		++DecodesStarted;
 		TextureDecodesStarted += Key.Kind == EAssetKind::Texture ? 1 : 0;
-		++DecodesInFlight;
+		++(bPart ? PartDecodesInFlight : DecodesInFlight);
+		if (DecodeStartLog)
+		{
+			DecodeStartLog->Add(FString::Printf(TEXT("%s %s"), KindName(Key.Kind), *Build->Id));
+		}
 		++PumpTimes.Steps[static_cast<int32>(EPumpStep::Decodes)].Items;
 
 		const TSharedPtr<const TArray<uint8>, ESPMode::ThreadSafe> Bytes = MoveTemp(Build->Bytes);
@@ -671,7 +682,7 @@ void FMantlePlaceAssets::OnDecoded(const FBuildKey& Key, const FDecodedAsset& As
 		const FBuild* Decoded = Builds.Find(Key);
 		NotePumpItem(EPumpStep::Completions, FPlatformTime::Seconds() - DecodedStart, KindName(Key.Kind), Decoded ? Decoded->Id : FString(TEXT("-")));
 	};
-	--DecodesInFlight;
+	--(Key.Kind == EAssetKind::MeshCollision ? PartDecodesInFlight : DecodesInFlight);
 	FBuild* Build = Builds.Find(Key);
 	if (!Build || Build->State != EBuildState::Decoding)
 	{

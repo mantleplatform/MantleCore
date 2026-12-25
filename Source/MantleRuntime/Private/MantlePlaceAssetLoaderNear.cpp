@@ -229,7 +229,7 @@ void FMantlePlaceAssets::AddNear(const FBuildKey& Key)
 		NearFetch[Row].Add(Key);
 		break;
 	case EBuildState::Fetched:
-		NearDecode[Row].Add(Key);
+		(Key.Kind == EAssetKind::MeshCollision ? NearPartDecode : NearDecode)[Row].Add(Key);
 		break;
 	case EBuildState::Building:
 		NearBuild[Row].Add(Key);

@@ -737,6 +737,7 @@ void FMantlePlaceAssets::EraseBuild(const FBuildKey& Key)
 	FetchQueue.RemoveSingle(Key);
 	SoundFetchQueue.RemoveSingle(Key);
 	DecodeQueue.RemoveSingle(Key);
+	PartDecodeQueue.RemoveSingle(Key);
 	BuildQueue.RemoveSingle(Key);
 	WaitingMaterials.RemoveSingle(Key);
 	if (Key.Kind == EAssetKind::Material)

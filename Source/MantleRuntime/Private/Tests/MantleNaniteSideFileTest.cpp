@@ -2214,6 +2214,102 @@ bool FMantleStreamedAssetsSortDropsStartedTest::RunTest(const FString& Parameter
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedAssetsPartsUnpackApartTest,
+	"Mantle.Runtime.Place.StreamedAssets.PartsUnpackApart",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedAssetsPartsUnpackApartTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleNearRowsTestPrivate;
+	FStreamingFixture Fixture(TEXT("PartsApart") / FGuid::NewGuid().ToString(), true, [](FMantlePlaceAssetSettings& Settings)
+	{
+		// One build a pump, so the bodies show that they stay inside the build slice.
+		Settings.BuildSliceMs = 0.001;
+	});
+	if (!TestTrue(TEXT("the root completes"), Completes(Fixture)))
+	{
+		return false;
+	}
+	Fixture.Assets->SetUrgentHolderSlot(2);
+	TArray<FString> UsualIds;
+	TArray<FString> NearIds;
+	TArray<FString> FileIds;
+	const TArray<FMantleEntity> Usual = Fillers(Fixture, 1, 300, UsualIds);
+	const TArray<FMantleEntity> Square = Fillers(Fixture, 2, 3, NearIds);
+	const TArray<FMantleEntity> Later = Fillers(Fixture, 3, 1, FileIds);
+	Fixture.Assets->AcquireEntityAssets(1, Usual);
+	Fixture.Assets->AcquireEntityAssets(2, Square);
+	if (!TestTrue(TEXT("the pictures arrive"), Fixture.Settle(1) && Fixture.Settle(2)))
+	{
+		return false;
+	}
+
+	// Collision cells want the same meshes: a part each.
+	const auto Solids = [](const TArray<FString>& Ids)
+	{
+		TArray<FMantleEntity> Entities;
+		for (const FString& Id : Ids)
+		{
+			Entities.Add(MeshEntity(TEXT("ent_col_") + Id, Id, true));
+		}
+		return Entities;
+	};
+	const int64 UsualSolid = (static_cast<int64>(2) << 32) | 1;
+	const int64 NearSolid = (static_cast<int64>(2) << 32) | 2;
+	TArray<FString> Unpacks;
+	Fixture.Assets->LogDecodeStartsForTests(&Unpacks);
+	Fixture.Assets->AcquireEntityAssets(UsualSolid, Solids(UsualIds));
+	Fixture.Assets->AcquireEntityAssets(NearSolid, Solids(NearIds));
+	Fixture.Assets->SetNearHolders(TArray<int64>({ NearSolid }), TArray<int64>());
+	const auto PartsIn = [&Unpacks](const int32 From)
+	{
+		int32 Parts = 0;
+		for (int32 Index = From; Index < Unpacks.Num(); ++Index)
+		{
+			Parts += Unpacks[Index].StartsWith(TEXT("collision ")) ? 1 : 0;
+		}
+		return Parts;
+	};
+	if (!TestTrue(TEXT("parts are unpacking"), Fixture.PumpUntil([&PartsIn]() { return PartsIn(0) > 0; })))
+	{
+		return false;
+	}
+
+	// A file asked for with hundreds of parts ahead of it.
+	Fixture.Assets->AcquireEntityAssets(3, Later);
+	int32 MostParts = 0;
+	int32 MostBuilds = 0;
+	int32 Seen = Unpacks.Num();
+	int32 Builds = Fixture.Assets->GetGameThreadBuildsForTests();
+	const bool bAll = Fixture.PumpUntil([&]()
+	{
+		MostParts = FMath::Max(MostParts, PartsIn(Seen));
+		Seen = Unpacks.Num();
+		MostBuilds = FMath::Max(MostBuilds, Fixture.Assets->GetGameThreadBuildsForTests() - Builds);
+		Builds = Fixture.Assets->GetGameThreadBuildsForTests();
+		return Fixture.Assets->GetHolderAssets(3).IsSettled() && Fixture.Assets->GetHolderAssets(UsualSolid).IsSettled() && Fixture.Assets->GetHolderAssets(NearSolid).IsSettled();
+	}, 60.0);
+	Fixture.Assets->LogDecodeStartsForTests(nullptr);
+	if (!TestTrue(TEXT("everything arrives"), bAll))
+	{
+		return false;
+	}
+	const int32 FileAt = Unpacks.IndexOfByKey(TEXT("mesh ") + FileIds[0]);
+	TestTrue(TEXT("the file was unpacked"), FileAt != INDEX_NONE);
+	TestTrue(TEXT("and most of the parts after it: it did not wait behind them"), PartsIn(FMath::Max(FileAt, 0)) > 150);
+	TestTrue(TEXT("more than four parts unpack in a pump"), MostParts > 4);
+	TestTrue(TEXT("and no more than their own count"), MostParts <= FMantlePlaceAssetSettings().MaxConcurrentPartDecodes);
+	TestTrue(TEXT("the bodies are still made inside the build slice"), MostBuilds <= 1);
+	TArray<FString> Parts = Unpacks.FilterByPredicate([](const FString& Line) { return Line.StartsWith(TEXT("collision ")); });
+	for (const FString& Id : NearIds)
+	{
+		const int32 At = Parts.IndexOfByKey(TEXT("collision ") + Id);
+		TestTrue(FString::Printf(TEXT("the near square's part %s is among the first"), *Id), At != INDEX_NONE && At < 100);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FMantleStreamedAssetsNearPassesTheLineTest,
 	"Mantle.Runtime.Place.StreamedAssets.NearPassesTheLine",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)

@@ -99,6 +99,7 @@ FMantlePlaceAssetSettings FMantlePlaceAssetSettings::ForThisProcess()
 		if (GConfig->GetInt(Section, TEXT("MaxConcurrentResolves"), Int, GGameIni) && Int > 0) { Settings.MaxConcurrentResolves = Int; }
 		if (GConfig->GetInt(Section, TEXT("MaxOutstandingFetches"), Int, GGameIni) && Int > 0) { Settings.MaxOutstandingFetches = Int; }
 		if (GConfig->GetInt(Section, TEXT("MaxConcurrentDecodes"), Int, GGameIni) && Int > 0) { Settings.MaxConcurrentDecodes = Int; }
+		if (GConfig->GetInt(Section, TEXT("MaxConcurrentPartDecodes"), Int, GGameIni) && Int > 0) { Settings.MaxConcurrentPartDecodes = Int; }
 		if (GConfig->GetInt(Section, TEXT("MaxPendingBuildMB"), Int, GGameIni) && Int > 0) { Settings.MaxPendingBuildBytes = static_cast<int64>(Int) * 1024 * 1024; }
 		if (GConfig->GetInt(Section, TEXT("MaxTextureGpuMB"), Int, GGameIni) && Int > 0) { Settings.MaxTextureGpuBytes = static_cast<int64>(Int) * 1024 * 1024; }
 		if (GConfig->GetDouble(Section, TEXT("BuildSliceMs"), Double, GGameIni) && Double > 0.0) { Settings.BuildSliceMs = Double; }

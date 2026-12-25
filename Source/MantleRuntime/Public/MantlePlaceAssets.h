@@ -139,6 +139,12 @@ struct MANTLERUNTIME_API FMantlePlaceAssetSettings
 	/** Decodes (MRM2 read, material parse, texture decode) running on background tasks at once. */
 	int32 MaxConcurrentDecodes = 4;
 
+	/**
+	 * Collision parts unpacking at once, counted apart from the files above: a part is about a kilobyte, so at 4 a frame a few thousand of them held every other file for seconds.
+	 * The bodies are still made inside the build slice.
+	 */
+	int32 MaxConcurrentPartDecodes = 16;
+
 	/** Downloaded or decoded bytes waiting for the game thread; no new download starts above it. */
 	int64 MaxPendingBuildBytes = 512ll * 1024 * 1024;
 
@@ -528,6 +534,9 @@ public:
 	void SetSolidSliceSeconds(const double Seconds) { SolidSliceSeconds = Seconds; }
 	/** Each part's mesh record as it is started is added to Log (null: none). */
 	void LogSolidStartsForTests(TArray<FString>* Log) { SolidStartLog = Log; }
+	/** Every unpack started from here on, as "<kind> <id>", in order. */
+	void LogDecodeStartsForTests(TArray<FString>* Log) { DecodeStartLog = Log; }
+	int32 GetGameThreadBuildsForTests() const { return GameThreadBuilds; }
 
 	/** Unpacks and builds: one start in this many goes to the usual line first. */
 	static constexpr int32 NearTurns = 8;
@@ -1507,6 +1516,7 @@ private:
 	/** A near line in front of each of the three queues. The main entry always stays: a near one counts only while its build is in that state and still near in that row. */
 	TArray<FBuildKey> NearFetch[NearRows];
 	TArray<FBuildKey> NearDecode[NearRows];
+	TArray<FBuildKey> NearPartDecode[NearRows];
 	TArray<FBuildKey> NearBuild[NearRows];
 	struct FNearHolder
 	{
@@ -1525,6 +1535,7 @@ private:
 	double NearSliceSeconds = 0.001;
 	double SolidSliceSeconds = 0.002;
 	TArray<FString>* SolidStartLog = nullptr;
+	TArray<FString>* DecodeStartLog = nullptr;
 	TSet<FString> HeldBuildsForTests;
 	/** Starts since the set began, unpacks and builds: every NearTurns-th takes the usual line first. */
 	int32 NearDecodeTurn = 0;
@@ -1565,6 +1576,10 @@ private:
 	TArray<FBuildKey> SoundFetchQueue;
 
 	TArray<FBuildKey> DecodeQueue;
+	/** The collision parts' own line (MaxConcurrentPartDecodes). */
+	TArray<FBuildKey> PartDecodeQueue;
+	int32 PartDecodeTurn = 0;
+	int32 PartDecodesInFlight = 0;
 	/** Files that began unpacking, all and textures: a build notes both as it joins the line and again at its turn (FMantleGroundTimes::Ahead). */
 	int32 DecodesStarted = 0;
 	int32 TextureDecodesStarted = 0;
