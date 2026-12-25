@@ -2433,6 +2433,7 @@ bool FMantleStreamedAssetsSetAsideKeepsTheTurnTest::RunTest(const FString& Param
 	TArray<FMantleEntity> Square = Fillers(Fixture, 1, 10, Held);
 	Square.Append(Fillers(Fixture, 2, 1, Ready));
 	Fixture.Assets->HoldBuildsForTests(TSet<FString>(Held));
+	const int32 TurnsBefore = Fixture.Assets->GetNearBuildTurns();
 	Fixture.Assets->AcquireEntityAssets(1, Square);
 	Fixture.Assets->SetNearHolders(TArray<int64>({ 1 }), TArray<int64>());
 	const auto IsBuilt = [](const FString& Id)
@@ -2443,9 +2444,85 @@ bool FMantleStreamedAssetsSetAsideKeepsTheTurnTest::RunTest(const FString& Param
 	TestTrue(TEXT("the ready mesh behind ten set-aside ones builds"), Fixture.PumpUntil([&IsBuilt, &Ready]() { return IsBuilt(Ready[0]); }));
 	Fixture.PumpUntil([]() { return false; }, 0.2);
 	TestFalse(TEXT("a set-aside one does not"), IsBuilt(Held[0]));
-	TestEqual(TEXT("only the build used a turn"), Fixture.Assets->GetNearBuildTurns(), 1);
+	TestEqual(TEXT("only the build used a turn"), Fixture.Assets->GetNearBuildTurns() - TurnsBefore, 1);
 	Fixture.Assets->HoldBuildsForTests(TSet<FString>());
 	TestTrue(TEXT("the rest build once their reads are done"), Fixture.Settle(1));
+	return true;
+}
+
+namespace MantleNearRowsTestPrivate
+{
+	int32 PendingCount(const FStreamingFixture& Fixture, const int64 Holder)
+	{
+		return Fixture.Assets->GetHolderAssets(Holder).PendingIds.Num();
+	}
+
+	/**
+	 * A square moves from front to next (bShared: a second square that wants the same models was next all along, and the front one leaves), once while its models
+	 * wait to be downloaded or (bAtTheBuild) to be built: they stay ahead of the long line asked for before them.
+	 */
+	void CheckNextKeepsItsPlace(FAutomationTestBase& Test, const bool bShared, const bool bAtTheBuild)
+	{
+		FStreamingFixture Fixture(TEXT("NearKeepsPlace") / FGuid::NewGuid().ToString(), true, [](FMantlePlaceAssetSettings& Settings)
+		{
+			Settings.MaxOutstandingFetches = 4;
+			Settings.MaxConcurrentDecodes = 1;
+			Settings.BuildSliceMs = 0.0f;
+		});
+		if (!Test.TestTrue(TEXT("the root completes"), Completes(Fixture)))
+		{
+			return;
+		}
+		TArray<FString> Usual;
+		TArray<FString> Near;
+		Fixture.Assets->AcquireEntityAssets(1, Fillers(Fixture, 1, 400, Usual));
+		const TArray<FMantleEntity> Square = Fillers(Fixture, 2, 6, Near);
+		Fixture.Assets->AcquireEntityAssets(2, Square);
+		if (bShared)
+		{
+			Fixture.Assets->AcquireEntityAssets(3, Square);
+		}
+		if (bAtTheBuild)
+		{
+			Fixture.Assets->HoldBuildsForTests(TSet<FString>(Near));
+		}
+		const TArray<int64> Second = bShared ? TArray<int64>({ 3 }) : TArray<int64>();
+		Fixture.Assets->SetNearHolders(TArray<int64>({ 2 }), Second);
+		int32 Pumps = 0;
+		Fixture.PumpUntil([&Fixture, &Near, &Pumps, bAtTheBuild]()
+		{
+			if (!bAtTheBuild)
+			{
+				return Fixture.Fetcher->Order.Num() >= 1;
+			}
+			const bool bAllFetched = !Near.ContainsByPredicate([&Fixture](const FString& Id) { return FetchedAt(Fixture, Id) == INDEX_NONE; });
+			return bAllFetched && ++Pumps >= 30;
+		});
+		Fixture.Assets->SetNearHolders(TArray<int64>(), bShared ? Second : TArray<int64>({ 2 }));
+		for (int32 Pump = 0; Pump < 3; ++Pump)
+		{
+			Fixture.Store->Pump();
+			Fixture.Assets->Pump();
+		}
+		Fixture.Assets->HoldBuildsForTests(TSet<FString>());
+		const int64 Holder = bShared ? 3 : 2;
+		Test.TestTrue(TEXT("the square arrives"), Fixture.Settle(Holder));
+		Test.TestTrue(TEXT("ahead of most of the line asked for before it"), PendingCount(Fixture, 1) > 200);
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedAssetsNextKeepsItsPlaceTest,
+	"Mantle.Runtime.Place.StreamedAssets.NextKeepsItsPlace",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedAssetsNextKeepsItsPlaceTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleNearRowsTestPrivate;
+	CheckNextKeepsItsPlace(*this, false, false);
+	CheckNextKeepsItsPlace(*this, false, true);
+	CheckNextKeepsItsPlace(*this, true, false);
+	CheckNextKeepsItsPlace(*this, true, true);
 	return true;
 }
 

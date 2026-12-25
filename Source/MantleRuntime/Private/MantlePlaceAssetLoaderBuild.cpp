@@ -119,7 +119,8 @@ void FMantlePlaceAssets::RunBuilds()
 		{
 			const int32 Line = bMainFirst ? (At + 2) % 3 : At;
 			const int32 Usual = Line == 2 ? 1 : 0;
-			while (Next[Line] < Lines[Line]->Num())
+			// The time limit holds inside a line too: once something has built, set-aside meshes wait for the next frame.
+			while (Next[Line] < Lines[Line]->Num() && (bFirst || FPlatformTime::Seconds() < Deadline))
 			{
 				Key = (*Lines[Line])[Next[Line]++];
 				FBuild* Found = Builds.Find(Key);

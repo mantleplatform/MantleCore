@@ -87,18 +87,16 @@ void FMantlePlaceAssets::WalkNear()
 		}
 		while (Near.Cursor < Needs->Num())
 		{
-			const FMantleCellAssetNeed& Need = (*Needs)[Near.Cursor];
-			if (Need.bMaterial || NeedStateOf(Need) != ENeedState::Pending)
-			{
-				++Near.Cursor;
-				continue;
-			}
+			// Every need counts, the skipped ones too: a new list of squares that are mostly here is thousands of lookups.
 			if (OutOfTime())
 			{
 				return;
 			}
-			++Near.Cursor;
-			MarkMesh(Near, Need.Id);
+			const FMantleCellAssetNeed& Need = (*Needs)[Near.Cursor++];
+			if (!Need.bMaterial && NeedStateOf(Need) == ENeedState::Pending)
+			{
+				MarkMesh(Near, Need.Id);
+			}
 		}
 	}
 	for (int32 Index = NearHolders.Num() - 1; Index >= 0; --Index)
@@ -175,6 +173,16 @@ void FMantlePlaceAssets::UnmarkNear(FNearHolder& Near, const FString& RecordKeyT
 	if (int32* Count = NearCount[Near.Row].Find(RecordKeyToUnmark); Count && --*Count <= 0)
 	{
 		NearCount[Near.Row].Remove(RecordKeyToUnmark);
+		// Front gone, next still wants it: its entry in the front line no longer counts, so it joins the next line now.
+		const FRecord* Record = Near.Row == 0 ? Records.Find(RecordKeyToUnmark) : nullptr;
+		if (Record && Record->Build.IsSet())
+		{
+			AddNear(Record->Build.GetValue());
+		}
+		if (Record && Record->SolidBuild.IsSet())
+		{
+			AddNear(Record->SolidBuild.GetValue());
+		}
 	}
 }
 
