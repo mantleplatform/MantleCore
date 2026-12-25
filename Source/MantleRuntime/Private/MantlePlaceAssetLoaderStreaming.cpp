@@ -1360,8 +1360,9 @@ void FMantlePlaceAssets::ProcessPendingSolids()
 	{
 		return;
 	}
-	// The soonest tier first (MantleAssetTiers). The ground near the player is never held to the time slice; the rest does at least one a pump.
-	TArray<TPair<uint8, FString>> Ordered;
+	// The squares around a driving player first (front, then next), then the soonest tier (MantleAssetTiers). Only a near part is attached past the time slice.
+	constexpr int32 NotNear = 2;
+	TArray<TPair<int32, FString>> Ordered;
 	for (auto It = PendingSolids.CreateIterator(); It; ++It)
 	{
 		const FRecord* Record = Records.Find(*It);
@@ -1370,17 +1371,18 @@ void FMantlePlaceAssets::ProcessPendingSolids()
 			It.RemoveCurrent();
 			continue;
 		}
-		Ordered.Emplace(Record->Tier, *It);
+		const int32 Rank = NearCount[0].Contains(*It) ? 0 : NearCount[1].Contains(*It) ? 1 : NotNear + static_cast<int32>(Record->Tier);
+		Ordered.Emplace(Rank, *It);
 	}
-	Ordered.StableSort([](const TPair<uint8, FString>& A, const TPair<uint8, FString>& B) { return A.Key < B.Key; });
+	Ordered.StableSort([](const TPair<int32, FString>& A, const TPair<int32, FString>& B) { return A.Key < B.Key; });
 
 	// Attaches.
-	double Deadline = FPlatformTime::Seconds() + MantlePlaceAssetsPrivate::DropSliceSeconds;
+	double Deadline = FPlatformTime::Seconds() + SolidSliceSeconds;
 	bool bDidOne = false;
-	for (const TPair<uint8, FString>& Entry : Ordered)
+	for (const TPair<int32, FString>& Entry : Ordered)
 	{
 		FRecord* Record = Records.Find(Entry.Value);
-		if (!Record || !Record->SolidBuild.IsSet() || (Entry.Key != MantleAssetTiers::Urgent && bDidOne && FPlatformTime::Seconds() >= Deadline))
+		if (!Record || !Record->SolidBuild.IsSet() || (Entry.Key >= NotNear && bDidOne && FPlatformTime::Seconds() >= Deadline))
 		{
 			continue;
 		}
@@ -1397,14 +1399,14 @@ void FMantlePlaceAssets::ProcessPendingSolids()
 		}
 	}
 
-	// Starts.
-	Deadline = FPlatformTime::Seconds() + MantlePlaceAssetsPrivate::DropSliceSeconds;
+	// Starts: all inside the slice, at least one a pump. A whole square's at once took a frame of 40 ms.
+	Deadline = FPlatformTime::Seconds() + SolidSliceSeconds;
 	bDidOne = false;
-	for (const TPair<uint8, FString>& Entry : Ordered)
+	for (const TPair<int32, FString>& Entry : Ordered)
 	{
 		// Looked up each time: a rebuild of a failed mesh adds and removes records.
 		FRecord* Record = Records.Find(Entry.Value);
-		if (!Record || !Record->bWantSolid || Record->SolidBuild.IsSet() || (Entry.Key != MantleAssetTiers::Urgent && bDidOne && FPlatformTime::Seconds() >= Deadline))
+		if (!Record || !Record->bWantSolid || Record->SolidBuild.IsSet() || (bDidOne && FPlatformTime::Seconds() >= Deadline))
 		{
 			continue;
 		}
@@ -1415,6 +1417,10 @@ void FMantlePlaceAssets::ProcessPendingSolids()
 		if (bStartedNow)
 		{
 			bDidOne = true;
+			if (SolidStartLog)
+			{
+				SolidStartLog->Add(Entry.Value);
+			}
 			NotePumpItem(EPumpStep::SolidStarts, Took, nullptr, Entry.Value);
 			Record = Records.Find(Entry.Value);
 			SolidsStarted += Record && Record->SolidBuild.IsSet() ? 1 : 0;

@@ -509,6 +509,10 @@ public:
 
 	/** The time a pump spends marking (tests; 0 marks one mesh a pump). */
 	void SetNearSliceSeconds(const double Seconds) { NearSliceSeconds = Seconds; }
+	/** The time a pump may spend starting parts, and attaching those not near (ProcessPendingSolids). */
+	void SetSolidSliceSeconds(const double Seconds) { SolidSliceSeconds = Seconds; }
+	/** Each part's mesh record as it is started is added to Log (null: none). */
+	void LogSolidStartsForTests(TArray<FString>* Log) { SolidStartLog = Log; }
 
 	/** Unpacks and builds: one start in this many goes to the usual line first. */
 	static constexpr int32 NearTurns = 8;
@@ -1473,6 +1477,8 @@ private:
 	/** Record key -> how many holders mark it, per row. */
 	TMap<FString, int32> NearCount[NearRows];
 	double NearSliceSeconds = 0.001;
+	double SolidSliceSeconds = 0.002;
+	TArray<FString>* SolidStartLog = nullptr;
 	TSet<FString> HeldBuildsForTests;
 	/** Starts since the set began, unpacks and builds: every NearTurns-th takes the usual line first. */
 	int32 NearDecodeTurn = 0;

@@ -4956,4 +4956,140 @@ bool FMantleStreamedSolidByAnotherSetTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// ---- Making near things solid inside the time limit ---------------------------------------------------
+
+namespace MantleSolidSliceTestPrivate
+{
+	using namespace MantleNearRowsTestPrivate;
+
+	/** Count meshes, drawn and built (holder Set), with the same things solid ready to ask for. */
+	TArray<FMantleEntity> DrawnThenSolid(FAutomationTestBase& Test, FStreamingFixture& Fixture, const int32 Set, const int32 Count, TArray<FString>& OutIds)
+	{
+		Fixture.Assets->AcquireEntityAssets(Set, Fillers(Fixture, Set, Count, OutIds));
+		Test.TestTrue(TEXT("drawn"), Fixture.Settle(Set));
+		TArray<FMantleEntity> Solid;
+		for (const FString& Id : OutIds)
+		{
+			Solid.Add(MeshEntity(TEXT("ent_solid_") + Id, Id, true));
+		}
+		return Solid;
+	}
+
+	void PumpOnce(FStreamingFixture& Fixture)
+	{
+		Fixture.Store->Pump();
+		Fixture.Assets->Pump();
+		FTaskGraphInterface::Get().ProcessThreadUntilIdle(ENamedThreads::GameThread);
+		FPlatformProcess::Sleep(0.001f);
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedSolidStartsStayInTheSliceTest,
+	"Mantle.Runtime.Place.StreamedAssets.StartsStayInTheSlice",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedSolidStartsStayInTheSliceTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleSolidSliceTestPrivate;
+	constexpr int32 Count = 30;
+	FStreamingFixture Fixture(TEXT("SolidSliceStarts") / FGuid::NewGuid().ToString());
+	if (!TestTrue(TEXT("the root completes"), Completes(Fixture)))
+	{
+		return false;
+	}
+	Fixture.Assets->SetUrgentHolderSlot(2);
+	const int64 Urgent = (2ll << 32) | 1;
+	const int64 Near = (1ll << 32) | 2;
+	TArray<FString> UrgentIds;
+	TArray<FString> NearIds;
+	const TArray<FMantleEntity> UrgentSolid = DrawnThenSolid(*this, Fixture, 11, Count, UrgentIds);
+	const TArray<FMantleEntity> NearSolid = DrawnThenSolid(*this, Fixture, 12, Count, NearIds);
+	TArray<FString> Started;
+	Fixture.Assets->LogSolidStartsForTests(&Started);
+	Fixture.Assets->SetSolidSliceSeconds(0.0);
+	Fixture.Assets->SetNearSliceSeconds(10.0);
+	Fixture.Assets->AcquireEntityAssets(Urgent, UrgentSolid);
+	Fixture.Assets->AcquireEntityAssets(Near, NearSolid);
+	Fixture.Assets->SetNearHolders(TArray<int64>({ Near }), TArray<int64>());
+	int32 MostAPump = 0;
+	const double Deadline = FPlatformTime::Seconds() + 60.0;
+	while (Started.Num() < 2 * Count && FPlatformTime::Seconds() < Deadline)
+	{
+		const int32 Before = Started.Num();
+		PumpOnce(Fixture);
+		MostAPump = FMath::Max(MostAPump, Started.Num() - Before);
+	}
+	TestEqual(TEXT("every part starts"), Started.Num(), 2 * Count);
+	TestEqual(TEXT("one a pump with no time to spend"), MostAPump, 1);
+	for (int32 At = 0; At < FMath::Min(Count, Started.Num()); ++At)
+	{
+		TestTrue(TEXT("the near ones first"), NearIds.ContainsByPredicate([&Started, At](const FString& Id) { return Started[At].Contains(Id); }));
+	}
+	TestTrue(TEXT("all solid"), Fixture.Settle(Near) && Fixture.Settle(Urgent));
+	Fixture.Assets->LogSolidStartsForTests(nullptr);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedSolidNearAttachesFirstTest,
+	"Mantle.Runtime.Place.StreamedAssets.NearAttachesFirst",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedSolidNearAttachesFirstTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleSolidSliceTestPrivate;
+	constexpr int32 Count = 20;
+	FStreamingFixture Fixture(TEXT("SolidSliceAttach") / FGuid::NewGuid().ToString());
+	if (!TestTrue(TEXT("the root completes"), Completes(Fixture)))
+	{
+		return false;
+	}
+	TArray<FString> RestIds;
+	TArray<FString> NearIds;
+	const TArray<FMantleEntity> RestSolid = DrawnThenSolid(*this, Fixture, 11, Count, RestIds);
+	const TArray<FMantleEntity> NearSolid = DrawnThenSolid(*this, Fixture, 12, Count, NearIds);
+	Fixture.Assets->SetNearSliceSeconds(10.0);
+	Fixture.Assets->AcquireEntityAssets(1, RestSolid);
+	Fixture.Assets->AcquireEntityAssets(2, NearSolid);
+	Fixture.Assets->SetNearHolders(TArray<int64>({ 2 }), TArray<int64>());
+	// Every part is started first; their cooks end on this thread, which is not let take them until all are under way.
+	Fixture.Assets->SetSolidSliceSeconds(10.0);
+	const double Deadline = FPlatformTime::Seconds() + 60.0;
+	while (Fixture.Assets->GetStreamedCounts().SolidsStarted < 2 * Count && FPlatformTime::Seconds() < Deadline)
+	{
+		Fixture.Store->Pump();
+		Fixture.Assets->Pump();
+		FPlatformProcess::Sleep(0.001f);
+	}
+	if (!TestEqual(TEXT("every part is under way"), Fixture.Assets->GetStreamedCounts().SolidsStarted, static_cast<int64>(2 * Count)))
+	{
+		return false;
+	}
+	FPlatformProcess::Sleep(1.0f);
+	FTaskGraphInterface::Get().ProcessThreadUntilIdle(ENamedThreads::GameThread);
+	Fixture.Assets->SetSolidSliceSeconds(0.0);
+	int64 Attached = Fixture.Assets->GetStreamedCounts().SolidsAttached;
+	int64 FirstDelta = 0;
+	int64 MostAfter = 0;
+	while (Fixture.Assets->GetStreamedCounts().SolidsAttached < 2 * Count && FPlatformTime::Seconds() < Deadline)
+	{
+		PumpOnce(Fixture);
+		const int64 Now = Fixture.Assets->GetStreamedCounts().SolidsAttached;
+		if (FirstDelta == 0)
+		{
+			FirstDelta = Now - Attached;
+		}
+		else
+		{
+			MostAfter = FMath::Max(MostAfter, Now - Attached);
+		}
+		Attached = Now;
+	}
+	TestEqual(TEXT("all attached"), Attached, static_cast<int64>(2 * Count));
+	TestEqual(TEXT("the near ones all in the first pump, past the slice"), FirstDelta, static_cast<int64>(Count));
+	TestEqual(TEXT("the rest one a pump"), MostAfter, static_cast<int64>(1));
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS
