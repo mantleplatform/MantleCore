@@ -1083,13 +1083,14 @@ void FMantlePlaceAssets::Pump()
 			NotePumpItem(EPumpStep::Queued, FPlatformTime::Seconds() - ItemStart, TEXT("material"), Material.Key);
 		}
 	}
+	// Before any part starts below: squares told since the last pump are marked first.
+	WalkNear();
 	Lap(EPumpStep::Queued);
 	// Times its own three parts (drops, rebuild starts, rebuild finishes).
 	ProcessStreamedRecords();
 	StepStart = FPlatformTime::Seconds();
 	UpdateTextureDetail();
 	Lap(EPumpStep::TextureDetail);
-	WalkNear();
 	FlushResolves();
 	Lap(EPumpStep::Resolves);
 	// Times the queue's sort apart from the requests.

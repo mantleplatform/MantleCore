@@ -2132,6 +2132,8 @@ bool FMantleStreamedAssetsNearPassesTheLineTest::RunTest(const FString& Paramete
 	{
 		return false;
 	}
+	// Bytes no earlier test built: a mesh still alive from one is reused and never downloaded.
+	Fixture.Server->Assets[FlowMeshA].Bytes = MantleTestMesh::PackBox(50000.0f + static_cast<float>(FPlatformTime::Cycles() % 100000) / 10.0f);
 	TArray<FString> Waiting;
 	TArray<FString> Near;
 	Fixture.Assets->AcquireEntityAssets(1, Fillers(Fixture, 1, 300, Waiting));
@@ -2236,7 +2238,8 @@ bool FMantleStreamedAssetsSameBytesMovesUpTest::RunTest(const FString& Parameter
 	Fixture.Assets->AcquireEntityAssets(2, Twin);
 	Fixture.Assets->SetNearHolders(TArray<int64>({ 2 }), TArray<int64>());
 	Fixture.PumpUntil([&Fixture, Before]() { return Fixture.Fetcher->Order.Num() >= Before + 8; });
-	const int32 At = FetchedAt(Fixture, FlowMeshA);
+	// A build still waiting takes the newest URL, so it is asked for by the id that joined.
+	const int32 At = FetchedAt(Fixture, MeshA2);
 	TestTrue(TEXT("the build the near id joined is downloaded next"), At != INDEX_NONE && At < Before + 6);
 	TestTrue(TEXT("with the Nanite file of the id that made it"), FetchedAt(Fixture, FlowNaniteA) != INDEX_NONE && FetchedAt(Fixture, FlowNaniteA) < Before + 6);
 	Fixture.Assets->SetNearHolders(TArray<int64>(), TArray<int64>());
@@ -2364,6 +2367,8 @@ bool FMantleStreamedAssetsNearPastTheMemoryLimitTest::RunTest(const FString& Par
 	TArray<FString> Waiting;
 	Fixture.Assets->AcquireEntityAssets(1, Fillers(Fixture, 1, 1, Waiting));
 	Fixture.PumpUntil([&Fixture]() { return Fixture.Fetcher->Order.Num() >= 1; });
+	// The limit counts a file once it has arrived, not when it is asked for.
+	Fixture.PumpUntil([]() { return false; }, 0.5);
 	TArray<FString> Front;
 	TArray<FString> Next;
 	Fixture.Assets->AcquireEntityAssets(2, Fillers(Fixture, 2, 4, Front));
@@ -4335,7 +4340,7 @@ bool FMantleCollisionPartStandingPictureTest::RunTest(const FString& Parameters)
 {
 	using namespace MantleStreamedAssetsTestPrivate;
 
-	if (!FMantleRuntimeStaticMeshBuilder::ShouldInitRenderResources(true))
+	if (!FMantleRuntimeStaticMeshBuilder::ShouldInitRenderResources(true) || !FApp::CanEverRender())
 	{
 		AddInfo(TEXT("skipped: this run makes no render resources, so there is no picture to stand"));
 		return true;
@@ -5040,7 +5045,11 @@ bool FMantleStreamedSolidNearAttachesFirstTest::RunTest(const FString& Parameter
 {
 	using namespace MantleSolidSliceTestPrivate;
 	constexpr int32 Count = 20;
-	FStreamingFixture Fixture(TEXT("SolidSliceAttach") / FGuid::NewGuid().ToString());
+	FStreamingFixture Fixture(TEXT("SolidSliceAttach") / FGuid::NewGuid().ToString(), true, [](FMantlePlaceAssetSettings& Settings)
+	{
+		// A cook then ends only when this thread takes its task.
+		Settings.bAsyncCollisionCook = true;
+	});
 	if (!TestTrue(TEXT("the root completes"), Completes(Fixture)))
 	{
 		return false;
@@ -5066,7 +5075,14 @@ bool FMantleStreamedSolidNearAttachesFirstTest::RunTest(const FString& Parameter
 	{
 		return false;
 	}
-	FPlatformProcess::Sleep(1.0f);
+	// Each part is fetched, unpacked, built and handed to the cook by pumps; none can attach before this thread takes the cooks.
+	for (const double CookBy = FPlatformTime::Seconds() + 2.0; FPlatformTime::Seconds() < CookBy;)
+	{
+		Fixture.Store->Pump();
+		Fixture.Assets->Pump();
+		FPlatformProcess::Sleep(0.001f);
+	}
+	TestEqual(TEXT("none attached yet"), Fixture.Assets->GetStreamedCounts().SolidsAttached, static_cast<int64>(0));
 	FTaskGraphInterface::Get().ProcessThreadUntilIdle(ENamedThreads::GameThread);
 	Fixture.Assets->SetSolidSliceSeconds(0.0);
 	int64 Attached = Fixture.Assets->GetStreamedCounts().SolidsAttached;
