@@ -3719,7 +3719,7 @@ bool FMantleStreamedAssetsBuiltOnceTest::RunTest(const FString& Parameters)
 
 namespace MantleStreamedAssetsTestPrivate
 {
-	/** A picture mesh from a streaming set, with Nanite data, drawn by a registered component with no collision, as a cell's picture piece is. */
+	/** A picture mesh drawn by a registered component with no collision, as a cell's picture piece is: from a streaming set with Nanite data, or built plain (no Nanite). */
 	struct FDrawnPicture
 	{
 		FStreamingFixture Fixture;
@@ -3728,15 +3728,26 @@ namespace MantleStreamedAssetsTestPrivate
 		UStaticMeshComponent* Component = nullptr;
 		UStaticMesh* Mesh = nullptr;
 		float Half = 0.0f;
+		TStrongObjectPtr<UStaticMesh> Plain;
 
-		explicit FDrawnPicture(const TCHAR* Name)
+		explicit FDrawnPicture(const TCHAR* Name, const bool bNanite = true)
 			: Fixture(FString(Name) / FGuid::NewGuid().ToString())
 		{
 			// The box's size is this run's own, so no earlier set's mesh is reused.
 			Half = 50.0f + static_cast<float>(FMath::RandRange(1, 1 << 20)) / 64.0f;
-			Fixture.Server->Assets[FlowMeshA].Bytes = PackTwoSlotBox(Half);
-			Fixture.Assets->AcquireEntityAssets(1, { MeshEntity(TEXT("ent_picture"), FlowMeshA, false) });
-			Mesh = Fixture.Settle(1) ? Fixture.Assets->FindMesh(FlowMeshA) : nullptr;
+			if (bNanite)
+			{
+				Fixture.Server->Assets[FlowMeshA].Bytes = PackTwoSlotBox(Half);
+				Fixture.Assets->AcquireEntityAssets(1, { MeshEntity(TEXT("ent_picture"), FlowMeshA, false) });
+				Mesh = Fixture.Settle(1) ? Fixture.Assets->FindMesh(FlowMeshA) : nullptr;
+			}
+			else
+			{
+				FMantleStaticMeshBuildParams Params;
+				Params.bComplexCollision = false;
+				Plain.Reset(FMantleRuntimeStaticMeshBuilder::Build(MakeTwoSlotBoxOfSize(Half), Params));
+				Mesh = Plain.Get();
+			}
 			World = UWorld::CreateWorld(EWorldType::Game, /*bInformEngineOfWorld*/ false, FName(*FString::Printf(TEXT("MantleDrawnPictureWorld_%s"), *FGuid::NewGuid().ToString())));
 			Actor = World ? World->SpawnActor<AActor>() : nullptr;
 			if (Mesh && Actor)
@@ -3760,6 +3771,28 @@ namespace MantleStreamedAssetsTestPrivate
 					World->RemoveFromRoot();
 				}
 			}
+		}
+
+		/** Draws the component in the two collision views, which read the body the scene proxy was made with. */
+		void DrawCollisionViews()
+		{
+			USceneCaptureComponent2D* Capture = NewObject<USceneCaptureComponent2D>(Actor);
+			UTextureRenderTarget2D* Target = NewObject<UTextureRenderTarget2D>(Actor);
+			Target->InitAutoFormat(64, 64);
+			Capture->TextureTarget = Target;
+			Capture->bCaptureEveryFrame = false;
+			Capture->bCaptureOnMovement = false;
+			Capture->RegisterComponent();
+			Capture->SetWorldLocation(FVector(-4.0 * Half, 0.0, 0.0));
+			World->SendAllEndOfFrameUpdates();
+			Capture->ShowFlags.SetCollision(true);
+			Capture->ShowFlags.SetCollisionPawn(true);
+			Capture->CaptureScene();
+			Capture->ShowFlags.SetCollisionPawn(false);
+			Capture->ShowFlags.SetCollisionVisibility(true);
+			Capture->CaptureScene();
+			FlushRenderingCommands();
+			Capture->DestroyComponent();
 		}
 
 		/** Makes the drawn mesh solid as the loader will. The returned source is referenced only through the mesh. */
@@ -3841,11 +3874,14 @@ bool FMantleCollisionPartOldBodyTest::RunTest(const FString& Parameters)
 		AddInfo(TEXT("skipped: this run draws nothing, so no scene proxy reads a body"));
 		return true;
 	}
-	FDrawnPicture Picture(TEXT("OldBody"));
+	// No Nanite: the hand-made Nanite data of these tests cannot be drawn (the renderer reads past it), so only the plain proxy's use of the body is exercised here.
+	FDrawnPicture Picture(TEXT("OldBody"), false);
 	if (!TestNotNull(TEXT("a drawn picture"), Picture.Component))
 	{
 		return false;
 	}
+	AddInfo(TEXT("MANTLE_OLDBODY drawing before the attach"));
+	Picture.DrawCollisionViews();
 	const TWeakObjectPtr<UBodySetup> OldBody = Picture.Mesh->GetBodySetup();
 	const TWeakObjectPtr<UMantleMeshCollisionSource> Source = Picture.MakeSolid();
 	if (!TestTrue(TEXT("made solid"), Source.IsValid()))
@@ -3857,22 +3893,8 @@ bool FMantleCollisionPartOldBodyTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("and so is the body the picture was drawn with"), OldBody.IsValid());
 
 	// The proxy made before the attach still points at the old body: draw it in the two collision views, which read it.
-	USceneCaptureComponent2D* Capture = NewObject<USceneCaptureComponent2D>(Picture.Actor);
-	UTextureRenderTarget2D* Target = NewObject<UTextureRenderTarget2D>(Picture.Actor);
-	Target->InitAutoFormat(64, 64);
-	Capture->TextureTarget = Target;
-	Capture->bCaptureEveryFrame = false;
-	Capture->bCaptureOnMovement = false;
-	Capture->RegisterComponent();
-	Capture->SetWorldLocation(FVector(-4.0 * Picture.Half, 0.0, 0.0));
-	Picture.World->SendAllEndOfFrameUpdates();
-	Capture->ShowFlags.SetCollision(true);
-	Capture->ShowFlags.SetCollisionPawn(true);
-	Capture->CaptureScene();
-	Capture->ShowFlags.SetCollisionPawn(false);
-	Capture->ShowFlags.SetCollisionVisibility(true);
-	Capture->CaptureScene();
-	FlushRenderingCommands();
+	AddInfo(TEXT("MANTLE_OLDBODY drawing after the attach and a collection"));
+	Picture.DrawCollisionViews();
 
 	Picture.Component->SetCollisionProfileName(TEXT("BlockAll"));
 	Picture.Component->RecreatePhysicsState();
@@ -3880,6 +3902,25 @@ bool FMantleCollisionPartOldBodyTest::RunTest(const FString& Parameters)
 	const FCollisionQueryParams Query(SCENE_QUERY_STAT(MantleCollisionPartTest), /*bTraceComplex*/ true);
 	TestTrue(TEXT("and it still stops a trace"),
 		Picture.World->LineTraceSingleByChannel(Hit, FVector(-4.0 * Picture.Half, 1.0, 2.0), FVector(4.0 * Picture.Half, 1.0, 2.0), ECC_Visibility, Query));
+	return true;
+}
+
+// Temporary: does the Nanite picture crash the drawing with no attach at all?
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleCollisionPartNaniteDrawCheckTest,
+	"Mantle.Runtime.Mesh.CollisionPartCheck.NanitePictureDraws",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleCollisionPartNaniteDrawCheckTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleStreamedAssetsTestPrivate;
+	FDrawnPicture Picture(TEXT("NaniteDrawCheck"));
+	if (!TestNotNull(TEXT("a drawn picture"), Picture.Component))
+	{
+		return false;
+	}
+	AddInfo(TEXT("MANTLE_OLDBODY drawing a Nanite picture with no attach"));
+	Picture.DrawCollisionViews();
 	return true;
 }
 
