@@ -566,6 +566,11 @@ void FMantlePlaceAssets::ApplyResolved(FRecord& Record, const FMantleUploadedAss
 	{
 		bFetchOrderStale = true;
 	}
+	if (FBuild* Queued = Builds.Find(Key))
+	{
+		Queued->Times.Asked = Record.AskedAt;
+		Queued->Times.Resolved = FPlatformTime::Seconds();
+	}
 	FetchQueue.Add(Key);
 	AddNear(Key);
 }

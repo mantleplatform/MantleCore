@@ -376,6 +376,28 @@ FMantleGroundAssets FMantlePlaceAssets::DescribeGround(const int64 Holder) const
 	return Out;
 }
 
+void FMantlePlaceAssets::LogHoldLast() const
+{
+	if (!FMantleFrameWork::MarksAll())
+	{
+		return;
+	}
+	const double Now = FPlatformTime::Seconds();
+	// Seconds before now; a dash for a step this build never took (a material has no download of its own, say).
+	const auto Ago = [Now](const double At) { return At > 0.0 ? FString::Printf(TEXT("-%.2f"), Now - At) : FString(TEXT("-")); };
+	const TCHAR* const Kinds[] = { TEXT("mesh"), TEXT("material"), TEXT("texture") };
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(LastBuilt); ++Index)
+	{
+		const FLastBuilt& Last = LastBuilt[Index];
+		if (!Last.Id.IsEmpty())
+		{
+			const FMantleGroundTimes& Times = Last.Times;
+			UE_LOG(LogMantle, Log, TEXT("MANTLE_HOLD_LAST %s %s asked=%s resolved=%s fetch=%s fetched=%s unpack=%s built=%s ahead=%d (near %d, textures %d)"), Kinds[Index], *Last.Id,
+				*Ago(Times.Asked), *Ago(Times.Resolved), *Ago(Times.Fetch), *Ago(Times.Fetched), *Ago(Times.Unpack), *Ago(Times.Built), Times.Ahead, Times.AheadNear, Times.AheadTextures);
+		}
+	}
+}
+
 FMantlePlaceAssets::FStreamedCounts FMantlePlaceAssets::GetStreamedCounts() const
 {
 	FStreamedCounts Counts;

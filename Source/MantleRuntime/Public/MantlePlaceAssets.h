@@ -485,6 +485,9 @@ public:
 	/** Ground markers: how many of Holder's needs are still pending, and the times of the model that became solid last (or one that is not solid yet). */
 	FMantleGroundAssets DescribeGround(int64 Holder) const;
 
+	/** Ground markers: one MANTLE_HOLD_LAST line each for the mesh, material and texture built last, which is what a hold that has just ended waited for. */
+	void LogHoldLast() const;
+
 	/**
 	 * Whether nothing Holder needs is pending: GetHolderAssets(Holder).IsSettled(), for a streamer that asks every tick while a cell waits (City Sample, 2026-11-22:
 	 * 160 waiting far sets of thousands of needs each took 125 ms a frame through GetHolderAssets). It picks up at the need that was pending when it last looked,
@@ -1013,6 +1016,8 @@ private:
 		bool bResolved = false;
 		int32 ResolveAttempts = 0;
 		double NextResolveAt = 0.0;
+		/** When this record was made (ground markers). */
+		double AskedAt = 0.0;
 
 		/** Re-resolved after a 403/404 download (an expired URL). */
 		bool bReresolved = false;
@@ -1528,6 +1533,13 @@ private:
 	int32 NearFetchesInRound = 0;
 	/** Near files that began unpacking (ground markers). */
 	int32 NearDecodesStarted = 0;
+	/** Ground markers: the mesh, material and texture built last (LogHoldLast). */
+	struct FLastBuilt
+	{
+		FString Id;
+		FMantleGroundTimes Times;
+	};
+	FLastBuilt LastBuilt[3];
 
 	/** Marks the meshes of new near holders and unmarks those of leaving ones, within NearSliceSeconds (at least one mesh). */
 	void WalkNear();

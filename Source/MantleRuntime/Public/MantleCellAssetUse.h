@@ -27,6 +27,9 @@ struct MANTLERUNTIME_API FMantleCellAssetNeed
 /** Ground markers: when a model's build reached each step, on the platform clock (0: not yet), and how many files began unpacking while it waited its turn. */
 struct FMantleGroundTimes
 {
+	/** When the record was first wanted, and when its resolve answer put the file in the download line. */
+	double Asked = 0.0;
+	double Resolved = 0.0;
 	double Fetch = 0.0;
 	double Fetched = 0.0;
 	double Unpack = 0.0;

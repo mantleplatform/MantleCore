@@ -911,6 +911,7 @@ FMantlePlaceAssets::FRecord& FMantlePlaceAssets::EnsureRecord(const FString& Id,
 	Record.Kind = Kind;
 	Record.Role = Role;
 	Record.Tier = CreatingTier;
+	Record.AskedAt = FPlatformTime::Seconds();
 	// Made after the root's own assets settled: for a cell, or for what a cell's asset names (a material's texture, a mesh's side files).
 	Record.bStreamed = bStreaming && bCompleted;
 	return Record;

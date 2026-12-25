@@ -785,6 +785,13 @@ void FMantlePlaceAssets::MarkReady(FBuild& Build, UObject* Object)
 	Build.Object = Object;
 	Build.State = EBuildState::Ready;
 	Build.Times.Built = FPlatformTime::Seconds();
+	const EAssetKind BuiltKind = Build.Key.Kind;
+	if (BuiltKind == EAssetKind::Mesh || BuiltKind == EAssetKind::Material || BuiltKind == EAssetKind::Texture)
+	{
+		FLastBuilt& Last = LastBuilt[BuiltKind == EAssetKind::Mesh ? 0 : BuiltKind == EAssetKind::Material ? 1 : 2];
+		Last.Id = Build.Id;
+		Last.Times = Build.Times;
+	}
 	UnpinBuilt(Build);
 	if (const UStaticMesh* Mesh = Cast<UStaticMesh>(Object); Mesh && Build.Key.Kind == EAssetKind::Mesh)
 	{
