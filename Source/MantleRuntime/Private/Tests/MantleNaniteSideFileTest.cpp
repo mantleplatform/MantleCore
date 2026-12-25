@@ -4163,7 +4163,7 @@ bool FMantleStreamedAssetsBuiltOnceTest::RunTest(const FString& Parameters)
 
 	if (!FMantleRuntimeStaticMeshBuilder::ShouldInitRenderResources(true))
 	{
-		AddInfo(TEXT("skipped: this run makes no render resources, so no asset set attaches Nanite data"));
+		AddInfo(TEXT("[MantleSkip] skipped: this run makes no render resources, so no asset set attaches Nanite data"));
 		return true;
 	}
 	// A player's machine: the pictures ask for the model with no collision and a piece draws it; the collision streamer then asks for it with collision.
@@ -4342,7 +4342,7 @@ bool FMantleCollisionPartStandingPictureTest::RunTest(const FString& Parameters)
 
 	if (!FMantleRuntimeStaticMeshBuilder::ShouldInitRenderResources(true) || !FApp::CanEverRender())
 	{
-		AddInfo(TEXT("skipped: this run makes no render resources, so there is no picture to stand"));
+		AddInfo(TEXT("[MantleSkip] skipped: this run makes no render resources, so there is no picture to stand"));
 		return true;
 	}
 	FDrawnPicture Picture(TEXT("StandingPicture"));
@@ -4385,7 +4385,7 @@ bool FMantleCollisionPartOldBodyTest::RunTest(const FString& Parameters)
 
 	if (!FMantleRuntimeStaticMeshBuilder::ShouldInitRenderResources(true) || !FApp::CanEverRender())
 	{
-		AddInfo(TEXT("skipped: this run draws nothing, so no scene proxy reads a body"));
+		AddInfo(TEXT("[MantleSkip] skipped: this run draws nothing, so no scene proxy reads a body"));
 		return true;
 	}
 	// No Nanite: the hand-made Nanite data of these tests cannot be drawn (the renderer reads past it), so only the plain proxy's use of the body is exercised here.
@@ -4791,7 +4791,7 @@ bool FMantleStreamedSolidReusedPagesTest::RunTest(const FString& Parameters)
 	using namespace MantleSolidPartTestPrivate;
 	if (!FApp::CanEverRender())
 	{
-		AddInfo(TEXT("skipped: this process cannot render, so no Nanite data is attached"));
+		AddInfo(TEXT("[MantleSkip] skipped: this process cannot render, so no Nanite data is attached"));
 		return true;
 	}
 	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
@@ -4847,7 +4847,7 @@ bool FMantleStreamedSolidReuseAcrossSetsTest::RunTest(const FString& Parameters)
 	using namespace MantleSolidPartTestPrivate;
 	if (!FApp::CanEverRender())
 	{
-		AddInfo(TEXT("skipped: this process cannot render, so no Nanite data is attached"));
+		AddInfo(TEXT("[MantleSkip] skipped: this process cannot render, so no Nanite data is attached"));
 		return true;
 	}
 	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
