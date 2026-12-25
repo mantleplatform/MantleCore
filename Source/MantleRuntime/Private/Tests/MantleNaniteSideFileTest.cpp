@@ -2078,14 +2078,15 @@ namespace MantleNearRowsTestPrivate
 	/** Count meshes the manifest does not list, each with bytes no earlier test built, as one holder's entities. */
 	TArray<FMantleEntity> Fillers(FStreamingFixture& Fixture, const int32 Set, const int32 Count, TArray<FString>& OutIds)
 	{
-		const float Base = 100.0f + static_cast<float>(FPlatformTime::Cycles() % 100000) / 100.0f + static_cast<float>(Set) * 2000.0f;
 		TArray<FMantleEntity> Entities;
 		for (int32 Index = 0; Index < Count; ++Index)
 		{
 			const FString Id = FString::Printf(TEXT("ast_u%024x%08x"), Set, Index + 1);
 			FServedAsset Mesh;
 			Mesh.Kind = TEXT("mesh");
-			Mesh.Bytes = MantleTestMesh::PackBox(Base + static_cast<float>(Index) * 0.5f);
+			// A size no other call in this process has used: a mesh with the same bytes as one still alive is reused, never downloaded.
+			static int32 Made = 0;
+			Mesh.Bytes = MantleTestMesh::PackBox(1000.0f + static_cast<float>(Made++) * 0.25f);
 			Fixture.Server->Assets.Add(Id, Mesh);
 			OutIds.Add(Id);
 			Entities.Add(MeshEntity(TEXT("ent_") + Id, Id, false));
