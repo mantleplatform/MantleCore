@@ -521,13 +521,11 @@ public:
 		int32 LowTextures = 0;
 		int32 FullTexturesWanted = 0;
 		int32 FullTexturesShown = 0;
-		/** The slowest single loading step of any one pump since the set was made (its name, seconds), builds with collision started and finished, and record searches run. */
+		/** The slowest single loading step of any one pump since the set was made (its name, seconds), and builds with collision started and finished. */
 		const TCHAR* SlowestStep = TEXT("-");
 		double SlowestStepSeconds = 0.0;
 		int64 RebuildsStarted = 0;
 		int64 RebuildsFinished = 0;
-		int64 Searches = 0;
-		double SearchSeconds = 0.0;
 	};
 
 	/**
@@ -1065,11 +1063,9 @@ private:
 	struct FPumpTimes
 	{
 		FPumpStepTime Steps[static_cast<int32>(EPumpStep::Count)];
-		/** Costs inside the steps above: searches for a record's name, walks of the Nanite file list, sweeps of the built-object list. */
-		int32 Searches = 0;
+		/** Costs inside the steps above: walks of the Nanite file list, sweeps of the built-object list. */
 		int32 NaniteWalks = 0;
 		int32 Sweeps = 0;
-		double SearchSeconds = 0.0;
 		double NaniteWalkSeconds = 0.0;
 		double SweepSeconds = 0.0;
 	};
@@ -1080,14 +1076,12 @@ private:
 	void NotePumpItem(EPumpStep Step, double Seconds, const TCHAR* Kind, const FString& Name);
 	void LogSlowPump(double Took, int32 HeldBack);
 
-	/** The pump in progress; mutable for the const searches that count themselves. */
-	mutable FPumpTimes PumpTimes;
+	/** The pump in progress. */
+	FPumpTimes PumpTimes;
 	const TCHAR* SlowestStepName = TEXT("-");
 	double SlowestStepSeconds = 0.0;
 	int64 RebuildsStarted = 0;
 	int64 RebuildsFinished = 0;
-	mutable int64 TotalSearches = 0;
-	mutable double TotalSearchSeconds = 0.0;
 
 	/** Meshes (by id) that some cell has needed with collision: a mesh made again is made with it, so it is built again at most once. */
 	TSet<FString> MeshesNeedingCollision;

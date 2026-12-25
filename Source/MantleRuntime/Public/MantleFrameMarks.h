@@ -56,11 +56,6 @@ struct MANTLERUNTIME_API FMantleFrameWork
 	int32 TerrainSwapsIn = 0;
 	int32 TerrainSwapsOut = 0;
 	double TerrainSeconds = 0.0;
-	// Searches for a record's name (IsRecordNamed), in the rebuild loop and while letting go, and their time.
-	int32 RebuildSearches = 0;
-	int32 DropSearches = 0;
-	double RebuildSearchSeconds = 0.0;
-	double DropSearchSeconds = 0.0;
 	// Time.
 	double TickSeconds = 0.0;
 	double RemoveSeconds = 0.0;

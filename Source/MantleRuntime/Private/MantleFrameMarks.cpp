@@ -117,22 +117,17 @@ namespace MantleFrameMarksPrivate
 			const int32 EngineWanting = IStreamingManager::HasShutdown() ? 0 : IStreamingManager::Get().GetNumWantingResources();
 			Add(Work.TextureSwaps > 0 || Work.TextureDetailSeconds >= 0.001 || EngineWanting > 0, TEXT("textures"));
 			Add(Work.TerrainBuilds + Work.TerrainSwapsIn + Work.TerrainSwapsOut > 0, TEXT("terrain"));
-			// Searches count as a kind of work of their own once they take a millisecond of the frame.
-			Add(Work.RebuildSearchSeconds >= 0.001, TEXT("search-rebuild"));
-			Add(Work.DropSearchSeconds >= 0.001, TEXT("search-drop"));
 			UE_LOG(LogMantle, Log,
 				TEXT("MANTLE_FRAME_SLOW frame %llu %.1f ms (middle %.1f ms, over50=%d overmiddle=%d) what=%s | built cells=%lld pieces=%lld farsets=%lld models=%d")
 				TEXT(" | released cells=%lld actors=%lld farsets=%lld records=%d | collision solids=%lld rebuild_starts=%d rebuild_finishes=%d cooked=%d")
 				TEXT(" | reads cellfiles=%d fetches=%d decodes=%d answers=%d | gc collections=%d reach=%.1f ms rest=%.1f ms reach_pending=%d purge_pending=%d purges_done=%d")
 				TEXT(" | textures swaps=%d detail=%.1f ms engine_wanting=%d | terrain builds=%d in=%d out=%d %.1f ms")
-				TEXT(" | searches rebuild=%d %.2f ms drop=%d %.2f ms")
 				TEXT(" | tick %.1f ms (remove %.1f, build %.1f, pump %.1f) at=(%.0f, %.0f, %.0f) held_back=%d"),
 				static_cast<uint64>(GFrameCounter), Took * 1000.0, Middle * 1000.0, bOver50 ? 1 : 0, bOverMiddle ? 1 : 0, What.IsEmpty() ? TEXT("none") : *What,
 				Work.CellsBuilt, Work.PiecesBuilt, Work.FarSetsBuilt, Work.ModelBuilds, Work.CellsReleased, Work.ActorsRemoved, Work.FarSetsReleased, Work.RecordDrops,
 				Work.SolidsBuilt, Work.RebuildStarts, Work.RebuildFinishes, Work.CollisionCooked, Work.CellFiles, Work.Fetches, Work.Decodes, Work.Answers,
 				Collections, ReachSeconds * 1000.0, CollectRestSeconds * 1000.0, bReachPending || bReachWasPending ? 1 : 0, bPurgePending || bPurgeWasPending ? 1 : 0, PurgesFinished,
 				Work.TextureSwaps, Work.TextureDetailSeconds * 1000.0, EngineWanting, Work.TerrainBuilds, Work.TerrainSwapsIn, Work.TerrainSwapsOut, Work.TerrainSeconds * 1000.0,
-				Work.RebuildSearches, Work.RebuildSearchSeconds * 1000.0, Work.DropSearches, Work.DropSearchSeconds * 1000.0,
 				Work.TickSeconds * 1000.0, Work.RemoveSeconds * 1000.0, Work.BuildSeconds * 1000.0, Work.PumpSeconds * 1000.0, Work.At.X, Work.At.Y, Work.At.Z, HeldBack);
 		}
 	};
