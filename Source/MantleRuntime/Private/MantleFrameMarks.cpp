@@ -61,8 +61,10 @@ namespace MantleFrameMarksPrivate
 			FrameStart = Now;
 			const bool bPurgePending = IsIncrementalPurgePending();
 			const bool bReachPending = IsIncrementalReachabilityAnalysisPending();
-			const bool bOver50 = Took > SlowFrameSeconds;
-			const bool bOverMiddle = Middle > 0.0 && Took > Middle * MiddleTimes;
+			// The engine sleeps out a frame-rate cap inside the frame (a window in the background can be held to 5 fps): that wait is not a freeze, so both tests leave it out.
+			const double Busy = FMath::Max(0.0, Took - FApp::GetIdleTime());
+			const bool bOver50 = Busy > SlowFrameSeconds;
+			const bool bOverMiddle = Middle > 0.0 && Busy > Middle * MiddleTimes;
 			int32 HeldBack = 0;
 			if (LogsEverything() ? bOver50 || bOverMiddle : bOver50 && Limit.Take(Now, HeldBack))
 			{
