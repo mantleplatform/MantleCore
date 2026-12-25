@@ -391,7 +391,7 @@ FString FMantleSplineBakeReport::ToString() const
 
 bool FMantleSplineMeshBake::IsBakeSource(const USplineMeshComponent* Component)
 {
-	if (!IsValid(Component) || Component->HasAnyFlags(RF_Transient) || Component->IsEditorOnly())
+	if (!IsValid(Component) || FMantlePlaceExporter::IsTemporary(Component) || Component->IsEditorOnly())
 	{
 		return false;
 	}
@@ -401,7 +401,7 @@ bool FMantleSplineMeshBake::IsBakeSource(const USplineMeshComponent* Component)
 		return false;
 	}
 	const AActor* Owner = Component->GetOwner();
-	if (!IsValid(Owner) || Owner->HasAnyFlags(RF_Transient) || FMantlePlaceExporter::IsProvidedByMantle(Owner))
+	if (!IsValid(Owner) || FMantlePlaceExporter::IsTemporary(Owner) || FMantlePlaceExporter::IsProvidedByMantle(Owner))
 	{
 		return false;
 	}
@@ -435,8 +435,8 @@ TArray<USplineMeshComponent*> FMantleSplineMeshBake::CollectSources(UWorld* Worl
 			{
 				Sources.Add(Component);
 			}
-			else if (OutNotPublished && IsValid(Component) && !Component->HasAnyFlags(RF_Transient) && !Component->IsEditorOnly()
-				&& Component->IsRelevantForSplinePartitioning() && !FMantlePlaceExporter::IsProvidedByMantle(Actor) && !Actor->HasAnyFlags(RF_Transient))
+			else if (OutNotPublished && IsValid(Component) && !FMantlePlaceExporter::IsTemporary(Component) && !Component->IsEditorOnly()
+				&& Component->IsRelevantForSplinePartitioning() && !FMantlePlaceExporter::IsProvidedByMantle(Actor) && !FMantlePlaceExporter::IsTemporary(Actor))
 			{
 				++OutNotPublished->FindOrAdd(Actor->GetActorLabel());
 			}

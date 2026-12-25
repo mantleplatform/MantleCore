@@ -814,6 +814,11 @@ EMantlePlaceExportOutcome FMantleLevelPublishSource::Export(const FMantlePlaceAs
 		ExportNotes.Add(FString::Printf(TEXT("Script asset %s = %s"), *Asset.Path, *Asset.Id));
 		Ids.Add(FString::Printf(TEXT("%s = %s"), *Asset.Path, *Asset.Id));
 	}
+	if (Exported.InstancesLeftOut > 0)
+	{
+		ExportNotes.Add(FString::Printf(TEXT("Warning: %lld instanced mesh copies of the level are not in the place. The coverage lines below say which and why."),
+			Exported.InstancesLeftOut));
+	}
 	// #628: the coverage report in the publish log: what the place kept, approximated and dropped, by category.
 	if (!Coverage.IsEmpty())
 	{

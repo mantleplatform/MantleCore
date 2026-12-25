@@ -196,7 +196,7 @@ namespace
 	 */
 	bool IsContentComponent(const UActorComponent* Component)
 	{
-		if (!IsContentKind(Component) || Component->HasAnyFlags(RF_Transient) || Component->IsA(UInstancedStaticMeshComponent::StaticClass()))
+		if (!IsContentKind(Component) || FMantlePlaceExporter::IsTemporary(Component) || Component->IsA(UInstancedStaticMeshComponent::StaticClass()))
 		{
 			return false;
 		}
@@ -383,7 +383,7 @@ namespace
 				|| IsContentKind(Component)
 				|| IsBakedOnItsOwn(Component)
 				|| Component->GetClass() == USceneComponent::StaticClass()
-				|| Component->HasAnyFlags(RF_Transient)
+				|| FMantlePlaceExporter::IsTemporary(Component)
 				|| (Instanced && FMantlePlaceExporter::IsExportedInstanceSource(Instanced))
 				|| Parts.ContainsByPredicate([Component](const FMantlePrefabPart& Part) { return Part.Component == Component; }))
 			{
@@ -2424,6 +2424,14 @@ FMantleValidationResult FMantlePlaceValidator::Validate(UWorld* World)
 					Part.What,
 					Part.Remedy });
 			}
+		}
+
+		// The ones Export leaves out whole, in one warning with the count.
+		FMantleValidationIssue LeftOut;
+		if (FMantlePlaceExporter::DescribeInstanceLosses(FMantlePlaceExporter::CollectInstanceLosses(World), LeftOut.Problem, LeftOut.Remedy))
+		{
+			LeftOut.Severity = EMantleIssueSeverity::Warning;
+			Result.Issues.Add(MoveTemp(LeftOut));
 		}
 	}
 

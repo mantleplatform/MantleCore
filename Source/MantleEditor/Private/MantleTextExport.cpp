@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleTextExport.h"
+#include "MantlePlaceExporter.h"
 #include "MantleClientFeatures.h"
 #include "MantleCoverage.h"
 #include "MantlePlaceLimits.h"
@@ -82,7 +83,7 @@ bool FMantleTextExport::IsShownText(const UTextRenderComponent* Component)
 {
 	return Component
 		&& !Component->IsEditorOnly()
-		&& !Component->HasAnyFlags(RF_Transient)
+		&& !FMantlePlaceExporter::IsTemporary(Component)
 		&& Component->IsVisible()
 		&& !Component->bHiddenInGame
 		&& !PublishedText(Component).TrimStartAndEnd().IsEmpty();

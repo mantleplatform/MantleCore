@@ -1931,7 +1931,7 @@ bool FMantlePlaceExporter::DescribeUnpublishedContent(const AActor* Actor, FStri
 {
 	// Only what a creator placed: the engine spawns some actors of these kinds itself, like
 	// every world's DefaultPhysicsVolume, and those are transient.
-	if (Actor->HasAnyFlags(RF_Transient) || Actor->IsA(ADefaultPhysicsVolume::StaticClass()))
+	if (FMantlePlaceExporter::IsTemporary(Actor) || Actor->IsA(ADefaultPhysicsVolume::StaticClass()))
 	{
 		return false;
 	}
@@ -2216,7 +2216,7 @@ namespace
 
 void FMantlePlaceExporter::DescribeUnpublishedParts(const AActor* Actor, TArray<FMantleUnpublishedPart>& OutParts)
 {
-	if (!IsValid(Actor) || Actor->HasAnyFlags(RF_Transient) || IsProvidedByMantle(Actor))
+	if (!IsValid(Actor) || FMantlePlaceExporter::IsTemporary(Actor) || IsProvidedByMantle(Actor))
 	{
 		return;
 	}
@@ -2225,7 +2225,7 @@ void FMantlePlaceExporter::DescribeUnpublishedParts(const AActor* Actor, TArray<
 	Actor->GetComponents(Components);
 	for (const UActorComponent* Component : Components)
 	{
-		if (!Component || Component->HasAnyFlags(RF_Transient))
+		if (!Component || FMantlePlaceExporter::IsTemporary(Component))
 		{
 			continue;
 		}
@@ -2288,7 +2288,7 @@ bool FMantlePlaceExporter::HasNothingToShow(const AActor* Actor)
 {
 	// One a PCG graph spawned has its own message (DescribeUnpublishedParts).
 	EMantleEntityType Type;
-	if (!IsValid(Actor) || Actor->HasAnyFlags(RF_Transient) || Actor->ActorHasTag(GExporterPCGActorTag)
+	if (!IsValid(Actor) || FMantlePlaceExporter::IsTemporary(Actor) || Actor->ActorHasTag(GExporterPCGActorTag)
 		|| ClassifyActor(Actor, Type) || IsInstanceHost(Actor))
 	{
 		return false;
@@ -2305,7 +2305,7 @@ bool FMantlePlaceExporter::HasNothingToShow(const AActor* Actor)
 	Actor->GetComponents(Components);
 	return !Components.ContainsByPredicate([](const UActorComponent* Component)
 	{
-		return Component && !Component->HasAnyFlags(RF_Transient)
+		return Component && !FMantlePlaceExporter::IsTemporary(Component)
 			&& (ExporterIsGameContent(Component) || Component->IsA(UAudioComponent::StaticClass()) || Component->IsA(UFXSystemComponent::StaticClass())
 				|| IsOrDerivesFromClassNamed(Component->GetClass(), TEXT("PCGComponent"))
 				|| IsOrDerivesFromClassNamed(Component->GetClass(), TEXT("DynamicMeshComponent")));
@@ -2408,7 +2408,7 @@ namespace MantlePlaceExporterPrefab
 	 */
 	bool PartType(const UActorComponent* Component, EMantleEntityType& OutType)
 	{
-		if (!Component || Component->IsEditorOnly() || Component->HasAnyFlags(RF_Transient))
+		if (!Component || Component->IsEditorOnly() || FMantlePlaceExporter::IsTemporary(Component))
 		{
 			return false;
 		}
@@ -2724,7 +2724,7 @@ namespace MantlePlaceExporterSkips
 	const UFXSystemComponent* ParticleRoot(const AActor* Actor)
 	{
 		const UFXSystemComponent* Fx = Cast<UFXSystemComponent>(Actor->GetRootComponent());
-		return Fx && !Fx->IsEditorOnly() && !Fx->HasAnyFlags(RF_Transient) ? Fx : nullptr;
+		return Fx && !Fx->IsEditorOnly() && !FMantlePlaceExporter::IsTemporary(Fx) ? Fx : nullptr;
 	}
 
 	bool IsTranslatableParticleActor(const AActor* Actor, TArray<FString>* OutDroppedReasons)
@@ -2802,7 +2802,7 @@ bool FMantlePlaceExporter::DescribeSkippedActor(const AActor* Actor, FSkippedAct
 					Actors += IsValid(Inside) ? 1 : 0;
 				}
 				Out.bLoss = false;
-				Out.What = FString::Printf(TEXT("is a Level Instance of '%s': its %d actors publish as ordinary items at their places in the level; the Level Instance itself is not kept."), *Asset, Actors);
+				Out.What = FString::Printf(TEXT("is a Level Instance of '%s': its %d actors are read as ordinary items at their places in the level (any left out is listed on its own); the Level Instance itself is not kept."), *Asset, Actors);
 			}
 			else
 			{
@@ -4722,33 +4722,119 @@ namespace
 	}
 }
 
+bool FMantlePlaceExporter::IsTemporary(const UObject* Object)
+{
+	if (!Object || !Object->HasAnyFlags(RF_Transient))
+	{
+		return false;
+	}
+#if WITH_EDITOR
+	const AActor* Actor = Cast<AActor>(Object);
+	if (!Actor)
+	{
+		const UActorComponent* Component = Cast<UActorComponent>(Object);
+		Actor = Component ? Component->GetOwner() : nullptr;
+	}
+	// Unreal sets the flag on everything in a Level Instance once it is loaded in the editor (ULevelStreamingLevelInstance::OnCurrentStateChanged),
+	// so there it says nothing about the object. One open for editing is not marked, so its flags still mean what they say.
+	if (Actor && Actor->GetLevelInstanceType() == ELevelInstanceType::LevelInstance)
+	{
+		// What is temporary whatever level it is in: a transient class (the engine's own Level Instance pivot actor), a component its
+		// class makes as transient, and the grass a landscape grows (made again on every load; FMantleTerrainGrassExport publishes its settings).
+		const UObject* Archetype = Object->GetArchetype();
+		return Object->GetClass()->HasAnyClassFlags(CLASS_Transient)
+			|| (Archetype && Archetype->HasAnyFlags(RF_Transient))
+			|| IsOrDerivesFromClassNamed(Object->GetClass(), TEXT("GrassInstancedStaticMeshComponent"));
+	}
+#endif
+	return true;
+}
+
+EMantleInstanceSourceResult FMantlePlaceExporter::ClassifyInstanceSource(const UInstancedStaticMeshComponent* Component)
+{
+	using EResult = EMantleInstanceSourceResult;
+	const AActor* Owner = IsValid(Component) ? Component->GetOwner() : nullptr;
+	if (!IsValid(Owner) || Component->GetInstanceCount() == 0)
+	{
+		return EResult::NothingToPublish;
+	}
+	// What publishes another way, or is no part of the level: a Mantle sky actor's, instances Voxelize turned into blocks (#168 step 6,
+	// the block world publishes them), a Mantle Scatter Volume's (#530, generated from its Scatter entity on every client), PCG's
+	// debug output, and the grass a landscape grows.
+	if (IsProvidedByMantle(Owner) || Owner->ActorHasTag(AMantleVoxelWorldActor::VoxelizedSourceTag) || Owner->IsA(AMantleScatterVolume::StaticClass())
+		|| Component->ComponentHasTag(GExporterPCGDebugTag)
+		|| IsOrDerivesFromClassNamed(Component->GetClass(), TEXT("GrassInstancedStaticMeshComponent")))
+	{
+		return EResult::NothingToPublish;
+	}
+	if (!IsShownInGame(Component) && Component->GetCollisionEnabled() == ECollisionEnabled::NoCollision)
+	{
+		return EResult::NothingToPublish;
+	}
+	if (Component->IsEditorOnly())
+	{
+		return EResult::EditorOnly;
+	}
+	return IsTemporary(Component) || IsTemporary(Owner) ? EResult::Temporary : EResult::Exported;
+}
+
 bool FMantlePlaceExporter::IsExportedInstanceSource(const UInstancedStaticMeshComponent* Component)
 {
-	if (!IsValid(Component) || Component->IsEditorOnly() || Component->HasAnyFlags(RF_Transient))
+	return ClassifyInstanceSource(Component) == EMantleInstanceSourceResult::Exported;
+}
+
+FMantleInstanceLosses FMantlePlaceExporter::CollectInstanceLosses(UWorld* World)
+{
+	FMantleInstanceLosses Losses;
+	if (!World)
+	{
+		return Losses;
+	}
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		TArray<UInstancedStaticMeshComponent*> Components;
+		It->GetComponents(Components);
+		for (const UInstancedStaticMeshComponent* Component : Components)
+		{
+			const EMantleInstanceSourceResult Kind = ClassifyInstanceSource(Component);
+			if (Kind != EMantleInstanceSourceResult::EditorOnly && Kind != EMantleInstanceSourceResult::Temporary)
+			{
+				continue;
+			}
+			FMantleInstanceLoss& Loss = Losses.Components.AddDefaulted_GetRef();
+			Loss.Component = Component;
+			Loss.Why = Kind == EMantleInstanceSourceResult::EditorOnly
+				? TEXT("instances of a component marked Is Editor Only, so they are left out.")
+				: TEXT("instances of a component that is not saved with the level (a preview, or something a tool made for this editor session), so they are left out.");
+			Loss.Instances = Component->GetInstanceCount();
+			Losses.Instances += Loss.Instances;
+		}
+	}
+	return Losses;
+}
+
+bool FMantlePlaceExporter::DescribeInstanceLosses(const FMantleInstanceLosses& Losses, FString& OutWhat, FString& OutRemedy)
+{
+	if (Losses.Components.Num() == 0)
 	{
 		return false;
 	}
-	const AActor* Owner = Component->GetOwner();
-	if (!IsValid(Owner) || Owner->HasAnyFlags(RF_Transient) || IsProvidedByMantle(Owner))
+	constexpr int32 MaxExamples = 5;
+	TArray<FString> Examples;
+	for (int32 Index = 0; Index < FMath::Min(Losses.Components.Num(), MaxExamples); ++Index)
 	{
-		return false;
+		const FMantleInstanceLoss& Loss = Losses.Components[Index];
+		const UStaticMesh* Mesh = Loss.Component->GetStaticMesh();
+		Examples.Add(FString::Printf(TEXT("%lld of %s on '%s'"), Loss.Instances, Mesh ? *Mesh->GetName() : TEXT("no mesh"), *ExporterLabelOf(Loss.Component->GetOwner())));
 	}
-	// Instances Voxelize turned into blocks (#168 step 6) publish as the block world, not one by one.
-	if (Owner->ActorHasTag(AMantleVoxelWorldActor::VoxelizedSourceTag))
+	if (Losses.Components.Num() > MaxExamples)
 	{
-		return false;
+		Examples.Add(FString::Printf(TEXT("and %d more components"), Losses.Components.Num() - MaxExamples));
 	}
-	// A Mantle Scatter Volume's instances are generated from its Scatter entity on every client (#530),
-	// never published one by one.
-	if (Owner->IsA(AMantleScatterVolume::StaticClass()))
-	{
-		return false;
-	}
-	if (Component->ComponentHasTag(GExporterPCGDebugTag) || Component->GetInstanceCount() == 0)
-	{
-		return false;
-	}
-	return IsShownInGame(Component) || Component->GetCollisionEnabled() != ECollisionEnabled::NoCollision;
+	OutWhat = FString::Printf(TEXT("%lld instanced mesh copies in %d component(s) are left out of the place: %s. Their components are marked Is Editor Only, or are not saved with the level."),
+		Losses.Instances, Losses.Components.Num(), *FString::Join(Examples, TEXT(", ")));
+	OutRemedy = TEXT("If players should see them, turn Is Editor Only off on the component, or save them in the level (generate or place them again as ordinary content), then publish again.");
+	return true;
 }
 
 bool FMantlePlaceExporter::IsGameContent(const UActorComponent* Component)
@@ -4890,7 +4976,7 @@ void FMantlePlaceExporter::CollectPrefabParts(
 		// #628: a Cascade or Niagara component is one Effect part per emitter Translate carries, at the component's
 		// transform. What it cannot carry is reported by Translate on the coverage it is given.
 		const UFXSystemComponent* Fx = Cast<UFXSystemComponent>(Component);
-		if (Fx && Scene && !Fx->IsEditorOnly() && !Fx->HasAnyFlags(RF_Transient))
+		if (Fx && Scene && !Fx->IsEditorOnly() && !FMantlePlaceExporter::IsTemporary(Fx))
 		{
 			TArray<TSharedPtr<FJsonObject>> Emitters;
 			FMantleCoverage Discarded;
@@ -4926,7 +5012,7 @@ void FMantlePlaceExporter::CollectPrefabParts(
 		// client without worldText it is left out and said so (Check's note; the coverage survey lists it as dropped).
 		if (const UTextRenderComponent* Text = Cast<UTextRenderComponent>(Component))
 		{
-			if (Text->IsEditorOnly() || Text->HasAnyFlags(RF_Transient) || !FMantleTextExport::IsShownText(Text))
+			if (Text->IsEditorOnly() || FMantlePlaceExporter::IsTemporary(Text) || !FMantleTextExport::IsShownText(Text))
 			{
 				continue;
 			}
@@ -4946,7 +5032,7 @@ void FMantlePlaceExporter::CollectPrefabParts(
 
 		// GhzGarage/mantle#997: the mesh component the Water plugin makes for a body (a lake's surface, a custom body's mesh) is the body's
 		// own; the body publishes as a WaterBody entity, so it is not a mesh of its own.
-		if (Scene && !Scene->IsEditorOnly() && !Scene->HasAnyFlags(RF_Transient) && FMantleWaterBody::IsBodyMeshComponent(Cast<UStaticMeshComponent>(Scene)))
+		if (Scene && !Scene->IsEditorOnly() && !FMantlePlaceExporter::IsTemporary(Scene) && FMantleWaterBody::IsBodyMeshComponent(Cast<UStaticMeshComponent>(Scene)))
 		{
 			continue;
 		}
@@ -5035,7 +5121,7 @@ void FMantlePlaceExporter::CollectPrefabParts(
 		}
 
 		// A skeletal mesh that plays more than one animation (an Animation Blueprint, a montage...) cannot publish: its reason.
-		if (OutUnsupported && Scene && !Scene->IsEditorOnly() && !Scene->HasAnyFlags(RF_Transient) && Scene->IsA(USkeletalMeshComponent::StaticClass())
+		if (OutUnsupported && Scene && !Scene->IsEditorOnly() && !FMantlePlaceExporter::IsTemporary(Scene) && Scene->IsA(USkeletalMeshComponent::StaticClass())
 			&& MantlePlaceExporterPrefab::IsShownInGame(Scene))
 		{
 			FMantleSkeletalPlayback Playback;
@@ -5051,7 +5137,7 @@ void FMantlePlaceExporter::CollectPrefabParts(
 
 		// A sound a player would miss: one the upload rule refuses (#324), named with its reason.
 		const UAudioComponent* Audio = Cast<UAudioComponent>(Component);
-		if (OutUnsupported && Audio && Audio->Sound.Get() && !Audio->IsEditorOnly() && !Audio->HasAnyFlags(RF_Transient))
+		if (OutUnsupported && Audio && Audio->Sound.Get() && !Audio->IsEditorOnly() && !FMantlePlaceExporter::IsTemporary(Audio))
 		{
 			FMantleSoundEmitterProps Refused;
 			FString Problem;
@@ -5065,7 +5151,7 @@ void FMantlePlaceExporter::CollectPrefabParts(
 
 		// What a player would miss: content in game that isn't a part. Instanced meshes publish on
 		// their own (#467), and an empty mesh component shows and blocks nothing.
-		if (!OutUnsupported || !Component || Component->HasAnyFlags(RF_Transient)
+		if (!OutUnsupported || !Component || FMantlePlaceExporter::IsTemporary(Component)
 			|| Component->IsA(UInstancedStaticMeshComponent::StaticClass()) || !ExporterIsGameContent(Component))
 		{
 			continue;
@@ -5135,7 +5221,7 @@ bool FMantlePlaceExporter::IsPrefabDynamic(const AActor* Actor)
 	Actor->GetComponents(Scenes);
 	for (const USceneComponent* Scene : Scenes)
 	{
-		if (!Scene || Scene->IsEditorOnly() || Scene->HasAnyFlags(RF_Transient) || Scene->Mobility != EComponentMobility::Movable)
+		if (!Scene || Scene->IsEditorOnly() || FMantlePlaceExporter::IsTemporary(Scene) || Scene->Mobility != EComponentMobility::Movable)
 		{
 			continue;
 		}
@@ -6008,6 +6094,9 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 	// planner needs to know what they name. Whether the root is over its instance limit is decided there too.
 	TArray<FMantleInstancedMeshGroup> Groups;
 	{
+		// The level's copies in the components read here, and how many of them are placed (each once, whatever its mesh is split into).
+		int64 InstancesInLevel = 0;
+		int64 InstancesPlaced = 0;
 		TMap<FString, int32> GroupByKey;
 		for (const UInstancedStaticMeshComponent* Component : CollectInstanceSources(World))
 		{
@@ -6028,6 +6117,7 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 			}
 			if (bBlocked)
 			{
+				InstancesInLevel += Component->GetInstanceCount();
 				continue;
 			}
 
@@ -6067,6 +6157,7 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 			int32 MirroredCount = 0;
 			int32 FlatCount = 0;
 			int32 UnmirroredCount = 0;
+			int32 UnreadCount = 0;
 			FString UnmirroredWhy;
 
 			const int32 Count = Component->GetInstanceCount();
@@ -6083,6 +6174,7 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 				FTransform Instance;
 				if (!Component->GetInstanceTransform(InstanceIndex, Instance, /*bWorldSpace*/ true))
 				{
+					++UnreadCount;
 					continue;
 				}
 				const FTransform Normalized = ExporterNormalizeInstance(Instance);
@@ -6147,6 +6239,27 @@ FMantleExportResult FMantlePlaceExporter::Export(UWorld* World, const FMantleExp
 				Result.Coverage.Add(MantleCoverageCategory::StaticMeshes, EMantleCoverageOutcome::Dropped, MeshName,
 					FString::Printf(TEXT("instances with a negative scale are left out: a mirrored copy of the mesh could not be made (%s)."), *UnmirroredWhy), UnmirroredCount);
 			}
+			if (UnreadCount > 0)
+			{
+				Result.Coverage.Add(MantleCoverageCategory::StaticMeshes, EMantleCoverageOutcome::Dropped, MeshName,
+					TEXT("instances are left out: Unreal gave no place for them."), UnreadCount);
+			}
+			InstancesInLevel += Count;
+			InstancesPlaced += Count - FlatCount - UnmirroredCount - UnreadCount;
+		}
+
+		// The level's instanced copies against the place's, so a publish says how many it took and how many it left (CoverageSurveyInstances
+		// names the components left out whole).
+		const FMantleInstanceLosses Losses = CollectInstanceLosses(World);
+		Result.InstancesLeftOut = InstancesInLevel - InstancesPlaced + Losses.Instances;
+		if (InstancesInLevel + Losses.Instances > 0)
+		{
+			UE_LOG(LogMantle, Display, TEXT("MANTLE_INSTANCES level=%lld published=%lld left_out=%lld components_left_out=%d"),
+				InstancesInLevel + Losses.Instances, InstancesPlaced, Result.InstancesLeftOut, Losses.Components.Num());
+		}
+		if (Result.InstancesLeftOut > 0)
+		{
+			UE_LOG(LogMantle, Warning, TEXT("%lld instanced mesh copies of the level are not in the place. The coverage lines say which and why."), Result.InstancesLeftOut);
 		}
 	}
 
