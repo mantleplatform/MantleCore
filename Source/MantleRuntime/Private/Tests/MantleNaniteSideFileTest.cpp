@@ -2225,6 +2225,8 @@ bool FMantleStreamedAssetsPartsUnpackApartTest::RunTest(const FString& Parameter
 	{
 		// One build a pump, so the bodies show that they stay inside the build slice.
 		Settings.BuildSliceMs = 0.001;
+		// Every part asked for at once, so the file waits only in the unpack line: the download line has the urgent parts first, as it should.
+		Settings.MaxOutstandingFetches = 1000;
 	});
 	if (!TestTrue(TEXT("the root completes"), Completes(Fixture)))
 	{
