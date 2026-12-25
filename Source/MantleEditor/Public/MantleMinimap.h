@@ -70,6 +70,9 @@ public:
 	 */
 	static bool Convert(UWorld* World, FMantlePlaceAssetConverter& Converter, FMantlePlaceAssetSet& Set);
 
+	/** Convert with what Make gave earlier: Picture, or why there is none (Error, when Picture is not valid). */
+	static bool ConvertPicture(const FMantleMinimapPicture& Picture, const FString& Error, FMantlePlaceAssetConverter& Converter, FMantlePlaceAssetSet& Set);
+
 	/** Check this place: an error when the creator's own picture is missing or unreadable, a warning when it will be stretched. */
 	static void Check(UWorld* World, TArray<FMantleValidationIssue>& OutIssues);
 

@@ -46,6 +46,7 @@
 #include "Misc/Paths.h"
 #include "Policies/CondensedJsonPrintPolicy.h"
 #include "ScopedTransaction.h"
+#include "StaticMeshCompiler.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
@@ -448,7 +449,26 @@ void FMantleLevelPublishSource::Convert(int32 Step, FMantlePlaceAssetSet& Set)
 	// that cannot be made is a warning: the place publishes with a minimap that shows no map. Made once per publish, like the thumbnail.
 	if (UIImage == UIImages.Num() + (bThumbnailStep ? 1 : 0) && Set.MinimapTiles.Num() == 0)
 	{
-		FMantleMinimap::Convert(World.Get(), *Converter, Set);
+		if (MapPicture.IsValid())
+		{
+			FMantleMinimap::ConvertPicture(*MapPicture, MapPictureError, *Converter, Set);
+		}
+		else
+		{
+			FMantleMinimap::Convert(World.Get(), *Converter, Set);
+		}
+	}
+}
+
+void FMantleLevelPublishSource::DrawMapPicture()
+{
+	// A mesh still building in the background has no size yet, and the map would leave it out.
+	FStaticMeshCompilingManager::Get().FinishAllCompilation();
+	MapPictureError.Reset();
+	MapPicture = MakeShared<FMantleMinimapPicture>();
+	if (!FMantleMinimap::Make(World.Get(), *MapPicture, MapPictureError))
+	{
+		*MapPicture = FMantleMinimapPicture();
 	}
 }
 
@@ -1122,6 +1142,7 @@ void FMantleLevelPublishSource::ConversionFinished()
 void FMantleLevelPublishSource::EndPublish()
 {
 	Pins.Release();
+	MapPicture.Reset();
 	// GhzGarage/mantle#818: the cells this publish loaded go again; the ones the creator loaded stay.
 	if (LoadedCells.IsValid() || LoadedLevelInstances.Num() > 0)
 	{

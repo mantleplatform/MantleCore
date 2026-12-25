@@ -5,6 +5,7 @@
 #include "MantlePublisher.h"
 
 class AActor;
+class FMantleLevelPublishSource;
 class UWorld;
 
 /**
@@ -58,6 +59,12 @@ struct MANTLEEDITOR_API FMantleHeadlessPublish
 	 * publish still reads through their registered components (KeepsComponentsRegistered).
 	 */
 	static TArray<TWeakObjectPtr<AActor>> ActorsToUnregister(UWorld* World);
+
+	/**
+	 * What Mantle.PublishAsync does between the check and conversion: makes Source's map picture while World's components are still
+	 * registered (FMantleLevelPublishSource::DrawMapPicture), then returns ActorsToUnregister(World).
+	 */
+	static TArray<TWeakObjectPtr<AActor>> BeforeConversion(FMantleLevelPublishSource& Source, UWorld* World);
 
 	/**
 	 * An actor whose components stay registered through Mantle.PublishAsync: a landscape (its heightfield is read through its

@@ -189,6 +189,12 @@ TArray<TWeakObjectPtr<AActor>> FMantleHeadlessPublish::ActorsToUnregister(UWorld
 	return Actors;
 }
 
+TArray<TWeakObjectPtr<AActor>> FMantleHeadlessPublish::BeforeConversion(FMantleLevelPublishSource& Source, UWorld* World)
+{
+	Source.DrawMapPicture();
+	return ActorsToUnregister(World);
+}
+
 namespace MantleHeadlessPublishPrivate
 {
 	/** The running Mantle.PublishAsync, advanced once per editor frame. */
@@ -274,7 +280,12 @@ namespace MantleHeadlessPublishPrivate
 		// after this command, so the level's components are unregistered first. Landscapes, their brushes and Water Bodies keep
 		// theirs (KeepsComponentsRegistered): the terrain is read through them (OrbitalBase: "has no landscape components loaded").
 		// So does a Level Instance, whose level would unload before the export; the actors in that level are unregistered like the rest.
-		GAsyncToUnregister = FMantleHeadlessPublish::ActorsToUnregister(World);
+		// The map picture is drawn first: it shows only registered components. A publish the check refused has nothing to convert.
+		GAsyncToUnregister.Reset();
+		if (!GAsyncSession->IsFinished())
+		{
+			GAsyncToUnregister = FMantleHeadlessPublish::BeforeConversion(*Source, World);
+		}
 		GAsyncUnregistered = 0;
 		UE_LOG(LogMantle, Display, TEXT("MANTLE_PUBLISH_ASYNC unregistering %d actors' components before conversion"), GAsyncToUnregister.Num());
 

@@ -1,8 +1,10 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleMinimap.h"
+#include "MantleHeadlessPublish.h"
 #include "MantlePlaceAssetConverter.h"
 #include "MantlePlaceExporter.h"
 #include "MantlePlaceParser.h"
+#include "MantlePlacePublishSession.h"
 #include "MantlePlaceSettingsActor.h"
 #include "MantlePlaceTypes.h"
 #include "MantlePlaceValidator.h"
@@ -252,6 +254,58 @@ bool FMantleMinimapDrawLevelTest::RunTest(const FString& Parameters)
 	const FColor Tower = At(-2500.0, 2500.0);
 	TestTrue(TEXT("the tower is a building, in the south-west (+Y down, -X left)"), Tower != FMantleMinimapCanvas::ColorOf(EMantleMinimapSurface::Ground)
 		&& Tower != FMantleMinimapCanvas::ColorOf(EMantleMinimapSurface::Road) && Tower.R < 232);
+	return true;
+}
+
+// Mantle.PublishAsync unregisters the level's components before conversion, and the map draws only registered ones: its picture is
+// made first, and is the one Mantle.Publish makes.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleMinimapPublishAsyncTest,
+	"Mantle.Editor.Minimap.PublishAsyncDrawsTheSameMap",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleMinimapPublishAsyncTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleMinimapTestPrivate;
+	FTestWorld Fixture;
+	if (!TestNotNull(TEXT("a world"), Fixture.World))
+	{
+		return false;
+	}
+	SpawnCube(Fixture.World, TEXT("Floor"), FVector(0.0, 0.0, -50.0), FVector(100.0, 100.0, 1.0));
+	SpawnCube(Fixture.World, TEXT("Road_Main"), FVector(2500.0, 0.0, 5.0), FVector(10.0, 100.0, 0.1));
+	SpawnCube(Fixture.World, TEXT("Tower"), FVector(-2500.0, 2500.0, 1000.0), FVector(10.0, 10.0, 20.0));
+
+	// The map picture is a level source's last conversion step.
+	auto MapOf = [](FMantleLevelPublishSource& Source, FMantlePlaceAssetSet& Set)
+	{
+		Source.Convert(Source.NumConversionSteps() - 1, Set);
+	};
+	FMantlePlaceAssetSet Whole;
+	FMantleLevelPublishSource Publish(Fixture.World, FString(), MakeShared<FMantlePlaceAssetConverter>());
+	MapOf(Publish, Whole);
+	if (!TestTrue(TEXT("Mantle.Publish has a map"), Whole.MinimapTiles.Num() > 0))
+	{
+		return false;
+	}
+
+	FMantlePlaceAssetSet Async;
+	FMantleLevelPublishSource PublishAsync(Fixture.World, FString(), MakeShared<FMantlePlaceAssetConverter>());
+	for (const TWeakObjectPtr<AActor>& Actor : FMantleHeadlessPublish::BeforeConversion(PublishAsync, Fixture.World))
+	{
+		if (Actor.IsValid())
+		{
+			Actor->UnregisterAllComponents();
+		}
+	}
+	FMantleMinimapPicture Late;
+	FString Error;
+	TestFalse(TEXT("nothing is left to draw once they are unregistered"), FMantleMinimap::Draw(Fixture.World, Late, Error));
+	MapOf(PublishAsync, Async);
+	// A tile's key is its pixels' hash, so the same keys are the same picture.
+	TestTrue(TEXT("Mantle.PublishAsync has the same map"), Async.MinimapTiles == Whole.MinimapTiles);
+	TestTrue(TEXT("over the same area"), Async.MinimapBounds == Whole.MinimapBounds);
+	TestEqual(TEXT("no warning"), Async.Issues.Num(), 0);
 	return true;
 }
 
