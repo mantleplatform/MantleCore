@@ -3,9 +3,11 @@
 
 #include "AI/Navigation/NavCollisionBase.h"
 #include "DistanceFieldAtlas.h"
+#include "Engine/CollisionProfile.h"
 #include "Engine/StaticMesh.h"
 #include "MantleAssetStore.h"
 #include "MantleDistanceFieldSource.h"
+#include "MantleMeshCollisionSource.h"
 #include "MantleMeshLumenData.h"
 #include "MantleNaniteSideFile.h"
 #include "MantleNanitePageSource.h"
@@ -242,6 +244,77 @@ namespace MantleRuntimeStaticMeshBuilderPrivate
 		return AuthoredChannels;
 	}
 
+	/** What a mesh's body setup holds when it collides: the creator's shapes (Simple, or null to collide with the triangles), and the trace flag. */
+	void FillCollisionBody(UBodySetup& BodyToFill, const FMantleStaticMeshCollision* Simple)
+	{
+		UBodySetup* const Body = &BodyToFill;
+		if (Simple)
+		{
+			// The creator's own shapes, as they are in the Unreal asset. Complex queries use the
+			// triangles unless the upload asked the shapes to answer them too.
+			Body->AggGeom.EmptyElements();
+			for (const FMantleStaticMeshBox& Box : Simple->Boxes)
+			{
+				FKBoxElem Element(Box.Size.X, Box.Size.Y, Box.Size.Z);
+				Element.Center = FVector(Box.Center);
+				Element.Rotation = FRotator(FQuat(Box.Rotation));
+				Body->AggGeom.BoxElems.Add(Element);
+			}
+			for (const FMantleStaticMeshSphere& Sphere : Simple->Spheres)
+			{
+				FKSphereElem Element(Sphere.Radius);
+				Element.Center = FVector(Sphere.Center);
+				Body->AggGeom.SphereElems.Add(Element);
+			}
+			for (const FMantleStaticMeshCapsule& Capsule : Simple->Capsules)
+			{
+				FKSphylElem Element(Capsule.Radius, Capsule.Length);
+				Element.Center = FVector(Capsule.Center);
+				Element.Rotation = FRotator(FQuat(Capsule.Rotation));
+				Body->AggGeom.SphylElems.Add(Element);
+			}
+			for (const FMantleStaticMeshHull& Hull : Simple->Hulls)
+			{
+				FKConvexElem Element;
+				Element.VertexData.Reserve(Hull.Vertices.Num());
+				for (const FVector3f& Point : Hull.Vertices)
+				{
+					Element.VertexData.Add(FVector(Point));
+				}
+				Element.UpdateElemBox();
+				Body->AggGeom.ConvexElems.Add(MoveTemp(Element));
+			}
+			// Explicit, never CTF_UseDefault, which would defer to the project's DefaultShapeComplexity.
+			Body->CollisionTraceFlag = Simple->bSimpleAsComplex ? CTF_UseSimpleAsComplex : CTF_UseSimpleAndComplex;
+		}
+		else
+		{
+			// The render triangles are the collision, from either side: a place wall must block a
+			// player who walks into its back face as well as its front.
+			Body->CollisionTraceFlag = CTF_UseComplexAsSimple;
+		}
+		// Any triangles cooked answer from either side, for the same reason.
+		Body->bDoubleSidedGeometry = true;
+		Body->InvalidatePhysicsData();
+	}
+
+	/** The navigation collision of a mesh that collides. */
+	void EnsureNavCollision(UStaticMesh& Mesh)
+	{
+		// The engine makes a mesh's navigation collision when the mesh loads or is built in the editor, never for one built here. A static mesh component
+		// exports its body to navigation without it, but an instanced one exports nothing without it (InstancedStaticMeshComponentHelper.h,
+		// DoCustomNavigableGeometryExport): ground, walls and trees made of instances were no ground and no obstacle to a walking NPC. One that
+		// gathers nothing (no Setup, which would copy the triangles) is enough: the export then reads the body setup itself.
+		if (Mesh.bHasNavigationData && !Mesh.GetNavCollision())
+		{
+			// The engine binds a construct function that returns null until the NavigationSystem module replaces it; null leaves the mesh as it was.
+			if (UNavCollisionBase* const NavCollision = UNavCollisionBase::ConstructNew(Mesh))
+			{
+				Mesh.SetNavCollision(NavCollision);
+			}
+		}
+	}
+
 	/**
 	 * The tail of the build: the UStaticMesh, its slots, the fast build of every LOD, the
 	 * authored screen sizes and the collision. Each description must already hold its LOD's triangles.
@@ -377,82 +450,36 @@ namespace MantleRuntimeStaticMeshBuilderPrivate
 			{
 				return FailStaticMeshBuild(OutError, TEXT("the engine made no body setup for the mesh"));
 			}
-			if (bSimpleCollision)
-			{
-				// The creator's own shapes, as they are in the Unreal asset. Complex queries use the
-				// triangles unless the upload asked the shapes to answer them too.
-				Body->AggGeom.EmptyElements();
-				for (const FMantleStaticMeshBox& Box : Simple->Boxes)
-				{
-					FKBoxElem Element(Box.Size.X, Box.Size.Y, Box.Size.Z);
-					Element.Center = FVector(Box.Center);
-					Element.Rotation = FRotator(FQuat(Box.Rotation));
-					Body->AggGeom.BoxElems.Add(Element);
-				}
-				for (const FMantleStaticMeshSphere& Sphere : Simple->Spheres)
-				{
-					FKSphereElem Element(Sphere.Radius);
-					Element.Center = FVector(Sphere.Center);
-					Body->AggGeom.SphereElems.Add(Element);
-				}
-				for (const FMantleStaticMeshCapsule& Capsule : Simple->Capsules)
-				{
-					FKSphylElem Element(Capsule.Radius, Capsule.Length);
-					Element.Center = FVector(Capsule.Center);
-					Element.Rotation = FRotator(FQuat(Capsule.Rotation));
-					Body->AggGeom.SphylElems.Add(Element);
-				}
-				for (const FMantleStaticMeshHull& Hull : Simple->Hulls)
-				{
-					FKConvexElem Element;
-					Element.VertexData.Reserve(Hull.Vertices.Num());
-					for (const FVector3f& Point : Hull.Vertices)
-					{
-						Element.VertexData.Add(FVector(Point));
-					}
-					Element.UpdateElemBox();
-					Body->AggGeom.ConvexElems.Add(MoveTemp(Element));
-				}
-				// Explicit, never CTF_UseDefault, which would defer to the project's DefaultShapeComplexity.
-				Body->CollisionTraceFlag = Simple->bSimpleAsComplex ? CTF_UseSimpleAsComplex : CTF_UseSimpleAndComplex;
-			}
-			else
-			{
-				// The render triangles are the collision, from either side: a place wall must block a
-				// player who walks into its back face as well as its front.
-				Body->CollisionTraceFlag = CTF_UseComplexAsSimple;
-			}
-			// Any triangles cooked answer from either side, for the same reason.
-			Body->bDoubleSidedGeometry = true;
-			Body->InvalidatePhysicsData();
+			FillCollisionBody(*Body, bSimpleCollision ? Simple : nullptr);
 			if (Params.bCookCollisionNow)
 			{
 				Body->CreatePhysicsMeshes();
 			}
-			// The engine makes a mesh's navigation collision when the mesh loads or is built in the editor, never for one built here. A static mesh component
-			// exports its body to navigation without it, but an instanced one exports nothing without it (InstancedStaticMeshComponentHelper.h,
-			// DoCustomNavigableGeometryExport): ground, walls and trees made of instances were no ground and no obstacle to a walking NPC. One that
-			// gathers nothing (no Setup, which would copy the triangles) is enough: the export then reads the body setup itself.
-			if (Built->bHasNavigationData && !Built->GetNavCollision())
-			{
-				// The engine binds a construct function that returns null until the NavigationSystem module replaces it; null leaves the mesh as it was.
-				if (UNavCollisionBase* const NavCollision = UNavCollisionBase::ConstructNew(*Built))
-				{
-					Built->SetNavCollision(NavCollision);
-				}
-			}
+			EnsureNavCollision(*Built);
 		}
 		return Built;
 	}
 
-	/**
-	 * One MRM2 LOD into Description: one vertex instance per vertex, created in order, so the fast build's
-	 * render vertex i is the LOD's vertex i and its index buffer comes out as the file's; one polygon group
-	 * per section in draw order, named for its slot. Slots.SlotNames are LOD0's; every section must be one
-	 * of them under that name, none twice. What names the LOD in messages.
-	 */
-	bool DescribeStaticLOD(const FMantleStaticMeshLOD& LOD, const TArray<FName>& SlotNames, const FString& What, FMeshDescription& Description,
-		TMap<uint32, int32>& OutSlotByFirstIndex, int32& OutDropped, FString& OutError)
+	/** LOD0's sections name the slots: each of 0..count-1 exactly once, named for its material. */
+	bool NameStaticSlots(const FMantleStaticMeshData& Mesh, TArray<FName>& OutSlotNames, FString& OutError)
+	{
+		const int32 SectionCount = Mesh.Sections.Num();
+		OutSlotNames.Init(NAME_None, SectionCount);
+		for (const FMantleSkinnedMeshSection& Section : Mesh.Sections)
+		{
+			if (Section.MaterialIndex < 0 || Section.MaterialIndex >= SectionCount || !OutSlotNames[Section.MaterialIndex].IsNone() || Section.MaterialName.IsNone())
+			{
+				OutError = FString::Printf(TEXT("section '%s' (slot %d, indices [%d, +%d)) is inconsistent"),
+					*Section.MaterialName.ToString(), Section.MaterialIndex, Section.FirstIndex, Section.IndexCount);
+				return false;
+			}
+			OutSlotNames[Section.MaterialIndex] = Section.MaterialName;
+		}
+		return true;
+	}
+
+	/** One LOD's arrays, indices and sections agree with each other and with the slots. */
+	bool CheckStaticLOD(const FMantleStaticMeshLOD& LOD, const TArray<FName>& SlotNames, const FString& What, FString& OutError)
 	{
 		// The reader guarantees all of this; the builder checks again because it is public and a caller
 		// could hand it anything.
@@ -502,6 +529,24 @@ namespace MantleRuntimeStaticMeshBuilderPrivate
 				return false;
 			}
 		}
+		return true;
+	}
+
+	/**
+	 * One MRM2 LOD into Description: one vertex instance per vertex, created in order, so the fast build's
+	 * render vertex i is the LOD's vertex i and its index buffer comes out as the file's; one polygon group
+	 * per section in draw order, named for its slot. Slots.SlotNames are LOD0's; every section must be one
+	 * of them under that name, none twice. What names the LOD in messages.
+	 */
+	bool DescribeStaticLOD(const FMantleStaticMeshLOD& LOD, const TArray<FName>& SlotNames, const FString& What, FMeshDescription& Description,
+		TMap<uint32, int32>& OutSlotByFirstIndex, int32& OutDropped, FString& OutError)
+	{
+		if (!CheckStaticLOD(LOD, SlotNames, What, OutError))
+		{
+			return false;
+		}
+		const int32 N = LOD.Positions.Num();
+		const bool bUV1 = LOD.UV1s.Num() == N;
 
 		FStaticMeshAttributes Attributes(Description);
 		Attributes.Register();
@@ -740,19 +785,12 @@ bool FMantleRuntimeStaticMeshBuilder::Prepare(const FMantleStaticMeshData& Mesh,
 	TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_Prepare");
 
 	Out = FMantlePreparedStaticMesh();
-	// LOD0's sections name the slots: each of 0..count-1 exactly once, named for its material.
-	const int32 SectionCount = Mesh.Sections.Num();
 	FMantleStaticMeshSlots& Slots = Out.Slots;
-	Slots.SlotNames.Init(NAME_None, SectionCount);
-	for (const FMantleSkinnedMeshSection& Section : Mesh.Sections)
+	FString SlotError;
+	if (!NameStaticSlots(Mesh, Slots.SlotNames, SlotError))
 	{
-		if (Section.MaterialIndex < 0 || Section.MaterialIndex >= SectionCount || !Slots.SlotNames[Section.MaterialIndex].IsNone() || Section.MaterialName.IsNone())
-		{
-			FailStaticMeshBuild(OutError, FString::Printf(TEXT("section '%s' (slot %d, indices [%d, +%d)) is inconsistent"),
-				*Section.MaterialName.ToString(), Section.MaterialIndex, Section.FirstIndex, Section.IndexCount));
-			return false;
-		}
-		Slots.SlotNames[Section.MaterialIndex] = Section.MaterialName;
+		FailStaticMeshBuild(OutError, SlotError);
+		return false;
 	}
 
 	// The lower LODs when asked for and when their screen sizes are there to switch at.
@@ -777,6 +815,134 @@ bool FMantleRuntimeStaticMeshBuilder::Prepare(const FMantleStaticMeshData& Mesh,
 	}
 	ComputeSlotUVDensities(Descriptions, Out.AuthoredChannels, Slots.SlotNames, Slots.UVDensities);
 	return true;
+}
+
+int64 FMantlePreparedCollision::GetAllocatedBytes() const
+{
+	int64 Bytes = Vertices.GetAllocatedSize() + Indices.GetAllocatedSize() + MaterialIndices.GetAllocatedSize()
+		+ Simple.Boxes.GetAllocatedSize() + Simple.Spheres.GetAllocatedSize() + Simple.Capsules.GetAllocatedSize() + Simple.Hulls.GetAllocatedSize();
+	for (const FMantleStaticMeshHull& Hull : Simple.Hulls)
+	{
+		Bytes += Hull.Vertices.GetAllocatedSize();
+	}
+	return Bytes;
+}
+
+bool FMantleRuntimeStaticMeshBuilder::PrepareCollision(const FMantleStaticMeshData& Mesh, FMantlePreparedCollision& Out, FString* OutError)
+{
+	using namespace MantleRuntimeStaticMeshBuilderPrivate;
+	TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_PrepareCollision");
+
+	Out = FMantlePreparedCollision();
+	TArray<FName> SlotNames;
+	FString Error;
+	if (!NameStaticSlots(Mesh, SlotNames, Error) || !CheckStaticLOD(Mesh, SlotNames, TEXT("the mesh"), Error))
+	{
+		FailStaticMeshBuild(OutError, Error);
+		return false;
+	}
+
+	// Shapes that answer complex queries too leave no use for the triangles (FinishStaticMeshBuild's rule).
+	const bool bTriangles = !(Mesh.Collision.HasShapes() && Mesh.Collision.bSimpleAsComplex);
+	// The order is the engine's (UStaticMesh::GetPhysicsTriMeshDataCheckComplex): sections as they are in the file, vertices numbered by first use with one map across them.
+	TArray<int32> Numbers;
+	if (bTriangles)
+	{
+		Numbers.Init(INDEX_NONE, Mesh.Positions.Num());
+		Out.Vertices.Reserve(Mesh.Positions.Num());
+		Out.Indices.Reserve(Mesh.Indices.Num() / 3);
+		Out.MaterialIndices.Reserve(Mesh.Indices.Num() / 3);
+	}
+	const auto Number = [&Mesh, &Numbers, &Out](const uint32 Vertex)
+	{
+		int32& Found = Numbers[Vertex];
+		if (Found == INDEX_NONE)
+		{
+			Found = Out.Vertices.Add(Mesh.Positions[Vertex]);
+		}
+		return Found;
+	};
+	bool bAnyTriangle = false;
+	for (const FMantleSkinnedMeshSection& Section : Mesh.Sections)
+	{
+		const int32 End = Section.FirstIndex + Section.IndexCount;
+		for (int32 First = Section.FirstIndex; First + 2 < End; First += 3)
+		{
+			const uint32 A = Mesh.Indices[First];
+			const uint32 B = Mesh.Indices[First + 1];
+			const uint32 C = Mesh.Indices[First + 2];
+			if (A == B || B == C || A == C)
+			{
+				continue;
+			}
+			bAnyTriangle = true;
+			if (!bTriangles)
+			{
+				continue;
+			}
+			FTriIndices Triangle;
+			Triangle.v0 = Number(A);
+			Triangle.v1 = Number(B);
+			Triangle.v2 = Number(C);
+			Out.Indices.Add(Triangle);
+			Out.MaterialIndices.Add(static_cast<uint16>(Section.MaterialIndex));
+		}
+	}
+	if (!bAnyTriangle)
+	{
+		Out = FMantlePreparedCollision();
+		FailStaticMeshBuild(OutError, TEXT("no triangle of the mesh names three different vertices"));
+		return false;
+	}
+	Out.Simple = Mesh.Collision;
+	return true;
+}
+
+UMantleMeshCollisionSource* FMantleRuntimeStaticMeshBuilder::MakeCollisionBody(FMantlePreparedCollision&& Prepared)
+{
+	using namespace MantleRuntimeStaticMeshBuilderPrivate;
+	TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_MakeCollisionBody");
+	check(IsInGameThread());
+
+	UMantleMeshCollisionSource* Source = NewObject<UMantleMeshCollisionSource>(GetTransientPackage());
+	UBodySetup* Body = NewObject<UBodySetup>(Source);
+	// As UStaticMesh::CreateBodySetup sets up a mesh's own.
+	Body->DefaultInstance.SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+	Body->bSupportUVsAndFaceRemap = false;
+	FillCollisionBody(*Body, Prepared.Simple.HasShapes() ? &Prepared.Simple : nullptr);
+	Source->Body = Body;
+	Source->SetTriangles(MoveTemp(Prepared.Vertices), MoveTemp(Prepared.Indices), MoveTemp(Prepared.MaterialIndices));
+	Prepared = FMantlePreparedCollision();
+	return Source;
+}
+
+void FMantleRuntimeStaticMeshBuilder::AttachCollisionBody(UStaticMesh& Mesh, UMantleMeshCollisionSource& Source)
+{
+	using namespace MantleRuntimeStaticMeshBuilderPrivate;
+	TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_AttachCollisionBody");
+	check(IsInGameThread());
+	check(Source.Body);
+
+	Source.ReplacedBody = Mesh.GetBodySetup();
+	Mesh.SetBodySetup(Source.Body);
+	// A hit's face index is counted over the sections that collide (UStaticMeshComponent::GetMaterialFromCollisionFaceIndex).
+	if (FStaticMeshRenderData* RenderData = Mesh.GetRenderData())
+	{
+		for (int32 LODIndex = 0; LODIndex < RenderData->LODResources.Num(); ++LODIndex)
+		{
+			FStaticMeshSectionArray& Sections = RenderData->LODResources[LODIndex].Sections;
+			for (int32 Section = 0; Section < Sections.Num(); ++Section)
+			{
+				Sections[Section].bEnableCollision = true;
+#if WITH_EDITOR
+				FMeshSectionInfo Info = Mesh.GetSectionInfoMap().Get(LODIndex, Section);
+				Info.bEnableCollision = true;
+				Mesh.GetSectionInfoMap().Set(LODIndex, Section, Info);
+#endif
+			}
+		}
+	}
+	EnsureNavCollision(Mesh);
 }
 
 void FMantleRuntimeStaticMeshBuilder::ComputeSlotUVDensities(const TConstArrayView<const FMeshDescription*> Descriptions, const TConstArrayView<int32> AuthoredChannels,

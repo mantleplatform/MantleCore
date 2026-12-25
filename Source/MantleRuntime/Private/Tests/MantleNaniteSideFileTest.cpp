@@ -1,5 +1,14 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleCookedPacking.h"
+#include "Async/TaskGraphInterfaces.h"
+#include "Components/SceneCaptureComponent2D.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/TextureRenderTarget2D.h"
+#include "Engine/World.h"
+#include "GameFramework/Actor.h"
+#include "MantleMeshCollisionSource.h"
+#include "Misc/App.h"
+#include "RenderingThread.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "Interfaces/Interface_CollisionDataProvider.h"
@@ -34,8 +43,10 @@
 #include "Serialization/MemoryWriter.h"
 #include "StaticMeshAttributes.h"
 #include "StaticMeshResources.h"
+#include "UObject/ObjectKey.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
+#include "UObject/UObjectIterator.h"
 
 #include "Misc/AutomationTest.h"
 
@@ -522,14 +533,19 @@ namespace MantleNaniteSideFileTestPrivate
 	}
 
 	/** The two-slot box as the cook stores it (MRM4), its corners at +-Half cm: another Half is other bytes, so no earlier set's mesh is reused. */
-	TArray<uint8> PackTwoSlotBox(const float Half)
+	FMantleStaticMeshData MakeTwoSlotBoxOfSize(const float Half)
 	{
 		FMantleStaticMeshData Mesh = MakeTwoSlotBox();
 		for (FVector3f& Position : Mesh.Positions)
 		{
 			Position = FVector3f(Position.X > 0.0f ? Half : -Half, Position.Y > 0.0f ? Half : -Half, Position.Z > 0.0f ? Half : -Half);
 		}
-		return MantleTestMesh::Pack(MoveTemp(Mesh));
+		return Mesh;
+	}
+
+	TArray<uint8> PackTwoSlotBox(const float Half)
+	{
+		return MantleTestMesh::Pack(MakeTwoSlotBoxOfSize(Half));
 	}
 
 	UStaticMesh* BuildBox(const TArray<uint8>* File, const FString& Tag)
@@ -1436,6 +1452,8 @@ namespace MantleStreamedAssetsTestPrivate
 				}
 				Store->Pump();
 				Assets->Pump();
+				// An async physics cook finishes on this thread.
+				FTaskGraphInterface::Get().ProcessThreadUntilIdle(ENamedThreads::GameThread);
 				FPlatformProcess::Sleep(0.001f);
 			}
 			return true;
@@ -2790,6 +2808,8 @@ bool FMantleTextureDetailByDistanceTest::RunTest(const FString& Parameters)
 			}
 			Store->Pump();
 			Assets->Pump();
+			// An async physics cook finishes on this thread.
+			FTaskGraphInterface::Get().ProcessThreadUntilIdle(ENamedThreads::GameThread);
 			FPlatformProcess::Sleep(0.001f);
 		}
 		return true;
@@ -2893,6 +2913,8 @@ bool FMantleTextureLowFallsBackToFullTest::RunTest(const FString& Parameters)
 			}
 			Store->Pump();
 			Assets->Pump();
+			// An async physics cook finishes on this thread.
+			FTaskGraphInterface::Get().ProcessThreadUntilIdle(ENamedThreads::GameThread);
 			FPlatformProcess::Sleep(0.001f);
 		}
 		return true;
@@ -3022,6 +3044,8 @@ bool FMantleTextureCutOnTheClientTest::RunTest(const FString& Parameters)
 				}
 				Store->Pump();
 				Assets->Pump();
+				// An async physics cook finishes on this thread.
+				FTaskGraphInterface::Get().ProcessThreadUntilIdle(ENamedThreads::GameThread);
 				FPlatformProcess::Sleep(0.001f);
 			}
 			return true;
@@ -3379,6 +3403,8 @@ bool FMantleStreamedAssetsRecordNamesTest::RunTest(const FString& Parameters)
 			{
 				Store->Pump();
 				Assets->Pump();
+				// An async physics cook finishes on this thread.
+				FTaskGraphInterface::Get().ProcessThreadUntilIdle(ENamedThreads::GameThread);
 				if (!Matches())
 				{
 					return false;
@@ -3607,6 +3633,253 @@ bool FMantleStreamedAssetsReleaseIsQueuedTest::RunTest(const FString& Parameters
 	TestEqual(TEXT("and queues both records"), Fixture.Assets->GetStreamedCounts().DropsWaiting, 2);
 	TestTrue(TEXT("they go in the pumps that follow"), Fixture.PumpUntil([&Fixture]() { return Fixture.Assets->GetStreamedCounts().Meshes == 0; }));
 	TestEqual(TEXT("with nothing left waiting after the near cell"), Fixture.Assets->GetStreamedCounts().DropsWaiting, 0);
+	return true;
+}
+
+// ---- Built once: a model first wanted for its picture and then for its collision is one mesh ------------
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedAssetsBuiltOnceTest,
+	"Mantle.Runtime.Place.StreamedAssets.BuiltOnce",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedAssetsBuiltOnceTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleStreamedAssetsTestPrivate;
+
+	if (!FMantleRuntimeStaticMeshBuilder::ShouldInitRenderResources(true))
+	{
+		AddInfo(TEXT("skipped: this run makes no render resources, so no asset set attaches Nanite data"));
+		return true;
+	}
+	// A player's machine: the pictures ask for the model with no collision and a piece draws it; the collision streamer then asks for it with collision.
+	constexpr int64 Pictures = 1;
+	constexpr int64 Solids = 2;
+	FStreamingFixture Fixture(TEXT("BuiltOnce") / FGuid::NewGuid().ToString());
+	// The Nanite file fits a two-slot box only, and the box's size is this run's own, so no earlier set's mesh is reused.
+	Fixture.Server->Assets[FlowMeshA].Bytes = PackTwoSlotBox(50.0f + static_cast<float>(FMath::RandRange(1, 1 << 20)) / 64.0f);
+
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	TSet<FObjectKey> Before;
+	for (TObjectIterator<UStaticMesh> It; It; ++It)
+	{
+		Before.Add(FObjectKey(*It));
+	}
+
+	Fixture.Assets->AcquireEntityAssets(Pictures, { MeshEntity(TEXT("ent_picture"), FlowMeshA, false) });
+	if (!TestTrue(TEXT("the pictures' ask settles"), Fixture.Settle(Pictures)))
+	{
+		return false;
+	}
+	UStaticMesh* First = Fixture.Assets->FindMesh(FlowMeshA);
+	if (!TestNotNull(TEXT("the model"), First) || !TestTrue(TEXT("with Nanite data"), First->HasValidNaniteData()))
+	{
+		return false;
+	}
+	TestFalse(TEXT("and, so far, no collision"), FMantlePlaceAssets::CollidesAfterCook(First->GetBodySetup()));
+	int32 OneMeshPages = 0;
+	int64 RootBytes = 0;
+	FMantleRuntimeStaticMeshBuilder::GetNaniteAttached(*First, OneMeshPages, RootBytes);
+
+	// The piece that stands: it holds the mesh it was given until its cell goes.
+	const TStrongObjectPtr<UStaticMeshComponent> Piece(NewObject<UStaticMeshComponent>(GetTransientPackage()));
+	Piece->SetStaticMesh(First);
+
+	Fixture.Assets->AcquireEntityAssets(Solids, { MeshEntity(TEXT("ent_solid"), FlowMeshA, true) });
+	const bool bSolid = Fixture.PumpUntil([&Fixture]()
+	{
+		const UStaticMesh* Now = Fixture.Assets->FindMesh(FlowMeshA);
+		return Fixture.Assets->GetHolderAssets(Solids).IsSettled() && Now && FMantlePlaceAssets::CollidesAfterCook(Now->GetBodySetup());
+	});
+	if (!TestTrue(TEXT("the model becomes solid"), bSolid))
+	{
+		return false;
+	}
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+
+	int32 Meshes = 0;
+	int32 HeldPages = 0;
+	for (TObjectIterator<UStaticMesh> It; It; ++It)
+	{
+		if (!Before.Contains(FObjectKey(*It)) && It->HasValidNaniteData())
+		{
+			int32 Pages = 0;
+			FMantleRuntimeStaticMeshBuilder::GetNaniteAttached(**It, Pages, RootBytes);
+			++Meshes;
+			HeldPages += Pages;
+		}
+	}
+	TestEqual(TEXT("one mesh was built for the model"), Meshes, 1);
+	TestEqual(TEXT("and the engine holds one mesh's root pages"), HeldPages, OneMeshPages);
+	TestTrue(TEXT("the standing piece draws the mesh the set answers with"), Piece->GetStaticMesh() == Fixture.Assets->FindMesh(FlowMeshA));
+	return true;
+}
+
+// ---- A collision part on a picture that is already drawn (needs rendering) -------------------------------
+
+namespace MantleStreamedAssetsTestPrivate
+{
+	/** A picture mesh from a streaming set, with Nanite data, drawn by a registered component with no collision, as a cell's picture piece is. */
+	struct FDrawnPicture
+	{
+		FStreamingFixture Fixture;
+		UWorld* World = nullptr;
+		AActor* Actor = nullptr;
+		UStaticMeshComponent* Component = nullptr;
+		UStaticMesh* Mesh = nullptr;
+		float Half = 0.0f;
+
+		explicit FDrawnPicture(const TCHAR* Name)
+			: Fixture(FString(Name) / FGuid::NewGuid().ToString())
+		{
+			// The box's size is this run's own, so no earlier set's mesh is reused.
+			Half = 50.0f + static_cast<float>(FMath::RandRange(1, 1 << 20)) / 64.0f;
+			Fixture.Server->Assets[FlowMeshA].Bytes = PackTwoSlotBox(Half);
+			Fixture.Assets->AcquireEntityAssets(1, { MeshEntity(TEXT("ent_picture"), FlowMeshA, false) });
+			Mesh = Fixture.Settle(1) ? Fixture.Assets->FindMesh(FlowMeshA) : nullptr;
+			World = UWorld::CreateWorld(EWorldType::Game, /*bInformEngineOfWorld*/ false, FName(*FString::Printf(TEXT("MantleDrawnPictureWorld_%s"), *FGuid::NewGuid().ToString())));
+			Actor = World ? World->SpawnActor<AActor>() : nullptr;
+			if (Mesh && Actor)
+			{
+				Component = NewObject<UStaticMeshComponent>(Actor);
+				Component->SetMobility(EComponentMobility::Movable);
+				Component->SetStaticMesh(Mesh);
+				Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+				Component->RegisterComponent();
+				World->SendAllEndOfFrameUpdates();
+			}
+		}
+
+		~FDrawnPicture()
+		{
+			if (World)
+			{
+				World->DestroyWorld(/*bInformEngineOfWorld*/ false);
+				if (World->IsRooted())
+				{
+					World->RemoveFromRoot();
+				}
+			}
+		}
+
+		/** Makes the drawn mesh solid as the loader will. The returned source is referenced only through the mesh. */
+		UMantleMeshCollisionSource* MakeSolid()
+		{
+			FMantlePreparedCollision Prepared;
+			if (!FMantleRuntimeStaticMeshBuilder::PrepareCollision(MakeTwoSlotBoxOfSize(Half), Prepared))
+			{
+				return nullptr;
+			}
+			const TStrongObjectPtr<UMantleMeshCollisionSource> Source(FMantleRuntimeStaticMeshBuilder::MakeCollisionBody(MoveTemp(Prepared)));
+			const TSharedRef<bool> Done = MakeShared<bool>(false);
+			Source->Body->CreatePhysicsMeshesAsync(FOnAsyncPhysicsCookFinished::CreateLambda([Done](bool) { *Done = true; }));
+			if (!Fixture.PumpUntil([Done]() { return *Done; }))
+			{
+				return nullptr;
+			}
+			FMantleRuntimeStaticMeshBuilder::AttachCollisionBody(*Mesh, *Source.Get());
+			World->SendAllEndOfFrameUpdates();
+			return Source.Get();
+		}
+	};
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleCollisionPartStandingPictureTest,
+	"Mantle.Runtime.Mesh.CollisionPart.StandingPictureUntouched",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleCollisionPartStandingPictureTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleStreamedAssetsTestPrivate;
+
+	if (!FMantleRuntimeStaticMeshBuilder::ShouldInitRenderResources(true))
+	{
+		AddInfo(TEXT("skipped: this run makes no render resources, so there is no picture to stand"));
+		return true;
+	}
+	FDrawnPicture Picture(TEXT("StandingPicture"));
+	if (!TestNotNull(TEXT("a drawn picture"), Picture.Component) || !TestTrue(TEXT("with Nanite data"), Picture.Mesh->HasValidNaniteData()))
+	{
+		return false;
+	}
+	const FPrimitiveSceneProxy* const Proxy = Picture.Component->SceneProxy;
+	if (!TestTrue(TEXT("the component has a scene proxy"), Proxy != nullptr))
+	{
+		return false;
+	}
+	int32 PagesBefore = 0;
+	int32 PagesAfter = 0;
+	int64 RootBytes = 0;
+	FMantleRuntimeStaticMeshBuilder::GetNaniteAttached(*Picture.Mesh, PagesBefore, RootBytes);
+	const FStaticMeshRenderData* const RenderData = Picture.Mesh->GetRenderData();
+
+	if (!TestNotNull(TEXT("made solid"), Picture.MakeSolid()))
+	{
+		return false;
+	}
+	FMantleRuntimeStaticMeshBuilder::GetNaniteAttached(*Picture.Mesh, PagesAfter, RootBytes);
+	TestTrue(TEXT("the same mesh"), Picture.Component->GetStaticMesh() == Picture.Mesh);
+	TestTrue(TEXT("the same render data"), Picture.Mesh->GetRenderData() == RenderData);
+	TestTrue(TEXT("the same scene proxy"), Picture.Component->SceneProxy == Proxy);
+	TestEqual(TEXT("the same root pages"), PagesAfter, PagesBefore);
+	TestTrue(TEXT("and the mesh collides"), FMantlePlaceAssets::CollidesAfterCook(Picture.Mesh->GetBodySetup()));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleCollisionPartOldBodyTest,
+	"Mantle.Runtime.Mesh.CollisionPart.OldBodyStaysAlive",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleCollisionPartOldBodyTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleStreamedAssetsTestPrivate;
+
+	if (!FMantleRuntimeStaticMeshBuilder::ShouldInitRenderResources(true) || !FApp::CanEverRender())
+	{
+		AddInfo(TEXT("skipped: this run draws nothing, so no scene proxy reads a body"));
+		return true;
+	}
+	FDrawnPicture Picture(TEXT("OldBody"));
+	if (!TestNotNull(TEXT("a drawn picture"), Picture.Component))
+	{
+		return false;
+	}
+	const TWeakObjectPtr<UBodySetup> OldBody = Picture.Mesh->GetBodySetup();
+	const TWeakObjectPtr<UMantleMeshCollisionSource> Source = Picture.MakeSolid();
+	if (!TestTrue(TEXT("made solid"), Source.IsValid()))
+	{
+		return false;
+	}
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	TestTrue(TEXT("the source is still alive, held by the body it owns"), Source.IsValid());
+	TestTrue(TEXT("and so is the body the picture was drawn with"), OldBody.IsValid());
+
+	// The proxy made before the attach still points at the old body: draw it in the two collision views, which read it.
+	USceneCaptureComponent2D* Capture = NewObject<USceneCaptureComponent2D>(Picture.Actor);
+	UTextureRenderTarget2D* Target = NewObject<UTextureRenderTarget2D>(Picture.Actor);
+	Target->InitAutoFormat(64, 64);
+	Capture->TextureTarget = Target;
+	Capture->bCaptureEveryFrame = false;
+	Capture->bCaptureOnMovement = false;
+	Capture->RegisterComponent();
+	Capture->SetWorldLocation(FVector(-4.0 * Picture.Half, 0.0, 0.0));
+	Picture.World->SendAllEndOfFrameUpdates();
+	Capture->ShowFlags.SetCollision(true);
+	Capture->ShowFlags.SetCollisionPawn(true);
+	Capture->CaptureScene();
+	Capture->ShowFlags.SetCollisionPawn(false);
+	Capture->ShowFlags.SetCollisionVisibility(true);
+	Capture->CaptureScene();
+	FlushRenderingCommands();
+
+	Picture.Component->SetCollisionProfileName(TEXT("BlockAll"));
+	Picture.Component->RecreatePhysicsState();
+	FHitResult Hit;
+	const FCollisionQueryParams Query(SCENE_QUERY_STAT(MantleCollisionPartTest), /*bTraceComplex*/ true);
+	TestTrue(TEXT("and it still stops a trace"),
+		Picture.World->LineTraceSingleByChannel(Hit, FVector(-4.0 * Picture.Half, 1.0, 2.0), FVector(4.0 * Picture.Half, 1.0, 2.0), ECC_Visibility, Query));
 	return true;
 }
 

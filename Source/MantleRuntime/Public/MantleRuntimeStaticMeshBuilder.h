@@ -3,12 +3,15 @@
 
 #include "CoreMinimal.h"
 #include "HAL/ThreadSafeBool.h"
+#include "Interfaces/Interface_CollisionDataProvider.h"
 #include "MantleNaniteSideFile.h"
+#include "MantleStaticMeshReader.h"
 #include "Templates/Function.h"
 
 struct FMeshDescription;
 class FMantleAssetStore;
 struct FMantleContentHash;
+class UMantleMeshCollisionSource;
 class UMaterialInterface;
 class UObject;
 class UStaticMesh;
@@ -60,6 +63,25 @@ struct FMantlePreparedStaticMesh
 	int32 Triangles = 0;
 
 	/** What the descriptions hold, about: the decodes in flight are counted by it. */
+	int64 GetAllocatedBytes() const;
+};
+
+/**
+ * The collision of an MRM2 without its mesh: LOD0's triangles as the engine would read them back from a mesh built with collision, and the file's simple shapes. Made on any thread
+ * (FMantleRuntimeStaticMeshBuilder::PrepareCollision).
+ */
+struct FMantlePreparedCollision
+{
+	/** Numbered by first use across the sections, in file order. */
+	TArray<FVector3f> Vertices;
+	TArray<FTriIndices> Indices;
+
+	/** Per triangle, its section's material slot. */
+	TArray<uint16> MaterialIndices;
+
+	/** The file's simple collision. When it answers complex queries too there are no triangles. */
+	FMantleStaticMeshCollision Simple;
+
 	int64 GetAllocatedBytes() const;
 };
 
@@ -262,6 +284,24 @@ public:
 	 * and the simple collision come from it). The result is the one Build would make.
 	 */
 	static UStaticMesh* BuildPrepared(const FMantleStaticMeshData& Mesh, FMantlePreparedStaticMesh&& Prepared, const FMantleStaticMeshBuildParams& Params, FString* OutError = nullptr);
+
+	/**
+	 * The collision half of an MRM2 alone, on ANY thread: the same checks and the same errors as Prepare makes of LOD0, and the triangles a mesh built with collision would give the cook.
+	 * No UVs: the engine copies them only for physical material masks and UVs from hit results, neither of which a place mesh uses.
+	 */
+	static bool PrepareCollision(const FMantleStaticMeshData& Mesh, FMantlePreparedCollision& Out, FString* OutError = nullptr);
+
+	/**
+	 * A body setup for a prepared collision, set up as Build sets up a mesh's and owned by the returned source, which the caller keeps alive until AttachCollisionBody. Not cooked: the
+	 * caller cooks it with UBodySetup::CreatePhysicsMeshesAsync (the synchronous cook does nothing for it outside the editor). Game thread.
+	 */
+	static UMantleMeshCollisionSource* MakeCollisionBody(FMantlePreparedCollision&& Prepared);
+
+	/**
+	 * Makes a mesh built without collision solid: puts the source's cooked body on it, turns its sections' collision on and gives it the navigation collision a solid mesh has. The mesh,
+	 * its render data and the components drawing it are left as they are. Game thread.
+	 */
+	static void AttachCollisionBody(UStaticMesh& Mesh, UMantleMeshCollisionSource& Source);
 
 	/** The size of a Nanite file from which reading it is done on a worker (a smaller one is read in the build: under a millisecond on the game thread, and no frame of waiting). */
 	static constexpr int64 NaniteReadOffThreadBytes = 4 * 1024 * 1024;
