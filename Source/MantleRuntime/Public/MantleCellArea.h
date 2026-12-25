@@ -71,5 +71,9 @@ public:
 	 */
 	using FTakeDownResolver = TFunction<bool(UWorld* World, bool bSolidOnly, uint64& OutSerial)>;
 	static FTakeDownResolver TakeDownResolver;
+
+	/** A gate closed on the body named Body: whoever builds the ground says what it is waiting for (a log line, nothing else). */
+	using FWaitReporter = TFunction<void(UWorld* World, const FMantleCellAreaQuery& Query, const FString& Body, double SpeedCmPerSecond)>;
+	static FWaitReporter WaitReporter;
 	static bool TakeDownSerial(UWorld* World, bool bSolidOnly, uint64& OutSerial);
 };

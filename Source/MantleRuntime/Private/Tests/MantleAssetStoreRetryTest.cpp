@@ -2,6 +2,7 @@
 #include "MantleAssetStore.h"
 
 #include "HAL/FileManager.h"
+#include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
@@ -87,6 +88,81 @@ namespace MantleAssetStoreRetryTestPrivate
 		Settings.RetryMaxSeconds = MaxSeconds;
 		return FMantleAssetStore::Create(Settings, Fetcher);
 	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleAssetStoreRaisedTest,
+	"Mantle.Runtime.AssetStore.RaisedGoesFirst",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleAssetStoreRaisedTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleAssetStoreRetryTestPrivate;
+
+	// A file joins the line when its background resolve ends: wait for it, so the line's order is the order asked. Nothing downloads until a pump.
+	const auto WaitQueued = [this](const TSharedRef<FMantleAssetStore>& Store, const int32 Count)
+	{
+		const double Deadline = FPlatformTime::Seconds() + 30.0;
+		int32 Active = 0;
+		int32 Queued = 0;
+		for (Store->GetDownloadCounts(Active, Queued); Queued < Count && FPlatformTime::Seconds() < Deadline; Store->GetDownloadCounts(Active, Queued))
+		{
+			FPlatformProcess::Sleep(0.001f);
+		}
+		TestEqual(TEXT("in the line"), Queued, Count);
+	};
+	const auto Ignore = []() { return FMantleAssetDone::CreateLambda([](const FMantleAssetResult&) {}); };
+
+	// An ordinary file waits out a failed try; two files raised after it keep their order, ahead of it and of another ordinary one. One raised while still resolving too.
+	{
+		const TSharedRef<FFailingFetcher> Fetcher = MakeShared<FFailingFetcher>();
+		const FMantleStoredAssetRef Waiting = Fetcher->Add(TEXT("test://waiting"), 1);
+		const FMantleStoredAssetRef Ordinary = Fetcher->Add(TEXT("test://ordinary"), 2);
+		const FMantleStoredAssetRef First = Fetcher->Add(TEXT("test://first"), 3);
+		const FMantleStoredAssetRef Second = Fetcher->Add(TEXT("test://second"), 4);
+		const FMantleStoredAssetRef Third = Fetcher->Add(TEXT("test://third"), 5);
+		Fetcher->Failing.Add(Waiting.Url, FFailingFetcher::FFailure{ 1, false, 0, 0.0 });
+		const TSharedRef<FMantleAssetStore> Store = MakeStore(Fetcher, 1.0, 5.0);
+		Store->Request(Waiting, EMantleAssetLoad::Bytes, Ignore());
+		WaitQueued(Store, 1);
+		Store->Pump();
+		Store->Request(Ordinary, EMantleAssetLoad::Bytes, Ignore());
+		WaitQueued(Store, 2);
+		Store->Request(First, EMantleAssetLoad::Bytes, Ignore());
+		WaitQueued(Store, 3);
+		Store->Request(Second, EMantleAssetLoad::Bytes, Ignore());
+		WaitQueued(Store, 4);
+		Store->Raise(First.Hash);
+		Store->Raise(Second.Hash);
+		Store->Raise(First.Hash);
+		Store->Request(Third, EMantleAssetLoad::Bytes, Ignore());
+		Store->Raise(Third.Hash);
+		WaitQueued(Store, 5);
+		TestTrue(TEXT("finishes"), Store->WaitUntilIdle(30.0f));
+		const TArray<FString> Expected = { Waiting.Url, First.Url, Second.Url, Third.Url, Ordinary.Url, Waiting.Url };
+		TestEqual(TEXT("raised first, in the order raised, each downloaded once"), FString::Join(Fetcher->Order, TEXT(" ")), FString::Join(Expected, TEXT(" ")));
+	}
+	// Raised after a failed try, it goes in front, and stays there through the next failure.
+	{
+		const TSharedRef<FFailingFetcher> Fetcher = MakeShared<FFailingFetcher>();
+		const FMantleStoredAssetRef Failing = Fetcher->Add(TEXT("test://failing"), 6);
+		const FMantleStoredAssetRef Ordinary = Fetcher->Add(TEXT("test://behind"), 7);
+		Fetcher->Failing.Add(Failing.Url, FFailingFetcher::FFailure{ 2, false, 0, 0.0 });
+		const TSharedRef<FMantleAssetStore> Store = MakeStore(Fetcher, 0.01, 0.01);
+		Store->Request(Failing, EMantleAssetLoad::Bytes, Ignore());
+		WaitQueued(Store, 1);
+		Store->Pump();
+		Store->Request(Ordinary, EMantleAssetLoad::Bytes, Ignore());
+		WaitQueued(Store, 2);
+		Store->Raise(Failing.Hash);
+		FPlatformProcess::Sleep(0.05f);
+		Store->Pump();
+		FPlatformProcess::Sleep(0.05f);
+		TestTrue(TEXT("finishes"), Store->WaitUntilIdle(30.0f));
+		const TArray<FString> Expected = { Failing.Url, Failing.Url, Failing.Url, Ordinary.Url };
+		TestEqual(TEXT("its retries come before the ordinary file"), FString::Join(Fetcher->Order, TEXT(" ")), FString::Join(Expected, TEXT(" ")));
+	}
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(

@@ -272,6 +272,12 @@ public:
 	 */
 	uint64 Request(const FMantleStoredAssetRef& Ref, EMantleAssetLoad Load, FMantleAssetDone OnDone);
 
+	/**
+	 * Puts a file that is waiting to download in front of the ordinary ones, after those already put in front. It stays in front through its retries. Nothing
+	 * happens for a hash nobody asked for, and a download already running carries on.
+	 */
+	void Raise(const FMantleContentHash& Hash);
+
 	/** Stops OnDone from firing. A download nobody waits on any more still finishes if it has
 	    started (the bytes are likely wanted again); a queued one is dropped. */
 	void Cancel(uint64 RequestId);
@@ -374,6 +380,8 @@ private:
 		int64 ExpectedBytes = 0;
 		TArray<FWaiter> Waiters;
 		EJobState State = EJobState::Resolving;
+		/** Raise: it waits in front of the ordinary downloads. */
+		bool bFront = false;
 		int32 Attempts = 0;
 		int32 UrlIndex = 0;
 		int32 LastStatus = 0;
@@ -401,6 +409,8 @@ private:
 	void Scan();
 	void Resolve(TSharedRef<FJob> Job);
 	void EnqueueDownload(const TSharedRef<FJob>& Job);
+	/** Lock held: into the download line, at the end, or for a front job after the last front one. */
+	void QueueLocked(const TSharedRef<FJob>& Job);
 	void Finalize(const TSharedRef<FJob>& Job, const TSharedRef<FMantleAssetSink>& Sink,
 		const FMantleAssetFetchResult& Result);
 	void Deliver(const TSharedRef<FJob>& Job, bool bFromCache, int64 Size,

@@ -4,6 +4,7 @@
 #include "MantleAnimClip.h"
 #include "MantleAssetLibrary.h"
 #include "MantleBuildRecord.h"
+#include "MantleMeshCollisionSource.h"
 #include "MantleMeshLumenData.h"
 #include "MantleNaniteSideFile.h"
 #include "MantlePlaceAssetLoaderShared.h"
@@ -35,6 +36,7 @@ void FMantlePlaceAssets::QueueBuild(const FBuildKey& Key)
 	{
 		Build->State = EBuildState::Building;
 		BuildQueue.Add(Key);
+		AddNear(Key);
 	}
 }
 
@@ -93,44 +95,69 @@ void FMantlePlaceAssets::PromoteMaterials()
 void FMantlePlaceAssets::RunBuilds()
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(MantlePlaceAssets_RunBuilds);
-	const double Slice = (bStreaming && bCompleted && StreamSliceSeconds >= 0.0) ? StreamSliceSeconds : Settings.BuildSliceMs / 1000.0;
+	const double Streamed = GetStreamBuildSlice();
+	const double Slice = (bStreaming && bCompleted && Streamed >= 0.0) ? Streamed : Settings.BuildSliceMs / 1000.0;
 	const double Deadline = FPlatformTime::Seconds() + Slice;
-	int32 Next = 0;
 	bool bFirst = true;
-	// Meshes that wait for the next frame (their Nanite file is still being read on a worker, or the frame has taken its Nanite bytes): they go back to the front of the queue, in order.
-	TArray<FBuildKey> Waiting;
+	// Meshes that wait for the next frame (their Nanite file is still being read on a worker, or the frame has taken its Nanite bytes): they go back to the front of their own queue, in order.
+	// The queues: front, next, the usual one.
+	TArray<FBuildKey>* const Lines[3] = { &NearBuild[0], &NearBuild[1], &BuildQueue };
+	int32 Next[3] = {};
+	TArray<FBuildKey> Waiting[3];
 	int64 NaniteTaken = 0;
 	int64 NaniteLargest = 0;
 	int32 NaniteMeshes = 0;
 	int32 NaniteLimited = 0;
-	bool bNaniteWaiting = false;
-	while (Next < BuildQueue.Num() && (bFirst || FPlatformTime::Seconds() < Deadline))
+	// Near and usual apart, so a far mesh the frame has no room for does not hold up a near one.
+	bool bNaniteWaiting[2] = {};
+	while (bFirst || FPlatformTime::Seconds() < Deadline)
 	{
-		const FBuildKey Key = BuildQueue[Next++];
-		FBuild* Build = Builds.Find(Key);
-		if (!Build || Build->State != EBuildState::Building)
-		{
-			continue;
-		}
+		FBuildKey Key;
+		FBuild* Build = nullptr;
 		int64 NaniteBytes = 0;
-		if (Build->Key.Kind == EAssetKind::Mesh)
+		const bool bMainFirst = NearBuildTurn % NearTurns == NearTurns - 1;
+		for (int32 At = 0; At < 3 && !Build; ++At)
 		{
-			NaniteBytes = NaniteRootBytesOf(*Build);
-			if (!FMantleNaniteFrameLimit::MayBuild(NaniteTaken, NaniteBytes, bNaniteWaiting))
+			const int32 Line = bMainFirst ? (At + 2) % 3 : At;
+			const int32 Usual = Line == 2 ? 1 : 0;
+			// The time limit holds inside a line too: once something has built, set-aside meshes wait for the next frame.
+			while (Next[Line] < Lines[Line]->Num() && (bFirst || FPlatformTime::Seconds() < Deadline))
 			{
-				// The frame has taken its Nanite data (the engine registers a frame's meshes in one go): this one and every later one with Nanite data wait.
-				bNaniteWaiting = true;
-				++NaniteLimited;
-				Waiting.Add(Key);
-				continue;
+				Key = (*Lines[Line])[Next[Line]++];
+				FBuild* Found = Builds.Find(Key);
+				if (!Found || Found->State != EBuildState::Building || (Line < 2 && NearRowOf(Key) != Line))
+				{
+					continue;
+				}
+				NaniteBytes = 0;
+				if (Found->Key.Kind == EAssetKind::Mesh)
+				{
+					NaniteBytes = NaniteRootBytesOf(*Found);
+					if (!FMantleNaniteFrameLimit::MayBuild(NaniteTaken, NaniteBytes, bNaniteWaiting[Usual]))
+					{
+						// The frame has taken its Nanite data (the engine registers a frame's meshes in one go): this one and every later one with Nanite data wait.
+						bNaniteWaiting[Usual] = true;
+						++NaniteLimited;
+						Waiting[Line].Add(Key);
+						continue;
+					}
+					if (!NaniteReadReady(*Found))
+					{
+						Waiting[Line].Add(Key);
+						continue;
+					}
+				}
+				Build = Found;
+				break;
 			}
-			if (!NaniteReadReady(*Build))
-			{
-				Waiting.Add(Key);
-				continue;
-			}
+		}
+		if (!Build)
+		{
+			break;
 		}
 		bFirst = false;
+		// A turn counts only when something builds: a mesh set aside does not use it.
+		++NearBuildTurn;
 		// The game-thread half of an uploaded asset: the downloads and decodes ran off it.
 		const double BuildStart = FPlatformTime::Seconds();
 		{
@@ -161,8 +188,11 @@ void FMantlePlaceAssets::RunBuilds()
 		const FBuild* Done = Builds.Find(Key);
 		NotePumpItem(EPumpStep::Builds, Elapsed, KindName(Key.Kind), Done ? Done->Id : FString(TEXT("-")));
 	}
-	BuildQueue.RemoveAt(0, Next, EAllowShrinking::No);
-	BuildQueue.Insert(Waiting, 0);
+	for (int32 Line = 0; Line < 3; ++Line)
+	{
+		Lines[Line]->RemoveAt(0, Next[Line], EAllowShrinking::No);
+		Lines[Line]->Insert(Waiting[Line], 0);
+	}
 	if (NaniteMeshes > 0)
 	{
 		// What this frame registers with the engine's Nanite streaming manager, to put a stall beside its bytes.
@@ -213,6 +243,10 @@ int64 FMantlePlaceAssets::NaniteRootBytesOf(FBuild& Build)
 
 bool FMantlePlaceAssets::NaniteReadReady(FBuild& Build)
 {
+	if (!HeldBuildsForTests.IsEmpty() && HeldBuildsForTests.Contains(Build.Id))
+	{
+		return false;
+	}
 	if (Build.NaniteRead)
 	{
 		return Build.NaniteRead->bDone;
@@ -372,6 +406,32 @@ void FMantlePlaceAssets::BuildOne(FBuild& Build)
 				*Build.Id, *MantlePlaceAssetsPrivate::DescribeCookedCollision(Body));
 		}
 		MarkReady(Build, Mesh);
+		return;
+	}
+
+	case EAssetKind::MeshCollision:
+	{
+		if (!Build.Collision)
+		{
+			FailBuild(Build, TEXT("could not be built: its triangles are gone"));
+			return;
+		}
+		Build.Detail = FString::Printf(TEXT("%d vertices, %d triangles"), Build.Collision->Vertices.Num(), Build.Collision->Indices.Num());
+		UMantleMeshCollisionSource* Source = FMantleRuntimeStaticMeshBuilder::MakeCollisionBody(MoveTemp(*Build.Collision));
+		Build.Collision.Reset();
+		ReleasePending(Build);
+		Build.Object = Source;
+		Build.State = EBuildState::CookingCollision;
+		const TWeakPtr<FMantlePlaceAssets> Weak = AsShared();
+		const FBuildKey Key = Build.Key;
+		// Always off the game thread: outside the editor the other cook needs the body in a game world. May finish at once; Build is not touched after it.
+		Source->Body->CreatePhysicsMeshesAsync(FOnAsyncPhysicsCookFinished::CreateLambda([Weak, Key](const bool bSucceeded)
+		{
+			if (const TSharedPtr<FMantlePlaceAssets> Pinned = Weak.Pin())
+			{
+				Pinned->OnCollisionCooked(Key, bSucceeded);
+			}
+		}));
 		return;
 	}
 
@@ -693,7 +753,8 @@ void FMantlePlaceAssets::OnCollisionCooked(const FBuildKey& Key, const bool bSuc
 		return;
 	}
 	const UStaticMesh* Mesh = Cast<UStaticMesh>(Build->Object.Get());
-	const UBodySetup* Body = Mesh ? Mesh->GetBodySetup() : nullptr;
+	const UMantleMeshCollisionSource* Source = Cast<UMantleMeshCollisionSource>(Build->Object.Get());
+	const UBodySetup* Body = Mesh ? Mesh->GetBodySetup() : Source ? Source->Body.Get() : nullptr;
 	// bSucceeded is false when there was nothing to cook (boxes, spheres and capsules only): the body answers (CollidesAfterCook).
 	if (!CollidesAfterCook(Body))
 	{
@@ -723,7 +784,25 @@ void FMantlePlaceAssets::MarkReady(FBuild& Build, UObject* Object)
 {
 	Build.Object = Object;
 	Build.State = EBuildState::Ready;
+	Build.Times.Built = FPlatformTime::Seconds();
+	if (TArray<FString> Waiting; Build.Key.Kind == EAssetKind::Texture && FullWaiting.RemoveAndCopyValue(Build.Key, Waiting))
+	{
+		FullReady.Append(MoveTemp(Waiting));
+	}
+	const EAssetKind BuiltKind = Build.Key.Kind;
+	if (BuiltKind == EAssetKind::Mesh || BuiltKind == EAssetKind::Material || BuiltKind == EAssetKind::Texture)
+	{
+		FLastBuilt& Last = LastBuilt[BuiltKind == EAssetKind::Mesh ? 0 : BuiltKind == EAssetKind::Material ? 1 : 2];
+		Last.Id = Build.Id;
+		Last.Times = Build.Times;
+	}
 	UnpinBuilt(Build);
+	if (const UStaticMesh* Mesh = Cast<UStaticMesh>(Object); Mesh && Build.Key.Kind == EAssetKind::Mesh)
+	{
+		// A reused mesh may have been made solid after it was built.
+		Build.bSolid = (Build.Key.Variant & 1) != 0 || CollidesAfterCook(Mesh->GetBodySetup());
+	}
+	Build.Times.Solid = Build.bSolid ? Build.Times.Built : 0.0;
 	if (const UTexture2D* Texture = Cast<UTexture2D>(Object); Texture && Build.TextureBytes == 0)
 	{
 		// What it holds on the card: the mips it uploaded (the Textures setting may have left the top ones out).
@@ -734,7 +813,7 @@ void FMantlePlaceAssets::MarkReady(FBuild& Build, UObject* Object)
 	{
 		++NaniteFilesBuiltCount;
 	}
-	if (Build.Key.Kind != EAssetKind::Material && Object)
+	if (Build.Key.Kind != EAssetKind::Material && Build.Key.Kind != EAssetKind::MeshCollision && Object)
 	{
 		const FString ObjectKey = FString::Printf(TEXT("%s:%d:%d"), *Build.Key.Hash.ToHex(),
 			static_cast<int32>(Build.Key.Kind), static_cast<int32>(Build.Key.Variant));
@@ -809,6 +888,7 @@ void FMantlePlaceAssets::FailBuild(FBuild& Build, const FString& Error)
 	Build.Bytes.Reset();
 	Build.MeshV2.Reset();
 	Build.Prepared.Reset();
+	Build.Collision.Reset();
 	Build.NaniteRead.Reset();
 	Build.Texture.Reset();
 	Build.Streamed.Reset();
@@ -842,7 +922,9 @@ void FMantlePlaceAssets::FailBuild(FBuild& Build, const FString& Error)
 	}
 	if (!Build.RecordIds.IsEmpty())
 	{
-		UE_LOG(LogMantle, Error, TEXT("MANTLE_PLACE_ASSETS FAIL %s %s: %s"), KindName(Build.Key.Kind), *FString::Join(Build.RecordIds, TEXT(",")), *Error);
+		// A collision part is the mesh failing to be made solid, and is told as the mesh.
+		UE_LOG(LogMantle, Error, TEXT("MANTLE_PLACE_ASSETS FAIL %s %s: %s"), KindName(Build.Key.Kind == EAssetKind::MeshCollision ? EAssetKind::Mesh : Build.Key.Kind),
+			*FString::Join(Build.RecordIds, TEXT(",")), *Error);
 	}
 }
 
@@ -870,12 +952,6 @@ void FMantlePlaceAssets::DropNaniteFileIfUnused(const FString& NaniteRecordKey, 
 			continue;
 		}
 		if (!MeshRecord->Build.IsSet())
-		{
-			return;
-		}
-		// A mesh built again with collision keeps answering with its first build while the second reads this file: the second needs it.
-		const FBuild* SecondBuild = MeshRecord->UpgradeBuild.IsSet() ? Builds.Find(MeshRecord->UpgradeBuild.GetValue()) : nullptr;
-		if (SecondBuild && !(SecondBuild->Key == Current) && SecondBuild->State <= EBuildState::Building)
 		{
 			return;
 		}

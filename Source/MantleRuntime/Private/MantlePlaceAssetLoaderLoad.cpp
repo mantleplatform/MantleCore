@@ -77,6 +77,19 @@ TSet<FMantlePlaceAssets::FBuildKey> FMantlePlaceAssets::QueuedFilesWaitedFor() c
 	return Needed;
 }
 
+TArray<FString> FMantlePlaceAssets::GetFetchLineForTests(int32& OutNotWaiting) const
+{
+	TArray<FString> Ids;
+	OutNotWaiting = 0;
+	for (const FBuildKey& Key : FetchQueue)
+	{
+		const FBuild* Build = Builds.Find(Key);
+		OutNotWaiting += !Build || Build->State != EBuildState::Queued ? 1 : 0;
+		Ids.Add(Build ? Build->Id : FString());
+	}
+	return Ids;
+}
+
 void FMantlePlaceAssets::StartFetches()
 {
 	// Above MaxPendingBuildBytes only what a waiting build names starts (a mesh's Lumen and Nanite files): a decoded mesh holds its
@@ -85,14 +98,16 @@ void FMantlePlaceAssets::StartFetches()
 	TSet<FBuildKey> Needed;
 	bool bNeededKnown = false;
 	const double Now = FPlatformTime::Seconds();
-	auto StartFrom = [this, &Needed, &bNeededKnown, Now](TArray<FBuildKey>& Queue)
+	// Row -1: a usual queue. Starts at most Most, under Limit bytes held, and returns how many it started.
+	auto StartFrom = [this, &Needed, &bNeededKnown, Now](TArray<FBuildKey>& Queue, const int32 Row, const int64 Limit, const int32 Most)
 	{
+		int32 Started = 0;
 		// Skipped for the budget, or waiting to be tried again: they keep their place at the front of the queue.
 		TArray<FBuildKey> Held;
 		int32 Next = 0;
-		while (Next < Queue.Num() && FetchesInFlight < Settings.MaxOutstandingFetches)
+		while (Next < Queue.Num() && Started < Most && FetchesInFlight < Settings.MaxOutstandingFetches)
 		{
-			if (PendingBuildBytes >= Settings.MaxPendingBuildBytes)
+			if (PendingBuildBytes >= Limit)
 			{
 				if (!bNeededKnown)
 				{
@@ -105,14 +120,14 @@ void FMantlePlaceAssets::StartFetches()
 				}
 			}
 			const FBuildKey Key = Queue[Next++];
-			const bool bOverBudget = PendingBuildBytes >= Settings.MaxPendingBuildBytes;
+			const bool bOverBudget = PendingBuildBytes >= Limit;
 			if (bOverBudget && !Needed.Contains(Key))
 			{
 				Held.Add(Key);
 				continue;
 			}
 			FBuild* Build = Builds.Find(Key);
-			if (!Build || Build->State != EBuildState::Queued)
+			if (!Build || Build->State != EBuildState::Queued || (Row >= 0 && NearRowOf(Key) != Row))
 			{
 				continue;
 			}
@@ -132,6 +147,7 @@ void FMantlePlaceAssets::StartFetches()
 			const TWeakPtr<FMantlePlaceAssets> Weak = AsShared();
 			// A Nanite file is read from its place in the store (its head at load, a streamed page when the engine asks), never held in memory: the store verifies it (hashes the whole file once per process) and says where it is.
 			Build->FetchStartedAt = FPlatformTime::Seconds();
+			Build->Times.Fetch = Build->FetchStartedAt;
 			// #189: so is a full-detail texture: the engine's streamer reads its top mips from the file when it wants them (a client-cut copy is decoded from the bytes).
 			const bool bPathOnly = Key.Kind == EAssetKind::Nanite || (Key.Kind == EAssetKind::Texture && !MantlePlaceAssetsPrivate::IsTextureCut(Key.Variant));
 			++PumpTimes.Steps[static_cast<int32>(EPumpStep::Fetches)].Items;
@@ -143,25 +159,68 @@ void FMantlePlaceAssets::StartFetches()
 						Pinned->OnFetched(Key, Fetched);
 					}
 				}));
+			if (Row >= 0)
+			{
+				Store->Raise(Build->Ref.Hash);
+			}
+			++Started;
 		}
 		Queue.RemoveAt(0, Next, EAllowShrinking::No);
 		Queue.Insert(Held, 0);
+		return Started;
 	};
 	const double SortStart = FPlatformTime::Seconds();
 	if (bFetchOrderStale)
 	{
 		// A queued build's tier became sooner (a nearer holder asked for it): back in tier order, first asked first within a tier.
 		bFetchOrderStale = false;
+		// The near line starts files without taking them out of this one: drop those (and dropped builds) rather than tier and sort them every time.
+		const int32 Dropped = FetchQueue.RemoveAll([this](const FBuildKey& Key)
+		{
+			const FBuild* Build = Builds.Find(Key);
+			return !Build || Build->State != EBuildState::Queued;
+		});
 		MantleAssetTiers::OrderByTier(FetchQueue, [this](const FBuildKey& Key) { return TierOfBuild(Key); });
-		PumpTimes.Steps[static_cast<int32>(EPumpStep::FetchSort)].Items = FetchQueue.Num();
+		FPumpStepTime& Sort = PumpTimes.Steps[static_cast<int32>(EPumpStep::FetchSort)];
+		Sort.Items = FetchQueue.Num();
+		Sort.Dropped = Dropped;
 	}
 	const double FetchStart = FPlatformTime::Seconds();
 	PumpTimes.Steps[static_cast<int32>(EPumpStep::FetchSort)].Seconds += FetchStart - SortStart;
-	StartFrom(FetchQueue);
+	// Near first, NearFetchRound of them to one of the usual queue. The count carries over frames: with one slot freeing at a time the usual queue still has its turn.
+	// A queue that started none is not tried again this frame.
+	const int64 Limit = Settings.MaxPendingBuildBytes;
+	bool bTryFront = !NearFetch[0].IsEmpty();
+	bool bTryNext = !NearFetch[1].IsEmpty();
+	bool bTryMain = true;
+	while (FetchesInFlight < Settings.MaxOutstandingFetches && (bTryFront || bTryNext))
+	{
+		if (NearFetchesInRound >= NearFetchRound)
+		{
+			NearFetchesInRound = 0;
+			if (bTryMain)
+			{
+				bTryMain = StartFrom(FetchQueue, -1, Limit, 1) > 0;
+			}
+			continue;
+		}
+		const int32 Room = NearFetchRound - NearFetchesInRound;
+		if (bTryFront)
+		{
+			const int32 Started = StartFrom(NearFetch[0], 0, Limit + NearFrontExtraBytes, Room);
+			NearFetchesInRound += Started;
+			bTryFront = Started > 0;
+			continue;
+		}
+		const int32 Started = StartFrom(NearFetch[1], 1, Limit, Room);
+		NearFetchesInRound += Started;
+		bTryNext = Started > 0;
+	}
+	StartFrom(FetchQueue, -1, Limit, MAX_int32);
 	// Sounds only once everything the place waits for has started: audio never delays a join.
 	if (FetchQueue.IsEmpty())
 	{
-		StartFrom(SoundFetchQueue);
+		StartFrom(SoundFetchQueue, -1, Limit, MAX_int32);
 	}
 	PumpTimes.Steps[static_cast<int32>(EPumpStep::Fetches)].Seconds += FPlatformTime::Seconds() - FetchStart;
 }
@@ -178,7 +237,41 @@ void FMantlePlaceAssets::OnFetched(const FBuildKey& Key, const FMantleAssetResul
 	if (!Fetched.bSuccess)
 	{
 		// A 403 or 404 from the CDN usually means the signed URL expired: resolve once more for a fresh one.
-		if (Fetched.StatusCode == 403 || Fetched.StatusCode == 404)
+		const bool bExpired = Fetched.StatusCode == 403 || Fetched.StatusCode == 404;
+		if (bExpired && Key.Kind == EAssetKind::MeshCollision)
+		{
+			// The part hangs on its records' SolidBuild: asked for again once, while Build (the picture) stays and keeps answering.
+			bool bAnyRetried = false;
+			for (const TPair<FString, FRecord>& Pair : Records)
+			{
+				bAnyRetried |= Pair.Value.SolidBuild.IsSet() && Pair.Value.SolidBuild.GetValue() == Key && Pair.Value.bSolidReresolved;
+			}
+			if (!bAnyRetried)
+			{
+				for (TPair<FString, FRecord>& Pair : Records)
+				{
+					FRecord& Record = Pair.Value;
+					if (Record.SolidBuild.IsSet() && Record.SolidBuild.GetValue() == Key)
+					{
+						Record.SolidBuild.Reset();
+						Record.bSolidReresolved = true;
+						Record.bSolidPass = true;
+						Record.bResolved = false;
+						Record.ResolveAttempts = 0;
+						Record.NextResolveAt = 0.0;
+						ResolveWaiting.Add(Pair.Key);
+					}
+				}
+				if (Build->bPinned)
+				{
+					Store->Unpin(Key.Hash);
+				}
+				UE_LOG(LogMantle, Log, TEXT("MANTLE_PLACE_ASSETS %s %s answered %d; resolving it again for a fresh URL"), KindName(Key.Kind), *Build->Id, Fetched.StatusCode);
+				RemoveBuild(Key);
+				return;
+			}
+		}
+		else if (bExpired)
 		{
 			bool bAnyRetried = false;
 			for (TPair<FString, FRecord>& Pair : Records)
@@ -220,6 +313,7 @@ void FMantlePlaceAssets::OnFetched(const FBuildKey& Key, const FMantleAssetResul
 			Build->NextFetchAt = FPlatformTime::Seconds() + Wait;
 			Build->State = EBuildState::Queued;
 			(Key.Kind == EAssetKind::Sound ? SoundFetchQueue : FetchQueue).Add(Key);
+			AddNear(Key);
 			bFetchOrderStale = true;
 			UE_LOG(LogMantle, Log, TEXT("MANTLE_PLACE_ASSETS %s %s could not be downloaded (%s); trying again in %.0f s"), KindName(Key.Kind), *Build->Id, *Fetched.Error, Wait);
 			return;
@@ -253,7 +347,13 @@ void FMantlePlaceAssets::OnFetched(const FBuildKey& Key, const FMantleAssetResul
 	Build->PendingBytes = Fetched.SizeBytes;
 	PendingBuildBytes += Build->PendingBytes;
 	Build->State = EBuildState::Fetched;
-	DecodeQueue.Add(Key);
+	Build->Times.Fetched = FPlatformTime::Seconds();
+	Build->Times.Unpack = 0.0;
+	Build->Times.Ahead = DecodesStarted;
+	Build->Times.AheadTextures = TextureDecodesStarted;
+	Build->Times.AheadNear = NearDecodesStarted;
+	(Key.Kind == EAssetKind::MeshCollision ? PartDecodeQueue : DecodeQueue).Add(Key);
+	AddNear(Key);
 }
 
 // ---- Decode -------------------------------------------------------------------------------------------
@@ -262,17 +362,37 @@ void FMantlePlaceAssets::StartDecodes()
 {
 	using namespace MantlePlaceAssetsPrivate;
 
-	int32 Next = 0;
-	while (Next < DecodeQueue.Num() && DecodesInFlight < Settings.MaxConcurrentDecodes)
+	const auto Unpackable = [this](const FBuildKey& Candidate, const int32 Row)
 	{
-		const FBuildKey Key = DecodeQueue[Next++];
+		const FBuild* Found = Builds.Find(Candidate);
+		return Found && Found->State == EBuildState::Fetched && (Row < 0 || NearRowOf(Candidate) == Row);
+	};
+	FBuildKey Key;
+	bool bNear = false;
+	// Files and collision parts have their own counts and lines, each near first.
+	const auto TakeOne = [this, &Unpackable, &Key, &bNear]()
+	{
+		return (DecodesInFlight < Settings.MaxConcurrentDecodes && TakeNearTurn(NearDecode[0], NearDecode[1], DecodeQueue, NearDecodeTurn, Unpackable, Key, bNear))
+			|| (PartDecodesInFlight < Settings.MaxConcurrentPartDecodes && TakeNearTurn(NearPartDecode[0], NearPartDecode[1], PartDecodeQueue, PartDecodeTurn, Unpackable, Key, bNear));
+	};
+	while (TakeOne())
+	{
+		const bool bPart = Key.Kind == EAssetKind::MeshCollision;
+		++(bPart ? PartDecodeTurn : NearDecodeTurn);
 		FBuild* Build = Builds.Find(Key);
-		if (!Build || Build->State != EBuildState::Fetched)
-		{
-			continue;
-		}
 		Build->State = EBuildState::Decoding;
-		++DecodesInFlight;
+		Build->Times.Unpack = FPlatformTime::Seconds();
+		Build->Times.Ahead = DecodesStarted - Build->Times.Ahead;
+		Build->Times.AheadTextures = TextureDecodesStarted - Build->Times.AheadTextures;
+		Build->Times.AheadNear = NearDecodesStarted - Build->Times.AheadNear;
+		NearDecodesStarted += bNear ? 1 : 0;
+		++DecodesStarted;
+		TextureDecodesStarted += Key.Kind == EAssetKind::Texture ? 1 : 0;
+		++(bPart ? PartDecodesInFlight : DecodesInFlight);
+		if (DecodeStartLog)
+		{
+			DecodeStartLog->Add(FString::Printf(TEXT("%s %s"), KindName(Key.Kind), *Build->Id));
+		}
 		++PumpTimes.Steps[static_cast<int32>(EPumpStep::Decodes)].Items;
 
 		const TSharedPtr<const TArray<uint8>, ESPMode::ThreadSafe> Bytes = MoveTemp(Build->Bytes);
@@ -372,6 +492,21 @@ void FMantlePlaceAssets::StartDecodes()
 					}
 				}
 				break;
+
+			case EAssetKind::MeshCollision:
+			{
+				// The file read again for its triangles and shapes only: no mesh descriptions.
+				FMantleStaticMeshData Data;
+				if (FMantleStaticMeshReader::Read(View, Data, &Asset.Error))
+				{
+					Asset.Collision = MakeShared<FMantlePreparedCollision>();
+					if (!FMantleRuntimeStaticMeshBuilder::PrepareCollision(Data, *Asset.Collision, &Asset.Error))
+					{
+						Asset.Collision.Reset();
+					}
+				}
+				break;
+			}
 
 			case EAssetKind::Material:
 				Asset.Material = MakeShared<FMantlePlaceMaterialDesc>();
@@ -537,7 +672,6 @@ void FMantlePlaceAssets::StartDecodes()
 			});
 		}, UE::Tasks::ETaskPriority::BackgroundNormal);
 	}
-	DecodeQueue.RemoveAt(0, Next, EAllowShrinking::No);
 }
 
 void FMantlePlaceAssets::OnDecoded(const FBuildKey& Key, const FDecodedAsset& Asset)
@@ -548,12 +682,13 @@ void FMantlePlaceAssets::OnDecoded(const FBuildKey& Key, const FDecodedAsset& As
 		const FBuild* Decoded = Builds.Find(Key);
 		NotePumpItem(EPumpStep::Completions, FPlatformTime::Seconds() - DecodedStart, KindName(Key.Kind), Decoded ? Decoded->Id : FString(TEXT("-")));
 	};
-	--DecodesInFlight;
+	--(Key.Kind == EAssetKind::MeshCollision ? PartDecodesInFlight : DecodesInFlight);
 	FBuild* Build = Builds.Find(Key);
 	if (!Build || Build->State != EBuildState::Decoding)
 	{
 		return;
 	}
+	Build->Times.Unpacked = FPlatformTime::Seconds();
 	// #149: a Lumen side file was read whole by the decode task; each mesh takes its own copy as it builds (FMantleMeshLumenFile::Take).
 	if (Key.Kind == EAssetKind::Lumen)
 	{
@@ -611,7 +746,7 @@ void FMantlePlaceAssets::OnDecoded(const FBuildKey& Key, const FDecodedAsset& As
 	}
 	Build->Streamed.Reset();
 	if (!Asset.Error.IsEmpty()
-		|| (!Asset.MeshV2 && !Asset.Texture && !Asset.Material && !Asset.Sound && !Asset.Skinned && !Asset.Clip && !Asset.Heightfield && !Asset.TerrainWeights && !Asset.Vehicle && !Asset.Weapon && !Asset.Wheel))
+		|| (!Asset.MeshV2 && !Asset.Texture && !Asset.Material && !Asset.Sound && !Asset.Skinned && !Asset.Clip && !Asset.Heightfield && !Asset.TerrainWeights && !Asset.Vehicle && !Asset.Weapon && !Asset.Wheel && !Asset.Collision))
 	{
 		FailBuild(*Build, FString::Printf(TEXT("could not be read: %s"), Asset.Error.IsEmpty() ? TEXT("unknown error") : *Asset.Error));
 		return;
@@ -619,13 +754,14 @@ void FMantlePlaceAssets::OnDecoded(const FBuildKey& Key, const FDecodedAsset& As
 
 	// What the game thread now holds is the decoded form, not the download.
 	ReleasePending(*Build);
-	Build->PendingBytes = Asset.MeshV2 ? Asset.MeshV2->GetAllocatedBytes() + (Asset.Prepared ? Asset.Prepared->GetAllocatedBytes() : 0) : Asset.Texture ? Asset.Texture->GetGpuBytes() : Asset.Sound ? Asset.Sound->GetAllocatedBytes()
+	Build->PendingBytes = Asset.Collision ? Asset.Collision->GetAllocatedBytes() : Asset.MeshV2 ? Asset.MeshV2->GetAllocatedBytes() + (Asset.Prepared ? Asset.Prepared->GetAllocatedBytes() : 0) : Asset.Texture ? Asset.Texture->GetGpuBytes() : Asset.Sound ? Asset.Sound->GetAllocatedBytes()
 		: Asset.Skinned ? MantlePlaceAssetsPrivate::SkinnedMeshBytes(*Asset.Skinned) : Asset.Heightfield ? Asset.Heightfield->GetAllocatedBytes()
 		: Asset.TerrainWeights ? static_cast<int64>(Asset.TerrainWeights->GetAllocatedBytes())
 		: Asset.Vehicle && Asset.Vehicle->Body.LODs.Num() > 0 ? static_cast<int64>(Asset.Vehicle->Body.LODs[0].NumVertices()) * 64 : 0;
 	PendingBuildBytes += Build->PendingBytes;
 	Build->MeshV2 = Asset.MeshV2;
 	Build->Prepared = Asset.Prepared;
+	Build->Collision = Asset.Collision;
 	Build->Texture = Asset.Texture;
 	Build->Material = Asset.Material;
 	Build->Sound = Asset.Sound;

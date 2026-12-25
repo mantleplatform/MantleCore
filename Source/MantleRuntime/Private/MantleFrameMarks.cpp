@@ -113,7 +113,7 @@ namespace MantleFrameMarksPrivate
 			Add(Work.CellsReleased + Work.ActorsRemoved + Work.FarSetsReleased + Work.RecordDrops > 0, TEXT("released"));
 			Add(Collections > 0 || bReachPending || bReachWasPending, TEXT("gc-reach"));
 			Add(PurgesFinished > 0 || bPurgePending || bPurgeWasPending, TEXT("gc-purge"));
-			Add(Work.SolidsBuilt + Work.RebuildStarts + Work.RebuildFinishes + Work.CollisionCooked > 0, TEXT("collision"));
+			Add(Work.SolidsBuilt + Work.SolidStarts + Work.SolidAttaches + Work.CollisionCooked > 0, TEXT("collision"));
 			Add(Work.CellFiles + Work.Fetches + Work.Decodes + Work.Answers > 0, TEXT("reads"));
 			// The engine's own texture and mesh streamer: how many things it is still bringing in.
 			const int32 EngineWanting = IStreamingManager::HasShutdown() ? 0 : IStreamingManager::Get().GetNumWantingResources();
@@ -121,13 +121,13 @@ namespace MantleFrameMarksPrivate
 			Add(Work.TerrainBuilds + Work.TerrainSwapsIn + Work.TerrainSwapsOut > 0, TEXT("terrain"));
 			UE_LOG(LogMantle, Log,
 				TEXT("MANTLE_FRAME_SLOW frame %llu %.1f ms (middle %.1f ms, over50=%d overmiddle=%d) what=%s | built cells=%lld pieces=%lld farsets=%lld models=%d")
-				TEXT(" | released cells=%lld actors=%lld farsets=%lld records=%d | collision solids=%lld rebuild_starts=%d rebuild_finishes=%d cooked=%d")
+				TEXT(" | released cells=%lld actors=%lld farsets=%lld records=%d | collision solids=%lld solid_starts=%d solid_attaches=%d cooked=%d")
 				TEXT(" | reads cellfiles=%d fetches=%d decodes=%d answers=%d | gc collections=%d reach=%.1f ms rest=%.1f ms reach_pending=%d purge_pending=%d purges_done=%d")
 				TEXT(" | textures swaps=%d detail=%.1f ms engine_wanting=%d | terrain builds=%d in=%d out=%d %.1f ms")
 				TEXT(" | tick %.1f ms (remove %.1f, build %.1f, pump %.1f) at=(%.0f, %.0f, %.0f) held_back=%d"),
 				static_cast<uint64>(GFrameCounter), Took * 1000.0, Middle * 1000.0, bOver50 ? 1 : 0, bOverMiddle ? 1 : 0, What.IsEmpty() ? TEXT("none") : *What,
 				Work.CellsBuilt, Work.PiecesBuilt, Work.FarSetsBuilt, Work.ModelBuilds, Work.CellsReleased, Work.ActorsRemoved, Work.FarSetsReleased, Work.RecordDrops,
-				Work.SolidsBuilt, Work.RebuildStarts, Work.RebuildFinishes, Work.CollisionCooked, Work.CellFiles, Work.Fetches, Work.Decodes, Work.Answers,
+				Work.SolidsBuilt, Work.SolidStarts, Work.SolidAttaches, Work.CollisionCooked, Work.CellFiles, Work.Fetches, Work.Decodes, Work.Answers,
 				Collections, ReachSeconds * 1000.0, CollectRestSeconds * 1000.0, bReachPending || bReachWasPending ? 1 : 0, bPurgePending || bPurgeWasPending ? 1 : 0, PurgesFinished,
 				Work.TextureSwaps, Work.TextureDetailSeconds * 1000.0, EngineWanting, Work.TerrainBuilds, Work.TerrainSwapsIn, Work.TerrainSwapsOut, Work.TerrainSeconds * 1000.0,
 				Work.TickSeconds * 1000.0, Work.RemoveSeconds * 1000.0, Work.BuildSeconds * 1000.0, Work.PumpSeconds * 1000.0, Work.At.X, Work.At.Y, Work.At.Z, HeldBack);
@@ -193,6 +193,23 @@ bool FMantleFrameWork::TakeLoadingLine(const double Seconds, int32& OutHeldBack)
 	}
 	static FMantleLogLimit Limit;
 	return FApp::CanEverRender() && Seconds > SlowFrameSeconds && Limit.Take(FPlatformTime::Seconds(), OutHeldBack);
+}
+
+bool FMantleGroundLineLimit::Take(const EMantleGroundLine Kind, const double Now, const bool bEverything, const bool bDraws, int32& OutHeldBack)
+{
+	OutHeldBack = 0;
+	return bDraws && (bEverything || Limits[static_cast<int32>(Kind)].Take(Now, OutHeldBack));
+}
+
+bool FMantleFrameWork::MarksAll()
+{
+	return MantleFrameMarksPrivate::LogsEverything();
+}
+
+bool FMantleFrameWork::TakeGroundLine(const EMantleGroundLine Kind, int32& OutHeldBack)
+{
+	static FMantleGroundLineLimit Limit;
+	return Limit.Take(Kind, FPlatformTime::Seconds(), MarksAll(), FApp::CanEverRender(), OutHeldBack);
 }
 
 FMantleFrameWork& FMantleFrameWork::Current()

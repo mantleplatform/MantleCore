@@ -911,7 +911,44 @@ void FMantleAssetStore::EnqueueDownload(const TSharedRef<FJob>& Job)
 	FScopeLock Guard(&Lock);
 	Job->State = EJobState::Queued;
 	Job->QueuedSeconds = FPlatformTime::Seconds();
-	DownloadQueue.Add(Job->Hash);
+	QueueLocked(Job);
+}
+
+void FMantleAssetStore::QueueLocked(const TSharedRef<FJob>& Job)
+{
+	int32 At = DownloadQueue.Num();
+	if (Job->bFront)
+	{
+		At = 0;
+		for (int32 Queued = DownloadQueue.Num() - 1; Queued >= 0; --Queued)
+		{
+			const TSharedRef<FJob>* Other = Jobs.Find(DownloadQueue[Queued]);
+			if (Other && (*Other)->bFront)
+			{
+				At = Queued + 1;
+				break;
+			}
+		}
+	}
+	DownloadQueue.Insert(Job->Hash, At);
+}
+
+void FMantleAssetStore::Raise(const FMantleContentHash& Hash)
+{
+	FScopeLock Guard(&Lock);
+	const TSharedRef<FJob>* Found = Jobs.Find(Hash);
+	if (!Found || (*Found)->bFront)
+	{
+		return;
+	}
+	const TSharedRef<FJob> Job = *Found;
+	Job->bFront = true;
+	// Still resolving: it joins the line in front when it gets there.
+	if (Job->State == EJobState::Queued)
+	{
+		DownloadQueue.Remove(Hash);
+		QueueLocked(Job);
+	}
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1114,7 +1151,7 @@ void FMantleAssetStore::Finalize(
 				WaitSeconds = FMantleAssetStoreSettings::RetryDelay(Job->Attempts, Settings.RetryBaseSeconds, Settings.RetryMaxSeconds, Result.RetryAfterSeconds);
 				Job->NextAttemptAt = FPlatformTime::Seconds() + WaitSeconds;
 				Job->QueuedSeconds = Job->NextAttemptAt;
-				DownloadQueue.Add(Hash);
+				QueueLocked(Job);
 				bRetry = true;
 			}
 		}

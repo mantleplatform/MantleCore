@@ -5,7 +5,9 @@
 #include "MantleEngineTag.h"
 #include "MantlePlaceAssetLoaderShared.h"
 #include "MantleRuntime.h"
+#include "MantleRuntimeStaticMeshBuilder.h"
 
+#include "Engine/StaticMesh.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/ScopeExit.h"
 #include "UObject/WeakObjectPtrTemplates.h"
@@ -194,6 +196,7 @@ void FMantlePlaceAssets::FlushResolves()
 	{
 		// The soonest tier first (MantleAssetTiers): the ground near the player, then near cells, far sets last; in the records' order within a tier.
 		TArray<FString> ByTier[MantleAssetTiers::Last + 1];
+		TArray<FString> Near[NearRows];
 		TSet<FString> Seen;
 		// Only the records waiting for an answer: a big place holds thousands of settled ones, and this runs every frame.
 		for (auto It = ResolveWaiting.CreateIterator(); It; ++It)
@@ -213,11 +216,33 @@ void FMantlePlaceAssets::FlushResolves()
 			Seen.Add(Record.Id, &bAlreadySeen);
 			if (!bAlreadySeen)
 			{
-				ByTier[FMath::Min<uint8>(Record.Tier, MantleAssetTiers::Last)].Add(Record.Id);
+				if (NearCount[0].Contains(*It))
+				{
+					Near[0].Add(Record.Id);
+				}
+				else if (NearCount[1].Contains(*It))
+				{
+					Near[1].Add(Record.Id);
+				}
+				else
+				{
+					ByTier[FMath::Min<uint8>(Record.Tier, MantleAssetTiers::Last)].Add(Record.Id);
+				}
 			}
 		}
 		TArray<FString> Ids;
 		TSet<FString> Asked;
+		for (const TArray<FString>& Row : Near)
+		{
+			for (const FString& Id : Row)
+			{
+				if (Ids.Num() < FMantleApiClient::MaxIdsPerResolve)
+				{
+					Ids.Add(Id);
+					Asked.Add(Id);
+				}
+			}
+		}
 		for (const TArray<FString>& Tier : ByTier)
 		{
 			for (const FString& Id : Tier)
@@ -386,10 +411,40 @@ void FMantlePlaceAssets::ApplyResolved(FRecord& Record, const FMantleUploadedAss
 	Key.Variant = static_cast<uint8>(Record.Kind == EAssetKind::Mesh ? (Record.bCollision ? 1 : 0)
 		: Record.Kind == EAssetKind::Texture ? static_cast<int32>(Record.Role) | (bClientCut ? MantlePlaceAssetsPrivate::TextureCutVariant : 0)
 		: Record.Kind == EAssetKind::TerrainWeights ? (Record.bKeepPixels ? 1 : 0) : 0);
+	// One object, one build: a mesh made solid after it was built is the same object under both mesh variants. Two builds of it would count its Nanite pages twice.
+	bool bJoinedOtherVariant = false;
+	if (!Record.bSolidPass && Key.Kind == EAssetKind::Mesh && !Builds.Contains(Key))
+	{
+		FBuildKey Other = Key;
+		Other.Variant ^= 1;
+		if (FBuild* Twin = Builds.Find(Other); Twin && Twin->State == EBuildState::Ready && Twin->Object)
+		{
+			const TWeakObjectPtr<UObject>* Alive = MantlePlaceAssetsPrivate::GBuiltObjects.Find(
+				FString::Printf(TEXT("%s:%d:%d"), *Hash.ToHex(), static_cast<int32>(Key.Kind), static_cast<int32>(Key.Variant)));
+			if ((Alive && Alive->Get() == Twin->Object.Get()) || (bStreaming && Twin->bSolid))
+			{
+				// Joined for a collision user: the object under this key is solid (another set attached its body), though this set's build does not know it yet.
+				Twin->bSolid |= Key.Variant == 1;
+				Key = Other;
+				bJoinedOtherVariant = true;
+			}
+		}
+	}
 	Record.bResolved = true;
-	Record.Build = Key;
+	if (Record.bSolidPass)
+	{
+		// The collision part: a second build hung on the record; Build stays the mesh.
+		Record.bSolidPass = false;
+		Key.Kind = EAssetKind::MeshCollision;
+		Key.Variant = 0;
+		Record.SolidBuild = Key;
+	}
+	else
+	{
+		Record.Build = Key;
+	}
 	const FString RecordId = Record.Id;
-	const EAssetKind RecordKind = Record.Kind;
+	const EAssetKind RecordKind = Key.Kind;
 	UE_LOG(LogMantle, Verbose, TEXT("MANTLE_PLACE_ASSETS resolved %s %s %s (%lld bytes)"), KindName(RecordKind), *RecordId, *Asset.CookedHash, Asset.CookedBytes);
 
 	if (RecordKind == EAssetKind::Material && Asset.MaterialTextures.Num() > 0)
@@ -398,7 +453,8 @@ void FMantlePlaceAssets::ApplyResolved(FRecord& Record, const FMantleUploadedAss
 		PendingMaterialTextures.Emplace(RecordId, Asset.MaterialTextures);
 	}
 
-	if (const FBuild* Failed = Builds.Find(Key); Failed && Failed->State == EBuildState::Failed && Failed->RecordIds.IsEmpty())
+	// A failed collision part is never joined, even while another record still names it: the next user reads the file again.
+	if (const FBuild* Failed = Builds.Find(Key); Failed && Failed->State == EBuildState::Failed && (Failed->RecordIds.IsEmpty() || Key.Kind == EAssetKind::MeshCollision))
 	{
 		// It failed for a record that has since left (a cell's small texture): whoever comes back for it gets a fresh try, not the old failure.
 		EraseBuild(Key);
@@ -406,9 +462,29 @@ void FMantlePlaceAssets::ApplyResolved(FRecord& Record, const FMantleUploadedAss
 	if (FBuild* Existing = Builds.Find(Key))
 	{
 		Existing->RecordIds.AddUnique(RecordId);
+		// A model already near moves the build it joins up, with that build's side files.
+		if (const FString Joined = RecordKey(RecordId, EAssetKind::Mesh, EMantleTextureRole::Color); RecordKind == EAssetKind::Mesh || RecordKind == EAssetKind::MeshCollision)
+		{
+			if (NearCount[0].Contains(Joined) || NearCount[1].Contains(Joined))
+			{
+				for (FNearHolder& Near : NearHolders)
+				{
+					if (!Near.bLeaving && Near.Marked.Contains(Joined))
+					{
+						MarkMesh(Near, RecordId);
+					}
+				}
+				AddNear(Key);
+			}
+		}
 		if (Existing->State == EBuildState::Queued)
 		{
 			Existing->Ref.Url = Asset.Url;
+		}
+		// Joined across variants: nothing builds, so this record's Nanite file is not read; it is let go if it is here already.
+		if (const TPair<FString, FString>* Nanite = bJoinedOtherVariant ? MeshNanite.Find(RecordId) : nullptr)
+		{
+			DropNaniteFileIfUnused(Nanite->Key, FBuildKey());
 		}
 		return;
 	}
@@ -443,7 +519,7 @@ void FMantlePlaceAssets::ApplyResolved(FRecord& Record, const FMantleUploadedAss
 	// A sound builds no object (its emitters make their own waves), nor does a clip (its decoded keys
 	// are the build) or a heightfield (its decoded grid is the build), or terrain weights
 	// (likewise), so none has anything to reuse.
-	if (RecordKind != EAssetKind::Material && RecordKind != EAssetKind::Sound && RecordKind != EAssetKind::AnimClip
+	if (RecordKind != EAssetKind::MeshCollision && RecordKind != EAssetKind::Material && RecordKind != EAssetKind::Sound && RecordKind != EAssetKind::AnimClip
 		&& RecordKind != EAssetKind::Heightfield && RecordKind != EAssetKind::TerrainWeights && RecordKind != EAssetKind::Lumen && RecordKind != EAssetKind::Nanite
 		&& RecordKind != EAssetKind::VoxelWorld && RecordKind != EAssetKind::VoxelTile
 		// A weapon is read again, not reused: queuing what its document names happens when it is decoded.
@@ -465,6 +541,15 @@ void FMantlePlaceAssets::ApplyResolved(FRecord& Record, const FMantleUploadedAss
 				Looks.MeshIds = Reused->Desc.PartMeshIds();
 				Looks.SoundIds = Reused->Desc.SoundIds();
 			}
+			// Its Nanite pages are in the engine's data while it lives, and this set holds it: counted as a built one's are.
+			if (const UStaticMesh* Mesh = Cast<UStaticMesh>(Alive->Get()); Mesh && RecordKind == EAssetKind::Mesh)
+			{
+				int32 RootPages = 0;
+				int64 RootBytes = 0;
+				FMantleRuntimeStaticMeshBuilder::GetNaniteAttached(*Mesh, RootPages, RootBytes);
+				Build.NaniteRootPages = RootPages;
+				NaniteRootPagesAttached += RootPages;
+			}
 			Build.bReused = true;
 			Build.Detail = TEXT("reused from an earlier load");
 			MarkReady(Build, Alive->Get());
@@ -481,7 +566,13 @@ void FMantlePlaceAssets::ApplyResolved(FRecord& Record, const FMantleUploadedAss
 	{
 		bFetchOrderStale = true;
 	}
+	if (FBuild* Queued = Builds.Find(Key))
+	{
+		Queued->Times.Asked = Record.AskedAt;
+		Queued->Times.Resolved = FPlatformTime::Seconds();
+	}
 	FetchQueue.Add(Key);
+	AddNear(Key);
 }
 
 void FMantlePlaceAssets::QueueTexturesOf(const FString& MaterialId, const TMap<FString, FString>& SlotTextures)

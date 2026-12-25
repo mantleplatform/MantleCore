@@ -13,7 +13,6 @@
 #include "MantlePlaceMaterial.h"
 #include "MantlePlaceTypes.h"
 
-#include "Algo/StableSort.h"
 #include "MantleRuntimeTextureBuilder.h"
 #include "MantleSoundReader.h"
 #include "MantleStaticMeshReader.h"
@@ -36,6 +35,7 @@ struct FMantleAnimClip;
 struct FMantlePreparedMeshLumen;
 struct FMantlePreparedNanite;
 struct FMantlePreparedStaticMesh;
+struct FMantlePreparedCollision;
 struct FMantleSkinnedMesh;
 struct FMantleTerrainWeights;
 
@@ -138,6 +138,12 @@ struct MANTLERUNTIME_API FMantlePlaceAssetSettings
 
 	/** Decodes (MRM2 read, material parse, texture decode) running on background tasks at once. */
 	int32 MaxConcurrentDecodes = 4;
+
+	/**
+	 * Collision parts unpacking at once, counted apart from the files above: a part is about a kilobyte, so at 4 a frame a few thousand of them held every other file for seconds.
+	 * The bodies are still made inside the build slice.
+	 */
+	int32 MaxConcurrentPartDecodes = 16;
 
 	/** Downloaded or decoded bytes waiting for the game thread; no new download starts above it. */
 	int64 MaxPendingBuildBytes = 512ll * 1024 * 1024;
@@ -351,11 +357,21 @@ namespace MantleAssetTiers
 	/** A holder of a streamer's slot (FMantlePlaceCellAssets: slot << 32 | cell): Last for a far set, Urgent for a slot in UrgentSlots, else Normal. Pure. */
 	MANTLERUNTIME_API uint8 TierOfHolder(int64 Holder, const TSet<int32>& UrgentSlots);
 
-	/** A queue put in tier order, soonest first, first asked first within a tier (a stable sort by TierOf). */
+	/** A queue put in tier order, soonest first, first asked first within a tier. TierOf is asked once per item (it is not cheap, and a sort asks it at every comparison). */
 	template <typename T, typename FTierOf>
 	void OrderByTier(TArray<T>& Queue, FTierOf TierOf)
 	{
-		Algo::StableSortBy(Queue, TierOf);
+		TArray<T> Tiers[Last + 1];
+		for (T& Item : Queue)
+		{
+			const uint8 Tier = FMath::Min<uint8>(TierOf(Item), Last);
+			Tiers[Tier].Add(MoveTemp(Item));
+		}
+		Queue.Reset();
+		for (TArray<T>& Tier : Tiers)
+		{
+			Queue.Append(MoveTemp(Tier));
+		}
 	}
 }
 
@@ -472,11 +488,17 @@ public:
 	};
 	FHolderAssets GetHolderAssets(int64 Holder) const;
 
+	/** Ground markers: how many of Holder's needs are still pending, and the times of the model that became solid last (or one that is not solid yet). */
+	FMantleGroundAssets DescribeGround(int64 Holder) const;
+
+	/** Ground markers: one MANTLE_HOLD_LAST line each for the mesh, material and texture built last, which is what a hold that has just ended waited for. */
+	void LogHoldLast() const;
+
 	/**
 	 * Whether nothing Holder needs is pending: GetHolderAssets(Holder).IsSettled(), for a streamer that asks every tick while a cell waits (City Sample, 2026-11-22:
 	 * 160 waiting far sets of thousands of needs each took 125 ms a frame through GetHolderAssets). It picks up at the need that was pending when it last looked,
 	 * so a waiting holder costs about one lookup a call however many needs it has; once that walk reaches the end, every need is looked at again (one may have gone
-	 * back to pending: a material wanted at full detail as the view comes near, a mesh to be built again with collision), so the answer is always GetHolderAssets'.
+	 * back to pending: a material wanted at full detail as the view comes near, a mesh to be made solid), so the answer is always GetHolderAssets'.
 	 */
 	bool IsHolderSettled(int64 Holder) const;
 
@@ -488,6 +510,40 @@ public:
 	 * ground near the player. Far sets always come last.
 	 */
 	void SetUrgentHolderSlot(int32 Slot) { UrgentSlots.Add(Slot); }
+
+	/**
+	 * The holders whose models go ahead of everything else still waiting to download, unpack and build: Front (what the player's gate can ask about next) before
+	 * Next, and both before the usual lines, which keep their order and take one turn in NearTurns. The call replaces the last list; a holder let go leaves at once.
+	 * Only holders that changed cost anything, marked a slice a pump.
+	 */
+	void SetNearHolders(TConstArrayView<int64> Front, TConstArrayView<int64> Next);
+
+	/** The row (0 front, 1 next) a mesh is marked in, or INDEX_NONE (tests). */
+	int32 GetNearRowOfMesh(const FString& MeshId) const;
+
+	/** Tests: these meshes are set aside as if their Nanite reads were not done, and the starts the near turn has counted. */
+	void HoldBuildsForTests(TSet<FString> MeshIds) { HeldBuildsForTests = MoveTemp(MeshIds); }
+	int32 GetNearBuildTurns() const { return NearBuildTurn; }
+
+	/** Tests: the ids in the usual download line, in order, and how many of its entries no longer wait to be downloaded. */
+	TArray<FString> GetFetchLineForTests(int32& OutNotWaiting) const;
+
+	/** The time a pump spends marking (tests; 0 marks one mesh a pump). */
+	void SetNearSliceSeconds(const double Seconds) { NearSliceSeconds = Seconds; }
+	/** The time a pump may spend starting parts, and attaching those not near (ProcessPendingSolids). */
+	void SetSolidSliceSeconds(const double Seconds) { SolidSliceSeconds = Seconds; }
+	/** Each part's mesh record as it is started is added to Log (null: none). */
+	void LogSolidStartsForTests(TArray<FString>* Log) { SolidStartLog = Log; }
+	/** Every unpack started from here on, as "<kind> <id>", in order. */
+	void LogDecodeStartsForTests(TArray<FString>* Log) { DecodeStartLog = Log; }
+	int32 GetGameThreadBuildsForTests() const { return GameThreadBuilds; }
+
+	/** Unpacks and builds: one start in this many goes to the usual line first. */
+	static constexpr int32 NearTurns = 8;
+	/** Downloads: this many near starts, then one of the usual line. */
+	static constexpr int32 NearFetchRound = 7;
+	/** What front downloads may hold past MaxPendingBuildBytes. */
+	static constexpr int64 NearFrontExtraBytes = 128ll * 1024 * 1024;
 
 	/** Holder gives its assets back: an id nobody else wants is dropped from the set (its object, its Nanite and Lumen data, its textures), as soon as its build is not in flight. */
 	void ReleaseEntityAssets(int64 Holder);
@@ -514,25 +570,55 @@ public:
 		int32 NaniteFilesBuilt = 0;
 		/** Mesh builds that had a Nanite record whose file was not there when the mesh was built (and had not failed): meshes drawn without their Nanite data. */
 		int32 NaniteFileMisses = 0;
-		/** Nanite records whose file is still being fetched or read, and mesh records whose build with collision is still being made. */
+		/** Nanite records whose file is still being fetched or read, and mesh records whose collision part is still being made. */
 		int32 NaniteInFlight = 0;
-		int32 UpgradesInFlight = 0;
+		int32 SolidsInFlight = 0;
 		/** #189: cell textures drawn from their low companion, how many of them something near wants at full size, and how many the materials draw at full size now. */
 		int32 LowTextures = 0;
 		int32 FullTexturesWanted = 0;
 		int32 FullTexturesShown = 0;
-		/** The slowest single loading step of any one pump since the set was made (its name, seconds), and builds with collision started and finished. */
+		/** The slowest single loading step of any one pump since the set was made (its name, seconds), and collision parts started and attached. */
 		const TCHAR* SlowestStep = TEXT("-");
 		double SlowestStepSeconds = 0.0;
-		int64 RebuildsStarted = 0;
-		int64 RebuildsFinished = 0;
+		int64 SolidsStarted = 0;
+		int64 SolidsAttached = 0;
+		/** Ground markers: full-detail textures shown, and their waits. */
+		int32 FullTexturesTimed = 0;
+		double FullTextureWaitSeconds = 0.0;
+		double LongestFullTextureWaitSeconds = 0.0;
 	};
 
 	/**
 	 * Streaming sets: how long a Pump may spend building (seconds, at least one build is always made). The cell streamer sets it every tick so that asset builds and cell
 	 * pieces share one budget; until it does, and for any set that is not streaming, Settings.BuildSliceMs.
+	 * Each streamer's cells (slot) say their own; negative: none any more (it stopped).
 	 */
-	void SetStreamBuildSlice(double Seconds) { StreamSliceSeconds = Seconds; }
+	void SetStreamBuildSlice(int32 Slot, double Seconds)
+	{
+		StreamSliceSeconds = Seconds;
+		if (Seconds < 0.0)
+		{
+			SlotSliceSeconds.Remove(Slot);
+		}
+		else
+		{
+			SlotSliceSeconds.Add(Slot, Seconds);
+		}
+	}
+	/** What the builds of a streaming set may take a pump, negative when no streamer has said. With an urgent slot (a joined player's collision streamer beside the pictures') the largest: its idle half millisecond no longer overwrites the pictures' share. Else the last said. */
+	double GetStreamBuildSlice() const
+	{
+		if (UrgentSlots.IsEmpty())
+		{
+			return StreamSliceSeconds;
+		}
+		double Largest = -1.0;
+		for (const TPair<int32, double>& Pair : SlotSliceSeconds)
+		{
+			Largest = FMath::Max(Largest, Pair.Value);
+		}
+		return Largest;
+	}
 	FStreamedCounts GetStreamedCounts() const;
 
 	/**
@@ -542,6 +628,8 @@ public:
 	 * FullTextureFarCm they are swapped back and let go. The cell streamer calls it as the view moves (IMantleCellAssets::SetView); until it does, everything stays low.
 	 */
 	void SetTextureView(const FVector& Location) { TextureView = Location; }
+	/** Records ever started for cells and scripts (FStreamedCounts::Acquired, without walking the set). */
+	int64 GetAssetsAsked() const { return StreamAcquired; }
 	/** The most one pump spends on the texture detail pass; 0 takes one step a pump (tests). */
 	void SetTextureDetailSlice(double Seconds) { TextureDetailSliceSeconds = Seconds; }
 	static constexpr double FullTextureNearCm = 15000.0;
@@ -561,6 +649,12 @@ public:
 
 	/** Whether the kept count of who names each record (RecordNames) is what a full search of the builds and the side-file lists finds; false with the first difference (tests). */
 	bool CheckRecordNames(FString& OutError) const;
+
+	/**
+	 * Tests: every need that collides is on its way to an end: its mesh is solid or built solid, or its collision part is wanted or being made, or it has failed. One that
+	 * is none of these would leave its cell waiting until the cell gives up. False with the first such need in OutError.
+	 */
+	bool CheckSolidNeeds(FString& OutError) const;
 
 	/** The API resolver: the server route on a dedicated server (bServer), else the batch route with a per-id fallback. */
 	static TSharedRef<IMantleAssetResolver> CreateApiResolver(bool bServer);
@@ -742,7 +836,7 @@ private:
 	 * TerrainWeights is an uploaded Texture (the API's kind) read on the CPU into a Terrain's
 	 * heaviest layer per texel, beside (not instead of) the GPU texture a client builds from the same id.
 	 */
-	enum class EAssetKind : uint8 { Mesh, Material, Texture, Sound, SkeletalMesh, AnimClip, Heightfield, Vehicle, TerrainWeights, Weapon, Lumen, VoxelWorld, VoxelTile, Wheel, Nanite };
+	enum class EAssetKind : uint8 { Mesh, Material, Texture, Sound, SkeletalMesh, AnimClip, Heightfield, Vehicle, TerrainWeights, Weapon, Lumen, VoxelWorld, VoxelTile, Wheel, Nanite, MeshCollision };
 
 	using FSoundSettled = TFunction<void(TSharedPtr<const FMantleSoundData>, const FString&)>;
 
@@ -787,6 +881,10 @@ private:
 
 		/** An earlier set's object, still alive, was taken as it was. */
 		bool bReused = false;
+
+		/** Ground markers. bFromPart: Times are those of the collision part that made this mesh solid. */
+		FMantleGroundTimes Times;
+		bool bFromPart = false;
 
 		/** Bytes held for the game thread (downloaded, then decoded), counted against MaxPendingBuildBytes. */
 		int64 PendingBytes = 0;
@@ -838,6 +936,15 @@ private:
 		FString NaniteMeshTag;
 
 		TSharedPtr<FMantleStaticMeshData> MeshV2;
+		/**
+		 * A collision part (MeshCollision): the triangles and shapes its body is cooked from, read on a worker, until the game thread makes the body
+		 * (FMantleRuntimeStaticMeshBuilder::MakeCollisionBody). The part's Object is then the body's source.
+		 */
+		TSharedPtr<FMantlePreparedCollision> Collision;
+
+		/** Meshes: the built mesh has its finished body: built with collision, reused from a solid one, or given its collision part. */
+		bool bSolid = false;
+
 		/** The MRM2 as mesh descriptions, made with the decode on a worker (FMantleRuntimeStaticMeshBuilder::Prepare); the build on the game thread finishes from it. */
 		TSharedPtr<FMantlePreparedStaticMesh> Prepared;
 		/** A big Nanite side file read on a worker (started when the mesh is first ready to build; the build waits for it, a frame at a time). */
@@ -920,6 +1027,8 @@ private:
 		bool bResolved = false;
 		int32 ResolveAttempts = 0;
 		double NextResolveAt = 0.0;
+		/** When this record was made (ground markers). */
+		double AskedAt = 0.0;
 
 		/** Re-resolved after a 403/404 download (an expired URL). */
 		bool bReresolved = false;
@@ -930,17 +1039,23 @@ private:
 		/** The download tier (MantleAssetTiers): the soonest of every holder that has asked for it, and of the record that named it (a material's textures, a mesh's side files). */
 		uint8 Tier = MantleAssetTiers::Normal;
 
-		/** Streaming sets, meshes: a user that collides arrived after the mesh was resolved without collision; the mesh is built again with it once its build is not in flight. */
-		bool bUpgradeToCollision = false;
+		/** Streaming sets, meshes: a user that collides came after the mesh was built as a picture; its collision part is still to be attached. */
+		bool bWantSolid = false;
 
 		/**
-		 * Streaming sets, meshes: the build with collision that is being made while the record still answers with the first one (cells already built from it, and cells that have their
-		 * assets and are waiting to be built, find their mesh all the while). The record points to it once it is built.
+		 * Streaming sets, meshes: the collision part (MeshCollision) while it is being made. Build stays the mesh and keeps answering; when the part is ready its body is put on that
+		 * mesh, which is not built again (AttachSolid).
 		 */
-		TOptional<FBuildKey> UpgradeBuild;
+		TOptional<FBuildKey> SolidBuild;
 
-		/** The build with collision failed: the first build stays, and a user that needs collision is told the mesh failed. */
-		bool bUpgradeFailed = false;
+		/** The collision part failed: the picture stays, and a user that needs collision is told the mesh failed. The next first such user tries again, from the file. */
+		bool bSolidFailed = false;
+
+		/** Set while the next answer applied to this record makes the collision part, not the mesh. */
+		bool bSolidPass = false;
+
+		/** The collision part's link answered 403 or 404 and was asked for again: a second time fails the solid need. Its own flag: the mesh's (bReresolved) is the first build's. */
+		bool bSolidReresolved = false;
 
 		/**
 		 * #189, streaming sets, a cell material's texture with a low companion (bLowTexture): Build is the low file's. FullBuild is the full file's while something near
@@ -955,6 +1070,8 @@ private:
 		bool bFullFailed = false;
 		bool bFullPass = false;
 		TOptional<FBuildKey> FullBuild;
+		/** When FullBuild was asked for (ground markers), 0 once its wait has been counted. */
+		double FullAskedAt = 0.0;
 
 		/** Set when the record itself failed (unknown id, wrong kind, not approved); else the build decides. */
 		FString Error;
@@ -1044,18 +1161,21 @@ private:
 	int32 StreamedTexturesBuilt = 0;
 	int32 NaniteFileMisses = 0;
 	double StreamSliceSeconds = -1.0;
+	TMap<int32, double> SlotSliceSeconds;
 
 	// ---- Pump timing: where a slow frame's loading time went (MANTLE_PLACE_ASSETS_PUMP) ----
 
 	/** The steps of Pump, in the order they run. */
 	enum class EPumpStep : uint8
 	{
-		Completions, Queued, Drops, RebuildStarts, RebuildFinishes, TextureDetail, Resolves, FetchSort, Fetches, Decodes, Materials, Builds, Complete, Count
+		Completions, Queued, Drops, SolidStarts, SolidAttaches, TextureDetail, Resolves, FetchSort, Fetches, Decodes, Materials, Builds, Complete, Count
 	};
 	struct FPumpStepTime
 	{
 		double Seconds = 0.0;
 		int32 Items = 0;
+		/** Fetch-sort only: entries taken out of the line before the sort. */
+		int32 Dropped = 0;
 		double WorstSeconds = 0.0;
 		/** The slowest item, kept only when it took a millisecond or more. */
 		FString Worst;
@@ -1080,8 +1200,8 @@ private:
 	FPumpTimes PumpTimes;
 	const TCHAR* SlowestStepName = TEXT("-");
 	double SlowestStepSeconds = 0.0;
-	int64 RebuildsStarted = 0;
-	int64 RebuildsFinished = 0;
+	int64 SolidsStarted = 0;
+	int64 SolidsAttached = 0;
 
 	/** Meshes (by id) that some cell has needed with collision: a mesh made again is made with it, so it is built again at most once. */
 	TSet<FString> MeshesNeedingCollision;
@@ -1092,8 +1212,8 @@ private:
 	/** The texture records (keys) started for each material id from its answer from the API, so that a material whose build failed before its document was read still lets them go. */
 	TMap<FString, TArray<FString>> MaterialTextureKeys;
 
-	/** Mesh records whose collision upgrade waits on a build in flight (by record key). */
-	TSet<FString> PendingUpgrades;
+	/** Mesh records (by key) a user that collides waits on: the collision part still to be started, being made, or to be attached. */
+	TSet<FString> PendingSolids;
 
 	/** The holders a script's demand for an asset no cell has loaded (a spawn of a mesh the manifest lists) uses, one each, counting down from -2: never released while the place stands. */
 	int64 NextScriptHolder = -2;
@@ -1142,11 +1262,25 @@ private:
 	/** HasRecordName by the full search, for CheckRecordNames only: it goes through every build. */
 	bool IsRecordNamed(const FString& Key) const;
 
-	/** The records waiting on a build in flight (drops and collision upgrades), tried again. */
+	/** The records waiting on a build in flight (drops and collision parts), tried again. */
 	void ProcessStreamedRecords();
+	/** ProcessStreamedRecords' collision parts: attaches the ready ones, then starts the wanted ones. */
+	void ProcessPendingSolids();
 
-	/** A mesh record built without collision now needs it: the build with collision is started beside the first (its side-file records are made again). False when a build is in flight. */
-	bool UpgradeToCollision(FRecord& Record);
+	/**
+	 * A mesh record built as a picture now needs collision: its collision part is started (ApplyResolved with bSolidPass), or, when the first build failed, the mesh is built again
+	 * with collision (RebuildFailedAsSolid). False while it must wait: the answer or the first build is still in flight.
+	 */
+	bool StartSolid(FRecord& Record);
+	/** Whether the mesh build's object is solid, whoever made it so; Build.bSolid is brought up to date. */
+	static bool IsBuildSolid(FBuild& Build);
+	/** One full retry of a mesh whose first build failed, now with collision: its side files are read again and the new build is the record's own. */
+	void RebuildFailedAsSolid(FRecord& Record);
+	/**
+	 * The record's collision part has settled: its body goes onto the drawn mesh (no component is touched), or, if it failed, the picture stays and the solid need is told Failed.
+	 * The part is erased either way. False while it is in flight.
+	 */
+	bool AttachSolid(FRecord& Record);
 
 	/**
 	 * #189: which cell textures something near wants at full size (from the view and the cells' material needs), starting and stopping their full builds and swapping
@@ -1164,9 +1298,8 @@ private:
 	bool StopFullTexture(FRecord& Record);
 	/** Sets every material that uses the texture record to its full or its low texture, where it draws the other one now. */
 	void ShowTextureDetail(const FString& Key, const FRecord& Record, bool bFull);
-
-	/** The record's build with collision has settled: the record points to it and the first build goes, or, if it failed, the first stays and the upgrade is marked failed. False while it is in flight. */
-	bool FinishUpgrade(FRecord& Record);
+	/** Draws the record's full texture and counts its wait, if it is wanted, not shown yet and built. Called from the pass, at the ask, and when the build finishes. */
+	void ShowFullTexture(const FString& Key, FRecord& Record);
 
 	/** The answer of a streaming set for an id no live set has, when the root's manifest lists it: starts it for a script (and says Loading), or NotPrepared. */
 	EMantleLiveAssetState OnDemandStateOf(const FString& Id, EAssetKind Kind);
@@ -1208,6 +1341,12 @@ private:
 		TMap<FString, double> MaterialDistanceSq;
 	};
 	FTextureDetailPass TextureDetailPass;
+	/**
+	 * Full builds asked for and not finished, with every texture record waiting on each; a finished one's records move to FullReady, which UpdateTextureDetail shows first,
+	 * every pump, inside its own time limit. Without this a finished texture waited for the pass to come round to it again (over a second on a busy view).
+	 */
+	TMap<FBuildKey, TArray<FString>> FullWaiting;
+	TArray<FString> FullReady;
 	/** SetTextureDetailReach's: full detail within this, low again past it x FullTextureFarCm / FullTextureNearCm. */
 	double TextureNearCm = FullTextureNearCm;
 	TMap<FString, TArray<TPair<FBuildKey, int32>>> TextureUsers;
@@ -1263,6 +1402,7 @@ private:
 	{
 		TSharedPtr<FMantleStaticMeshData> MeshV2;
 		TSharedPtr<FMantlePreparedStaticMesh> Prepared;
+		TSharedPtr<FMantlePreparedCollision> Collision;
 		TSharedPtr<FMantleDecodedTexture> Texture;
 		TSharedPtr<FMantlePlaceMaterialDesc> Material;
 		TSharedPtr<const FMantleSoundData> Sound;
@@ -1382,6 +1522,58 @@ private:
 
 	int64 DownloadedBytes = 0;
 
+	static constexpr int32 NearRows = 2;	// 0 front, 1 next
+	/** A near line in front of each of the three queues. The main entry always stays: a near one counts only while its build is in that state and still near in that row. */
+	TArray<FBuildKey> NearFetch[NearRows];
+	TArray<FBuildKey> NearDecode[NearRows];
+	TArray<FBuildKey> NearPartDecode[NearRows];
+	TArray<FBuildKey> NearBuild[NearRows];
+	struct FNearHolder
+	{
+		int64 Holder = 0;
+		int32 Row = 0;
+		/** The next of the holder's needs to look at. */
+		int32 Cursor = 0;
+		bool bLeaving = false;
+		/** The record keys this holder counts in NearCount: leaving undoes exactly these, whatever has become of the mesh. */
+		TSet<FString> Marked;
+	};
+	/** In the order the streamer sent them, leaving ones last. */
+	TArray<FNearHolder> NearHolders;
+	/** Record key -> how many holders mark it, per row. */
+	TMap<FString, int32> NearCount[NearRows];
+	double NearSliceSeconds = 0.001;
+	double SolidSliceSeconds = 0.002;
+	TArray<FString>* SolidStartLog = nullptr;
+	TArray<FString>* DecodeStartLog = nullptr;
+	TSet<FString> HeldBuildsForTests;
+	/** Starts since the set began, unpacks and builds: every NearTurns-th takes the usual line first. */
+	int32 NearDecodeTurn = 0;
+	int32 NearBuildTurn = 0;
+	/** Near downloads started since the usual queue's last turn. */
+	int32 NearFetchesInRound = 0;
+	/** Near files that began unpacking (ground markers). */
+	int32 NearDecodesStarted = 0;
+	/** Ground markers: the mesh, material and texture built last (LogHoldLast). */
+	struct FLastBuilt
+	{
+		FString Id;
+		FMantleGroundTimes Times;
+	};
+	FLastBuilt LastBuilt[3];
+
+	/** Marks the meshes of new near holders and unmarks those of leaving ones, within NearSliceSeconds (at least one mesh). */
+	void WalkNear();
+	/** Holder's mesh MeshId goes near: its own record, its side files' records, and those its build names. */
+	void MarkMesh(FNearHolder& Near, const FString& MeshId);
+	void UnmarkNear(FNearHolder& Near, const FString& RecordKey);
+	/** The lowest row any of the build's records is marked in, or INDEX_NONE. */
+	int32 NearRowOf(const FBuildKey& Key) const;
+	/** A near build joins the near line of its state (a download under way is raised in the store). Sounds never. */
+	void AddNear(const FBuildKey& Key);
+	/** The next key to start, from the front line, the next line or the usual one, in the turn's order; Ready says whether a key still counts (row -1: the usual line). */
+	static bool TakeNearTurn(TArray<FBuildKey>& Front, TArray<FBuildKey>& Next, TArray<FBuildKey>& Main, int32 Turn, TFunctionRef<bool(const FBuildKey&, int32)> Ready, FBuildKey& OutKey, bool& bOutNear);
+
 	TArray<FBuildKey> FetchQueue;
 	/** FetchQueue's order is out of date (a queued build's tier became sooner): StartFetches puts it back in tier order, first asked first within a tier. */
 	bool bFetchOrderStale = false;
@@ -1394,6 +1586,17 @@ private:
 	TArray<FBuildKey> SoundFetchQueue;
 
 	TArray<FBuildKey> DecodeQueue;
+	/** The collision parts' own line (MaxConcurrentPartDecodes). */
+	TArray<FBuildKey> PartDecodeQueue;
+	int32 PartDecodeTurn = 0;
+	int32 PartDecodesInFlight = 0;
+	/** Files that began unpacking, all and textures: a build notes both as it joins the line and again at its turn (FMantleGroundTimes::Ahead). */
+	int32 DecodesStarted = 0;
+	int32 TextureDecodesStarted = 0;
+	/** Full-detail textures shown, and their waits from StartFullTexture. */
+	int32 FullTexturesTimed = 0;
+	double FullTextureWaitSeconds = 0.0;
+	double LongestFullTextureWaitSeconds = 0.0;
 	TArray<FBuildKey> BuildQueue;
 	TArray<FBuildKey> WaitingMaterials;
 

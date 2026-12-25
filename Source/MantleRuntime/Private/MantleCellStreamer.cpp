@@ -4,6 +4,7 @@
 #include "HAL/PlatformMemory.h"
 
 #include "MantleMergedInstancesComponent.h"
+#include "MantlePlaceAssets.h"
 #include "MantleRuntime.h"
 #include "MantleStreamBudget.h"
 
@@ -12,6 +13,7 @@
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "HAL/PlatformTime.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "StaticMeshResources.h"
 #include "UObject/UObjectIterator.h"
 
@@ -241,6 +243,10 @@ void FMantleCellStreamer::Tick(const double DeltaSeconds)
 			const int64 FarSetsBuiltBefore = Stats.FarSetsBuiltEver;
 			const int64 FarSetsReleasedBefore = Stats.FarSetsReleased;
 			RunWork(Budget);
+			if (MarksGround())
+			{
+				CheckGround();
+			}
 			const double WorkEnd = FPlatformTime::Seconds();
 			TickReport.Seconds[FPhase::Remove] = Stats.RemoveSeconds - RemoveBefore;
 			TickReport.Seconds[FPhase::Build] = Stats.BuildSeconds - BuildBefore;
@@ -319,7 +325,8 @@ void FMantleCellStreamer::Tick(const double DeltaSeconds)
 		FrameSolidsSeen = Stats.SolidBuilt;
 		Frame.At = View.Location;
 	}
-	if (TickReport.TotalSeconds >= Settings.SlowTickLogSeconds)
+	// With frame marks on, from 40 ms: a frame over 50 ms must find its tick's line.
+	if (TickReport.TotalSeconds >= (FMantleFrameWork::MarksAll() ? FMath::Min(Settings.SlowTickLogSeconds, 0.040) : Settings.SlowTickLogSeconds))
 	{
 		// Only now is anything counted or written: a fast tick ends at the comparison above.
 		TickReport.bHolding = bHolding;
@@ -432,7 +439,57 @@ FMantleCellStreamPlan::FRank FMantleCellStreamer::RankFor(const int32 CellIndex)
 			Best = Other;
 		}
 	}
+	const FMantleCellStreamPlan::ENearPart Part = NearPartOf(CellIndex);
+	Best.Near = Part == FMantleCellStreamPlan::ENearPart::Front ? 0 : Part == FMantleCellStreamPlan::ENearPart::None ? 2 : 1;
 	return Best;
+}
+
+FMantleCellStreamPlan::ENearPart FMantleCellStreamer::NearPartOf(const int32 CellIndex) const
+{
+	if (!HasNearSquares() || InfoOf(CellIndex).Solid <= 0 || Loader->IsCellFailed(CellIndex))
+	{
+		return FMantleCellStreamPlan::ENearPart::None;
+	}
+	return FMantleCellStreamPlan::NearPartOf(InfoOf(CellIndex), View, NearBodyRadiusCm, Settings);
+}
+
+bool FMantleCellStreamer::IsHeldNear(const int32 CellIndex) const
+{
+	const FMantleCellStreamPlan::ENearPart Part = NearPartOf(CellIndex);
+	return Part == FMantleCellStreamPlan::ENearPart::Front || Part == FMantleCellStreamPlan::ENearPart::Ball;
+}
+
+void FMantleCellStreamer::SendNearCells()
+{
+	if (!HasNearSquares() || !CellAssets.IsValid())
+	{
+		return;
+	}
+	TArray<int32> Waiting = AssetCells;
+	Waiting.Sort([this](const int32 A, const int32 B)
+	{
+		return FMantleCellStreamPlan::BuildsBefore(Cells.FindChecked(A).Rank, Cells.FindChecked(B).Rank);
+	});
+	TArray<int32> Front;
+	TArray<int32> Next;
+	for (const int32 CellIndex : Waiting)
+	{
+		const uint8 Near = Cells.FindChecked(CellIndex).Rank.Near;
+		if (Near == 0)
+		{
+			Front.Add(CellIndex);
+		}
+		else if (Near == 1)
+		{
+			Next.Add(CellIndex);
+		}
+	}
+	if (Front != SentNearFront || Next != SentNearNext)
+	{
+		CellAssets->SetNearCells(Front, Next);
+		SentNearFront = MoveTemp(Front);
+		SentNearNext = MoveTemp(Next);
+	}
 }
 
 double FMantleCellStreamer::FastestViewSpeed() const
@@ -462,6 +519,10 @@ void FMantleCellStreamer::Refresh()
 		}
 		return;
 	}
+	if (HasNearSquares())
+	{
+		NearBodyRadiusCm = BodyRadiusProvider ? BodyRadiusProvider() : 0.0;
+	}
 	++Stats.PlansRun;
 	++TickReport.Plans;
 	const FMantleCellIndex& Index = Loader->GetIndex();
@@ -490,7 +551,7 @@ void FMantleCellStreamer::Refresh()
 			for (const int32 CellIndex : Waiting)
 			{
 				FCell& Cell = Cells.FindChecked(CellIndex);
-				if (!Settings.bKeepEveryCell && FMantleCellStreamPlan::IsReleased(InfoOf(CellIndex), Path, Settings))
+				if (!Settings.bKeepEveryCell && FMantleCellStreamPlan::IsReleased(InfoOf(CellIndex), Path, Settings) && !IsHeldNear(CellIndex))
 				{
 					LoadingCells.RemoveSingle(CellIndex);
 					AssetCells.RemoveSingle(CellIndex);
@@ -520,7 +581,7 @@ void FMantleCellStreamer::Refresh()
 		int32 StandingQueued = 0;
 		for (const int32 CellIndex : Standing)
 		{
-			if (FMantleCellStreamPlan::IsReleased(InfoOf(CellIndex), Path, Settings))
+			if (FMantleCellStreamPlan::IsReleased(InfoOf(CellIndex), Path, Settings) && !IsHeldNear(CellIndex))
 			{
 				if (StandingQueued > 0 && FPlatformTime::Seconds() - StandingStart >= StandingBudget)
 				{
@@ -557,6 +618,41 @@ void FMantleCellStreamer::Refresh()
 	else
 	{
 		FMantleCellStreamPlan::CellsNear(Index, LevelOverhangs, LevelRadii, Path, Candidates);
+		if (HasNearSquares())
+		{
+			// The near squares too, whatever their draw distance: along the line the car is on, and around it.
+			const double Radius = FMantleCellStreamPlan::NearRadiusCm(View, NearBodyRadiusCm);
+			const double Speed = View.Velocity.Size();
+			const double Length = FMath::Min(Speed * Settings.LookAheadSeconds, Settings.MaxLookAheadCm);
+			const FVector Direction = Speed > UE_DOUBLE_SMALL_NUMBER ? View.Velocity / Speed : FVector::ZeroVector;
+			const int32 Steps = FMath::Max(FMath::CeilToInt32(Length / Radius), 1);
+			FMantleCellStreamPlan::FPath Line;
+			for (int32 Step = 0; Step <= Steps; ++Step)
+			{
+				Line.Add(View.Location + Direction * (Length * Step / Steps));
+			}
+			TArray<double> Radii;
+			Radii.Init(1.2 * Radius, LevelRadii.Num());
+			TArray<int32> AlongLine;
+			FMantleCellStreamPlan::CellsNear(Index, LevelOverhangs, Radii, Line, AlongLine);
+			Radii.Init(FMantleCellStreamPlan::NearTurnCm(View, NearBodyRadiusCm), LevelRadii.Num());
+			const FMantleCellStreamPlan::FPath Here = { View.Location };
+			TArray<int32> Around;
+			FMantleCellStreamPlan::CellsNear(Index, LevelOverhangs, Radii, Here, Around);
+			TSet<int32> Listed(Candidates);
+			for (const TArray<int32>* More : { &AlongLine, &Around })
+			{
+				for (const int32 CellIndex : *More)
+				{
+					bool bAlready = false;
+					Listed.Add(CellIndex, &bAlready);
+					if (!bAlready)
+					{
+						Candidates.Add(CellIndex);
+					}
+				}
+			}
+		}
 	}
 	PartLap(FMantleCellTickReport::PlanNear);
 
@@ -574,7 +670,7 @@ void FMantleCellStreamer::Refresh()
 			continue;
 		}
 		const FMantleCellInfo& Info = Index.Cells[CellIndex];
-		if (Settings.bKeepEveryCell || FMantleCellStreamPlan::IsWanted(Info, Path, Settings))
+		if (Settings.bKeepEveryCell || FMantleCellStreamPlan::IsWanted(Info, Path, Settings) || IsHeldNear(CellIndex))
 		{
 			Pool.Add(FWanted{ CellIndex, RankFor(CellIndex) });
 		}
@@ -599,10 +695,24 @@ void FMantleCellStreamer::Refresh()
 	// Cells the network keeps failing have room of their own (as much again): they hold nothing, and the nearest of them must not keep the cells behind them from being read.
 	int32 Reading = 0;
 	int32 Delayed = 0;
-	for (int32 At = 0; At < Pool.Num() && Reading < Room; ++At)
+	// The near squares lead the pool and are always taken; the rest have what room that leaves.
+	int32 NearTaken = 0;
+	for (int32 At = 0; At < Pool.Num(); ++At)
 	{
+		if (Pool[At].Rank.Near < 2)
+		{
+			++NearTaken;
+			WantList.Add(Pool[At].CellIndex);
+			InList.Add(Pool[At].CellIndex);
+			continue;
+		}
+		const int32 Left = FMath::Max(Room - NearTaken, 0);
+		if (Reading >= Left)
+		{
+			break;
+		}
 		int32& Taken = Loader->IsCellDelayed(Pool[At].CellIndex) ? Delayed : Reading;
-		if (Taken < Room)
+		if (Taken < Left)
 		{
 			++Taken;
 			WantList.Add(Pool[At].CellIndex);
@@ -625,7 +735,15 @@ void FMantleCellStreamer::Refresh()
 			FCell& Cell = Cells.Add(CellIndex);
 			Cell.State = ECellState::Loading;
 			LoadingCells.Add(CellIndex);
+			if (MarksGround() && InfoOf(CellIndex).Solid > 0)
+			{
+				Ground.FindOrAdd(CellIndex);
+			}
 		}
+	}
+	if (MarksGround())
+	{
+		NoteGroundReach(Candidates);
 	}
 	// Loading cells in the order the loader works them.
 	LoadingCells = WantList;
@@ -657,6 +775,7 @@ void FMantleCellStreamer::Refresh()
 		Cell.Rank = RankFor(CellIndex);
 		PendingCells.Add(CellIndex);
 	}
+	SendNearCells();
 	PartLap(FMantleCellTickReport::PlanPending);
 	// A keep-every-cell streamer with nothing left to read or wait for has planned for the last time. Cells that are not coming for now and are all being asked for already
 	// need no new plan either (going through every cell of a big place four times a second for one late file): the next one to arrive asks for it (TakeFinishedCells).
@@ -725,7 +844,12 @@ void FMantleCellStreamer::TakeFinishedCells()
 			// The cell's meshes and materials are asked for now; it is built when they are here.
 			{
 				FMantleCellPartClock Clock(TickReport, FMantleCellTickReport::TakeAcquire);
+				const int64 AskedBefore = CellAssets->GetAssetsAsked();
 				CellAssets->Acquire(CellIndex, Cell.Content.Entities);
+				if (FMantleFrameWork::MarksAll())
+				{
+					TickReport.TakenAsks += FString::Printf(TEXT(" cell %d entities %d asked %lld,"), CellIndex, Cell.Content.Entities.Num(), CellAssets->GetAssetsAsked() - AskedBefore);
+				}
 			}
 			Cell.State = ECellState::Assets;
 			Cell.AssetsAskedAt = FPlatformTime::Seconds();
@@ -774,6 +898,7 @@ void FMantleCellStreamer::TakeAssetCells()
 		Stats.LongestAssetWaitSeconds = FMath::Max(Stats.LongestAssetWaitSeconds, Waited);
 		AssetCells.RemoveSingle(CellIndex);
 		++TickReport.AssetCellsDone;
+		NotePictureReady(CellIndex, Waited);
 		if (!Failed.IsEmpty())
 		{
 			LeaveOutMissing(CellIndex, Cell, Failed);
@@ -841,6 +966,8 @@ void FMantleCellStreamer::LeaveOutMissing(const int32 CellIndex, FCell& Cell, co
 
 void FMantleCellStreamer::ReleaseAssets(const int32 CellIndex)
 {
+	SentNearFront.Remove(CellIndex);
+	SentNearNext.Remove(CellIndex);
 	if (CellAssets.IsValid())
 	{
 		CellAssets->Release(CellIndex);
@@ -1573,6 +1700,10 @@ FString FMantleCellTickReport::ToLogLine() const
 		}
 	}
 	Line += FString::Printf(TEXT("; parts (>= 1 ms): %s"), Parts.IsEmpty() ? TEXT("none") : *Parts);
+	if (!TakenAsks.IsEmpty())
+	{
+		Line += TEXT("; asked by") + TakenAsks;
+	}
 	Line += FString::Printf(TEXT("; now holding %d, ladder %.2f, cells standing %d ready %d waiting for assets %d loading %d going %d, far sets %d"),
 		bHolding ? 1 : 0, Ladder, CellsStanding, CellsReady, CellsAssetWait, CellsLoading, CellsRemoving, FarSets);
 	return Line;
@@ -1682,13 +1813,14 @@ void FMantleCellStreamer::UpdateStats()
 void FMantleCellStreamer::LogSummary(const TCHAR* Why) const
 {
 	UE_LOG(LogMantle, Log,
-		TEXT("MANTLE_CELLS_SUMMARY %s: cells built %lld released %lld standing %d, pieces %lld (over 2 ms %lld, 5 ms %lld, 10 ms %lld, 20 ms %lld), instances %lld, actors taken down %lld, build %.2f s remove %.2f s, longest piece %.2f ms (%s), worst tick %.2f ms, slow ticks %lld, build errors %d; cell assets asked %lld, longest wait %.2f s, timeouts %d, missing %d, entities left out %lld"),
+		TEXT("MANTLE_CELLS_SUMMARY %s: cells built %lld released %lld standing %d, pieces %lld (over 2 ms %lld, 5 ms %lld, 10 ms %lld, 20 ms %lld), instances %lld, actors taken down %lld, build %.2f s remove %.2f s, longest piece %.2f ms (%s), worst tick %.2f ms, slow ticks %lld, build errors %d; cell assets asked %lld, longest wait %.2f s, timeouts %d, missing %d, entities left out %lld; picture cells waited for assets %lld (late %lld), %.1f s in all, %.2f s longest"),
 		Why, Stats.CellsBuiltEver, Stats.CellsReleasedEver, Stats.CellsBuilt, Stats.UnitsBuilt, Stats.PiecesOver2Ms, Stats.PiecesOver5Ms, Stats.PiecesOver10Ms, Stats.PiecesOver20Ms,
 		Stats.InstancesBuilt, Stats.ActorsRemoved, Stats.BuildSeconds, Stats.RemoveSeconds,
 		Stats.LongestUnitSeconds * 1000.0, Stats.LongestUnitEntity.IsEmpty() ? TEXT("-") : *Stats.LongestUnitEntity, Stats.WorstWorkSeconds * 1000.0, Stats.SlowTicks, Stats.BuildErrors,
-		Stats.CellAssetsAsked, Stats.LongestAssetWaitSeconds, Stats.AssetWaitTimeouts, Stats.AssetsMissing, Stats.EntitiesWithoutMesh);
+		Stats.CellAssetsAsked, Stats.LongestAssetWaitSeconds, Stats.AssetWaitTimeouts, Stats.AssetsMissing, Stats.EntitiesWithoutMesh,
+		PicturesReady, PicturesLate, PictureWaitSeconds, LongestPictureWaitSeconds);
 	LogFarSummary(Why);
-	// What the place's meshes still hold in RAM beside their GPU copy (the engine's own count of the buffers that keep CPU access), split by whether the mesh allows CPU access (collision).
+	// What the place's meshes still hold in RAM beside their GPU copy (the engine's own count of the buffers that keep CPU access), split by whether the mesh is solid. A mesh made solid after it was built keeps no CPU copies.
 	{
 		int32 Meshes = 0;
 		int32 CollisionMeshes = 0;
@@ -1703,10 +1835,11 @@ void FMantleCellStreamer::LogSummary(const TCHAR* Why) const
 			}
 			const int64 Bytes = static_cast<int64>(Mesh->GetRenderData()->GetCPUAccessMemoryOverhead());
 			++Meshes;
-			CollisionMeshes += Mesh->bAllowCPUAccess ? 1 : 0;
-			(Mesh->bAllowCPUAccess ? CollisionBytes : PictureBytes) += Bytes;
+			const bool bSolid = FMantlePlaceAssets::CollidesAfterCook(Mesh->GetBodySetup());
+			CollisionMeshes += bSolid ? 1 : 0;
+			(bSolid ? CollisionBytes : PictureBytes) += Bytes;
 		}
-		UE_LOG(LogMantle, Log, TEXT("MANTLE_MESH_CPU_COPIES %s: %d place meshes, %d with CPU access (collision) hold %.0f MB of CPU copies, %d without hold %.0f MB"),
+		UE_LOG(LogMantle, Log, TEXT("MANTLE_MESH_CPU_COPIES %s: %d place meshes, %d solid hold %.0f MB of CPU copies, %d without hold %.0f MB"),
 			Why, Meshes, CollisionMeshes, CollisionBytes / (1024.0 * 1024.0), Meshes - CollisionMeshes, PictureBytes / (1024.0 * 1024.0));
 	}
 	if (Stats.BudgetLooks > 0)
@@ -1777,6 +1910,11 @@ void FMantleCellStreamer::Stop()
 	// Nothing reads the index any more: the loader is going.
 	bIndexReady = false;
 	ExtraViews.Reset();
+	Ground.Reset();
+	if (CellAssets.IsValid())
+	{
+		CellAssets->SetBuildSlice(-1.0);
+	}
 	int32 Destroyed = 0;
 	for (TPair<int32, FCell>& Pair : Cells)
 	{

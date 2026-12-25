@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleCellStreamPlan.h"
+#include "MantleCollisionGate.h"
 
 #include "HAL/PlatformTime.h"
 #include "Misc/AutomationTest.h"
@@ -361,6 +362,90 @@ bool FMantleCellStreamPlanHugeBoundsTest::RunTest(const FString& Parameters)
 		TestTrue(FString::Printf(TEXT("%g: done in %.3f s, under 1"), Far, Took), Took < 1.0);
 		TestTrue(FString::Printf(TEXT("%g: the far-reaching cell and the one at the view are near"), Far), Near.Contains(0) && Near.Contains(1));
 		TestTrue(FString::Printf(TEXT("%g: the other level answers as ever"), Far), Near.Contains(3) && !Near.Contains(4));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleCellStreamPlanNearCoversTheGateTest,
+	"Mantle.Runtime.CellStream.Plan.NearCoversTheGate",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleCellStreamPlanNearCoversTheGateTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCellStreamPlanTestPrivate;
+	const FMantleCellStreamSettings Settings;
+	FRandomStream Random(777);
+	int32 Missed = 0;
+	for (int32 Case = 0; Case < 10000; ++Case)
+	{
+		const FVector Location(Random.FRandRange(-100000.0, 100000.0), Random.FRandRange(-100000.0, 100000.0), 100.0);
+		const double Heading = Random.FRandRange(0.0, 2.0 * UE_DOUBLE_PI);
+		const double Speed = Case % 10 == 0 ? 0.0 : Random.FRandRange(0.0, 10000.0);
+		const double Body = Random.FRandRange(0.0, 800.0);
+		const FVector Direction(FMath::Cos(Heading), FMath::Sin(Heading), 0.0);
+		const FMantleCellView From = View(Location, Direction * Speed);
+		// Where the gate is some moment along the look-ahead, and a square it would ask about there.
+		const double Along = FMath::Min(Speed * 0.1 * Random.RandRange(0, 40), Settings.MaxLookAheadCm);
+		const FVector Point = Location + Direction * Along;
+		const double Radius = FMantleCollisionGate::RadiusCm(Body, Speed);
+		const FVector Offset(Random.FRandRange(-1.0, 1.0), Random.FRandRange(-1.0, 1.0), 0.0);
+		const FVector Corner = Point + Offset.GetSafeNormal() * Radius * 0.99;
+		const FVector Away(Offset.X < 0.0 ? -6400.0 : 6400.0, Offset.Y < 0.0 ? -6400.0 : 6400.0, 0.0);
+		FBox Box(ForceInit);
+		Box += Corner - FVector(0.0, 0.0, 100.0);
+		Box += Corner + Away + FVector(0.0, 0.0, 100.0);
+		const FMantleCellInfo Cell = MakeCell(0, 0, 0, Box.Min, Box.Max, 15000.0);
+		Missed += FMantleCellStreamPlan::NearPartOf(Cell, From, Body, Settings) != FMantleCellStreamPlan::ENearPart::Front ? 1 : 0;
+	}
+	TestEqual(TEXT("every square the gate would ask about along the look-ahead is front"), Missed, 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleCellStreamPlanNearCoversATurnTest,
+	"Mantle.Runtime.CellStream.Plan.NearCoversATurn",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleCellStreamPlanNearCoversATurnTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCellStreamPlanTestPrivate;
+	const FMantleCellStreamSettings Settings;
+	for (const double Speed : { 1200.0, 1800.0, 2600.0 })
+	{
+		for (const double Side : { -1.0, 1.0 })
+		{
+			// Along +x to the corner at the origin (reached at 10 s), then along y.
+			const auto CarAt = [Speed, Side](const double Seconds)
+			{
+				const double Along = Speed * (Seconds - 10.0);
+				return Along <= 0.0 ? View(FVector(Along, 100.0, 100.0), FVector(Speed, 0.0, 0.0))
+					: View(FVector(0.0, 100.0 + Side * Along, 100.0), FVector(0.0, Side * Speed, 0.0));
+			};
+			const double Radius = FMantleCollisionGate::RadiusCm(0.0, Speed);
+			int32 Asked = 0;
+			int32 Late = 0;
+			for (int32 X = -4; X < 4; ++X)
+			{
+				for (int32 Y = -8; Y < 8; ++Y)
+				{
+					const FVector Min(X * 6400.0, Y * 6400.0, 0.0);
+					const FMantleCellInfo Cell = MakeCell(0, X, Y, Min, Min + FVector(6400.0, 6400.0, 500.0), 15000.0);
+					for (int32 Step = 20; Step <= 200; ++Step)
+					{
+						if (FMantleCellStreamPlan::DistanceToCell(Cell, CarAt(Step * 0.1).Location) <= Radius)
+						{
+							++Asked;
+							const FMantleCellStreamPlan::ENearPart Part = FMantleCellStreamPlan::NearPartOf(Cell, CarAt((Step - 20) * 0.1), 0.0, Settings);
+							Late += Part == FMantleCellStreamPlan::ENearPart::Front || Part == FMantleCellStreamPlan::ENearPart::Ball ? 0 : 1;
+							break;
+						}
+					}
+				}
+			}
+			TestTrue(TEXT("the turn passes squares"), Asked > 4);
+			TestEqual(FString::Printf(TEXT("at %.0f cm/s every square is near 2 s before the gate asks"), Speed), Late, 0);
+		}
 	}
 	return true;
 }

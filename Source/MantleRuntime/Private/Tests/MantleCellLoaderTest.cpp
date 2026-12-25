@@ -150,6 +150,8 @@ namespace MantleCellLoaderTestPrivate
 		TMap<FString, int32> RefuseFirst;
 		/** The connection drops these files' first downloads, that many times each. */
 		TMap<FString, int32> DropFirst;
+		/** Ids in the order they were fetched. */
+		TArray<FString> Order;
 
 		virtual void Fetch(const FString& Url, const TSharedRef<FArchive>& Sink, TFunction<void(const FMantleAssetFetchResult&)> OnDone) override
 		{
@@ -157,6 +159,7 @@ namespace MantleCellLoaderTestPrivate
 			Result.bConnected = true;
 			Result.StatusCode = 404;
 			const FString Id = Url.RightChop(7);
+			Order.Add(Id);
 			const FLoaderServed* Served = Source->Assets.Find(Id);
 			if (int32* Left = RefuseFirst.Find(Id); Left && *Left > 0)
 			{
@@ -660,6 +663,80 @@ bool FMantleCellLoaderStreamTest::RunTest(const FString& Parameters)
 		}
 		TestTrue(TEXT("wanted again, it is read"), Dropping->IsCellReady(1));
 		TestEqual(TEXT("and nothing is in flight"), Dropping->GetFetchesInFlight(), 0);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleCellLoaderRaiseTest,
+	"Mantle.Runtime.Place.Cells.LoaderRaisesOnlyWhenAsked",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleCellLoaderRaiseTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCellLoaderTestPrivate;
+
+	for (const bool bRaise : { false, true })
+	{
+		FLoaderFixture Fixture;
+		FMantleAssetStoreSettings StoreSettings;
+		StoreSettings.RootDir = FPaths::AutomationTransientDir() / FString::Printf(TEXT("CellLoaderRaise_%s"), *FGuid::NewGuid().ToString());
+		StoreSettings.bAutoPump = false;
+		StoreSettings.MaxConcurrentDownloads = 1;
+		FMantleCellLoaderSettings Settings;
+		Settings.bAutoPump = false;
+		Settings.bRaiseFiles = bRaise;
+		Settings.Resolver = Fixture.Resolver;
+		Settings.Store = FMantleAssetStore::Create(StoreSettings, Fixture.Fetcher);
+		const TSharedRef<FMantleCellLoader> Loader = FMantleCellLoader::Open(Fixture.Root, Settings, FMantleCellIndexReady::CreateLambda([]() {}));
+		const double Deadline = FPlatformTime::Seconds() + 30.0;
+		while (!Loader->IsIndexReady() && FPlatformTime::Seconds() < Deadline)
+		{
+			Settings.Store->Pump();
+			Loader->Pump();
+			FPlatformProcess::Sleep(0.001f);
+		}
+		if (!TestTrue(TEXT("the index is read"), Loader->IsIndexReady()))
+		{
+			return false;
+		}
+
+		// Another download is already waiting when the cell asks for its file; the store is not pumped until both stand in line.
+		const FString Other = LoaderTestId(0x99);
+		Fixture.Serve(Other, TEXT("cell"), LoaderPack("MCF1", LoaderCellFile(TEXT(""))));
+		FMantleStoredAssetRef OtherRef;
+		OtherRef.Url = TEXT("test://") + Other;
+		OtherRef.Hash = FMantleContentHash::OfBytes(Fixture.Resolver->Assets[Other].Bytes);
+		OtherRef.Bytes = Fixture.Resolver->Assets[Other].Bytes.Num();
+		Fixture.Fetcher->Order.Reset();
+		Settings.Store->Request(OtherRef, EMantleAssetLoad::Bytes, FMantleAssetDone::CreateLambda([](const FMantleAssetResult&) {}));
+		int32 Active = 0;
+		int32 Queued = 0;
+		while (Queued < 1 && FPlatformTime::Seconds() < Deadline)
+		{
+			FPlatformProcess::Sleep(0.001f);
+			Settings.Store->GetDownloadCounts(Active, Queued);
+		}
+		Loader->SetWanted(TArray<int32>{ 1 });
+		while (Queued < 2 && FPlatformTime::Seconds() < Deadline)
+		{
+			Loader->Pump();
+			FPlatformProcess::Sleep(0.001f);
+			Settings.Store->GetDownloadCounts(Active, Queued);
+		}
+		if (!TestEqual(TEXT("both in the line"), Queued, 2))
+		{
+			return false;
+		}
+		while (Fixture.Fetcher->Order.Num() < 2 && FPlatformTime::Seconds() < Deadline)
+		{
+			Settings.Store->Pump();
+			Loader->Pump();
+			FPlatformProcess::Sleep(0.001f);
+		}
+		TestEqual(bRaise ? TEXT("with the setting the cell's file downloads first") : TEXT("without it, in the order asked"),
+			Fixture.Fetcher->Order.Num() > 0 ? Fixture.Fetcher->Order[0] : FString(), bRaise ? LoaderFileB : Other);
+		Settings.Store->WaitUntilIdle(30.0f);
 	}
 	return true;
 }
