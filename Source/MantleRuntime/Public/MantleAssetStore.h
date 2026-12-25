@@ -221,6 +221,12 @@ struct MANTLERUNTIME_API FMantleAssetStoreSettings
 	/** Pump from the core ticker every frame. Tests turn it off and pump by hand. */
 	bool bAutoPump = true;
 
+	/** Tests only: called on a worker just before a verified download is renamed into place, so a test can hold the rename there. */
+	TFunction<void(const FMantleContentHash&)> BeforeRenameForTests;
+
+	/** Tests only: called on a worker after eviction has dropped a file's entry, before it deletes the file. */
+	TFunction<void(const FMantleContentHash&)> BeforeEvictForTests;
+
 	static FMantleAssetStoreSettings FromConfig();
 };
 
@@ -441,8 +447,17 @@ private:
 	const FMantleAssetStoreSettings Settings;
 	const TSharedRef<IMantleAssetFetcher> Fetcher;
 
-	/** Guards everything below it. File renames and deletes of stored files also happen under
-	    it, one file at a time, so a delete can never race a rename of the same hash. */
+	/** Puts From in place under To, replacing what is there. FileLock held, Lock not. */
+	bool RenameIntoPlace(const FMantleContentHash& Hash, const FString& To, const FString& From);
+
+	/**
+	 * The names of files in the store: every rename and delete of a stored file, and every new index entry, happens under it, so a
+	 * delete can never race a rename of the same hash. Workers only: a rename can take over a second on Windows, so the game
+	 * thread never takes it. Always taken before Lock, never while Lock is held.
+	 */
+	FCriticalSection FileLock;
+
+	/** Guards everything below it. Never held across a disk call: the game thread takes it every frame. */
 	mutable FCriticalSection Lock;
 	TMap<FMantleContentHash, FEntry> Index;
 	TMap<FMantleContentHash, TSharedRef<FJob>> Jobs;
