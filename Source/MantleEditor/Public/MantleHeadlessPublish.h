@@ -62,7 +62,7 @@ struct MANTLEEDITOR_API FMantleHeadlessPublish
 	/**
 	 * An actor whose components stay registered through Mantle.PublishAsync: a landscape (its heightfield is read through its
 	 * ULandscapeInfo, which forgets an unregistered component), a landscape edit-layer brush and a Water Body (both drawn into the
-	 * landscape when its carved layers are brought up to date).
+	 * landscape when its carved layers are brought up to date). A Level Instance keeps its own too, or Unreal unloads the level it holds.
 	 */
 	static bool KeepsComponentsRegistered(const AActor* Actor);
 };

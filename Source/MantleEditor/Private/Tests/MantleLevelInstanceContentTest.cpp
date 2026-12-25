@@ -2,6 +2,7 @@
 #include "MantleBrushBake.h"
 #include "MantleCoverage.h"
 #include "MantleExportedEntities.h"
+#include "MantleHeadlessPublish.h"
 #include "MantlePlaceExporter.h"
 #include "MantlePlaceValidator.h"
 #include "MantlePlaceWorldPartition.h"
@@ -30,6 +31,7 @@
 #include "EngineUtils.h"
 #include "HAL/FileManager.h"
 #include "LevelInstance/LevelInstanceActor.h"
+#include "LevelInstance/LevelInstanceSubsystem.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
@@ -450,6 +452,63 @@ bool FMantleLevelInstanceContentTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("and the same crates"), CountInstances(WithPreview), static_cast<int64>(CrateCount));
 		TestEqual(TEXT("and the preview's two copies are counted as left out"), WithPreview.InstancesLeftOut, static_cast<int64>(2));
 	}
+
+	FMantlePlaceWorldPartition::ReleaseLoaded(City.World, Loaded);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleLevelInstancePublishAsyncTest,
+	"Mantle.Editor.LevelInstanceContent.PublishAsyncKeepsItLoaded",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleLevelInstancePublishAsyncTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleLevelInstanceContentTestPrivate;
+
+	FSavedLevel District(*this);
+	const bool bSaved = District.Save(&BuildDistrict);
+	FTestWorld City;
+	ALevelInstance* Placed = City.World ? City.World->SpawnActor<ALevelInstance>() : nullptr;
+	if (!TestTrue(TEXT("the district level saved"), bSaved) || !TestNotNull(TEXT("the Level Instance was placed"), Placed)
+		|| !TestTrue(TEXT("and takes the level"), Placed->SetWorldAsset(District.Asset())))
+	{
+		return false;
+	}
+	FMantlePlaceWorldPartition::FLoadResult Loaded;
+	FMantlePlaceWorldPartition::LoadLevelInstances(City.World, Loaded);
+	const TArray<UInstancedStaticMeshComponent*> Crates = FMantlePlaceExporter::CollectInstanceSources(City.World);
+	ULevelInstanceSubsystem* Subsystem = City.World->GetSubsystem<ULevelInstanceSubsystem>();
+	if (!TestEqual(TEXT("Publish loads it"), Loaded.LevelInstances.Num(), 1) || !TestEqual(TEXT("with its crates"), Crates.Num(), 1)
+		|| !TestNotNull(TEXT("the world has Unreal's Level Instance subsystem"), Subsystem))
+	{
+		return false;
+	}
+	const FMantleExportResult Before = FMantlePlaceExporter::Export(City.World, FMantleExportOptions());
+	TestEqual(TEXT("every crate publishes before"), CountInstances(Before), static_cast<int64>(CrateCount));
+
+	// What Mantle.PublishAsync does before conversion.
+	const TArray<TWeakObjectPtr<AActor>> ToUnregister = FMantleHeadlessPublish::ActorsToUnregister(City.World);
+	TestFalse(TEXT("the Level Instance is not unregistered"), ToUnregister.Contains(TWeakObjectPtr<AActor>(Placed)));
+	for (const TWeakObjectPtr<AActor>& Actor : ToUnregister)
+	{
+		if (Actor.IsValid())
+		{
+			Actor->UnregisterAllComponents();
+		}
+	}
+	TestFalse(TEXT("what is inside it is, like the rest of the level"), Crates[0]->IsRegistered());
+
+	// The editor's next frame, on which Unreal unloads the level of a Level Instance that was unregistered.
+	Subsystem->Tick();
+	if (!TestTrue(TEXT("its level is still loaded for the export"), Placed->IsLoaded()))
+	{
+		return false;
+	}
+	const FMantleExportResult After = FMantlePlaceExporter::Export(City.World, FMantleExportOptions());
+	TestEqual(TEXT("every crate still publishes"), CountInstances(After), static_cast<int64>(CrateCount));
+	TestEqual(TEXT("and none is counted as left out"), After.InstancesLeftOut, static_cast<int64>(0));
+	TestTrue(TEXT("and so does everything else"), CountTypes(After).OrderIndependentCompareEqual(CountTypes(Before)));
 
 	FMantlePlaceWorldPartition::ReleaseLoaded(City.World, Loaded);
 	return true;
