@@ -325,22 +325,6 @@ struct MANTLERUNTIME_API FMantleCellActorCount
 	FString ToLogText() const;
 };
 
-/**
- * Builds a place's scenery cells around the player as they move and takes them down behind them (stage 2 of large places).
- *
- * The place's root (everything not in a cell) stands already. This keeps the cell index and reads the cell files of the cells that are wanted:
- * a cell is wanted when the view, or the path it is travelling (FMantleCellStreamPlan), is within the cell's drawDistance of its bounds. Wanted cells are read
- * (FMantleCellLoader's stream mode), then built a piece at a time within a per-frame time budget, nearest to the path first, solid things before
- * pictures. Each piece is one FMantlePlaceBuilder::Build of one entity (a long list of solid instances is cut into pieces first), so what the physics
- * solver first sees of it is final: static, in place. A built cell is taken down once the view is well past its drawDistance (the hysteresis in FMantleCellStreamSettings).
- *
- * The join and a teleport hold: BeginHold stays on until every cell around the view that wants to be built is, then OnHoldChanged(false), so the
- * owner can keep the player still meanwhile. A jump of the view (more than TeleportDistanceCm in a tick) begins one itself.
- *
- * Game thread. Driven by the engine's core ticker (like FMantlePlaceBuildRunner) unless bAutoTick is off. Log markers: MANTLE_CELLS_*.
- * Scenery only: cells hold StaticMesh and InstancedMesh entities with no parent, tags or script names (contract 5.2), so nothing a script can name is
- * ever missing because its cell is not built.
- */
 /** Ground markers: what is known of one solid square that is not standing yet. */
 struct MANTLERUNTIME_API FMantleGroundWatch
 {
@@ -358,6 +342,22 @@ struct MANTLERUNTIME_API FMantleGroundWatch
 	bool Leave();
 };
 
+/**
+ * Builds a place's scenery cells around the player as they move and takes them down behind them (stage 2 of large places).
+ *
+ * The place's root (everything not in a cell) stands already. This keeps the cell index and reads the cell files of the cells that are wanted:
+ * a cell is wanted when the view, or the path it is travelling (FMantleCellStreamPlan), is within the cell's drawDistance of its bounds. Wanted cells are read
+ * (FMantleCellLoader's stream mode), then built a piece at a time within a per-frame time budget, nearest to the path first, solid things before
+ * pictures. Each piece is one FMantlePlaceBuilder::Build of one entity (a long list of solid instances is cut into pieces first), so what the physics
+ * solver first sees of it is final: static, in place. A built cell is taken down once the view is well past its drawDistance (the hysteresis in FMantleCellStreamSettings).
+ *
+ * The join and a teleport hold: BeginHold stays on until every cell around the view that wants to be built is, then OnHoldChanged(false), so the
+ * owner can keep the player still meanwhile. A jump of the view (more than TeleportDistanceCm in a tick) begins one itself.
+ *
+ * Game thread. Driven by the engine's core ticker (like FMantlePlaceBuildRunner) unless bAutoTick is off. Log markers: MANTLE_CELLS_*.
+ * Scenery only: cells hold StaticMesh and InstancedMesh entities with no parent, tags or script names (contract 5.2), so nothing a script can name is
+ * ever missing because its cell is not built.
+ */
 class MANTLERUNTIME_API FMantleCellStreamer : public TSharedFromThis<FMantleCellStreamer>
 {
 public:
