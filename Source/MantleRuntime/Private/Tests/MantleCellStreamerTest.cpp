@@ -255,6 +255,17 @@ namespace MantleCellStreamerTestPrivate
 		double LastSlice = -1.0;
 		double LargestSlice = 0.0;
 
+		/** The near lists as last told, and how often. */
+		TArray<int32> NearFront;
+		TArray<int32> NearNext;
+		int32 NearCalls = 0;
+		virtual void SetNearCells(TConstArrayView<int32> Front, TConstArrayView<int32> Next) override
+		{
+			NearFront = TArray<int32>(Front);
+			NearNext = TArray<int32>(Next);
+			++NearCalls;
+		}
+
 		int32 EntitiesAsked = 0;
 
 		/** #189: how near full texture detail reaches, as the live budget last said (FMantlePlaceAssets::SetTextureDetailReach). */
@@ -3374,3 +3385,98 @@ bool FMantleGroundWatchTest::RunTest(const FString& Parameters)
 }
 
 #endif // WITH_DEV_AUTOMATION_TESTS
+
+// ---- Near squares -------------------------------------------------------------------------------------
+
+namespace MantleCellStreamerTestPrivate
+{
+	/** A collision streamer standing at x = 150 m, 22 m past cell 1, whose own reach is 10 m; its assets never come, so its cells stay waiting for them. */
+	void StartNear(FFixture& Fixture, const EMantleCellEntities Entities, const int32 ReadAhead)
+	{
+		Fixture.View = FVector(15000.0, 100.0, 100.0);
+		Fixture.CellAssets = MakeShared<FFakeCellAssets>();
+		Fixture.CellAssets->bReady = false;
+		FMantleCellStreamSettings Settings = SteadySettings();
+		Settings.Entities = Entities;
+		Settings.MaxReachCm = 1000.0;
+		Settings.MaxCellsReadAhead = ReadAhead;
+		Fixture.StartStreamer(Settings);
+	}
+
+	void TickFor(FFixture& Fixture, const int32 Ticks)
+	{
+		for (int32 Tick = 0; Tick < Ticks; ++Tick)
+		{
+			Fixture.Tick();
+		}
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleCellStreamerNearBeatsReadAheadTest,
+	"Mantle.Runtime.CellStream.Streamer.NearBeatsReadAhead",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleCellStreamerNearBeatsReadAheadTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCellStreamerTestPrivate;
+	FFixture Fixture;
+	// No room to read ahead at all: the squares around the player are read all the same.
+	StartNear(Fixture, EMantleCellEntities::CollisionOnly, 0);
+	TickFor(Fixture, 300);
+	TestTrue(TEXT("the player's square is read"), Fixture.CellAssets->Held.Contains(2));
+	TestTrue(TEXT("and the one 22 m behind"), Fixture.CellAssets->Held.Contains(1));
+	TestFalse(TEXT("one 86 m away is not"), Fixture.CellAssets->Held.Contains(0));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleCellStreamerNearIsWantedAndKeptTest,
+	"Mantle.Runtime.CellStream.Streamer.NearIsWantedAndKept",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleCellStreamerNearIsWantedAndKeptTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCellStreamerTestPrivate;
+	FFixture Fixture;
+	StartNear(Fixture, EMantleCellEntities::CollisionOnly, 8);
+	TickFor(Fixture, 300);
+	TestTrue(TEXT("a square outside its reach is read"), Fixture.CellAssets->Held.Contains(1));
+	// 42 m past it: beyond where it would be let go (35 m), inside the 50 m a turn can reach.
+	Fixture.View.X = 17000.0;
+	TickFor(Fixture, 100);
+	TestTrue(TEXT("and not let go"), Fixture.CellAssets->Held.Contains(1));
+	Fixture.View.X = 21000.0;
+	TickFor(Fixture, 100);
+	TestFalse(TEXT("82 m past it, it goes"), Fixture.CellAssets->Held.Contains(1));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleCellStreamerNearIsToldOnceTest,
+	"Mantle.Runtime.CellStream.Streamer.NearIsToldOnce",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleCellStreamerNearIsToldOnceTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCellStreamerTestPrivate;
+	FFixture Fixture;
+	StartNear(Fixture, EMantleCellEntities::CollisionOnly, 8);
+	TickFor(Fixture, 300);
+	TestTrue(TEXT("the player's square is told as front or next"), Fixture.CellAssets->NearFront.Contains(2) || Fixture.CellAssets->NearNext.Contains(2));
+	const int32 Calls = Fixture.CellAssets->NearCalls;
+	TickFor(Fixture, 100);
+	TestEqual(TEXT("nothing changed: nothing more is told"), Fixture.CellAssets->NearCalls, Calls);
+	// Gone and back: every square is let go and asked for again, and told again.
+	Fixture.View.X = 70000.0;
+	TickFor(Fixture, 300);
+	Fixture.View.X = 15000.0;
+	TickFor(Fixture, 300);
+	TestTrue(TEXT("told again after being let go"), Fixture.CellAssets->NearFront.Contains(2) || Fixture.CellAssets->NearNext.Contains(2));
+
+	FFixture Pictures;
+	StartNear(Pictures, EMantleCellEntities::All, 8);
+	TickFor(Pictures, 200);
+	TestEqual(TEXT("a streamer that is not the collision one tells nothing"), Pictures.CellAssets->NearCalls, 0);
+	return true;
+}

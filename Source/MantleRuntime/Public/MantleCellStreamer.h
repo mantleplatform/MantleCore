@@ -425,6 +425,8 @@ public:
 
 	void SetHoldChangedCallback(FHoldChanged InCallback) { HoldChanged = MoveTemp(InCallback); }
 
+	/** The squares near a driving player (FMantleCellStreamPlan::NearPartOf): a player's collision streamer only, and only cells with solid things that can be read. */
+	bool HasNearSquares() const { return Settings.Entities == EMantleCellEntities::CollisionOnly && !Settings.bKeepEveryCell; }
 	/** Ground markers: how far the player's own body reaches from the view (cm), as the gate counts it. Without it, 0. */
 	void SetBodyRadiusProvider(TFunction<double()> InProvider) { BodyRadiusProvider = MoveTemp(InProvider); }
 
@@ -680,6 +682,9 @@ private:
 	/** A picture square's assets arrived. */
 	void NotePictureReady(int32 CellIndex, double WaitedSeconds);
 	TFunction<double()> BodyRadiusProvider;
+	/** What SendNearCells sent last. A cell let go leaves them, so asking for it again is told again. */
+	TArray<int32> SentNearFront;
+	TArray<int32> SentNearNext;
 	TMap<int32, FMantleGroundWatch> Ground;
 	int64 PicturesReady = 0;
 	int64 PicturesLate = 0;
@@ -693,6 +698,11 @@ private:
 	void LeaveOutMissing(int32 CellIndex, FCell& Cell, const TArray<FString>& Missing);
 	/** Gives the cell's assets back. */
 	void ReleaseAssets(int32 CellIndex);
+	FMantleCellStreamPlan::ENearPart NearPartOf(int32 CellIndex) const;
+	/** Ahead of the car or around it: wanted outside its draw distance too, and never let go. */
+	bool IsHeldNear(int32 CellIndex) const;
+	/** Tells the cell assets which squares' models go first, when that differs from what they were told. */
+	void SendNearCells();
 	void RunWork(double BudgetSeconds);
 	bool RemoveSome(double Deadline);
 	bool BuildOne();

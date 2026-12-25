@@ -438,7 +438,57 @@ FMantleCellStreamPlan::FRank FMantleCellStreamer::RankFor(const int32 CellIndex)
 			Best = Other;
 		}
 	}
+	const FMantleCellStreamPlan::ENearPart Part = NearPartOf(CellIndex);
+	Best.Near = Part == FMantleCellStreamPlan::ENearPart::Front ? 0 : Part == FMantleCellStreamPlan::ENearPart::None ? 2 : 1;
 	return Best;
+}
+
+FMantleCellStreamPlan::ENearPart FMantleCellStreamer::NearPartOf(const int32 CellIndex) const
+{
+	if (!HasNearSquares() || InfoOf(CellIndex).Solid <= 0 || Loader->IsCellFailed(CellIndex))
+	{
+		return FMantleCellStreamPlan::ENearPart::None;
+	}
+	return FMantleCellStreamPlan::NearPartOf(InfoOf(CellIndex), View, BodyRadiusProvider ? BodyRadiusProvider() : 0.0, Settings);
+}
+
+bool FMantleCellStreamer::IsHeldNear(const int32 CellIndex) const
+{
+	const FMantleCellStreamPlan::ENearPart Part = NearPartOf(CellIndex);
+	return Part == FMantleCellStreamPlan::ENearPart::Front || Part == FMantleCellStreamPlan::ENearPart::Ball;
+}
+
+void FMantleCellStreamer::SendNearCells()
+{
+	if (!HasNearSquares() || !CellAssets.IsValid())
+	{
+		return;
+	}
+	TArray<int32> Waiting = AssetCells;
+	Waiting.Sort([this](const int32 A, const int32 B)
+	{
+		return FMantleCellStreamPlan::BuildsBefore(Cells.FindChecked(A).Rank, Cells.FindChecked(B).Rank);
+	});
+	TArray<int32> Front;
+	TArray<int32> Next;
+	for (const int32 CellIndex : Waiting)
+	{
+		const uint8 Near = Cells.FindChecked(CellIndex).Rank.Near;
+		if (Near == 0)
+		{
+			Front.Add(CellIndex);
+		}
+		else if (Near == 1)
+		{
+			Next.Add(CellIndex);
+		}
+	}
+	if (Front != SentNearFront || Next != SentNearNext)
+	{
+		CellAssets->SetNearCells(Front, Next);
+		SentNearFront = MoveTemp(Front);
+		SentNearNext = MoveTemp(Next);
+	}
 }
 
 double FMantleCellStreamer::FastestViewSpeed() const
@@ -496,7 +546,7 @@ void FMantleCellStreamer::Refresh()
 			for (const int32 CellIndex : Waiting)
 			{
 				FCell& Cell = Cells.FindChecked(CellIndex);
-				if (!Settings.bKeepEveryCell && FMantleCellStreamPlan::IsReleased(InfoOf(CellIndex), Path, Settings))
+				if (!Settings.bKeepEveryCell && FMantleCellStreamPlan::IsReleased(InfoOf(CellIndex), Path, Settings) && !IsHeldNear(CellIndex))
 				{
 					LoadingCells.RemoveSingle(CellIndex);
 					AssetCells.RemoveSingle(CellIndex);
@@ -526,7 +576,7 @@ void FMantleCellStreamer::Refresh()
 		int32 StandingQueued = 0;
 		for (const int32 CellIndex : Standing)
 		{
-			if (FMantleCellStreamPlan::IsReleased(InfoOf(CellIndex), Path, Settings))
+			if (FMantleCellStreamPlan::IsReleased(InfoOf(CellIndex), Path, Settings) && !IsHeldNear(CellIndex))
 			{
 				if (StandingQueued > 0 && FPlatformTime::Seconds() - StandingStart >= StandingBudget)
 				{
@@ -563,6 +613,41 @@ void FMantleCellStreamer::Refresh()
 	else
 	{
 		FMantleCellStreamPlan::CellsNear(Index, LevelOverhangs, LevelRadii, Path, Candidates);
+		if (HasNearSquares())
+		{
+			// The near squares too, whatever their draw distance: along the line the car is on, and around it.
+			const double Radius = FMantleCellStreamPlan::NearRadiusCm(View, BodyRadiusProvider ? BodyRadiusProvider() : 0.0);
+			const double Speed = View.Velocity.Size();
+			const double Length = FMath::Min(Speed * Settings.LookAheadSeconds, Settings.MaxLookAheadCm);
+			const FVector Direction = Speed > UE_DOUBLE_SMALL_NUMBER ? View.Velocity / Speed : FVector::ZeroVector;
+			const int32 Steps = FMath::Max(FMath::CeilToInt32(Length / Radius), 1);
+			FMantleCellStreamPlan::FPath Line;
+			for (int32 Step = 0; Step <= Steps; ++Step)
+			{
+				Line.Add(View.Location + Direction * (Length * Step / Steps));
+			}
+			TArray<double> Radii;
+			Radii.Init(1.2 * Radius, LevelRadii.Num());
+			TArray<int32> AlongLine;
+			FMantleCellStreamPlan::CellsNear(Index, LevelOverhangs, Radii, Line, AlongLine);
+			Radii.Init(FMantleCellStreamPlan::NearTurnCm(View, BodyRadiusProvider ? BodyRadiusProvider() : 0.0), LevelRadii.Num());
+			const FMantleCellStreamPlan::FPath Here = { View.Location };
+			TArray<int32> Around;
+			FMantleCellStreamPlan::CellsNear(Index, LevelOverhangs, Radii, Here, Around);
+			TSet<int32> Listed(Candidates);
+			for (const TArray<int32>* More : { &AlongLine, &Around })
+			{
+				for (const int32 CellIndex : *More)
+				{
+					bool bAlready = false;
+					Listed.Add(CellIndex, &bAlready);
+					if (!bAlready)
+					{
+						Candidates.Add(CellIndex);
+					}
+				}
+			}
+		}
 	}
 	PartLap(FMantleCellTickReport::PlanNear);
 
@@ -580,7 +665,7 @@ void FMantleCellStreamer::Refresh()
 			continue;
 		}
 		const FMantleCellInfo& Info = Index.Cells[CellIndex];
-		if (Settings.bKeepEveryCell || FMantleCellStreamPlan::IsWanted(Info, Path, Settings))
+		if (Settings.bKeepEveryCell || FMantleCellStreamPlan::IsWanted(Info, Path, Settings) || IsHeldNear(CellIndex))
 		{
 			Pool.Add(FWanted{ CellIndex, RankFor(CellIndex) });
 		}
@@ -605,10 +690,24 @@ void FMantleCellStreamer::Refresh()
 	// Cells the network keeps failing have room of their own (as much again): they hold nothing, and the nearest of them must not keep the cells behind them from being read.
 	int32 Reading = 0;
 	int32 Delayed = 0;
-	for (int32 At = 0; At < Pool.Num() && Reading < Room; ++At)
+	// The near squares lead the pool and are always taken; the rest have what room that leaves.
+	int32 NearTaken = 0;
+	for (int32 At = 0; At < Pool.Num(); ++At)
 	{
+		if (Pool[At].Rank.Near < 2)
+		{
+			++NearTaken;
+			WantList.Add(Pool[At].CellIndex);
+			InList.Add(Pool[At].CellIndex);
+			continue;
+		}
+		const int32 Left = FMath::Max(Room - NearTaken, 0);
+		if (Reading >= Left)
+		{
+			break;
+		}
 		int32& Taken = Loader->IsCellDelayed(Pool[At].CellIndex) ? Delayed : Reading;
-		if (Taken < Room)
+		if (Taken < Left)
 		{
 			++Taken;
 			WantList.Add(Pool[At].CellIndex);
@@ -671,6 +770,7 @@ void FMantleCellStreamer::Refresh()
 		Cell.Rank = RankFor(CellIndex);
 		PendingCells.Add(CellIndex);
 	}
+	SendNearCells();
 	PartLap(FMantleCellTickReport::PlanPending);
 	// A keep-every-cell streamer with nothing left to read or wait for has planned for the last time. Cells that are not coming for now and are all being asked for already
 	// need no new plan either (going through every cell of a big place four times a second for one late file): the next one to arrive asks for it (TakeFinishedCells).
@@ -856,6 +956,8 @@ void FMantleCellStreamer::LeaveOutMissing(const int32 CellIndex, FCell& Cell, co
 
 void FMantleCellStreamer::ReleaseAssets(const int32 CellIndex)
 {
+	SentNearFront.Remove(CellIndex);
+	SentNearNext.Remove(CellIndex);
 	if (CellAssets.IsValid())
 	{
 		CellAssets->Release(CellIndex);
