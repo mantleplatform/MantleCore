@@ -753,6 +753,8 @@ bool FMantleStaticMeshPrepareTest::RunTest(const FString& Parameters)
 
 	// The box (8 corners, 6 + 6 triangles in two sections, slots "A" and "B") described on a worker thread, not the game thread.
 	const FMantleStaticMeshData Box = MakeTwoSlotBox();
+	FMantleStaticMeshBuildParams Params;
+	Params.bInitRenderResources = false;
 	FMantlePreparedStaticMesh Prepared;
 	bool bPrepared = false;
 	bool bOnGameThread = true;
@@ -760,19 +762,19 @@ bool FMantleStaticMeshPrepareTest::RunTest(const FString& Parameters)
 	Async(EAsyncExecution::Thread, [&]()
 	{
 		bOnGameThread = IsInGameThread();
-		bPrepared = FMantleRuntimeStaticMeshBuilder::Prepare(Box, true, Prepared, nullptr);
+		bPrepared = FMantleRuntimeStaticMeshBuilder::Prepare(Box, Params, Prepared, nullptr);
 	}).Wait();
 	TestFalse(TEXT("it ran off the game thread"), bOnGameThread);
 	if (!TestTrue(TEXT("a good mesh prepares"), bPrepared))
 	{
 		return false;
 	}
-	TestEqual(TEXT("one LOD (no screen sizes to switch at)"), Prepared.Descriptions.Num(), 1);
+	TestEqual(TEXT("one LOD (no screen sizes to switch at)"), Prepared.RenderData->LODResources.Num(), 1);
 	TestEqual(TEXT("two slots"), Prepared.Slots.SlotNames.Num(), 2);
 	TestEqual(TEXT("slot 0 is A"), Prepared.Slots.SlotNames[0], FName(TEXT("A")));
 	TestEqual(TEXT("slot 1 is B"), Prepared.Slots.SlotNames[1], FName(TEXT("B")));
 	TestEqual(TEXT("12 triangles"), Prepared.Triangles, 12);
-	TestEqual(TEXT("the description holds 12 triangles"), Prepared.Descriptions[0].Triangles().Num(), 12);
+	TestEqual(TEXT("the drawing data holds 12 triangles"), Prepared.RenderData->LODResources[0].IndexBuffer.GetNumIndices(), 36);
 	TestEqual(TEXT("none dropped"), Prepared.Dropped, 0);
 	TestEqual(TEXT("the file authored one UV channel"), Prepared.AuthoredChannels, TArray<int32>({ 1 }));
 	// A section starts at its first index in the built index buffer: A at 0, B after A's 6 triangles (18 indices).
@@ -784,11 +786,19 @@ bool FMantleStaticMeshPrepareTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("B at index 18"), ByFirst.FindRef(18), 1);
 	}
 
-	// The engine's fast build reads every channel, so each is filled from channel 0.
-	FStaticMeshAttributes Attributes(Prepared.Descriptions[0]);
+	// The description Prepare fills from has every UV channel filled from channel 0, as the engine's fast build needs it.
+	TArray<FMeshDescription> Descriptions;
+	FMantleStaticMeshSlots Slots;
+	TArray<int32> Channels;
+	int32 Dropped = 0;
+	if (!TestTrue(TEXT("the box is described"), FMantleRuntimeStaticMeshBuilder::Describe(Box, true, Descriptions, Slots, Channels, Dropped, nullptr)))
+	{
+		return false;
+	}
+	FStaticMeshAttributes Attributes(Descriptions[0]);
 	const auto UVs = Attributes.GetVertexInstanceUVs();
 	TestEqual(TEXT("filled to every channel"), UVs.GetNumChannels(), static_cast<int32>(MAX_STATIC_TEXCOORDS));
-	for (const FVertexInstanceID Instance : Prepared.Descriptions[0].VertexInstances().GetElementIDs())
+	for (const FVertexInstanceID Instance : Descriptions[0].VertexInstances().GetElementIDs())
 	{
 		for (int32 Channel = 1; Channel < MAX_STATIC_TEXCOORDS; ++Channel)
 		{
@@ -800,14 +810,10 @@ bool FMantleStaticMeshPrepareTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	// The decode counts what it holds: 150 bytes a vertex instance, 100 a triangle (12 triangles = 1,200 bytes).
-	const int64 Instances = Prepared.Descriptions[0].VertexInstances().GetArraySize();
-	TestTrue(TEXT("at least one instance per corner"), Instances >= 8);
-	TestEqual(TEXT("its bytes"), Prepared.GetAllocatedBytes(), Instances * 150 + 12 * 100);
+	// The decode counts what it holds: 8 vertices of 28 bytes (position 12, tangents 8, one UV 4, color 4), and one to four index buffers of 36 16-bit indices.
+	TestTrue(TEXT("its bytes"), Prepared.GetAllocatedBytes() >= 8 * 28 + 72 && Prepared.GetAllocatedBytes() <= 8 * 28 + 4 * 72);
 
 	// The two halves make the mesh Build makes.
-	FMantleStaticMeshBuildParams Params;
-	Params.bInitRenderResources = false;
 	TStrongObjectPtr<UStaticMesh> FromHalves(FMantleRuntimeStaticMeshBuilder::BuildPrepared(Box, MoveTemp(Prepared), Params));
 	TStrongObjectPtr<UStaticMesh> Whole(FMantleRuntimeStaticMeshBuilder::Build(Box, Params));
 	if (TestNotNull(TEXT("BuildPrepared builds"), FromHalves.Get()) && TestNotNull(TEXT("Build builds"), Whole.Get()))
@@ -823,7 +829,7 @@ bool FMantleStaticMeshPrepareTest::RunTest(const FString& Parameters)
 	FMantlePreparedStaticMesh Refused;
 	FString Error;
 	AddExpectedError(TEXT("MANTLE_STATICMESH FAIL"), EAutomationExpectedErrorFlags::Contains, 0);
-	TestFalse(TEXT("a bad mesh is refused"), FMantleRuntimeStaticMeshBuilder::Prepare(Bad, true, Refused, &Error));
+	TestFalse(TEXT("a bad mesh is refused"), FMantleRuntimeStaticMeshBuilder::Prepare(Bad, Params, Refused, &Error));
 	TestTrue(TEXT("with the reason"), Error.Contains(TEXT("inconsistent")));
 	return true;
 }

@@ -5,6 +5,7 @@
 #include "DistanceFieldAtlas.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/StaticMesh.h"
+#include "HAL/IConsoleManager.h"
 #include "MantleAssetStore.h"
 #include "MantleDistanceFieldSource.h"
 #include "MantleMeshCollisionSource.h"
@@ -48,82 +49,162 @@ namespace MantleRuntimeStaticMeshBuilderPrivate
 		return nullptr;
 	}
 
-	/**
-	 * Cuts Buffer to its first Channels texture coordinate channels. UStaticMesh::BuildFromMeshDescription fills
-	 * the buffer through MakeConstMeshBuildVertexView, which always hands it MAX_STATIC_TEXCOORDS (8) channels
-	 * whatever the mesh description has (UE 5.8), so every fast-built LOD would carry eight UVs a vertex, on the
-	 * CPU and the GPU. Tangents are kept byte for byte and each kept UV as stored (a half-precision UV reads
-	 * back and writes again unchanged). Before InitResources only: the buffer's CPU data is replaced.
-	 *
-	 * bNeedsCPUAccess is the buffer's own flag from here on: the engine's fast build always sets it, and a buffer that has it keeps its CPU copy after the GPU upload
-	 * (FResourceArrayInterface::GetAllowCPUAccess), so a picture-only mesh would hold every vertex twice. A buffer that already has the flag asked for and no channel to cut is left alone.
-	 */
-	void TrimTexCoordChannels(FStaticMeshVertexBuffer& Buffer, const int32 Channels, const bool bNeedsCPUAccess)
+	/** One of the engine's switches for the extra index buffers (StaticMesh.cpp's own console variables, which only their names reach). */
+	bool IndexBufferSwitch(const TCHAR* Name)
 	{
-		const uint32 NumVertices = Buffer.GetNumVertices();
-		const uint32 Keep = FMath::Min(Buffer.GetNumTexCoords(), static_cast<uint32>(FMath::Max(1, Channels)));
-		if (NumVertices == 0 || Buffer.GetNumTexCoords() == 0 || !Buffer.GetTangentData() || !Buffer.GetTexCoordData()
-			|| (Buffer.GetNumTexCoords() <= Keep && Buffer.GetAllowCPUAccess() == bNeedsCPUAccess))
+		const TConsoleVariableData<int32>* Variable = IConsoleManager::Get().FindTConsoleVariableDataInt(Name);
+		return Variable && Variable->GetValueOnAnyThread() != 0;
+	}
+
+	/**
+	 * One LOD's buffers and sections from its description: UStaticMesh::BuildFromMeshDescription's arrays (UE 5.8 StaticMesh.cpp), byte for byte
+	 * (Mantle.Runtime.StaticMesh.FillMatchesEngine compares them), made without a UStaticMesh so that a worker can make them, and made once in their final shape: the engine
+	 * always writes eight UV channels and CPU copies, which then had to be cut down on the game thread.
+	 */
+	void FillLOD(const FMeshDescription& Description, const TConstArrayView<FName> SlotNames, const int32 AuthoredChannels, const FMantleRenderFill& Fill,
+		FStaticMeshLODResources& LOD)
+	{
+		const FStaticMeshConstAttributes Attributes(Description);
+		const int32 NumInstances = Description.VertexInstances().GetArraySize();
+		const int32 NumTriangles = Description.Triangles().Num();
+		LOD.IndexBuffer.TrySetAllowCPUAccess(Fill.bIndexCPUAccess);
+		LOD.VertexBuffers.StaticMeshVertexBuffer.SetUseFullPrecisionUVs(Fill.bFullPrecisionUVs);
+		if (NumInstances == 0 || NumTriangles == 0)
 		{
 			return;
 		}
-		TArray<uint8> Tangents;
-		Tangents.Append(static_cast<const uint8*>(Buffer.GetTangentData()), Buffer.GetTangentSize());
-		TArray<FVector2f> UVs;
-		UVs.SetNumUninitialized(static_cast<int32>(NumVertices * Keep));
-		for (uint32 Vertex = 0; Vertex < NumVertices; ++Vertex)
+
+		const TVertexAttributesConstRef<FVector3f> VertexPositions = Attributes.GetVertexPositions();
+		const TVertexInstanceAttributesConstRef<FVector3f> Normals = Attributes.GetVertexInstanceNormals();
+		const TVertexInstanceAttributesConstRef<FVector3f> Tangents = Attributes.GetVertexInstanceTangents();
+		const TVertexInstanceAttributesConstRef<float> BinormalSigns = Attributes.GetVertexInstanceBinormalSigns();
+		const TVertexInstanceAttributesConstRef<FVector4f> VertexColors = Attributes.GetVertexInstanceColors();
+		const TVertexInstanceAttributesConstRef<FVector2f> UVs = Attributes.GetVertexInstanceUVs();
+
+		TArray<FVector3f> Positions;
+		Positions.SetNumZeroed(NumInstances);
+		TArray<FColor> Colors;
+		Colors.Init(FColor::White, NumInstances);
+		bool bHasVertexColors = false;
+
+		FStaticMeshVertexBuffer& Buffer = LOD.VertexBuffers.StaticMeshVertexBuffer;
+		const int32 Channels = FMath::Clamp(AuthoredChannels, 1, static_cast<int32>(MAX_STATIC_TEXCOORDS));
+		const int32 DescribedChannels = UVs.GetNumChannels();
+		Buffer.Init(NumInstances, Channels, Fill.bVertexCPUCopies);
+
+		for (const FVertexInstanceID Instance : Description.VertexInstances().GetElementIDs())
 		{
-			for (uint32 Channel = 0; Channel < Keep; ++Channel)
+			const int32 Vertex = Instance.GetValue();
+			Positions[Vertex] = VertexPositions[Description.GetVertexInstanceVertex(Instance)];
+			const FVector3f Tangent = Tangents[Instance];
+			const FVector3f Normal = Normals[Instance];
+			Buffer.SetVertexTangents(Vertex, Tangent, FVector3f::CrossProduct(Normal, Tangent).GetSafeNormal() * BinormalSigns[Instance], Normal);
+			for (int32 Channel = 0; Channel < Channels; ++Channel)
 			{
-				UVs[static_cast<int32>(Vertex * Keep + Channel)] = Buffer.GetVertexUV(Vertex, Channel);
+				Buffer.SetVertexUV(Vertex, Channel, Channel < DescribedChannels ? UVs.Get(Instance, Channel) : FVector2f::ZeroVector, false);
+			}
+			if (VertexColors.IsValid())
+			{
+				const FLinearColor Color(VertexColors[Instance]);
+				if (Color != FLinearColor::White)
+				{
+					bHasVertexColors = true;
+					Colors[Vertex] = Color.ToFColor(true);
+				}
 			}
 		}
 
-		const bool bFullPrecisionUVs = Buffer.GetUseFullPrecisionUVs();
-		const bool bHighPrecisionTangents = Buffer.GetUseHighPrecisionTangentBasis();
-		Buffer.CleanUp();
-		Buffer.SetUseFullPrecisionUVs(bFullPrecisionUVs);
-		Buffer.SetUseHighPrecisionTangentBasis(bHighPrecisionTangents);
-		Buffer.Init(NumVertices, Keep, bNeedsCPUAccess);
-		FMemory::Memcpy(Buffer.GetTangentData(), Tangents.GetData(), Tangents.Num());
-		for (uint32 Vertex = 0; Vertex < NumVertices; ++Vertex)
+		LOD.VertexBuffers.PositionVertexBuffer.Init(Positions, Fill.bVertexCPUCopies);
+		const FColor White = FColor::White;
+		LOD.VertexBuffers.ColorVertexBuffer.InitFromColorArray(bHasVertexColors ? Colors.GetData() : &White, NumInstances,
+			bHasVertexColors ? static_cast<uint32>(sizeof(FColor)) : 0u, Fill.bVertexCPUCopies);
+
+		const TPolygonGroupAttributesConstRef<FName> GroupSlotNames = Attributes.GetPolygonGroupMaterialSlotNames();
+		TArray<uint32> Indices;
+		Indices.SetNumZeroed(NumTriangles * 3);
+		int32 Next = 0;
+		EIndexBufferStride::Type Stride = EIndexBufferStride::Force16Bit;
+		for (const FPolygonGroupID Group : Description.PolygonGroups().GetElementIDs())
 		{
-			for (uint32 Channel = 0; Channel < Keep; ++Channel)
+			// No section for an empty group.
+			if (Description.GetNumPolygonGroupPolygons(Group) == 0)
 			{
-				Buffer.SetVertexUV(Vertex, Channel, UVs[static_cast<int32>(Vertex * Keep + Channel)]);
+				continue;
+			}
+			FStaticMeshSection& Section = LOD.Sections.AddDefaulted_GetRef();
+			Section.FirstIndex = Next;
+			uint32 MinVertex = TNumericLimits<uint32>::Max();
+			uint32 MaxVertex = 0;
+			int32 Triangles = 0;
+			for (const FTriangleID Triangle : Description.GetPolygonGroupTriangles(Group))
+			{
+				for (const FVertexInstanceID Corner : Description.GetTriangleVertexInstances(Triangle))
+				{
+					const uint32 Index = static_cast<uint32>(Corner.GetValue());
+					MinVertex = FMath::Min(MinVertex, Index);
+					MaxVertex = FMath::Max(MaxVertex, Index);
+					Indices[Next++] = Index;
+				}
+				++Triangles;
+			}
+			Section.NumTriangles = Triangles;
+			Section.MinVertexIndex = MinVertex;
+			Section.MaxVertexIndex = MaxVertex;
+			Section.MaterialIndex = SlotNames.IndexOfByKey(GroupSlotNames[Group]);
+			Section.bEnableCollision = true;
+			Section.bCastShadow = true;
+			if (MaxVertex > TNumericLimits<uint16>::Max())
+			{
+				Stride = EIndexBufferStride::Force32Bit;
+			}
+		}
+		check(Next == Indices.Num());
+
+		LOD.IndexBuffer.SetIndices(Indices, Stride);
+		LOD.bHasColorVertexData = true;
+
+		const bool bDepthOnly = IndexBufferSwitch(TEXT("r.SupportDepthOnlyIndexBuffers"));
+		TArray<uint32> DepthOnly(Indices);
+		if (bDepthOnly)
+		{
+			// Every vertex instance of a vertex draws as its first one.
+			for (uint32& Index : DepthOnly)
+			{
+				Index = Description.GetVertexVertexInstanceIDs(Description.GetVertexInstanceVertex(FVertexInstanceID(Index)))[0].GetValue();
+			}
+			LOD.bHasDepthOnlyIndices = true;
+			LOD.DepthOnlyIndexBuffer.SetIndices(DepthOnly, Stride);
+			LOD.DepthOnlyNumTriangles = DepthOnly.Num() / 3;
+		}
+
+		if (IndexBufferSwitch(TEXT("r.SupportReversedIndexBuffers")))
+		{
+			const auto Reverse = [](TArray<uint32>& Reversed)
+			{
+				for (int32 First = 0; First < Reversed.Num(); First += 3)
+				{
+					Swap(Reversed[First], Reversed[First + 2]);
+				}
+			};
+			LOD.AdditionalIndexBuffers = new FAdditionalStaticMeshIndexBuffers();
+			LOD.bHasReversedIndices = true;
+			TArray<uint32> Reversed(Indices);
+			Reverse(Reversed);
+			LOD.AdditionalIndexBuffers->ReversedIndexBuffer.SetIndices(Reversed, Stride);
+			if (bDepthOnly)
+			{
+				Reverse(DepthOnly);
+				LOD.bHasReversedDepthOnlyIndices = true;
+				LOD.AdditionalIndexBuffers->ReversedDepthOnlyIndexBuffer.SetIndices(DepthOnly, Stride);
 			}
 		}
 	}
 
-	/**
-	 * Gives the LOD's position and colour buffers the same CPU-access flag as TrimTexCoordChannels gives the tangent and UV buffer: the engine's fast build makes them with the
-	 * default (a copy kept after the GPU upload), which a mesh drawn but never collided with does not need. The data is copied out, the buffer made again without the flag, and
-	 * copied back (the engine has no public setter for the flag). A buffer that already has it is left alone. Before InitResources only.
-	 */
-	void SetPositionAndColorCPUAccess(FStaticMeshVertexBuffers& Buffers, const bool bNeedsCPUAccess)
+	/** Whether the built mesh allows CPU access: asked for, or its collision cooks from its triangles (simple shapes that answer complex queries too need none). */
+	bool MeshCPUAccess(const FMantleStaticMeshData& Mesh, const FMantleStaticMeshBuildParams& Params)
 	{
-		FPositionVertexBuffer& Positions = Buffers.PositionVertexBuffer;
-		if (Positions.GetNumVertices() > 0 && Positions.GetAllowCPUAccess() != bNeedsCPUAccess)
-		{
-			TArray<FVector3f> Copy;
-			Copy.SetNumUninitialized(static_cast<int32>(Positions.GetNumVertices()));
-			for (int32 Vertex = 0; Vertex < Copy.Num(); ++Vertex)
-			{
-				Copy[Vertex] = Positions.VertexPosition(static_cast<uint32>(Vertex));
-			}
-			Positions.Init(Copy, bNeedsCPUAccess);
-		}
-		FColorVertexBuffer& Colors = Buffers.ColorVertexBuffer;
-		if (Colors.GetNumVertices() > 0 && Colors.GetAllowCPUAccess() != bNeedsCPUAccess)
-		{
-			TArray<FColor> Copy;
-			Copy.SetNumUninitialized(static_cast<int32>(Colors.GetNumVertices()));
-			for (int32 Vertex = 0; Vertex < Copy.Num(); ++Vertex)
-			{
-				Copy[Vertex] = Colors.VertexColor(static_cast<uint32>(Vertex));
-			}
-			Colors.InitFromColorArray(Copy.GetData(), static_cast<uint32>(Copy.Num()), sizeof(FColor), bNeedsCPUAccess);
-		}
+		const bool bSimple = Params.bComplexCollision && Params.bUseSimpleCollision && Mesh.Collision.HasShapes();
+		return Params.bAllowCPUAccess || (Params.bComplexCollision && !(bSimple && Mesh.Collision.bSimpleAsComplex));
 	}
 
 	/**
@@ -316,14 +397,16 @@ namespace MantleRuntimeStaticMeshBuilderPrivate
 	}
 
 	/**
-	 * The tail of the build: the UStaticMesh, its slots, the fast build of every LOD, the
-	 * authored screen sizes and the collision. Each description must already hold its LOD's triangles.
-	 * Simple is the simple collision, or null.
+	 * The tail of the build: the UStaticMesh, its slots, the prepared render data, the
+	 * authored screen sizes and the collision.
 	 */
-	UStaticMesh* FinishStaticMeshBuild(const TArray<FMeshDescription*>& Descriptions, const TConstArrayView<int32> AuthoredChannelsPerLOD, const FMantleStaticMeshSlots& Slots,
-		const TConstArrayView<float> ScreenSizes, const FMantleStaticMeshCollision* Simple, const FMantleStaticMeshBuildParams& Params, FString* OutError)
+	UStaticMesh* FinishStaticMeshBuild(const FMantleStaticMeshData& Source, FMantlePreparedStaticMesh& Prepared, const FMantleStaticMeshBuildParams& Params, FString* OutError)
 	{
 		TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_Finish");
+		const FMantleStaticMeshSlots& Slots = Prepared.Slots;
+		const TConstArrayView<float> ScreenSizes = Source.ScreenSizes;
+		const FMantleStaticMeshCollision* Simple = &Source.Collision;
+		const int32 LODCount = Prepared.RenderData->LODResources.Num();
 		UObject* MeshOuter = Params.Outer ? Params.Outer : GetTransientPackage();
 		const FName MeshName = Params.Name.IsNone() ? NAME_None : MakeUniqueObjectName(MeshOuter, UStaticMesh::StaticClass(), Params.Name);
 		UStaticMesh* Built = NewObject<UStaticMesh>(MeshOuter, MeshName, RF_Transient);
@@ -346,20 +429,12 @@ namespace MantleRuntimeStaticMeshBuilderPrivate
 		// A non-editor build reads collision triangles back from the render data, and only from a mesh
 		// flagged for CPU access (UStaticMesh::GetPhysicsTriMeshData). Simple collision that also answers
 		// complex queries needs no triangles.
-		const bool bSimpleCollision = Params.bComplexCollision && Params.bUseSimpleCollision && Simple && Simple->HasShapes();
-		const bool bCollisionTriangles = Params.bComplexCollision && !(bSimpleCollision && Simple->bSimpleAsComplex);
-		const bool bCPUAccess = Params.bAllowCPUAccess || bCollisionTriangles;
-		Built->bAllowCPUAccess = bCPUAccess;
+		const bool bSimpleCollision = Params.bComplexCollision && Params.bUseSimpleCollision && Simple->HasShapes();
+		Built->bAllowCPUAccess = MeshCPUAccess(Source, Params);
 
-		if (Descriptions.Num() < 1 || Descriptions.Num() > MAX_STATIC_MESH_LODS)
-		{
-			return FailStaticMeshBuild(OutError, FString::Printf(TEXT("%d LODs (1 to %d)"), Descriptions.Num(), MAX_STATIC_MESH_LODS));
-		}
-		TArray<const FMeshDescription*> LODDescriptions;
-		LODDescriptions.Append(Descriptions);
 		FStaticMeshRenderData* RenderData = nullptr;
-		const bool bBuilt = FMantleRuntimeStaticMeshBuilder::BuildRenderData(*Built, LODDescriptions, AuthoredChannelsPerLOD, /*bFullPrecisionUVs*/ false,
-			Params.bInitRenderResources, [&Built, &RenderData, &Slots, &Params](FStaticMeshRenderData& Data)
+		const bool bBuilt = FMantleRuntimeStaticMeshBuilder::BuildRenderData(*Built, MoveTemp(Prepared.RenderData), Params.bInitRenderResources,
+			[&Built, &RenderData, &Slots, &Params](FStaticMeshRenderData& Data)
 		{
 			RenderData = &Data;
 			// The full-detail Nanite data goes on before the render resources are initialized
@@ -396,12 +471,11 @@ namespace MantleRuntimeStaticMeshBuilderPrivate
 		// Bind every render section to its material slot explicitly. The fast build derives a section's
 		// MaterialIndex from its polygon group's slot name, which does not always match the slot the MRM2
 		// section names; the slot, not the name lookup, is the contract (materials[i] is slot i).
-		if (!RenderData || RenderData->LODResources.Num() != Descriptions.Num() || Slots.SlotByFirstIndex.Num() != Descriptions.Num())
+		if (Slots.SlotByFirstIndex.Num() != LODCount)
 		{
-			return FailStaticMeshBuild(OutError, FString::Printf(TEXT("the engine built %d LODs of %d"),
-				RenderData ? RenderData->LODResources.Num() : 0, Descriptions.Num()));
+			return FailStaticMeshBuild(OutError, FString::Printf(TEXT("%d LODs built, slots for %d"), LODCount, Slots.SlotByFirstIndex.Num()));
 		}
-		for (int32 LODIndex = 0; LODIndex < Descriptions.Num(); ++LODIndex)
+		for (int32 LODIndex = 0; LODIndex < LODCount; ++LODIndex)
 		{
 			FStaticMeshSectionArray& Sections = RenderData->LODResources[LODIndex].Sections;
 			const TMap<uint32, int32>& SlotByFirstIndex = Slots.SlotByFirstIndex[LODIndex];
@@ -435,9 +509,9 @@ namespace MantleRuntimeStaticMeshBuilderPrivate
 		}
 
 		// The authored switch points. The fast build sets 0.75^LOD, which is nobody's choice.
-		if (Descriptions.Num() > 1 && ScreenSizes.Num() == Descriptions.Num())
+		if (LODCount > 1 && ScreenSizes.Num() == LODCount)
 		{
-			for (int32 LODIndex = 0; LODIndex < Descriptions.Num(); ++LODIndex)
+			for (int32 LODIndex = 0; LODIndex < LODCount; ++LODIndex)
 			{
 				RenderData->ScreenSize[LODIndex].Default = ScreenSizes[LODIndex];
 			}
@@ -634,42 +708,48 @@ bool FMantleRuntimeStaticMeshBuilder::ShouldInitRenderResources(const bool bRequ
 	return bRequested && FApp::CanEverRenderOrProduceRenderData();
 }
 
-bool FMantleRuntimeStaticMeshBuilder::BuildRenderData(UStaticMesh& Mesh, const TConstArrayView<const FMeshDescription*> Descriptions,
-	const TConstArrayView<int32> AuthoredChannels, const bool bFullPrecisionUVs, const bool bInitRenderResources,
+FMantleRenderFill FMantleRuntimeStaticMeshBuilder::RenderFillFor(const FMantleStaticMeshData& Mesh, const FMantleStaticMeshBuildParams& Params)
+{
+	FMantleRenderFill Fill;
+	Fill.bIndexCPUAccess = MantleRuntimeStaticMeshBuilderPrivate::MeshCPUAccess(Mesh, Params);
+	Fill.bVertexCPUCopies = KeepsVertexCPUCopies(Fill.bIndexCPUAccess, Params.bInitRenderResources);
+	return Fill;
+}
+
+TUniquePtr<FStaticMeshRenderData> FMantleRuntimeStaticMeshBuilder::MakeRenderData(const TConstArrayView<const FMeshDescription*> Descriptions,
+	const TConstArrayView<int32> AuthoredChannels, const TConstArrayView<FName> SlotNames, const FMantleRenderFill& Fill)
+{
+	if (Descriptions.Num() < 1 || Descriptions.Num() > MAX_STATIC_MESH_LODS)
+	{
+		return nullptr;
+	}
+	TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_Fill");
+	TUniquePtr<FStaticMeshRenderData> Data = MakeUnique<FStaticMeshRenderData>();
+	Data->AllocateLODResources(Descriptions.Num());
+	for (int32 LODIndex = 0; LODIndex < Descriptions.Num(); ++LODIndex)
+	{
+		MantleRuntimeStaticMeshBuilderPrivate::FillLOD(*Descriptions[LODIndex], SlotNames,
+			AuthoredChannels.IsValidIndex(LODIndex) ? AuthoredChannels[LODIndex] : 1, Fill, Data->LODResources[LODIndex]);
+	}
+	Data->Bounds = Descriptions[0]->GetBounds();
+	return Data;
+}
+
+bool FMantleRuntimeStaticMeshBuilder::BuildRenderData(UStaticMesh& Mesh, TUniquePtr<FStaticMeshRenderData>&& Data, const bool bInitRenderResources,
 	const TFunctionRef<void(FStaticMeshRenderData&)> BeforeInit)
 {
 	check(IsInGameThread());
-	if (Descriptions.Num() < 1 || Descriptions.Num() > MAX_STATIC_MESH_LODS || Mesh.AreRenderingResourcesInitialized())
+	if (!Data || Data->LODResources.Num() < 1 || Mesh.AreRenderingResourcesInitialized())
 	{
 		return false;
 	}
-	const bool bVertexCPUCopies = KeepsVertexCPUCopies(Mesh.bAllowCPUAccess, bInitRenderResources);
-
-	// UStaticMesh::BuildFromMeshDescriptions' fast path (UE 5.8 StaticMesh.cpp, for a mesh with no render
-	// resources yet), step for step, with one step added: each LOD's texture coordinates are cut to the
-	// channels its description has before the resources are initialized (TrimTexCoordChannels). No source
+	// What UStaticMesh::BuildFromMeshDescriptions' fast path sets (UE 5.8 StaticMesh.cpp, for a mesh with no render resources yet). No source
 	// model is kept (a non-editor build has none to keep).
 	Mesh.NeverStream = true;
 	Mesh.bDoFastBuild = true;
-	Mesh.SetRenderData(MakeUnique<FStaticMeshRenderData>());
+	Mesh.SetRenderData(MoveTemp(Data));
 	FStaticMeshRenderData* RenderData = Mesh.GetRenderData();
-	RenderData->AllocateLODResources(Descriptions.Num());
-	for (int32 LODIndex = 0; LODIndex < Descriptions.Num(); ++LODIndex)
-	{
-		FStaticMeshLODResources& LODResources = RenderData->LODResources[LODIndex];
-		LODResources.IndexBuffer.TrySetAllowCPUAccess(Mesh.bAllowCPUAccess);
-		LODResources.VertexBuffers.StaticMeshVertexBuffer.SetUseFullPrecisionUVs(bFullPrecisionUVs);
-		// Every channel the fast engine builder reads is filled; only the authored ones are kept.
-		const int32 Channels = AuthoredChannels.IsValidIndex(LODIndex) ? AuthoredChannels[LODIndex] : 1;
-		{
-			TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_EngineBuildLOD");
-			Mesh.BuildFromMeshDescription(*Descriptions[LODIndex], LODResources);
-		}
-		{
-			TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_TrimUVs");
-			SetVertexCPUAccess(LODResources.VertexBuffers, Channels, bVertexCPUCopies);
-		}
-	}
+	const int32 LODCount = RenderData->LODResources.Num();
 	BeforeInit(*RenderData);
 	// A mesh built for collision alone (a dedicated server's) keeps its CPU buffers and gets no render
 	// resources: UStaticMesh::InitResources asserts in a cooked run that can never render.
@@ -689,11 +769,10 @@ bool FMantleRuntimeStaticMeshBuilder::BuildRenderData(UStaticMesh& Mesh, const T
 	}
 	{
 		TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_Bounds");
-		RenderData->Bounds = Descriptions[0]->GetBounds();
 		Mesh.CalculateExtendedBounds();
 	}
 	TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_BodySetup");
-	for (int32 LODIndex = 0; LODIndex < Descriptions.Num(); ++LODIndex)
+	for (int32 LODIndex = 0; LODIndex < LODCount; ++LODIndex)
 	{
 		// The engine's own default; the caller replaces it with its own sizes.
 		RenderData->ScreenSize[LODIndex].Default = FMath::Pow(0.75f, static_cast<float>(LODIndex));
@@ -705,7 +784,7 @@ bool FMantleRuntimeStaticMeshBuilder::BuildRenderData(UStaticMesh& Mesh, const T
 	}
 	Mesh.GetBodySetup()->InvalidatePhysicsData();
 #if WITH_EDITOR
-	for (int32 LODIndex = 0; LODIndex < Descriptions.Num(); ++LODIndex)
+	for (int32 LODIndex = 0; LODIndex < LODCount; ++LODIndex)
 	{
 		const FStaticMeshSectionArray& Sections = RenderData->LODResources[LODIndex].Sections;
 		for (int32 Section = 0; Section < Sections.Num(); ++Section)
@@ -725,13 +804,6 @@ bool FMantleRuntimeStaticMeshBuilder::KeepsVertexCPUCopies(const bool bMeshCPUAc
 {
 	// Without render resources nothing uploads the buffers, so there is no copy to give back: they are the mesh.
 	return bMeshCPUAccess || !ShouldInitRenderResources(bInitRenderResources);
-}
-
-void FMantleRuntimeStaticMeshBuilder::SetVertexCPUAccess(FStaticMeshVertexBuffers& Buffers, const int32 AuthoredChannels, const bool bNeedsCPUAccess)
-{
-	using namespace MantleRuntimeStaticMeshBuilderPrivate;
-	TrimTexCoordChannels(Buffers.StaticMeshVertexBuffer, AuthoredChannels, bNeedsCPUAccess);
-	SetPositionAndColorCPUAccess(Buffers, bNeedsCPUAccess);
 }
 
 FMantlePreparedStaticMesh::FMantlePreparedStaticMesh() = default;
@@ -774,24 +846,41 @@ void FMantleRuntimeStaticMeshBuilder::ReadNanite(const TArray<uint8>& Head, cons
 
 int64 FMantlePreparedStaticMesh::GetAllocatedBytes() const
 {
-	int64 Bytes = 0;
-	for (const FMeshDescription& Description : Descriptions)
+	if (!RenderData)
 	{
-		// A description keeps about 12 vertex bytes, 8 per UV channel and tangent space for each vertex instance, and its triangles and polygons: about 150 bytes a vertex and a triangle together.
-		Bytes += static_cast<int64>(Description.VertexInstances().GetArraySize()) * 150 + static_cast<int64>(Description.Triangles().GetArraySize()) * 100;
+		return 0;
+	}
+	const auto IndexBytes = [](const FRawStaticIndexBuffer& Indices)
+	{
+		return static_cast<int64>(Indices.GetNumIndices()) * (Indices.Is32Bit() ? 4 : 2);
+	};
+	int64 Bytes = 0;
+	for (const FStaticMeshLODResources& LOD : RenderData->LODResources)
+	{
+		const FStaticMeshVertexBuffers& Buffers = LOD.VertexBuffers;
+		Bytes += static_cast<int64>(Buffers.PositionVertexBuffer.GetNumVertices()) * sizeof(FVector3f)
+			+ static_cast<int64>(Buffers.ColorVertexBuffer.GetNumVertices()) * sizeof(FColor)
+			+ Buffers.StaticMeshVertexBuffer.GetTangentSize() + Buffers.StaticMeshVertexBuffer.GetTexCoordSize()
+			+ IndexBytes(LOD.IndexBuffer) + IndexBytes(LOD.DepthOnlyIndexBuffer);
+		if (LOD.AdditionalIndexBuffers)
+		{
+			Bytes += IndexBytes(LOD.AdditionalIndexBuffers->ReversedIndexBuffer) + IndexBytes(LOD.AdditionalIndexBuffers->ReversedDepthOnlyIndexBuffer);
+		}
 	}
 	return Bytes;
 }
 
-bool FMantleRuntimeStaticMeshBuilder::Prepare(const FMantleStaticMeshData& Mesh, const bool bBuildLowerLODs, FMantlePreparedStaticMesh& Out, FString* OutError)
+bool FMantleRuntimeStaticMeshBuilder::Describe(const FMantleStaticMeshData& Mesh, const bool bBuildLowerLODs, TArray<FMeshDescription>& OutDescriptions,
+	FMantleStaticMeshSlots& OutSlots, TArray<int32>& OutAuthoredChannels, int32& OutDropped, FString* OutError)
 {
 	using namespace MantleRuntimeStaticMeshBuilderPrivate;
-	TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_Prepare");
 
-	Out = FMantlePreparedStaticMesh();
-	FMantleStaticMeshSlots& Slots = Out.Slots;
+	OutDescriptions.Reset();
+	OutSlots = FMantleStaticMeshSlots();
+	OutAuthoredChannels.Reset();
+	OutDropped = 0;
 	FString SlotError;
-	if (!NameStaticSlots(Mesh, Slots.SlotNames, SlotError))
+	if (!NameStaticSlots(Mesh, OutSlots.SlotNames, SlotError))
 	{
 		FailStaticMeshBuild(OutError, SlotError);
 		return false;
@@ -799,25 +888,45 @@ bool FMantleRuntimeStaticMeshBuilder::Prepare(const FMantleStaticMeshData& Mesh,
 
 	// The lower LODs when asked for and when their screen sizes are there to switch at.
 	const int32 LODCount = bBuildLowerLODs && Mesh.ScreenSizes.Num() == Mesh.LODCount() ? Mesh.LODCount() : 1;
-	Out.Descriptions.SetNum(LODCount);
+	OutDescriptions.SetNum(LODCount);
 	for (int32 LODIndex = 0; LODIndex < LODCount; ++LODIndex)
 	{
 		FString Error;
 		const FString What = LODIndex == 0 ? FString(TEXT("the mesh")) : FString::Printf(TEXT("LOD%d"), LODIndex);
-		if (!DescribeStaticLOD(Mesh.GetLOD(LODIndex), Slots.SlotNames, What, Out.Descriptions[LODIndex], Slots.SlotByFirstIndex.AddDefaulted_GetRef(), Out.Dropped, Error))
+		if (!DescribeStaticLOD(Mesh.GetLOD(LODIndex), OutSlots.SlotNames, What, OutDescriptions[LODIndex], OutSlots.SlotByFirstIndex.AddDefaulted_GetRef(), OutDropped, Error))
 		{
 			FailStaticMeshBuild(OutError, Error);
 			return false;
 		}
-		Out.Triangles += Out.Descriptions[LODIndex].Triangles().Num();
-		Out.AuthoredChannels.Add(FillUVChannels(Out.Descriptions[LODIndex]));
+		OutAuthoredChannels.Add(FillUVChannels(OutDescriptions[LODIndex]));
+	}
+	return true;
+}
+
+bool FMantleRuntimeStaticMeshBuilder::Prepare(const FMantleStaticMeshData& Mesh, const FMantleStaticMeshBuildParams& Params, FMantlePreparedStaticMesh& Out, FString* OutError)
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_Prepare");
+
+	Out = FMantlePreparedStaticMesh();
+	TArray<FMeshDescription> Described;
+	if (!Describe(Mesh, Params.bBuildLowerLODs, Described, Out.Slots, Out.AuthoredChannels, Out.Dropped, OutError))
+	{
+		return false;
 	}
 	TArray<const FMeshDescription*> Descriptions;
-	for (const FMeshDescription& Description : Out.Descriptions)
+	for (const FMeshDescription& Description : Described)
 	{
 		Descriptions.Add(&Description);
+		Out.Triangles += Description.Triangles().Num();
 	}
-	ComputeSlotUVDensities(Descriptions, Out.AuthoredChannels, Slots.SlotNames, Slots.UVDensities);
+	ComputeSlotUVDensities(Descriptions, Out.AuthoredChannels, Out.Slots.SlotNames, Out.Slots.UVDensities);
+	Out.Fill = RenderFillFor(Mesh, Params);
+	Out.RenderData = MakeRenderData(Descriptions, Out.AuthoredChannels, Out.Slots.SlotNames, Out.Fill);
+	if (!Out.RenderData)
+	{
+		MantleRuntimeStaticMeshBuilderPrivate::FailStaticMeshBuild(OutError, FString::Printf(TEXT("%d LODs (1 to %d)"), Descriptions.Num(), MAX_STATIC_MESH_LODS));
+		return false;
+	}
 	return true;
 }
 
@@ -1040,7 +1149,7 @@ UStaticMesh* FMantleRuntimeStaticMeshBuilder::Build(const FMantleStaticMeshData&
 		return MantleRuntimeStaticMeshBuilderPrivate::FailStaticMeshBuild(OutError, TEXT("static meshes are built on the game thread"));
 	}
 	FMantlePreparedStaticMesh Prepared;
-	if (!Prepare(Mesh, Params.bBuildLowerLODs, Prepared, OutError))
+	if (!Prepare(Mesh, Params, Prepared, OutError))
 	{
 		return nullptr;
 	}
@@ -1055,16 +1164,16 @@ UStaticMesh* FMantleRuntimeStaticMeshBuilder::BuildPrepared(const FMantleStaticM
 	{
 		return FailStaticMeshBuild(OutError, TEXT("static meshes are built on the game thread"));
 	}
-	TArray<FMeshDescription*> DescriptionPointers;
-	for (FMeshDescription& Description : Prepared.Descriptions)
+	if (!Prepared.RenderData || !(Prepared.Fill == RenderFillFor(Mesh, Params)))
 	{
-		DescriptionPointers.Add(&Description);
+		return FailStaticMeshBuild(OutError, TEXT("the mesh was not prepared for these build settings"));
 	}
-	UStaticMesh* Built = FinishStaticMeshBuild(DescriptionPointers, Prepared.AuthoredChannels, Prepared.Slots, Mesh.ScreenSizes, &Mesh.Collision, Params, OutError);
+	const int32 LODCount = Prepared.RenderData->LODResources.Num();
+	UStaticMesh* Built = FinishStaticMeshBuild(Mesh, Prepared, Params, OutError);
 	if (Built)
 	{
 		UE_LOG(LogMantle, Verbose, TEXT("MANTLE_STATICMESH built %s: %d vertices, %d triangles over %d LOD(s), %d sections, %d simple collision shape(s) (%d degenerate dropped)"),
-			*Built->GetName(), Mesh.VertexCount(), Prepared.Triangles, Prepared.Descriptions.Num(), Mesh.Sections.Num(), Mesh.Collision.ShapeCount(), Prepared.Dropped);
+			*Built->GetName(), Mesh.VertexCount(), Prepared.Triangles, LODCount, Mesh.Sections.Num(), Mesh.Collision.ShapeCount(), Prepared.Dropped);
 	}
 	return Built;
 }

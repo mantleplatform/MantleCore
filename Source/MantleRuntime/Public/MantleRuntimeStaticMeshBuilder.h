@@ -39,13 +39,30 @@ struct FMantleStaticMeshSlots
 	TArray<FVector4f> UVDensities;
 };
 
+/** What a mesh's drawing data is filled for, from the build's settings and the mesh (FMantleRuntimeStaticMeshBuilder::RenderFillFor). */
+struct FMantleRenderFill
+{
+	bool bFullPrecisionUVs = false;
+
+	/** The index buffer keeps its CPU copy: the mesh allows CPU access. */
+	bool bIndexCPUAccess = false;
+
+	/** The position, color, tangent and UV buffers keep their CPU copies (KeepsVertexCPUCopies). */
+	bool bVertexCPUCopies = false;
+
+	bool operator==(const FMantleRenderFill& Other) const
+	{
+		return bFullPrecisionUVs == Other.bFullPrecisionUVs && bIndexCPUAccess == Other.bIndexCPUAccess && bVertexCPUCopies == Other.bVertexCPUCopies;
+	}
+};
+
 /**
- * An MRM2's LODs as mesh descriptions, with their UV channels filled for the fast build: everything FMantleRuntimeStaticMeshBuilder::Build does that touches no engine object, so it can be
- * made on a worker (FMantleRuntimeStaticMeshBuilder::Prepare) while the game thread builds something else. A big mesh (60,000 vertices) is 50 to 70 ms of it.
+ * An MRM2's drawing data: everything FMantleRuntimeStaticMeshBuilder::Build does that touches no engine object, so it is made on a worker
+ * (FMantleRuntimeStaticMeshBuilder::Prepare) and the game thread only hands it to the mesh. A 300,000 triangle mesh is 65 ms or more of it on the game thread.
  */
 struct FMantlePreparedStaticMesh
 {
-	// Out of line (MantleRuntimeStaticMeshBuilder.cpp): FMeshDescription is only forward-declared here, so a file that includes this header needs no MeshDescription dependency.
+	// Out of line (MantleRuntimeStaticMeshBuilder.cpp): FStaticMeshRenderData is only forward-declared here.
 	FMantlePreparedStaticMesh();
 	~FMantlePreparedStaticMesh();
 	FMantlePreparedStaticMesh(FMantlePreparedStaticMesh&&);
@@ -53,16 +70,21 @@ struct FMantlePreparedStaticMesh
 	FMantlePreparedStaticMesh(const FMantlePreparedStaticMesh&) = delete;
 	FMantlePreparedStaticMesh& operator=(const FMantlePreparedStaticMesh&) = delete;
 
-	TArray<FMeshDescription> Descriptions;
+	/** Every LOD's buffers and sections, not yet on the GPU. BuildPrepared takes it. */
+	TUniquePtr<FStaticMeshRenderData> RenderData;
+
+	/** What it was filled for: a build with other settings refuses it. */
+	FMantleRenderFill Fill;
+
 	FMantleStaticMeshSlots Slots;
 
-	/** Per LOD, the texture coordinate channels its file authored (the description is filled to MAX_STATIC_TEXCOORDS for the engine's fast build, and cut back to these). */
+	/** Per LOD, the texture coordinate channels its file authored. */
 	TArray<int32> AuthoredChannels;
 
 	int32 Dropped = 0;
 	int32 Triangles = 0;
 
-	/** What the descriptions hold, about: the decodes in flight are counted by it. */
+	/** What the buffers hold: the decodes in flight are counted by it. */
 	int64 GetAllocatedBytes() const;
 };
 
@@ -240,19 +262,23 @@ public:
 	 */
 	static bool KeepsVertexCPUCopies(bool bMeshCPUAccess, bool bInitRenderResources);
 
-	/**
-	 * Gives one LOD's position, colour, tangent and UV buffers the CPU-access flag (a buffer that has it keeps its CPU copy after the GPU upload), keeping every value, and cuts the
-	 * UVs to their first AuthoredChannels channels (at least one; never more than the buffer has). Before the LOD's render resources are initialized only. Game thread.
-	 */
-	static void SetVertexCPUAccess(FStaticMeshVertexBuffers& Buffers, int32 AuthoredChannels, bool bNeedsCPUAccess);
+	/** What a build of Mesh with Params fills its drawing data for. Any thread. */
+	static FMantleRenderFill RenderFillFor(const FMantleStaticMeshData& Mesh, const FMantleStaticMeshBuildParams& Params);
 
 	/**
-	 * The one build of a new, transient mesh's render data from its LODs' descriptions (models, terrain, water): the engine's fast build of each LOD, its UVs cut to AuthoredChannels
-	 * (1 where the list is short), BeforeInit, then, when the mesh gets render resources, ray tracing and InitResources; bounds, the engine's default screen sizes and an empty body.
-	 * The mesh's slots, bAllowCPUAccess and bSupportRayTracing are set before. False when there are no LODs or too many, the mesh is already built, or no body was made. Game thread.
+	 * A new mesh's render data from its LODs' descriptions (models, terrain, water): buffers, sections and bounds, the arrays the engine's UStaticMesh::BuildFromMeshDescription
+	 * would make, byte for byte, with the UVs cut to AuthoredChannels (1 where the list is short). A section's material is the first of SlotNames that names its polygon group.
+	 * Each description needs its triangles and, per LOD, at least AuthoredChannels UV channels. Null when there are no LODs or too many. Any thread; touches no engine object.
 	 */
-	static bool BuildRenderData(UStaticMesh& Mesh, TConstArrayView<const FMeshDescription*> Descriptions, TConstArrayView<int32> AuthoredChannels, bool bFullPrecisionUVs,
-		bool bInitRenderResources, TFunctionRef<void(FStaticMeshRenderData&)> BeforeInit);
+	static TUniquePtr<FStaticMeshRenderData> MakeRenderData(TConstArrayView<const FMeshDescription*> Descriptions, TConstArrayView<int32> AuthoredChannels,
+		TConstArrayView<FName> SlotNames, const FMantleRenderFill& Fill);
+
+	/**
+	 * The one hand-over of a made render data to a new, transient mesh: the data, BeforeInit, then, when the mesh gets render resources, ray tracing and InitResources; the
+	 * extended bounds, the engine's default screen sizes and an empty body. The mesh's slots, bAllowCPUAccess and bSupportRayTracing are set before. False when there is no
+	 * data, the mesh is already built, or no body was made. Game thread.
+	 */
+	static bool BuildRenderData(UStaticMesh& Mesh, TUniquePtr<FStaticMeshRenderData>&& Data, bool bInitRenderResources, TFunctionRef<void(FStaticMeshRenderData&)> BeforeInit);
 
 	/**
 	 * #189: each slot's UV density (FMantleStaticMeshSlots::UVDensities) from every LOD's triangles, as the engine computes it in the editor (UVChannelDensity.h
@@ -274,14 +300,21 @@ public:
 	static UStaticMesh* Build(const FMantleStaticMeshData& Mesh, const FMantleStaticMeshBuildParams& Params, FString* OutError = nullptr);
 
 	/**
-	 * The first half of Build for an MRM2, on ANY thread: the mesh description of every LOD (the lower ones only with bBuildLowerLODs) and the UV channels filled. Touches no engine
-	 * object. False, with the reason logged as "MANTLE_STATICMESH FAIL ..." and returned in OutError, when the mesh is inconsistent.
+	 * The mesh description of every LOD of an MRM2 (the lower ones only with bBuildLowerLODs), its UV channels filled: what Prepare fills the drawing data from. Any thread.
+	 * False, with the reason logged as "MANTLE_STATICMESH FAIL ..." and returned in OutError, when the mesh is inconsistent.
 	 */
-	static bool Prepare(const FMantleStaticMeshData& Mesh, bool bBuildLowerLODs, FMantlePreparedStaticMesh& Out, FString* OutError = nullptr);
+	static bool Describe(const FMantleStaticMeshData& Mesh, bool bBuildLowerLODs, TArray<FMeshDescription>& OutDescriptions, FMantleStaticMeshSlots& OutSlots,
+		TArray<int32>& OutAuthoredChannels, int32& OutDropped, FString* OutError = nullptr);
 
 	/**
-	 * The second half, on the game thread: the UStaticMesh, the engine's build of each LOD, Nanite and Lumen data, render resources, collision. Mesh is the same data Prepare read (the screen sizes
-	 * and the simple collision come from it). The result is the one Build would make.
+	 * The first half of Build for an MRM2, on ANY thread: the render data of every LOD and the slots' UV densities. Of Params only the settings are read (LODs, collision,
+	 * CPU access, render resources). Touches no engine object. False, as Describe, when the mesh is inconsistent.
+	 */
+	static bool Prepare(const FMantleStaticMeshData& Mesh, const FMantleStaticMeshBuildParams& Params, FMantlePreparedStaticMesh& Out, FString* OutError = nullptr);
+
+	/**
+	 * The second half, on the game thread: the UStaticMesh, the prepared render data, Nanite and Lumen data, render resources, collision. Mesh is the same data Prepare read
+	 * (the screen sizes and the simple collision come from it) and Params the same settings. The result is the one Build would make.
 	 */
 	static UStaticMesh* BuildPrepared(const FMantleStaticMeshData& Mesh, FMantlePreparedStaticMesh&& Prepared, const FMantleStaticMeshBuildParams& Params, FString* OutError = nullptr);
 

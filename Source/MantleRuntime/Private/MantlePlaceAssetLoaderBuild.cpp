@@ -280,6 +280,16 @@ bool FMantlePlaceAssets::NaniteReadReady(FBuild& Build)
 	return false;
 }
 
+FMantleStaticMeshBuildParams MantlePlaceAssetsPrivate::MeshBuildParams(const uint8 Variant)
+{
+	FMantleStaticMeshBuildParams Params;
+	Params.bComplexCollision = (Variant & 1) != 0;
+	// A dedicated server never draws, and its collision is LOD0's.
+	Params.bBuildLowerLODs = !IsRunningDedicatedServer();
+	Params.Name = TEXT("MantlePlaceMesh");
+	return Params;
+}
+
 void FMantlePlaceAssets::BuildOne(FBuild& Build)
 {
 	FString Error;
@@ -288,12 +298,8 @@ void FMantlePlaceAssets::BuildOne(FBuild& Build)
 	case EAssetKind::Mesh:
 	{
 		const bool bCollision = (Build.Key.Variant & 1) != 0;
-		FMantleStaticMeshBuildParams Params;
-		Params.bComplexCollision = bCollision;
+		FMantleStaticMeshBuildParams Params = MantlePlaceAssetsPrivate::MeshBuildParams(Build.Key.Variant);
 		Params.bCookCollisionNow = !Settings.bAsyncCollisionCook;
-		// A dedicated server never draws, and its collision is LOD0's.
-		Params.bBuildLowerLODs = !IsRunningDedicatedServer();
-		Params.Name = TEXT("MantlePlaceMesh");
 		// #149: the mesh's Lumen data, when its side file arrived and is this engine's and this mesh's; else none.
 		FMantleMeshLumenData Lumen;
 		FString LumenDetail;

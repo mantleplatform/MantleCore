@@ -150,7 +150,27 @@ namespace MantleTerrainBuilderPrivate
 			Chunk.UVDensity = Densities[0];
 		}
 	}
+
+	/** The chunk's drawing data, on the worker that prepared it. UV0 spans the whole terrain and each layer repeats hundreds of times over it: half floats would step visibly, so every LOD keeps full-precision UVs. */
+	void FillRenderData(const FMantleTerrainBuildParams& Params, FMantleTerrainPreparedChunk& Chunk)
+	{
+		TArray<const FMeshDescription*> Descriptions;
+		for (const FMeshDescription& Description : Chunk.Descriptions)
+		{
+			Descriptions.Add(&Description);
+		}
+		FMantleRenderFill Fill;
+		Fill.bFullPrecisionUVs = true;
+		Fill.bVertexCPUCopies = FMantleRuntimeStaticMeshBuilder::KeepsVertexCPUCopies(false, Params.bInitRenderResources);
+		const FName SlotNames[] = { FName(FMantleTerrainBuilder::MaterialSlotName) };
+		Chunk.RenderData = FMantleRuntimeStaticMeshBuilder::MakeRenderData(Descriptions, {}, SlotNames, Fill);
+	}
 }
+
+FMantleTerrainPreparedChunk::FMantleTerrainPreparedChunk() = default;
+FMantleTerrainPreparedChunk::~FMantleTerrainPreparedChunk() = default;
+FMantleTerrainPreparedChunk::FMantleTerrainPreparedChunk(FMantleTerrainPreparedChunk&&) = default;
+FMantleTerrainPreparedChunk& FMantleTerrainPreparedChunk::operator=(FMantleTerrainPreparedChunk&&) = default;
 
 int32 FMantleTerrainBuilder::ChunkCount(const int32 Samples, const int32 ChunkQuads)
 {
@@ -459,6 +479,7 @@ void FMantleTerrainBuilder::PrepareChunk(const FMantleHeightfield& Field, const 
 				Out.Vertices = Description.Vertices().Num();
 				Out.Descriptions.Add(MoveTemp(Description));
 				MantleTerrainBuilderPrivate::MeasureUVDensity(Out);
+				MantleTerrainBuilderPrivate::FillRenderData(Params, Out);
 				return;
 			}
 		}
@@ -485,6 +506,7 @@ void FMantleTerrainBuilder::PrepareChunk(const FMantleHeightfield& Field, const 
 	}
 	Out.Vertices = Out.Descriptions[0].Vertices().Num();
 	MantleTerrainBuilderPrivate::MeasureUVDensity(Out);
+	MantleTerrainBuilderPrivate::FillRenderData(Params, Out);
 }
 
 bool FMantleTerrainBuilder::FinishChunk(const FMantleTerrainBuildParams& Params, FMantleTerrainPreparedChunk&& Prepared,
@@ -505,12 +527,6 @@ bool FMantleTerrainBuilder::FinishChunk(const FMantleTerrainBuildParams& Params,
 	const int32 ChunkLODs = Prepared.Descriptions.Num();
 	// A far chunk is its one LOD at every distance: the screen size of the last LOD a full chunk has.
 	const int32 FarLod = FMath::Max(LODCount(FMath::Max(Params.ChunkQuads, 1), FMath::Max(Params.MaxLODs, 1)) - 1, 0);
-	TArray<const FMeshDescription*> DescriptionPointers;
-	DescriptionPointers.Reserve(ChunkLODs);
-	for (const FMeshDescription& Description : Prepared.Descriptions)
-	{
-		DescriptionPointers.Add(&Description);
-	}
 	InOutVertices += Prepared.Vertices;
 	UObject* MeshOuter = Params.Outer ? Params.Outer : GetTransientPackage();
 
@@ -534,13 +550,10 @@ bool FMantleTerrainBuilder::FinishChunk(const FMantleTerrainBuildParams& Params,
 	// A picture only: the ground's collision is the height field (FMantleTerrainCollision), so no CPU copy of the triangles is kept and no body is made.
 	Mesh->bAllowCPUAccess = false;
 
-	// UV0 spans the whole terrain and each layer repeats hundreds of times over it: half floats
-	// would step visibly, so every LOD keeps full-precision UVs.
 	bool bBuilt = false;
 	{
 		TRACE_CPUPROFILER_EVENT_SCOPE(MantleTerrain_BuildFromMeshDescriptions);
-		bBuilt = FMantleRuntimeStaticMeshBuilder::BuildRenderData(*Mesh, DescriptionPointers, /*AuthoredChannels*/ {}, /*bFullPrecisionUVs*/ true,
-			Params.bInitRenderResources, [](FStaticMeshRenderData&) {});
+		bBuilt = FMantleRuntimeStaticMeshBuilder::BuildRenderData(*Mesh, MoveTemp(Prepared.RenderData), Params.bInitRenderResources, [](FStaticMeshRenderData&) {});
 	}
 	if (!bBuilt)
 	{
