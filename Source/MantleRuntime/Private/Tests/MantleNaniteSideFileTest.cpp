@@ -3700,6 +3700,8 @@ bool FMantleTextureFullShownWhenReadyTest::RunTest(const FString& Parameters)
 	{
 		Step(true);
 	}
+	// And collected, or the next ask would find the texture still alive and take it as it stands.
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
 
 	// Finished in the middle of a pass: shown by both records within a pump or two, not at the pass's next visit.
 	Assets->SetTextureView(FVector(100.0, 0.0, 0.0));
