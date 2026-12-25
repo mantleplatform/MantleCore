@@ -136,8 +136,12 @@ struct MANTLERUNTIME_API FMantlePlaceAssetSettings
 	/** Store requests outstanding at once (the store itself caps concurrent downloads). */
 	int32 MaxOutstandingFetches = 24;
 
-	/** Decodes (MRM2 read, material parse, texture decode) running on background tasks at once. */
-	int32 MaxConcurrentDecodes = 4;
+	/**
+	 * Decodes (MRM2 read, material parse, texture decode) running on background tasks at once. A finished one is counted out only at the next Pump, so this is also the
+	 * most files that start unpacking in a frame: at 4 a first visit to a big place left the road's own file waiting 5 s behind a thousand others, so the car reached ground that was not built yet (its collision gate closed).
+	 * A dedicated server keeps 4 (ForThisProcess).
+	 */
+	int32 MaxConcurrentDecodes = 16;
 
 	/**
 	 * Collision parts unpacking at once, counted apart from the files above: a part is about a kilobyte, so at 4 a frame a few thousand of them held every other file for seconds.
@@ -1607,6 +1611,7 @@ private:
 	int32 ResolvesInFlight = 0;
 	int32 FetchesInFlight = 0;
 	int32 DecodesInFlight = 0;
+	int32 MostFilesStartedInAPump = 0;
 	int64 PendingBuildBytes = 0;
 	/** Downloads started above MaxPendingBuildBytes for a waiting build (QueuedFilesWaitedFor). */
 	int32 FetchesOverBudget = 0;

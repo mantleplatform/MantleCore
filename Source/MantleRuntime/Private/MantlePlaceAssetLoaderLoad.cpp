@@ -375,9 +375,11 @@ void FMantlePlaceAssets::StartDecodes()
 		return (DecodesInFlight < Settings.MaxConcurrentDecodes && TakeNearTurn(NearDecode[0], NearDecode[1], DecodeQueue, NearDecodeTurn, Unpackable, Key, bNear))
 			|| (PartDecodesInFlight < Settings.MaxConcurrentPartDecodes && TakeNearTurn(NearPartDecode[0], NearPartDecode[1], PartDecodeQueue, PartDecodeTurn, Unpackable, Key, bNear));
 	};
+	int32 FilesStarted = 0;
 	while (TakeOne())
 	{
 		const bool bPart = Key.Kind == EAssetKind::MeshCollision;
+		FilesStarted += bPart ? 0 : 1;
 		++(bPart ? PartDecodeTurn : NearDecodeTurn);
 		FBuild* Build = Builds.Find(Key);
 		Build->State = EBuildState::Decoding;
@@ -671,6 +673,12 @@ void FMantlePlaceAssets::StartDecodes()
 				Self.OnDecoded(Key, Asset);
 			});
 		}, UE::Tasks::ETaskPriority::BackgroundNormal);
+	}
+	// Each new high is logged once, so a run's log shows whether the limit was reached and what it was.
+	if (FilesStarted > MostFilesStartedInAPump)
+	{
+		MostFilesStartedInAPump = FilesStarted;
+		UE_LOG(LogMantle, Log, TEXT("MANTLE_PLACE_ASSETS most files started unpacking in one pump so far: %d (limit %d)"), FilesStarted, Settings.MaxConcurrentDecodes);
 	}
 }
 

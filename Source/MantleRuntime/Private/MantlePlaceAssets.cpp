@@ -90,6 +90,11 @@ FMantlePlaceAssetSettings FMantlePlaceAssetSettings::ForThisProcess()
 	Settings.bRenderAssets = !IsRunningDedicatedServer();
 	// Nanite files are for a process that draws and whose graphics run Nanite; any other never downloads one.
 	Settings.bLoadNanite = Settings.bRenderAssets && FMantleNaniteSideFile::CanRunNanite();
+	// A dedicated server keeps 4: several can share one machine, and nothing measured says one needs more.
+	if (!Settings.bRenderAssets)
+	{
+		Settings.MaxConcurrentDecodes = 4;
+	}
 	if (GConfig)
 	{
 		const TCHAR* Section = TEXT("Mantle.PlaceAssets");
