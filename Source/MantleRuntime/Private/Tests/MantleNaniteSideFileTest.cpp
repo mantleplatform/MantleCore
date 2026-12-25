@@ -3,6 +3,7 @@
 #include "Async/TaskGraphInterfaces.h"
 #include "Components/SceneCaptureComponent2D.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
@@ -395,6 +396,8 @@ namespace MantleNaniteSideFileTestPrivate
 		TArray<uint8> LowBytes;
 		/** #189: false to answer the low companion's url with 404 (a low file whose public copy is missing). */
 		bool bServeLow = true;
+		/** This many of the first fetches of the file answer 403, as an expired link does. */
+		int32 RefuseFirst = 0;
 	};
 
 	/** Resolves the served assets as approved, with the cooked hash of their bytes; any other id is unknown. */
@@ -455,7 +458,14 @@ namespace MantleNaniteSideFileTestPrivate
 			++Fetched.FindOrAdd(Url);
 			Order.Add(Url);
 			const bool bLow = Url.EndsWith(TEXT("#low"));
-			const FServedAsset* Served = Source->Assets.Find(bLow ? Url.RightChop(7).LeftChop(4) : Url.RightChop(7));
+			FServedAsset* Served = Source->Assets.Find(bLow ? Url.RightChop(7).LeftChop(4) : Url.RightChop(7));
+			if (Served && Served->RefuseFirst > 0)
+			{
+				--Served->RefuseFirst;
+				Result.StatusCode = 403;
+				OnDone(Result);
+				return;
+			}
 			const TArray<uint8>* Bytes = Served ? (bLow ? &Served->LowBytes : &Served->Bytes) : nullptr;
 			if (Served && (bLow ? Served->bServeLow : Served->bServe) && Bytes && !Bytes->IsEmpty())
 			{
@@ -1378,8 +1388,10 @@ namespace MantleStreamedAssetsTestPrivate
 		TSharedPtr<FMantleAssetStore> Store;
 		TSharedPtr<FMantlePlaceAssets> Assets;
 		TSharedPtr<FServingFetcher> Fetcher;
+		FString StoreDir;
 
-		explicit FStreamingFixture(const FString& StoreName, const bool bNanite = true, TFunction<void(FMantlePlaceAssetSettings&)> Adjust = nullptr)
+		explicit FStreamingFixture(const FString& StoreName, const bool bNanite = true, TFunction<void(FMantlePlaceAssetSettings&)> Adjust = nullptr,
+			TFunction<void(FMantlePlace&)> AdjustPlace = nullptr)
 		{
 			FServedAsset A;
 			A.Kind = TEXT("mesh");
@@ -1421,6 +1433,7 @@ namespace MantleStreamedAssetsTestPrivate
 
 			FMantleAssetStoreSettings StoreSettings;
 			StoreSettings.RootDir = FPaths::AutomationTransientDir() / StoreName;
+			StoreDir = StoreSettings.RootDir;
 			StoreSettings.MaxAttempts = 1;
 			Fetcher = MakeShared<FServingFetcher>();
 			Fetcher->Source = Server;
@@ -1436,7 +1449,12 @@ namespace MantleStreamedAssetsTestPrivate
 			{
 				Adjust(Settings);
 			}
-			Assets = FMantlePlaceAssets::PrepareStreaming(MakeCellsOnlyPlace(), Settings, FMantlePlaceAssetsDone());
+			FMantlePlace Place = MakeCellsOnlyPlace();
+			if (AdjustPlace)
+			{
+				AdjustPlace(Place);
+			}
+			Assets = FMantlePlaceAssets::PrepareStreaming(Place, Settings, FMantlePlaceAssetsDone());
 		}
 
 		/** Pumps the store and the set until the predicate holds or the time is up. */
@@ -1613,8 +1631,8 @@ bool FMantleStreamedAssetsCollisionAndFailureTest::RunTest(const FString& Parame
 	}
 	FString Error;
 
-	// A picture cell asks for A (a mesh with a Nanite file) first: it is built without collision. Then a solid cell asks for it: it is built again with it, and the picture cell's own
-	// object is still the one its components hold.
+	// A picture cell asks for A (a mesh with a Nanite file) first: it is built without collision. Then a solid cell asks for it: the mesh gets a collision body and is not built
+	// again, so the picture cell's components and the solid cell's have one object.
 	TArray<FMantleEntity> Picture;
 	Picture.Add(MeshEntity(TEXT("ent_p"), FlowMeshA, false));
 	TArray<FMantleEntity> Solid;
@@ -1634,8 +1652,8 @@ bool FMantleStreamedAssetsCollisionAndFailureTest::RunTest(const FString& Parame
 	TestEqual(TEXT("the picture mesh's vertex copies follow the rule"), VertexCopyState(*Before), FMantleRuntimeStaticMeshBuilder::KeepsVertexCPUCopies(false, true) ? 1 : 0);
 	TestEqual(TEXT("its Nanite file was read once"), Fixture.Assets->GetStreamedCounts().NaniteFilesBuilt, 1);
 	Fixture.Assets->AcquireEntityAssets(21, Solid);
-	TestFalse(TEXT("the solid cell waits: the mesh is built again with collision"), Fixture.Assets->GetHolderAssets(21).IsSettled());
-	// Nothing that has the mesh already loses it while it is built again: a cell that has its assets and waits to be built from them still finds the mesh at every step.
+	TestFalse(TEXT("the solid cell waits: the mesh's collision is being made"), Fixture.Assets->GetHolderAssets(21).IsSettled());
+	// Nothing that has the mesh already loses it meanwhile: a cell that has its assets and waits to be built from them still finds the mesh at every step.
 	bool bThereAtEveryStep = true;
 	if (!TestTrue(TEXT("the solid cell's mesh arrives"), Fixture.PumpUntil([&Fixture, &bThereAtEveryStep]()
 		{
@@ -1649,17 +1667,14 @@ bool FMantleStreamedAssetsCollisionAndFailureTest::RunTest(const FString& Parame
 	}
 	TestTrue(TEXT("the mesh was there at every step"), bThereAtEveryStep);
 	UStaticMesh* After = FMantlePlaceAssets::FindLiveMesh(FlowMeshA, Error);
-	if (TestNotNull(TEXT("A is built again"), After))
+	if (TestNotNull(TEXT("A is still there"), After))
 	{
-		TestTrue(TEXT("with collision"), After->GetBodySetup() && After->GetBodySetup()->CollisionTraceFlag == CTF_UseComplexAsSimple);
-		TestTrue(TEXT("as another object; the picture cell keeps the first"), After != Before);
-		// The rebuild is from the file, so the vertex copies the cook reads come back with it: the upgrade does not depend on the first build's copies.
-		TestEqual(TEXT("the build with collision keeps every vertex copy"), VertexCopyState(*After), 1);
-		FTriMeshCollisionData Triangles;
-		TestTrue(TEXT("and its triangles read back for the collision cook"), After->GetPhysicsTriMeshData(&Triangles, true) && Triangles.Vertices.Num() > 0 && Triangles.Indices.Num() > 0);
+		TestTrue(TEXT("with collision"), FMantlePlaceAssets::CollidesAfterCook(After->GetBodySetup()));
+		TestTrue(TEXT("on the object the picture cell already has"), After == Before);
+		// The collision comes from the file, not from the mesh: the picture's vertex copies are left as they were.
+		TestEqual(TEXT("its vertex copies are untouched"), VertexCopyState(*After), FMantleRuntimeStaticMeshBuilder::KeepsVertexCPUCopies(false, true) ? 1 : 0);
 	}
-	// The second build read the Nanite file again (the first build's was freed when it finished), and nothing is held once it has.
-	TestEqual(TEXT("its Nanite file was read again for the second build"), Fixture.Assets->GetStreamedCounts().NaniteFilesBuilt, 2);
+	TestEqual(TEXT("its Nanite file was read once, for the one build"), Fixture.Assets->GetStreamedCounts().NaniteFilesBuilt, 1);
 	TestEqual(TEXT("and nothing of it is held"), Fixture.Assets->GetNaniteHeldBytes(), static_cast<int64>(0));
 	TestEqual(TEXT("neither build was made without its Nanite file when the file was there to read"), Fixture.Assets->GetStreamedCounts().NaniteFileMisses, 0);
 	TestEqual(TEXT("the picture cell is still settled"), Fixture.Assets->GetHolderAssets(20).IsSettled(), true);
@@ -1672,10 +1687,10 @@ bool FMantleStreamedAssetsCollisionAndFailureTest::RunTest(const FString& Parame
 	Fixture.Assets->AcquireEntityAssets(22, Picture);
 	TestTrue(TEXT("the picture cell gets it again"), Fixture.Settle(22));
 	UStaticMesh* Again = FMantlePlaceAssets::FindLiveMesh(FlowMeshA, Error);
-	TestTrue(TEXT("built with collision at once"), Again && Again->GetBodySetup() && Again->GetBodySetup()->CollisionTraceFlag == CTF_UseComplexAsSimple);
-	// (The object of the second build is still alive, so this one reuses it and builds nothing.)
-	TestTrue(TEXT("it is the object of the second build, with collision: not built a third time"), Again == After);
-	TestTrue(TEXT("and no mesh is waiting for an upgrade"), Fixture.Assets->GetStreamedCounts().DropsWaiting == 0);
+	TestTrue(TEXT("solid at once"), Again && FMantlePlaceAssets::CollidesAfterCook(Again->GetBodySetup()));
+	// (The object is still alive, so this one reuses it and builds nothing.)
+	TestTrue(TEXT("it is the same object: not built again"), Again == After);
+	TestTrue(TEXT("and no mesh is waiting for a collision part"), Fixture.Assets->GetStreamedCounts().DropsWaiting == 0);
 	Fixture.Assets->ReleaseEntityAssets(22);
 	Fixture.PumpUntil([&Fixture]() { return Fixture.Assets->GetStreamedCounts().Meshes == 0; });
 
@@ -1737,7 +1752,7 @@ bool FMantleStreamedAssetsSolidFirstThenPictureTest::RunTest(const FString& Para
 	TestTrue(TEXT("the twin's cell has the mesh at once"), Fixture.Settle(101));
 	TestTrue(TEXT("it is the same object"), FMantlePlaceAssets::FindLiveMesh(FlowMeshA, Error) == WithCollision);
 	TestEqual(TEXT("nothing was built again"), Fixture.Assets->GetStreamedCounts().NaniteFilesBuilt, NaniteBefore);
-	TestEqual(TEXT("and no upgrade runs"), Fixture.Assets->GetStreamedCounts().UpgradesInFlight, 0);
+	TestEqual(TEXT("and no collision part is in flight"), Fixture.Assets->GetStreamedCounts().SolidsInFlight, 0);
 	// The solid cell leaves while the twin still draws the mesh: it stays, with collision, and its copies with it.
 	Fixture.Assets->ReleaseEntityAssets(100);
 	Fixture.PumpUntil([&Fixture]() { return Fixture.Assets->GetStreamedCounts().DropsWaiting == 0; });
@@ -1820,11 +1835,11 @@ bool FMantleStreamedAssetsUpgradeWhileNaniteInFlightTest::RunTest(const FString&
 	{
 		return false;
 	}
-	// A solid cell asks for it while the Nanite file of the mesh is still being fetched: the mesh is built again with collision, and that build needs the file that is on its way.
+	// A solid cell asks for it while the Nanite file of the mesh is still being fetched: the mesh is built first (that build needs the file that is on its way), then given its collision part.
 	TestTrue(TEXT("(the Nanite file is still in flight)"), Fixture.Assets->GetStreamedCounts().NaniteInFlight > 0);
 	Fixture.Assets->AcquireEntityAssets(82, Solid);
 	TestTrue(TEXT("the solid cell's mesh arrives"), Fixture.Settle(82));
-	TestEqual(TEXT("the second build had the file it waited for"), Fixture.Assets->GetStreamedCounts().NaniteFileMisses, 0);
+	TestEqual(TEXT("the build had the file it waited for"), Fixture.Assets->GetStreamedCounts().NaniteFileMisses, 0);
 	TestEqual(TEXT("and nothing waits to be dropped"), Fixture.Assets->GetStreamedCounts().DropsWaiting, 0);
 	return true;
 }
@@ -1837,14 +1852,14 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 bool FMantleStreamedAssetsUpgradeEndsWithTheMeshTest::RunTest(const FString& Parameters)
 {
 	using namespace MantleStreamedAssetsTestPrivate;
-	// Meshes the tests before this one built are collected: a mesh with collision that is still alive would be taken as it is, and the rebuild would be over before it could be seen.
+	// Meshes the tests before this one built are collected: a mesh with collision that is still alive would be taken as it is, and no collision part would be seen.
 	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
 	FStreamingFixture Fixture(TEXT("StreamedAssets") / FGuid::NewGuid().ToString(), /*bNanite*/ true);
 	if (!TestTrue(TEXT("the root completes"), Fixture.PumpUntil([&Fixture]() { return Fixture.Assets->IsComplete(); })))
 	{
 		return false;
 	}
-	// A and A2 (one build between them, two Nanite files) are pictures first; then a solid cell wants both, so both are built again with collision (one build for both), and every cell lets go while that build is still being made.
+	// A and A2 (one build between them, two Nanite files) are pictures first; then a solid cell wants both, so the mesh gets one collision part for both, and every cell lets go while that part is still being made.
 	TArray<FMantleEntity> Pictures;
 	Pictures.Add(MeshEntity(TEXT("ent_a"), FlowMeshA, false));
 	Pictures.Add(MeshEntity(TEXT("ent_a2"), MeshA2, false));
@@ -1857,7 +1872,7 @@ bool FMantleStreamedAssetsUpgradeEndsWithTheMeshTest::RunTest(const FString& Par
 		return false;
 	}
 	Fixture.Assets->AcquireEntityAssets(91, Solids);
-	if (!TestTrue(TEXT("the rebuild with collision begins"), Fixture.PumpUntil([&Fixture]() { return Fixture.Assets->GetStreamedCounts().UpgradesInFlight > 0; })))
+	if (!TestTrue(TEXT("the collision part is under way"), Fixture.PumpUntil([&Fixture]() { return Fixture.Assets->GetStreamedCounts().SolidsInFlight > 0; })))
 	{
 		return false;
 	}
@@ -3362,10 +3377,10 @@ bool FMantleStreamedAssetsRecordNamesTest::RunTest(const FString& Parameters)
 	constexpr int32 Holders = 5;
 	const float Base = 100.0f + static_cast<float>(FPlatformTime::Cycles() % 4096) / 64.0f;
 	const FMantlePlace Place = MakePlace();
-	int32 PumpsWithARebuild = 0;
+	int32 PumpsWithASolidPart = 0;
 	int32 PumpsWithANamedRecord = 0;
 
-	// A mesh is built again with collision once in a set, so each round is a set of its own. The round is the seed: a failure says which.
+	// A mesh is made solid once in a set, so each round is a set of its own. The round is the seed: a failure says which.
 	for (int32 Round = 0; Round < Rounds; ++Round)
 	{
 		const TSharedRef<FServingResolver> Server = MakePaintServer(Base + 100.0f * static_cast<float>(Round));
@@ -3388,7 +3403,7 @@ bool FMantleStreamedAssetsRecordNamesTest::RunTest(const FString& Parameters)
 		const auto Matches = [this, &Assets, &Trail, Round]()
 		{
 			FString Why;
-			if (Assets->CheckRecordNames(Why))
+			if (Assets->CheckRecordNames(Why) && Assets->CheckSolidNeeds(Why))
 			{
 				return true;
 			}
@@ -3410,7 +3425,7 @@ bool FMantleStreamedAssetsRecordNamesTest::RunTest(const FString& Parameters)
 					return false;
 				}
 				const FMantlePlaceAssets::FStreamedCounts Counts = Assets->GetStreamedCounts();
-				PumpsWithARebuild += Counts.UpgradesInFlight > 0 ? 1 : 0;
+				PumpsWithASolidPart += Counts.SolidsInFlight > 0 ? 1 : 0;
 				PumpsWithANamedRecord += Counts.NaniteFiles + Counts.Textures > 0 ? 1 : 0;
 				FPlatformProcess::Sleep(0.001f);
 			}
@@ -3485,7 +3500,7 @@ bool FMantleStreamedAssetsRecordNamesTest::RunTest(const FString& Parameters)
 		const FString Kept = Assets->DescribeStreamedRecords();
 		TestTrue(*FString::Printf(TEXT("round %d: no record is left (%s)"), Round, *Kept), Kept.IsEmpty());
 	}
-	TestTrue(TEXT("meshes were built again with collision along the way"), PumpsWithARebuild > 0);
+	TestTrue(TEXT("meshes were given collision parts along the way"), PumpsWithASolidPart > 0);
 	TestTrue(TEXT("and side files and textures were named"), PumpsWithANamedRecord > 0);
 	return true;
 }
@@ -3902,6 +3917,533 @@ bool FMantleCollisionPartOldBodyTest::RunTest(const FString& Parameters)
 	const FCollisionQueryParams Query(SCENE_QUERY_STAT(MantleCollisionPartTest), /*bTraceComplex*/ true);
 	TestTrue(TEXT("and it still stops a trace"),
 		Picture.World->LineTraceSingleByChannel(Hit, FVector(-4.0 * Picture.Half, 1.0, 2.0), FVector(4.0 * Picture.Half, 1.0, 2.0), ECC_Visibility, Query));
+	return true;
+}
+
+// ---- Making a drawn mesh solid without building it again --------------------------------------
+
+namespace MantleSolidPartTestPrivate
+{
+	using namespace MantleStreamedAssetsTestPrivate;
+
+	/** A box size no test before used: its bytes are built here, not taken from a live mesh of the same bytes. */
+	float FreshSize()
+	{
+		static int32 Next = 0;
+		return 300.0f + static_cast<float>(FPlatformTime::Cycles() % 4096) / 64.0f + 100.0f * static_cast<float>(++Next);
+	}
+
+	TArray<FMantleEntity> Cell(const TCHAR* Mesh, const bool bSolid)
+	{
+		TArray<FMantleEntity> Entities;
+		Entities.Add(MeshEntity(FString::Printf(TEXT("ent_%s_%d"), Mesh, bSolid ? 1 : 0), Mesh, bSolid));
+		return Entities;
+	}
+
+	UStaticMesh* Live(const TCHAR* Id)
+	{
+		FString Error;
+		return FMantlePlaceAssets::FindLiveMesh(Id, Error);
+	}
+
+	bool IsSolid(const TCHAR* Id)
+	{
+		const UStaticMesh* Mesh = Live(Id);
+		return Mesh && FMantlePlaceAssets::CollidesAfterCook(Mesh->GetBodySetup());
+	}
+
+	/** A streaming set with A (and A2, the same bytes) of a fresh size, its root complete. */
+	TUniquePtr<FStreamingFixture> MakeFixture(FAutomationTestBase& Test, TFunction<void(FMantlePlaceAssetSettings&)> Adjust = nullptr, TFunction<void(FMantlePlace&)> AdjustPlace = nullptr)
+	{
+		CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+		TUniquePtr<FStreamingFixture> Fixture = MakeUnique<FStreamingFixture>(TEXT("SolidPart") / FGuid::NewGuid().ToString(), false, MoveTemp(Adjust), MoveTemp(AdjustPlace));
+		const TArray<uint8> Box = MantleTestMesh::PackBox(FreshSize());
+		Fixture->Server->Assets[FlowMeshA].Bytes = Box;
+		Fixture->Server->Assets[MeshA2].Bytes = Box;
+		FStreamingFixture* Raw = Fixture.Get();
+		Test.TestTrue(TEXT("the root completes"), Raw->PumpUntil([Raw]() { return Raw->Assets->IsComplete(); }));
+		return Fixture;
+	}
+
+	/** Holder 1 has A as a picture. */
+	bool ArrivePicture(FAutomationTestBase& Test, FStreamingFixture& Fixture)
+	{
+		Fixture.Assets->AcquireEntityAssets(1, Cell(FlowMeshA, false));
+		return Test.TestTrue(TEXT("the picture arrives"), Fixture.Settle(1)) && Test.TestNotNull(TEXT("A is built"), Live(FlowMeshA))
+			&& Test.TestFalse(TEXT("as a picture"), IsSolid(FlowMeshA));
+	}
+
+	/** Holder 2 wants A solid, and its part is being made. */
+	bool StartPart(FAutomationTestBase& Test, FStreamingFixture& Fixture)
+	{
+		Fixture.Assets->AcquireEntityAssets(2, Cell(FlowMeshA, true));
+		return Test.TestTrue(TEXT("the part is under way"), Fixture.PumpUntil([&Fixture]() { return Fixture.Assets->GetStreamedCounts().SolidsInFlight > 0; }));
+	}
+
+	bool NothingLeft(FStreamingFixture& Fixture)
+	{
+		return Fixture.PumpUntil([&Fixture]() { return Fixture.Assets->GetStreamedCounts().Meshes == 0 && Fixture.Assets->GetStreamedCounts().DropsWaiting == 0; });
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedSolidLetGoMidWayTest,
+	"Mantle.Runtime.Place.StreamedAssets.LetGoMidWay",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedSolidLetGoMidWayTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleSolidPartTestPrivate;
+	const TUniquePtr<FStreamingFixture> Fixture = MakeFixture(*this);
+	if (!ArrivePicture(*this, *Fixture) || !StartPart(*this, *Fixture))
+	{
+		return false;
+	}
+	Fixture->Assets->ReleaseEntityAssets(1);
+	Fixture->Assets->ReleaseEntityAssets(2);
+	TestTrue(TEXT("everything goes, the part with it"), NothingLeft(*Fixture));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedSolidWantedAgainMidWayTest,
+	"Mantle.Runtime.Place.StreamedAssets.WantedAgainMidWay",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedSolidWantedAgainMidWayTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleSolidPartTestPrivate;
+	const TUniquePtr<FStreamingFixture> Fixture = MakeFixture(*this);
+	if (!ArrivePicture(*this, *Fixture) || !StartPart(*this, *Fixture))
+	{
+		return false;
+	}
+	UStaticMesh* Picture = Live(FlowMeshA);
+	// The solid cell leaves and another asks before the part is done; then everyone leaves and asks again at once.
+	Fixture->Assets->ReleaseEntityAssets(2);
+	Fixture->Assets->AcquireEntityAssets(3, Cell(FlowMeshA, true));
+	Fixture->Assets->ReleaseEntityAssets(1);
+	Fixture->Assets->ReleaseEntityAssets(3);
+	Fixture->Assets->AcquireEntityAssets(4, Cell(FlowMeshA, true));
+	TestTrue(TEXT("the one that stays gets it"), Fixture->Settle(4));
+	TestTrue(TEXT("solid"), IsSolid(FlowMeshA));
+	TestTrue(TEXT("on the same object"), Live(FlowMeshA) == Picture);
+	Fixture->Assets->ReleaseEntityAssets(4);
+	TestTrue(TEXT("and it goes"), NothingLeft(*Fixture));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedSolidTwoIdsTest,
+	"Mantle.Runtime.Place.StreamedAssets.TwoIdsSameBytes",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedSolidTwoIdsTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleSolidPartTestPrivate;
+	AddExpectedMessage(TEXT("MANTLE_PLACE_ASSETS built collision"), ELogVerbosity::Log, EAutomationExpectedMessageFlags::Contains, 1);
+	const TUniquePtr<FStreamingFixture> Fixture = MakeFixture(*this);
+	Fixture->Assets->AcquireEntityAssets(1, Cell(FlowMeshA, false));
+	Fixture->Assets->AcquireEntityAssets(11, Cell(MeshA2, false));
+	TestTrue(TEXT("both pictures arrive"), Fixture->Settle(1) && Fixture->Settle(11));
+	Fixture->Assets->AcquireEntityAssets(2, Cell(FlowMeshA, true));
+	Fixture->Assets->AcquireEntityAssets(12, Cell(MeshA2, true));
+	TestTrue(TEXT("both solid needs end"), Fixture->Settle(2) && Fixture->Settle(12));
+	TestEqual(TEXT("neither failed"), Fixture->Assets->GetHolderAssets(2).FailedIds.Num() + Fixture->Assets->GetHolderAssets(12).FailedIds.Num(), 0);
+	TestTrue(TEXT("both ids are solid"), IsSolid(FlowMeshA) && IsSolid(MeshA2));
+	TestTrue(TEXT("one object"), Live(FlowMeshA) == Live(MeshA2));
+
+	// Solid from the start under one id: the other id takes that object, as a picture and then solid, and no part is made (the count of "built collision" lines stays at one).
+	const TUniquePtr<FStreamingFixture> SolidFirst = MakeFixture(*this);
+	SolidFirst->Assets->AcquireEntityAssets(1, Cell(FlowMeshA, true));
+	TestTrue(TEXT("A arrives solid"), SolidFirst->Settle(1));
+	SolidFirst->Assets->AcquireEntityAssets(11, Cell(MeshA2, false));
+	TestTrue(TEXT("the other id's picture arrives"), SolidFirst->Settle(11));
+	TestTrue(TEXT("on the same object"), Live(MeshA2) == Live(FlowMeshA));
+	SolidFirst->Assets->AcquireEntityAssets(12, Cell(MeshA2, true));
+	TestTrue(TEXT("and solid at once"), SolidFirst->Assets->GetHolderAssets(12).IsSettled() && IsSolid(MeshA2));
+	TestEqual(TEXT("no part"), SolidFirst->Assets->GetStreamedCounts().SolidsStarted, static_cast<int64>(0));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedSolidFailureTest,
+	"Mantle.Runtime.Place.StreamedAssets.FailureKeepsThePicture",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedSolidFailureTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleSolidPartTestPrivate;
+	AddExpectedError(TEXT("MANTLE_PLACE_ASSETS FAIL"), EAutomationExpectedErrorFlags::Contains, 0);
+	const TUniquePtr<FStreamingFixture> Fixture = MakeFixture(*this);
+	if (!ArrivePicture(*this, *Fixture))
+	{
+		return false;
+	}
+	UStaticMesh* Picture = Live(FlowMeshA);
+	// The part reads the file again: it is gone from disk and the server refuses it.
+	IFileManager::Get().DeleteDirectory(*Fixture->StoreDir, false, true);
+	Fixture->Server->Assets[FlowMeshA].bServe = false;
+	Fixture->Assets->AcquireEntityAssets(2, Cell(FlowMeshA, true));
+	TestTrue(TEXT("the solid need ends"), Fixture->Settle(2));
+	TestTrue(TEXT("told failed"), Fixture->Assets->GetHolderAssets(2).FailedIds.Contains(FlowMeshA));
+	TestTrue(TEXT("the picture stays ready"), Fixture->Assets->GetHolderAssets(1).IsSettled() && Fixture->Assets->GetHolderAssets(1).FailedIds.IsEmpty());
+	TestTrue(TEXT("on its own mesh, still a picture"), Live(FlowMeshA) == Picture && !IsSolid(FlowMeshA));
+	// The next first user that collides tries again, from the file: a source's triangles went to its cook, so only a new one can give a body with any.
+	Fixture->Server->Assets[FlowMeshA].bServe = true;
+	Fixture->Assets->ReleaseEntityAssets(2);
+	Fixture->Assets->AcquireEntityAssets(3, Cell(FlowMeshA, true));
+	TestTrue(TEXT("the later solid need ends"), Fixture->Settle(3));
+	TestEqual(TEXT("and did not fail"), Fixture->Assets->GetHolderAssets(3).FailedIds.Num(), 0);
+	TestTrue(TEXT("solid, on the same mesh"), IsSolid(FlowMeshA) && Live(FlowMeshA) == Picture);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedSolidFailedFirstBuildTest,
+	"Mantle.Runtime.Place.StreamedAssets.FailedFirstBuildRetriesSolid",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedSolidFailedFirstBuildTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleSolidPartTestPrivate;
+	AddExpectedError(TEXT("MANTLE_PLACE_ASSETS FAIL"), EAutomationExpectedErrorFlags::Contains, 0);
+	const TUniquePtr<FStreamingFixture> Fixture = MakeFixture(*this);
+	Fixture->Server->Assets[FlowMeshA].bServe = false;
+	Fixture->Assets->AcquireEntityAssets(1, Cell(FlowMeshA, false));
+	TestTrue(TEXT("the picture need ends"), Fixture->Settle(1));
+	TestTrue(TEXT("failed"), Fixture->Assets->GetHolderAssets(1).FailedIds.Contains(FlowMeshA));
+	Fixture->Server->Assets[FlowMeshA].bServe = true;
+	Fixture->Assets->AcquireEntityAssets(2, Cell(FlowMeshA, true));
+	TestTrue(TEXT("a solid user has it built again, whole"), Fixture->Settle(2));
+	TestEqual(TEXT("nothing failed"), Fixture->Assets->GetHolderAssets(2).FailedIds.Num(), 0);
+	TestTrue(TEXT("solid"), IsSolid(FlowMeshA));
+	TestTrue(TEXT("and the picture user has it too"), Fixture->Settle(1) && Fixture->Assets->GetHolderAssets(1).FailedIds.IsEmpty());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedSolidAskedThenRefusedTest,
+	"Mantle.Runtime.Place.StreamedAssets.SolidAskedThenRefused",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedSolidAskedThenRefusedTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleSolidPartTestPrivate;
+	AddExpectedError(TEXT("MANTLE_PLACE_ASSETS FAIL"), EAutomationExpectedErrorFlags::Contains, 0);
+	// Solid is asked while the picture's first download is out, and that download is then refused with a 403: once (the fresh link works), and every time.
+	for (const int32 Refusals : { 1, 1000 })
+	{
+		const TUniquePtr<FStreamingFixture> Fixture = MakeFixture(*this);
+		Fixture->Server->Assets[FlowMeshA].RefuseFirst = Refusals;
+		Fixture->Assets->AcquireEntityAssets(1, Cell(FlowMeshA, false));
+		// The set alone is pumped: the download is asked for and the store has not answered.
+		Fixture->Assets->Pump();
+		Fixture->Assets->Pump();
+		Fixture->Assets->AcquireEntityAssets(2, Cell(FlowMeshA, true));
+		TestFalse(TEXT("still on its way"), Fixture->Assets->GetHolderAssets(2).IsSettled());
+		FString Why;
+		TestTrue(*FString::Printf(TEXT("the need has an end in sight %s"), *Why), Fixture->Assets->CheckSolidNeeds(Why));
+		TestTrue(TEXT("the solid need ends"), Fixture->Settle(2));
+		TestTrue(TEXT("and the picture's"), Fixture->Settle(1));
+		if (Refusals == 1)
+		{
+			TestEqual(TEXT("ready"), Fixture->Assets->GetHolderAssets(2).FailedIds.Num(), 0);
+			TestTrue(TEXT("solid"), IsSolid(FlowMeshA));
+		}
+		else
+		{
+			TestTrue(TEXT("failed"), Fixture->Assets->GetHolderAssets(2).FailedIds.Contains(FlowMeshA));
+		}
+		Fixture->Assets->ReleaseEntityAssets(1);
+		Fixture->Assets->ReleaseEntityAssets(2);
+		TestTrue(TEXT("all goes"), NothingLeft(*Fixture));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedSolidStaysTest,
+	"Mantle.Runtime.Place.StreamedAssets.SolidStaysWhilePictureHeld",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedSolidStaysTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleSolidPartTestPrivate;
+	const TUniquePtr<FStreamingFixture> Fixture = MakeFixture(*this);
+	if (!ArrivePicture(*this, *Fixture) || !StartPart(*this, *Fixture) || !TestTrue(TEXT("it becomes solid"), Fixture->Settle(2)))
+	{
+		return false;
+	}
+	Fixture->Assets->ReleaseEntityAssets(2);
+	Fixture->PumpUntil([&Fixture]() { return Fixture->Assets->GetStreamedCounts().DropsWaiting == 0; });
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	TestTrue(TEXT("solid while the picture is held, and after a collection"), IsSolid(FlowMeshA));
+	TestTrue(TEXT("the picture cell is still settled"), Fixture->Assets->GetHolderAssets(1).IsSettled());
+	Fixture->Assets->ReleaseEntityAssets(1);
+	TestTrue(TEXT("and it goes with the last"), NothingLeft(*Fixture));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedSolidUrgentTest,
+	"Mantle.Runtime.Place.StreamedAssets.UrgentAttachesFirst",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedSolidUrgentTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleSolidPartTestPrivate;
+	const TUniquePtr<FStreamingFixture> Fixture = MakeFixture(*this, [](FMantlePlaceAssetSettings& Settings) { Settings.MaxOutstandingFetches = 1; });
+	Fixture->Server->Assets[FlowMeshB].Bytes = MantleTestMesh::PackBox(FreshSize());
+	Fixture->Assets->SetUrgentHolderSlot(2);
+	const int64 Normal = (1ll << 32) | 7;
+	const int64 Urgent = (2ll << 32) | 8;
+	Fixture->Assets->AcquireEntityAssets(1, Cell(FlowMeshA, false));
+	Fixture->Assets->AcquireEntityAssets(11, Cell(FlowMeshB, false));
+	TestTrue(TEXT("both pictures arrive"), Fixture->Settle(1) && Fixture->Settle(11));
+	// The parts read their files again: gone from disk, so what they ask the server for is seen.
+	IFileManager::Get().DeleteDirectory(*Fixture->StoreDir, false, true);
+	const int32 Before = Fixture->Fetcher->Order.Num();
+	// The other cell asks first; the near one's file is still asked for first.
+	Fixture->Assets->AcquireEntityAssets(Normal, Cell(FlowMeshB, true));
+	Fixture->Assets->AcquireEntityAssets(Urgent, Cell(FlowMeshA, true));
+	TestTrue(TEXT("both end"), Fixture->Settle(Urgent) && Fixture->Settle(Normal));
+	if (TestEqual(TEXT("two files were asked for"), Fixture->Fetcher->Order.Num() - Before, 2))
+	{
+		TestEqual(TEXT("the near cell's first"), Fixture->Fetcher->Order[Before], FString(TEXT("test://")) + FlowMeshA);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedSolidNavigationTest,
+	"Mantle.Runtime.Place.StreamedAssets.InstancesReachNavigation",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedSolidNavigationTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleSolidPartTestPrivate;
+	const TUniquePtr<FStreamingFixture> Fixture = MakeFixture(*this);
+	if (!ArrivePicture(*this, *Fixture) || !StartPart(*this, *Fixture) || !TestTrue(TEXT("it becomes solid"), Fixture->Settle(2)))
+	{
+		return false;
+	}
+	UStaticMesh* Mesh = Live(FlowMeshA);
+	if (!TestNotNull(TEXT("A"), Mesh) || !TestNotNull(TEXT("it has the navigation collision a solid mesh has"), Mesh->GetNavCollision()))
+	{
+		return false;
+	}
+	UInstancedStaticMeshComponent* Instances = NewObject<UInstancedStaticMeshComponent>();
+	Instances->SetStaticMesh(Mesh);
+	Instances->SetCollisionProfileName(TEXT("BlockAll"));
+	Instances->AddInstance(FTransform::Identity);
+	TestTrue(TEXT("its instances count for navigation"), Instances->IsNavigationRelevant());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedSolidNoPartOutsideTest,
+	"Mantle.Runtime.Place.StreamedAssets.NoPartOutsideStreaming",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedSolidNoPartOutsideTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleSolidPartTestPrivate;
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	// A set that is not streaming (a server's, a small place's): cells ask it for nothing.
+	const TSharedRef<FMantlePlaceAssets> Whole = LoadOneMesh(MakeServer(true), TEXT("SolidPart") / FGuid::NewGuid().ToString());
+	Whole->AcquireEntityAssets(1, Cell(FlowMeshA, true));
+	Whole->Pump();
+	TestEqual(TEXT("no part in a set that is not streaming"), Whole->GetStreamedCounts().SolidsStarted, static_cast<int64>(0));
+	// A place with scripts: everything is built solid from the start.
+	const TUniquePtr<FStreamingFixture> Scripted = MakeFixture(*this, nullptr, [](FMantlePlace& Place) { Place.Scripts.AddDefaulted(); });
+	Scripted->Assets->AcquireEntityAssets(1, Cell(FlowMeshA, false));
+	TestTrue(TEXT("the picture arrives"), Scripted->Settle(1));
+	TestTrue(TEXT("already solid"), IsSolid(FlowMeshA));
+	Scripted->Assets->AcquireEntityAssets(2, Cell(FlowMeshA, true));
+	TestTrue(TEXT("and the solid cell has it at once"), Scripted->Assets->GetHolderAssets(2).IsSettled());
+	Scripted->Assets->Pump();
+	TestEqual(TEXT("no part in a scripted place"), Scripted->Assets->GetStreamedCounts().SolidsStarted, static_cast<int64>(0));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedSolidReusedPagesTest,
+	"Mantle.Runtime.Place.StreamedAssets.ReusedMeshCountsItsPages",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedSolidReusedPagesTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleSolidPartTestPrivate;
+	if (!FApp::CanEverRender())
+	{
+		AddInfo(TEXT("skipped: this process cannot render, so no Nanite data is attached"));
+		return true;
+	}
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	FStreamingFixture Fixture(TEXT("SolidPart") / FGuid::NewGuid().ToString(), true);
+	// Two slots, so the hand-made Nanite file fits the mesh and is attached.
+	const TArray<uint8> Box = PackTwoSlotBox(FreshSize());
+	Fixture.Server->Assets[FlowMeshA].Bytes = Box;
+	Fixture.Server->Assets[MeshA2].Bytes = Box;
+	if (!TestTrue(TEXT("the root completes"), Fixture.PumpUntil([&Fixture]() { return Fixture.Assets->IsComplete(); }))
+		|| !ArrivePicture(*this, Fixture))
+	{
+		return false;
+	}
+	const int64 Pages = Fixture.Assets->GetNaniteRootPagesAttached();
+	if (!TestTrue(TEXT("the mesh attached Nanite pages"), Pages > 0))
+	{
+		return false;
+	}
+	UStaticMesh* Mesh = Live(FlowMeshA);
+	// Let go and wanted again while the object is alive: reused, and counted.
+	Fixture.Assets->ReleaseEntityAssets(1);
+	TestTrue(TEXT("it goes"), NothingLeft(Fixture));
+	TestEqual(TEXT("and its pages with it"), Fixture.Assets->GetNaniteRootPagesAttached(), static_cast<int64>(0));
+	if (!ArrivePicture(*this, Fixture))
+	{
+		return false;
+	}
+	TestTrue(TEXT("the same object"), Live(FlowMeshA) == Mesh);
+	TestEqual(TEXT("reused and counted once"), Fixture.Assets->GetNaniteRootPagesAttached(), Pages);
+	// Made solid, then another id of the same bytes wants it solid: still the one object, counted once.
+	Fixture.Assets->AcquireEntityAssets(2, Cell(FlowMeshA, true));
+	TestTrue(TEXT("solid"), Fixture.Settle(2) && IsSolid(FlowMeshA));
+	TestEqual(TEXT("making it solid adds no pages"), Fixture.Assets->GetNaniteRootPagesAttached(), Pages);
+	Fixture.Assets->AcquireEntityAssets(3, Cell(MeshA2, true));
+	TestTrue(TEXT("the other id has it"), Fixture.Settle(3) && Live(MeshA2) == Mesh);
+	TestEqual(TEXT("and it is still counted once"), Fixture.Assets->GetNaniteRootPagesAttached(), Pages);
+	for (const int64 Holder : { 1, 2, 3 })
+	{
+		Fixture.Assets->ReleaseEntityAssets(Holder);
+	}
+	TestTrue(TEXT("all goes"), NothingLeft(Fixture));
+	TestEqual(TEXT("back to none"), Fixture.Assets->GetNaniteRootPagesAttached(), static_cast<int64>(0));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedSolidReuseAcrossSetsTest,
+	"Mantle.Runtime.Place.StreamedAssets.ReuseAcrossSets",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedSolidReuseAcrossSetsTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleSolidPartTestPrivate;
+	if (!FApp::CanEverRender())
+	{
+		AddInfo(TEXT("skipped: this process cannot render, so no Nanite data is attached"));
+		return true;
+	}
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	const TArray<uint8> Box = PackTwoSlotBox(FreshSize());
+	FStreamingFixture First(TEXT("SolidPart") / FGuid::NewGuid().ToString(), true);
+	FStreamingFixture Second(TEXT("SolidPart") / FGuid::NewGuid().ToString(), true);
+	First.Server->Assets[FlowMeshA].Bytes = Box;
+	Second.Server->Assets[FlowMeshA].Bytes = Box;
+	Second.Server->Assets[MeshA2].Bytes = Box;
+	if (!TestTrue(TEXT("both roots complete"), First.PumpUntil([&First]() { return First.Assets->IsComplete(); })
+			&& Second.PumpUntil([&Second]() { return Second.Assets->IsComplete(); }))
+		|| !ArrivePicture(*this, First))
+	{
+		return false;
+	}
+	const int64 Pages = First.Assets->GetNaniteRootPagesAttached();
+	// The second set takes the live object as a picture, before anything has made it solid.
+	Second.Assets->AcquireEntityAssets(1, Cell(FlowMeshA, false));
+	TestTrue(TEXT("the second set has it"), Second.Settle(1));
+	TestEqual(TEXT("and counts its pages"), Second.Assets->GetNaniteRootPagesAttached(), Pages);
+	if (!StartPart(*this, First) || !TestTrue(TEXT("the first set makes it solid"), First.Settle(2)))
+	{
+		return false;
+	}
+	// Another id of the same bytes asks the second set for collision: it joins the picture's build, whose object is solid by now.
+	Second.Assets->AcquireEntityAssets(3, Cell(MeshA2, true));
+	TestTrue(TEXT("the other id is ready"), Second.Settle(3) && Second.Assets->GetHolderAssets(3).FailedIds.IsEmpty());
+	FString Why;
+	TestTrue(*FString::Printf(TEXT("every solid need has an end %s"), *Why), Second.Assets->CheckSolidNeeds(Why));
+	TestTrue(TEXT("one object, solid"), Live(MeshA2) == Live(FlowMeshA) && IsSolid(MeshA2));
+	TestEqual(TEXT("counted once"), Second.Assets->GetNaniteRootPagesAttached(), Pages);
+	Second.Assets->AcquireEntityAssets(2, Cell(FlowMeshA, true));
+	TestTrue(TEXT("solid there too"), Second.Settle(2) && Second.Assets->GetHolderAssets(2).FailedIds.IsEmpty());
+	TestEqual(TEXT("still once"), Second.Assets->GetNaniteRootPagesAttached(), Pages);
+	Second.Assets->ReleaseEntityAssets(1);
+	Second.Assets->ReleaseEntityAssets(2);
+	Second.Assets->ReleaseEntityAssets(3);
+	TestTrue(TEXT("the second set lets it go"), NothingLeft(Second));
+	TestEqual(TEXT("its count back to none"), Second.Assets->GetNaniteRootPagesAttached(), static_cast<int64>(0));
+	TestEqual(TEXT("the first still counts its one"), First.Assets->GetNaniteRootPagesAttached(), Pages);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedSolidExpiredLinkTest,
+	"Mantle.Runtime.Place.StreamedAssets.ExpiredLink",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedSolidExpiredLinkTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleSolidPartTestPrivate;
+	AddExpectedError(TEXT("MANTLE_PLACE_ASSETS FAIL"), EAutomationExpectedErrorFlags::Contains, 0);
+	// The part's download answers 403 once (asked for again, and it works), then twice (the solid need fails; the picture stays).
+	for (const int32 Refusals : { 1, 2 })
+	{
+		const TUniquePtr<FStreamingFixture> Fixture = MakeFixture(*this);
+		if (!ArrivePicture(*this, *Fixture))
+		{
+			return false;
+		}
+		UStaticMesh* Picture = Live(FlowMeshA);
+		IFileManager::Get().DeleteDirectory(*Fixture->StoreDir, false, true);
+		Fixture->Server->Assets[FlowMeshA].RefuseFirst = Refusals;
+		const int32 FetchedBefore = Fixture->Fetcher->Fetched.FindRef(FString(TEXT("test://")) + FlowMeshA);
+		Fixture->Assets->AcquireEntityAssets(2, Cell(FlowMeshA, true));
+		TestTrue(TEXT("the solid need ends"), Fixture->Settle(2));
+		TestEqual(TEXT("asked for twice"), Fixture->Fetcher->Fetched.FindRef(FString(TEXT("test://")) + FlowMeshA) - FetchedBefore, 2);
+		TestTrue(TEXT("the picture stays ready"), Fixture->Assets->GetHolderAssets(1).IsSettled() && Fixture->Assets->GetHolderAssets(1).FailedIds.IsEmpty() && Live(FlowMeshA) == Picture);
+		if (Refusals == 1)
+		{
+			TestEqual(TEXT("ready"), Fixture->Assets->GetHolderAssets(2).FailedIds.Num(), 0);
+			TestTrue(TEXT("solid"), IsSolid(FlowMeshA));
+		}
+		else
+		{
+			TestTrue(TEXT("failed"), Fixture->Assets->GetHolderAssets(2).FailedIds.Contains(FlowMeshA));
+			TestFalse(TEXT("still a picture"), IsSolid(FlowMeshA));
+		}
+		Fixture->Assets->ReleaseEntityAssets(1);
+		Fixture->Assets->ReleaseEntityAssets(2);
+		TestTrue(TEXT("all goes"), NothingLeft(*Fixture));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedSolidByAnotherSetTest,
+	"Mantle.Runtime.Place.StreamedAssets.SolidByAnotherSet",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedSolidByAnotherSetTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleSolidPartTestPrivate;
+	const TUniquePtr<FStreamingFixture> First = MakeFixture(*this);
+	const TUniquePtr<FStreamingFixture> Second = MakeFixture(*this);
+	Second->Server->Assets[FlowMeshA].Bytes = First->Server->Assets[FlowMeshA].Bytes;
+	if (!ArrivePicture(*this, *First))
+	{
+		return false;
+	}
+	Second->Assets->AcquireEntityAssets(1, Cell(FlowMeshA, false));
+	TestTrue(TEXT("the second set holds the same picture"), Second->Settle(1));
+	if (!StartPart(*this, *First) || !TestTrue(TEXT("the first set makes it solid"), First->Settle(2)))
+	{
+		return false;
+	}
+	// The second set's build still says picture; the object says otherwise.
+	Second->Assets->AcquireEntityAssets(2, Cell(FlowMeshA, true));
+	TestTrue(TEXT("the second set's solid need ends"), Second->Settle(2) && Second->Assets->GetHolderAssets(2).FailedIds.IsEmpty());
+	TestEqual(TEXT("with no second body made for it"), Second->Assets->GetStreamedCounts().SolidsStarted, static_cast<int64>(0));
 	return true;
 }
 

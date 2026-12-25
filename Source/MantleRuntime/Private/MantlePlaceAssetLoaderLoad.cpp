@@ -178,7 +178,41 @@ void FMantlePlaceAssets::OnFetched(const FBuildKey& Key, const FMantleAssetResul
 	if (!Fetched.bSuccess)
 	{
 		// A 403 or 404 from the CDN usually means the signed URL expired: resolve once more for a fresh one.
-		if (Fetched.StatusCode == 403 || Fetched.StatusCode == 404)
+		const bool bExpired = Fetched.StatusCode == 403 || Fetched.StatusCode == 404;
+		if (bExpired && Key.Kind == EAssetKind::MeshCollision)
+		{
+			// The part hangs on its records' SolidBuild: asked for again once, while Build (the picture) stays and keeps answering.
+			bool bAnyRetried = false;
+			for (const TPair<FString, FRecord>& Pair : Records)
+			{
+				bAnyRetried |= Pair.Value.SolidBuild.IsSet() && Pair.Value.SolidBuild.GetValue() == Key && Pair.Value.bSolidReresolved;
+			}
+			if (!bAnyRetried)
+			{
+				for (TPair<FString, FRecord>& Pair : Records)
+				{
+					FRecord& Record = Pair.Value;
+					if (Record.SolidBuild.IsSet() && Record.SolidBuild.GetValue() == Key)
+					{
+						Record.SolidBuild.Reset();
+						Record.bSolidReresolved = true;
+						Record.bSolidPass = true;
+						Record.bResolved = false;
+						Record.ResolveAttempts = 0;
+						Record.NextResolveAt = 0.0;
+						ResolveWaiting.Add(Pair.Key);
+					}
+				}
+				if (Build->bPinned)
+				{
+					Store->Unpin(Key.Hash);
+				}
+				UE_LOG(LogMantle, Log, TEXT("MANTLE_PLACE_ASSETS %s %s answered %d; resolving it again for a fresh URL"), KindName(Key.Kind), *Build->Id, Fetched.StatusCode);
+				RemoveBuild(Key);
+				return;
+			}
+		}
+		else if (bExpired)
 		{
 			bool bAnyRetried = false;
 			for (TPair<FString, FRecord>& Pair : Records)
@@ -372,6 +406,21 @@ void FMantlePlaceAssets::StartDecodes()
 					}
 				}
 				break;
+
+			case EAssetKind::MeshCollision:
+			{
+				// The file read again for its triangles and shapes only: no mesh descriptions.
+				FMantleStaticMeshData Data;
+				if (FMantleStaticMeshReader::Read(View, Data, &Asset.Error))
+				{
+					Asset.Collision = MakeShared<FMantlePreparedCollision>();
+					if (!FMantleRuntimeStaticMeshBuilder::PrepareCollision(Data, *Asset.Collision, &Asset.Error))
+					{
+						Asset.Collision.Reset();
+					}
+				}
+				break;
+			}
 
 			case EAssetKind::Material:
 				Asset.Material = MakeShared<FMantlePlaceMaterialDesc>();
@@ -611,7 +660,7 @@ void FMantlePlaceAssets::OnDecoded(const FBuildKey& Key, const FDecodedAsset& As
 	}
 	Build->Streamed.Reset();
 	if (!Asset.Error.IsEmpty()
-		|| (!Asset.MeshV2 && !Asset.Texture && !Asset.Material && !Asset.Sound && !Asset.Skinned && !Asset.Clip && !Asset.Heightfield && !Asset.TerrainWeights && !Asset.Vehicle && !Asset.Weapon && !Asset.Wheel))
+		|| (!Asset.MeshV2 && !Asset.Texture && !Asset.Material && !Asset.Sound && !Asset.Skinned && !Asset.Clip && !Asset.Heightfield && !Asset.TerrainWeights && !Asset.Vehicle && !Asset.Weapon && !Asset.Wheel && !Asset.Collision))
 	{
 		FailBuild(*Build, FString::Printf(TEXT("could not be read: %s"), Asset.Error.IsEmpty() ? TEXT("unknown error") : *Asset.Error));
 		return;
@@ -619,13 +668,14 @@ void FMantlePlaceAssets::OnDecoded(const FBuildKey& Key, const FDecodedAsset& As
 
 	// What the game thread now holds is the decoded form, not the download.
 	ReleasePending(*Build);
-	Build->PendingBytes = Asset.MeshV2 ? Asset.MeshV2->GetAllocatedBytes() + (Asset.Prepared ? Asset.Prepared->GetAllocatedBytes() : 0) : Asset.Texture ? Asset.Texture->GetGpuBytes() : Asset.Sound ? Asset.Sound->GetAllocatedBytes()
+	Build->PendingBytes = Asset.Collision ? Asset.Collision->GetAllocatedBytes() : Asset.MeshV2 ? Asset.MeshV2->GetAllocatedBytes() + (Asset.Prepared ? Asset.Prepared->GetAllocatedBytes() : 0) : Asset.Texture ? Asset.Texture->GetGpuBytes() : Asset.Sound ? Asset.Sound->GetAllocatedBytes()
 		: Asset.Skinned ? MantlePlaceAssetsPrivate::SkinnedMeshBytes(*Asset.Skinned) : Asset.Heightfield ? Asset.Heightfield->GetAllocatedBytes()
 		: Asset.TerrainWeights ? static_cast<int64>(Asset.TerrainWeights->GetAllocatedBytes())
 		: Asset.Vehicle && Asset.Vehicle->Body.LODs.Num() > 0 ? static_cast<int64>(Asset.Vehicle->Body.LODs[0].NumVertices()) * 64 : 0;
 	PendingBuildBytes += Build->PendingBytes;
 	Build->MeshV2 = Asset.MeshV2;
 	Build->Prepared = Asset.Prepared;
+	Build->Collision = Asset.Collision;
 	Build->Texture = Asset.Texture;
 	Build->Material = Asset.Material;
 	Build->Sound = Asset.Sound;

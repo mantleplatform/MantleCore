@@ -4,6 +4,7 @@
 #include "HAL/PlatformMemory.h"
 
 #include "MantleMergedInstancesComponent.h"
+#include "MantlePlaceAssets.h"
 #include "MantleRuntime.h"
 #include "MantleStreamBudget.h"
 
@@ -12,6 +13,7 @@
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "HAL/PlatformTime.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "StaticMeshResources.h"
 #include "UObject/UObjectIterator.h"
 
@@ -1688,7 +1690,7 @@ void FMantleCellStreamer::LogSummary(const TCHAR* Why) const
 		Stats.LongestUnitSeconds * 1000.0, Stats.LongestUnitEntity.IsEmpty() ? TEXT("-") : *Stats.LongestUnitEntity, Stats.WorstWorkSeconds * 1000.0, Stats.SlowTicks, Stats.BuildErrors,
 		Stats.CellAssetsAsked, Stats.LongestAssetWaitSeconds, Stats.AssetWaitTimeouts, Stats.AssetsMissing, Stats.EntitiesWithoutMesh);
 	LogFarSummary(Why);
-	// What the place's meshes still hold in RAM beside their GPU copy (the engine's own count of the buffers that keep CPU access), split by whether the mesh allows CPU access (collision).
+	// What the place's meshes still hold in RAM beside their GPU copy (the engine's own count of the buffers that keep CPU access), split by whether the mesh is solid. A mesh made solid after it was built keeps no CPU copies.
 	{
 		int32 Meshes = 0;
 		int32 CollisionMeshes = 0;
@@ -1703,10 +1705,11 @@ void FMantleCellStreamer::LogSummary(const TCHAR* Why) const
 			}
 			const int64 Bytes = static_cast<int64>(Mesh->GetRenderData()->GetCPUAccessMemoryOverhead());
 			++Meshes;
-			CollisionMeshes += Mesh->bAllowCPUAccess ? 1 : 0;
-			(Mesh->bAllowCPUAccess ? CollisionBytes : PictureBytes) += Bytes;
+			const bool bSolid = FMantlePlaceAssets::CollidesAfterCook(Mesh->GetBodySetup());
+			CollisionMeshes += bSolid ? 1 : 0;
+			(bSolid ? CollisionBytes : PictureBytes) += Bytes;
 		}
-		UE_LOG(LogMantle, Log, TEXT("MANTLE_MESH_CPU_COPIES %s: %d place meshes, %d with CPU access (collision) hold %.0f MB of CPU copies, %d without hold %.0f MB"),
+		UE_LOG(LogMantle, Log, TEXT("MANTLE_MESH_CPU_COPIES %s: %d place meshes, %d solid hold %.0f MB of CPU copies, %d without hold %.0f MB"),
 			Why, Meshes, CollisionMeshes, CollisionBytes / (1024.0 * 1024.0), Meshes - CollisionMeshes, PictureBytes / (1024.0 * 1024.0));
 	}
 	if (Stats.BudgetLooks > 0)

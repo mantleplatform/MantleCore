@@ -325,6 +325,8 @@ const TCHAR* FMantlePlaceAssets::KindName(const EAssetKind Kind)
 	case EAssetKind::Lumen: return TEXT("lumen");
 	// A static mesh's Nanite file (MNZ2 holding MND1), stored as the plugin baked it.
 	case EAssetKind::Nanite: return TEXT("nanite");
+	// A mesh's collision part. Not "mesh ...": log readers count "built mesh" lines.
+	case EAssetKind::MeshCollision: return TEXT("collision");
 	// A VoxelWorld's blocks (MBW1); its tiles are uploaded textures, held to the API's "texture" like a weightmap.
 	case EAssetKind::VoxelWorld: return TEXT("voxelworld");
 	case EAssetKind::VoxelTile: return TEXT("voxeltile");
@@ -917,6 +919,18 @@ FMantlePlaceAssets::FRecord& FMantlePlaceAssets::EnsureRecord(const FString& Id,
 
 void FMantlePlaceAssets::FailRecord(FRecord& Record, const FString& Error)
 {
+	if (Record.bSolidPass)
+	{
+		// The collision part could not be had: the picture stays as it is, and only the solid need is told.
+		Record.bSolidPass = false;
+		Record.bResolving = false;
+		Record.bResolved = true;
+		Record.bSolidFailed = true;
+		Record.bWantSolid = false;
+		Record.SolidBuild.Reset();
+		UE_LOG(LogMantle, Error, TEXT("MANTLE_PLACE_ASSETS FAIL mesh %s: %s"), *Record.Id, *Error);
+		return;
+	}
 	Record.bFailed = true;
 	Record.bResolving = false;
 	Record.Error = Error;
@@ -964,8 +978,8 @@ const TCHAR* FMantlePlaceAssets::PumpStepName(const EPumpStep Step)
 	case EPumpStep::Completions: return TEXT("completions");
 	case EPumpStep::Queued: return TEXT("queued-parts");
 	case EPumpStep::Drops: return TEXT("drops");
-	case EPumpStep::RebuildStarts: return TEXT("rebuild-starts");
-	case EPumpStep::RebuildFinishes: return TEXT("rebuild-finishes");
+	case EPumpStep::SolidStarts: return TEXT("solid-starts");
+	case EPumpStep::SolidAttaches: return TEXT("solid-attaches");
 	case EPumpStep::TextureDetail: return TEXT("texture-detail");
 	case EPumpStep::Resolves: return TEXT("resolves");
 	case EPumpStep::FetchSort: return TEXT("fetch-sort");
@@ -992,7 +1006,7 @@ void FMantlePlaceAssets::NotePumpItem(const EPumpStep Step, const double Seconds
 	}
 }
 
-void FMantlePlaceAssets::LogSlowPump(const double Took)
+void FMantlePlaceAssets::LogSlowPump(const double Took, const int32 HeldBack)
 {
 	FString Line;
 	double Named = 0.0;
@@ -1016,10 +1030,10 @@ void FMantlePlaceAssets::LogSlowPump(const double Took)
 		}
 	}
 	UE_LOG(LogMantle, Log,
-		TEXT("MANTLE_PLACE_ASSETS_PUMP frame %llu %.1f ms streaming=%d (slowest: %s %.1f ms; unnamed %.1f ms; inside the steps: %d searches %.1f ms, %d nanite walks %.1f ms, %d built sweeps %.1f ms)%s"),
+		TEXT("MANTLE_PLACE_ASSETS_PUMP frame %llu %.1f ms streaming=%d (slowest: %s %.1f ms; unnamed %.1f ms; inside the steps: %d nanite walks %.1f ms, %d built sweeps %.1f ms)%s held_back=%d"),
 		static_cast<uint64>(GFrameCounter), Took * 1000.0, bStreaming && bCompleted ? 1 : 0, PumpStepName(static_cast<EPumpStep>(Slowest)), PumpTimes.Steps[Slowest].Seconds * 1000.0,
-		FMath::Max(0.0, Took - Named) * 1000.0, PumpTimes.Searches, PumpTimes.SearchSeconds * 1000.0, PumpTimes.NaniteWalks, PumpTimes.NaniteWalkSeconds * 1000.0,
-		PumpTimes.Sweeps, PumpTimes.SweepSeconds * 1000.0, *Line);
+		FMath::Max(0.0, Took - Named) * 1000.0, PumpTimes.NaniteWalks, PumpTimes.NaniteWalkSeconds * 1000.0,
+		PumpTimes.Sweeps, PumpTimes.SweepSeconds * 1000.0, *Line, HeldBack);
 }
 
 void FMantlePlaceAssets::Pump()
@@ -1112,18 +1126,17 @@ void FMantlePlaceAssets::Pump()
 		Frame.PumpSeconds += Took;
 		Frame.ModelBuilds += Items(EPumpStep::Builds);
 		Frame.RecordDrops += Items(EPumpStep::Drops);
-		Frame.RebuildStarts += Items(EPumpStep::RebuildStarts);
-		Frame.RebuildFinishes += Items(EPumpStep::RebuildFinishes);
+		Frame.SolidStarts += Items(EPumpStep::SolidStarts);
+		Frame.SolidAttaches += Items(EPumpStep::SolidAttaches);
 		Frame.Fetches += Items(EPumpStep::Fetches);
 		Frame.Decodes += Items(EPumpStep::Decodes);
 		Frame.Answers += Items(EPumpStep::Completions);
 		Frame.TextureDetailSeconds += PumpTimes.Steps[static_cast<int32>(EPumpStep::TextureDetail)].Seconds;
 	}
-	TotalSearches += PumpTimes.Searches;
-	TotalSearchSeconds += PumpTimes.SearchSeconds;
-	if (Took > SlowPumpSeconds)
+	int32 HeldBack = 0;
+	if (Took > SlowPumpSeconds && FMantleFrameWork::TakeLoadingLine(Took, HeldBack))
 	{
-		LogSlowPump(Took);
+		LogSlowPump(Took, HeldBack);
 	}
 }
 

@@ -4,6 +4,7 @@
 #include "MantleAnimClip.h"
 #include "MantleAssetLibrary.h"
 #include "MantleBuildRecord.h"
+#include "MantleMeshCollisionSource.h"
 #include "MantleMeshLumenData.h"
 #include "MantleNaniteSideFile.h"
 #include "MantlePlaceAssetLoaderShared.h"
@@ -375,6 +376,32 @@ void FMantlePlaceAssets::BuildOne(FBuild& Build)
 		return;
 	}
 
+	case EAssetKind::MeshCollision:
+	{
+		if (!Build.Collision)
+		{
+			FailBuild(Build, TEXT("could not be built: its triangles are gone"));
+			return;
+		}
+		Build.Detail = FString::Printf(TEXT("%d vertices, %d triangles"), Build.Collision->Vertices.Num(), Build.Collision->Indices.Num());
+		UMantleMeshCollisionSource* Source = FMantleRuntimeStaticMeshBuilder::MakeCollisionBody(MoveTemp(*Build.Collision));
+		Build.Collision.Reset();
+		ReleasePending(Build);
+		Build.Object = Source;
+		Build.State = EBuildState::CookingCollision;
+		const TWeakPtr<FMantlePlaceAssets> Weak = AsShared();
+		const FBuildKey Key = Build.Key;
+		// Always off the game thread: outside the editor the other cook needs the body in a game world. May finish at once; Build is not touched after it.
+		Source->Body->CreatePhysicsMeshesAsync(FOnAsyncPhysicsCookFinished::CreateLambda([Weak, Key](const bool bSucceeded)
+		{
+			if (const TSharedPtr<FMantlePlaceAssets> Pinned = Weak.Pin())
+			{
+				Pinned->OnCollisionCooked(Key, bSucceeded);
+			}
+		}));
+		return;
+	}
+
 	case EAssetKind::Lumen:
 		// #149: the downloaded MLD1 is the build; each mesh that names it reads it as it builds.
 		MarkReady(Build, nullptr);
@@ -679,11 +706,12 @@ void FMantlePlaceAssets::OnCollisionCooked(const FBuildKey& Key, const bool bSuc
 	ON_SCOPE_EXIT
 	{
 		const double Took = FPlatformTime::Seconds() - CookedStart;
-		if (Took > SlowPumpSeconds)
+		int32 HeldBack = 0;
+		if (Took > SlowPumpSeconds && FMantleFrameWork::TakeLoadingLine(Took, HeldBack))
 		{
 			const FBuild* Done = Builds.Find(Key);
-			UE_LOG(LogMantle, Log, TEXT("MANTLE_PLACE_ASSETS_PUMP frame %llu %.1f ms outside the pump (slowest: collision-cooked mesh %s)"),
-				static_cast<uint64>(GFrameCounter), Took * 1000.0, Done ? *Done->Id : TEXT("-"));
+			UE_LOG(LogMantle, Log, TEXT("MANTLE_PLACE_ASSETS_PUMP frame %llu %.1f ms outside the pump (slowest: collision-cooked mesh %s) held_back=%d"),
+				static_cast<uint64>(GFrameCounter), Took * 1000.0, Done ? *Done->Id : TEXT("-"), HeldBack);
 		}
 	};
 	FBuild* Build = Builds.Find(Key);
@@ -692,7 +720,8 @@ void FMantlePlaceAssets::OnCollisionCooked(const FBuildKey& Key, const bool bSuc
 		return;
 	}
 	const UStaticMesh* Mesh = Cast<UStaticMesh>(Build->Object.Get());
-	const UBodySetup* Body = Mesh ? Mesh->GetBodySetup() : nullptr;
+	const UMantleMeshCollisionSource* Source = Cast<UMantleMeshCollisionSource>(Build->Object.Get());
+	const UBodySetup* Body = Mesh ? Mesh->GetBodySetup() : Source ? Source->Body.Get() : nullptr;
 	// bSucceeded is false when there was nothing to cook (boxes, spheres and capsules only): the body answers (CollidesAfterCook).
 	if (!CollidesAfterCook(Body))
 	{
@@ -723,6 +752,11 @@ void FMantlePlaceAssets::MarkReady(FBuild& Build, UObject* Object)
 	Build.Object = Object;
 	Build.State = EBuildState::Ready;
 	UnpinBuilt(Build);
+	if (const UStaticMesh* Mesh = Cast<UStaticMesh>(Object); Mesh && Build.Key.Kind == EAssetKind::Mesh)
+	{
+		// A reused mesh may have been made solid after it was built.
+		Build.bSolid = (Build.Key.Variant & 1) != 0 || CollidesAfterCook(Mesh->GetBodySetup());
+	}
 	if (const UTexture2D* Texture = Cast<UTexture2D>(Object); Texture && Build.TextureBytes == 0)
 	{
 		// What it holds on the card: the mips it uploaded (the Textures setting may have left the top ones out).
@@ -733,7 +767,7 @@ void FMantlePlaceAssets::MarkReady(FBuild& Build, UObject* Object)
 	{
 		++NaniteFilesBuiltCount;
 	}
-	if (Build.Key.Kind != EAssetKind::Material && Object)
+	if (Build.Key.Kind != EAssetKind::Material && Build.Key.Kind != EAssetKind::MeshCollision && Object)
 	{
 		const FString ObjectKey = FString::Printf(TEXT("%s:%d:%d"), *Build.Key.Hash.ToHex(),
 			static_cast<int32>(Build.Key.Kind), static_cast<int32>(Build.Key.Variant));
@@ -808,6 +842,7 @@ void FMantlePlaceAssets::FailBuild(FBuild& Build, const FString& Error)
 	Build.Bytes.Reset();
 	Build.MeshV2.Reset();
 	Build.Prepared.Reset();
+	Build.Collision.Reset();
 	Build.NaniteRead.Reset();
 	Build.Texture.Reset();
 	Build.Streamed.Reset();
@@ -841,7 +876,9 @@ void FMantlePlaceAssets::FailBuild(FBuild& Build, const FString& Error)
 	}
 	if (!Build.RecordIds.IsEmpty())
 	{
-		UE_LOG(LogMantle, Error, TEXT("MANTLE_PLACE_ASSETS FAIL %s %s: %s"), KindName(Build.Key.Kind), *FString::Join(Build.RecordIds, TEXT(",")), *Error);
+		// A collision part is the mesh failing to be made solid, and is told as the mesh.
+		UE_LOG(LogMantle, Error, TEXT("MANTLE_PLACE_ASSETS FAIL %s %s: %s"), KindName(Build.Key.Kind == EAssetKind::MeshCollision ? EAssetKind::Mesh : Build.Key.Kind),
+			*FString::Join(Build.RecordIds, TEXT(",")), *Error);
 	}
 }
 
@@ -869,12 +906,6 @@ void FMantlePlaceAssets::DropNaniteFileIfUnused(const FString& NaniteRecordKey, 
 			continue;
 		}
 		if (!MeshRecord->Build.IsSet())
-		{
-			return;
-		}
-		// A mesh built again with collision keeps answering with its first build while the second reads this file: the second needs it.
-		const FBuild* SecondBuild = MeshRecord->UpgradeBuild.IsSet() ? Builds.Find(MeshRecord->UpgradeBuild.GetValue()) : nullptr;
-		if (SecondBuild && !(SecondBuild->Key == Current) && SecondBuild->State <= EBuildState::Building)
 		{
 			return;
 		}

@@ -2,12 +2,14 @@
 #include "MantlePlaceAssets.h"
 #include "MantleFrameMarks.h"
 
+#include "MantleMeshCollisionSource.h"
 #include "MantlePlaceAssetLoaderShared.h"
 #include "MantleRuntime.h"
+#include "MantleRuntimeStaticMeshBuilder.h"
 
+#include "Engine/StaticMesh.h"
 #include "Engine/Texture.h"
 #include "HAL/PlatformTime.h"
-#include "Misc/ScopeExit.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 
@@ -75,7 +77,7 @@ void FMantlePlaceAssets::HastenRecord(FRecord& Record, const uint8 Tier)
 		return;
 	}
 	Record.Tier = Tier;
-	if (Record.Build.IsSet())
+	if (Record.Build.IsSet() || Record.SolidBuild.IsSet())
 	{
 		// Its build may be queued: StartFetches puts the queue back in order.
 		bFetchOrderStale = true;
@@ -118,12 +120,14 @@ uint8 FMantlePlaceAssets::TierOfBuild(const FBuildKey& Key) const
 	}
 	uint8 Tier = MantleAssetTiers::Last;
 	bool bAny = false;
+	// A collision part is a mesh record's.
+	const EAssetKind RecordKind = Key.Kind == EAssetKind::MeshCollision ? EAssetKind::Mesh : Key.Kind;
 	for (const FString& RecordId : Build->RecordIds)
 	{
 		// The records are by id; a texture's may be in more than one role.
 		for (const EMantleTextureRole Role : { EMantleTextureRole::Color, EMantleTextureRole::Normal, EMantleTextureRole::Data })
 		{
-			if (const FRecord* Record = Records.Find(RecordKey(RecordId, Key.Kind, Role)))
+			if (const FRecord* Record = Records.Find(RecordKey(RecordId, RecordKind, Role)))
 			{
 				Tier = FMath::Min(Tier, Record->Tier);
 				bAny = true;
@@ -165,17 +169,19 @@ void FMantlePlaceAssets::StartRecordsFor(const TArray<FMantleCellAssetNeed>& Nee
 		}
 		if (!Need.bMaterial && Need.bCollision)
 		{
-			const bool bBuiltWithCollision = Existing->Build.IsSet() && (Existing->Build->Variant & 1) != 0;
-			if (!Existing->bResolved)
+			const FBuild* Built = Existing->Build.IsSet() ? Builds.Find(Existing->Build.GetValue()) : nullptr;
+			const bool bSolidOrComing = Built && (Built->bSolid || (Existing->Build->Variant & 1) != 0);
+			if (!Existing->bResolved && !Existing->bSolidPass)
 			{
 				// Not answered yet: the answer decides the build's key from this.
 				Existing->bCollision = true;
 			}
-			else if (!bBuiltWithCollision && !Existing->bUpgradeToCollision && !Existing->UpgradeBuild.IsSet() && !Existing->bFailed)
+			else if (!bSolidOrComing && !Existing->bWantSolid && !Existing->SolidBuild.IsSet() && !Existing->bFailed)
 			{
-				Existing->bUpgradeToCollision = true;
-				Existing->bUpgradeFailed = false;
-				PendingUpgrades.Add(Key);
+				Existing->bWantSolid = true;
+				Existing->bSolidFailed = false;
+				Existing->bSolidReresolved = false;
+				PendingSolids.Add(Key);
 			}
 		}
 	}
@@ -230,11 +236,12 @@ FMantlePlaceAssets::ENeedState FMantlePlaceAssets::NeedStateOf(const FMantleCell
 	}
 	const FBuild* Build = Record->Build.IsSet() ? Builds.Find(Record->Build.GetValue()) : nullptr;
 	const bool bWantsCollision = !Need.bMaterial && Need.bCollision;
-	if (bWantsCollision && Record->bUpgradeFailed)
+	// Another id with the same bytes may have made the shared mesh solid after this one's part failed.
+	if (bWantsCollision && Record->bSolidFailed && !(Build && Build->bSolid))
 	{
 		return ENeedState::Failed;
 	}
-	if (!Build || (bWantsCollision && (Record->bUpgradeToCollision || Record->UpgradeBuild.IsSet())))
+	if (!Build || (bWantsCollision && (Record->bWantSolid || Record->bSolidPass || Record->SolidBuild.IsSet())))
 	{
 		return ENeedState::Pending;
 	}
@@ -242,7 +249,7 @@ FMantlePlaceAssets::ENeedState FMantlePlaceAssets::NeedStateOf(const FMantleCell
 	{
 		return ENeedState::Failed;
 	}
-	if (Build->State != EBuildState::Ready || !Build->Object)
+	if (Build->State != EBuildState::Ready || !Build->Object || (bWantsCollision && !Build->bSolid))
 	{
 		return ENeedState::Pending;
 	}
@@ -338,7 +345,7 @@ FMantlePlaceAssets::FStreamedCounts FMantlePlaceAssets::GetStreamedCounts() cons
 	Counts.WantedMeshes = CellUse.DistinctMeshes();
 	Counts.WantedMaterials = CellUse.DistinctMaterials();
 	Counts.Holders = CellUse.HolderCount();
-	Counts.DropsWaiting = PendingDrops.Num() + PendingUpgrades.Num();
+	Counts.DropsWaiting = PendingDrops.Num() + PendingSolids.Num();
 	Counts.Acquired = StreamAcquired;
 	Counts.Dropped = StreamDropped;
 	Counts.Pumps = StreamPumps;
@@ -348,15 +355,13 @@ FMantlePlaceAssets::FStreamedCounts FMantlePlaceAssets::GetStreamedCounts() cons
 	Counts.NaniteFileMisses = NaniteFileMisses;
 	Counts.SlowestStep = SlowestStepName;
 	Counts.SlowestStepSeconds = SlowestStepSeconds;
-	Counts.RebuildsStarted = RebuildsStarted;
-	Counts.RebuildsFinished = RebuildsFinished;
-	Counts.Searches = TotalSearches;
-	Counts.SearchSeconds = TotalSearchSeconds;
+	Counts.SolidsStarted = SolidsStarted;
+	Counts.SolidsAttached = SolidsAttached;
 	for (const TPair<FString, FRecord>& Pair : Records)
 	{
 		const FBuild* Build = Pair.Value.Build.IsSet() ? Builds.Find(Pair.Value.Build.GetValue()) : nullptr;
 		Counts.NaniteInFlight += (Pair.Value.Kind == EAssetKind::Nanite && !Pair.Value.bFailed && (!Build || !Build->IsTerminal())) ? 1 : 0;
-		Counts.UpgradesInFlight += Pair.Value.UpgradeBuild.IsSet() ? 1 : 0;
+		Counts.SolidsInFlight += Pair.Value.SolidBuild.IsSet() ? 1 : 0;
 		Counts.LowTextures += Pair.Value.bLowTexture ? 1 : 0;
 		Counts.FullTexturesWanted += Pair.Value.bWantFull ? 1 : 0;
 		Counts.FullTexturesShown += Pair.Value.bFullShown ? 1 : 0;
@@ -410,12 +415,6 @@ EMantleLiveAssetState FMantlePlaceAssets::OnDemandStateOf(const FString& Id, con
 
 bool FMantlePlaceAssets::IsRecordNamed(const FString& Key) const
 {
-	const double SearchStart = FPlatformTime::Seconds();
-	ON_SCOPE_EXIT
-	{
-		++PumpTimes.Searches;
-		PumpTimes.SearchSeconds += FPlatformTime::Seconds() - SearchStart;
-	};
 	for (const TPair<FBuildKey, FBuild>& Pair : Builds)
 	{
 		for (const FString& Name : Pair.Value.TextureRecords)
@@ -605,6 +604,40 @@ bool FMantlePlaceAssets::CheckRecordNames(FString& OutError) const
 	return true;
 }
 
+bool FMantlePlaceAssets::CheckSolidNeeds(FString& OutError) const
+{
+	for (const TPair<int64, TArray<FMantleCellAssetNeed>>& Holder : CellUse.GetHeld())
+	{
+		for (const FMantleCellAssetNeed& Need : Holder.Value)
+		{
+			if (Need.bMaterial || !Need.bCollision)
+			{
+				continue;
+			}
+			const FString Key = RecordKey(Need.Id, EAssetKind::Mesh, EMantleTextureRole::Color);
+			const FRecord* Record = Records.Find(Key);
+			if (!Record || Record->bFailed || Record->bSolidFailed)
+			{
+				continue;
+			}
+			const FBuild* Build = Record->Build.IsSet() ? Builds.Find(Record->Build.GetValue()) : nullptr;
+			const bool bPartOwed = Record->bWantSolid || Record->SolidBuild.IsSet();
+			if (bPartOwed && !PendingSolids.Contains(Key))
+			{
+				OutError = FString::Printf(TEXT("holder %lld, mesh %s: a collision part is owed and nothing looks at the record"), Holder.Key, *Need.Id);
+				return false;
+			}
+			const bool bSolidComing = Build ? (Build->bSolid || Build->State == EBuildState::Failed || (Record->Build->Variant & 1) != 0) : Record->bCollision;
+			if (!bSolidComing && !bPartOwed)
+			{
+				OutError = FString::Printf(TEXT("holder %lld, mesh %s: needed with collision, and nothing will make it solid or fail it"), Holder.Key, *Need.Id);
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
 void FMantlePlaceAssets::EraseBuild(const FBuildKey& Key)
 {
 	FBuild* Build = Builds.Find(Key);
@@ -701,8 +734,8 @@ bool FMantlePlaceAssets::DropRecord(const FString& Key)
 	{
 		return false;
 	}
-	const FBuild* UpgradeBuild = Record->UpgradeBuild.IsSet() ? Builds.Find(Record->UpgradeBuild.GetValue()) : nullptr;
-	if (UpgradeBuild && !UpgradeBuild->IsTerminal())
+	const FBuild* SolidPart = Record->SolidBuild.IsSet() ? Builds.Find(Record->SolidBuild.GetValue()) : nullptr;
+	if (SolidPart && !SolidPart->IsTerminal())
 	{
 		return false;
 	}
@@ -733,24 +766,16 @@ bool FMantlePlaceAssets::DropRecord(const FString& Key)
 	}
 	// What hangs on the record: a mesh's side files, a material's textures.
 	TArray<FString> Dependents;
-	if (Record->UpgradeBuild.IsSet())
+	// A collision part not yet attached goes with the record; it names no side files.
+	if (Record->SolidBuild.IsSet())
 	{
-		const FBuildKey UpgradeKey = Record->UpgradeBuild.GetValue();
-		if (FBuild* Second = Builds.Find(UpgradeKey))
+		const FBuildKey PartKey = Record->SolidBuild.GetValue();
+		if (FBuild* Part = Builds.Find(PartKey))
 		{
-			Second->RecordIds.Remove(Id);
-			if (Second->RecordIds.IsEmpty())
+			Part->RecordIds.Remove(Id);
+			if (Part->RecordIds.IsEmpty())
 			{
-				// The build with collision names the side files of the id that made it; they go with it unless something else names them.
-				if (!Second->NaniteRecord.IsEmpty())
-				{
-					Dependents.AddUnique(Second->NaniteRecord);
-				}
-				if (!Second->LumenRecord.IsEmpty())
-				{
-					Dependents.AddUnique(Second->LumenRecord);
-				}
-				EraseBuild(UpgradeKey);
+				EraseBuild(PartKey);
 			}
 		}
 	}
@@ -812,7 +837,7 @@ bool FMantlePlaceAssets::DropRecord(const FString& Key)
 		}
 	}
 	ResolvedCache.Remove(Id);
-	PendingUpgrades.Remove(Key);
+	PendingSolids.Remove(Key);
 	StreamDropped += bMeshOrMaterial ? 1 : 0;
 	for (const FString& Dependent : Dependents)
 	{
@@ -821,34 +846,86 @@ bool FMantlePlaceAssets::DropRecord(const FString& Key)
 	return true;
 }
 
-bool FMantlePlaceAssets::UpgradeToCollision(FRecord& Record)
+bool FMantlePlaceAssets::IsBuildSolid(FBuild& Build)
 {
-	if (Record.bResolving)
+	// Asked of the object too: a set cannot tell from its own build that another set put a body on the mesh they share.
+	const UStaticMesh* Mesh = Cast<UStaticMesh>(Build.Object.Get());
+	Build.bSolid |= Mesh && Build.State == EBuildState::Ready && CollidesAfterCook(Mesh->GetBodySetup());
+	return Build.bSolid;
+}
+
+bool FMantlePlaceAssets::StartSolid(FRecord& Record)
+{
+	// The answer, or a fresh link for the part, is still on its way.
+	if (Record.bResolving || Record.bSolidPass)
 	{
 		return false;
 	}
-	const TOptional<FBuildKey> OldKey = Record.Build;
-	FBuild* Build = OldKey.IsSet() ? Builds.Find(OldKey.GetValue()) : nullptr;
+	FBuild* Build = Record.Build.IsSet() ? Builds.Find(Record.Build.GetValue()) : nullptr;
 	if (Build && !Build->IsTerminal())
 	{
 		return false;
 	}
-	const FString Id = Record.Id;
-	const FString Key = RecordKey(Id, EAssetKind::Mesh, EMantleTextureRole::Color);
-	Record.bCollision = true;
-	Record.bUpgradeToCollision = false;
-	const FMantleUploadedAsset* Cached = ResolvedCache.Find(Id);
-	if (!Build || !Cached)
+	if (!Build)
 	{
-		// Nothing built to keep, or nothing known to build from: the next resolve and build take it with collision.
-		if (Build)
-		{
-			Record.bUpgradeFailed = true;
-			UE_LOG(LogMantle, Error, TEXT("MANTLE_PLACE_ASSETS FAIL mesh %s: needed with collision, but its answer from the API is no longer known"), *Id);
-		}
+		// Its first download was refused and it is being asked for again: the answer builds it solid from the start.
+		Record.bCollision = true;
+		Record.bWantSolid = false;
 		return true;
 	}
-	// The mesh is built again, with its side files read again: the files of the first build are gone. The record keeps answering with the first build until the second is ready.
+	if (IsBuildSolid(*Build))
+	{
+		// Another id with the same bytes, or another set that holds this object, made the mesh solid.
+		Record.bWantSolid = false;
+		return true;
+	}
+	const FMantleUploadedAsset* Cached = ResolvedCache.Find(Record.Id);
+	if (!Cached)
+	{
+		Record.bSolidFailed = true;
+		Record.bWantSolid = false;
+		UE_LOG(LogMantle, Error, TEXT("MANTLE_PLACE_ASSETS FAIL mesh %s: needed with collision, but its answer from the API is no longer known"), *Record.Id);
+		return true;
+	}
+	if (Build->State == EBuildState::Failed)
+	{
+		RebuildFailedAsSolid(Record);
+		return true;
+	}
+	const FMantleUploadedAsset Asset = *Cached;
+	Record.bSolidPass = true;
+	Record.bResolved = false;
+	ApplyResolved(Record, Asset);
+	return true;
+}
+
+void FMantlePlaceAssets::RebuildFailedAsSolid(FRecord& Record)
+{
+	const FString Id = Record.Id;
+	const FString Key = RecordKey(Id, EAssetKind::Mesh, EMantleTextureRole::Color);
+	const FMantleUploadedAsset Asset = ResolvedCache.FindChecked(Id);
+	const FBuildKey FailedKey = Record.Build.GetValue();
+	Record.bCollision = true;
+	Record.bWantSolid = false;
+	Record.Build.Reset();
+	// The side files the failed build names (another id's, where ids share the bytes): let go below, once this id's are made again.
+	TArray<FString> FailedSides;
+	if (FBuild* Failed = Builds.Find(FailedKey))
+	{
+		for (const FString& Side : { Failed->NaniteRecord, Failed->LumenRecord })
+		{
+			if (!Side.IsEmpty())
+			{
+				FailedSides.Add(Side);
+			}
+		}
+		Failed->RecordIds.Remove(Id);
+		if (Failed->RecordIds.IsEmpty())
+		{
+			EraseBuild(FailedKey);
+		}
+	}
+	// The mesh is built again, with its side files read again: the files of the first build are gone.
 	TArray<FString> Dependents;
 	if (const TPair<FString, FString>* Lumen = MeshLumen.Find(Id))
 	{
@@ -874,88 +951,61 @@ bool FMantlePlaceAssets::UpgradeToCollision(FRecord& Record)
 	{
 		AddNaniteRecordsFor(StreamManifestById, One);
 	}
-	FRecord* Again = Records.Find(Key);
-	if (!Again)
+	// Kept where something still names them.
+	for (const FString& Side : FailedSides)
 	{
-		return true;
+		DropDependentRecord(Side, /*bForce*/ false);
 	}
-	const FMantleUploadedAsset Asset = *Cached;
-	Again->Build.Reset();
-	Again->bResolved = false;
-	ApplyResolved(*Again, Asset);
-	Again = Records.Find(Key);
-	if (Again)
+	// Records were added and removed: looked up again.
+	if (FRecord* Again = Records.Find(Key))
 	{
-		const TOptional<FBuildKey> NewKey = Again->Build;
-		Again->Build = OldKey;
-		Again->bResolved = true;
-		Again->UpgradeBuild = NewKey;
+		Again->bResolved = false;
+		ApplyResolved(*Again, Asset);
 	}
-	return true;
 }
 
-bool FMantlePlaceAssets::FinishUpgrade(FRecord& Record)
+bool FMantlePlaceAssets::AttachSolid(FRecord& Record)
 {
-	if (!Record.UpgradeBuild.IsSet())
+	if (!Record.SolidBuild.IsSet())
 	{
 		return true;
 	}
-	const FBuildKey NewKey = Record.UpgradeBuild.GetValue();
-	const FBuild* NewBuild = Builds.Find(NewKey);
-	if (NewBuild && !NewBuild->IsTerminal())
+	const FBuildKey PartKey = Record.SolidBuild.GetValue();
+	FBuild* Part = Builds.Find(PartKey);
+	if (Part && !Part->IsTerminal())
 	{
 		return false;
 	}
-	const FString Id = Record.Id;
-	const TOptional<FBuildKey> OldKey = Record.Build;
-	if (NewBuild && NewBuild->State == EBuildState::Ready)
+	FBuild* Build = Record.Build.IsSet() ? Builds.Find(Record.Build.GetValue()) : nullptr;
+	// Already solid: another id with the same bytes, or another set that holds this object, attached first.
+	if (!(Build && IsBuildSolid(*Build)))
 	{
-		Record.Build = NewKey;
-		if (OldKey.IsSet() && !(OldKey.GetValue() == NewKey))
+		UStaticMesh* Mesh = Build && Build->State == EBuildState::Ready ? Cast<UStaticMesh>(Build->Object.Get()) : nullptr;
+		UMantleMeshCollisionSource* Source = Part && Part->State == EBuildState::Ready ? Cast<UMantleMeshCollisionSource>(Part->Object.Get()) : nullptr;
+		if (Mesh && Source && Source->Body)
 		{
-			if (FBuild* Old = Builds.Find(OldKey.GetValue()))
-			{
-				Old->RecordIds.Remove(Id);
-				if (Old->RecordIds.IsEmpty())
-				{
-					const FString OldNanite = Old->NaniteRecord;
-					const FString OldLumen = Old->LumenRecord;
-					EraseBuild(OldKey.GetValue());
-					// The first build's side-file records go with it unless the second names them.
-					for (const FString& Side : { OldNanite, OldLumen })
-					{
-						if (!Side.IsEmpty())
-						{
-							DropDependentRecord(Side, /*bForce*/ false);
-						}
-					}
-				}
-			}
+			FMantleRuntimeStaticMeshBuilder::AttachCollisionBody(*Mesh, *Source);
+			Build->bSolid = true;
+			// A record that asks for the mesh solid from the start finds this object.
+			MantlePlaceAssetsPrivate::GBuiltObjects.Add(FString::Printf(TEXT("%s:%d:1"), *Build->Key.Hash.ToHex(), static_cast<int32>(EAssetKind::Mesh)), Mesh);
+		}
+		else
+		{
+			// Every solid need ends: the reason is in the FAIL line the part logged.
+			Record.bSolidFailed = true;
 		}
 	}
-	else
+	Record.bWantSolid = false;
+	Record.SolidBuild.Reset();
+	if (Part)
 	{
-		// The first build stays; a user that needs collision is told the mesh failed (the reason is in the FAIL line the build logged).
-		Record.bUpgradeFailed = true;
-		if (FBuild* Second = Builds.Find(NewKey))
+		// Erased once no record waits on it: its triangles were handed to the cook, so it is never cooked again.
+		Part->RecordIds.Remove(Record.Id);
+		if (Part->RecordIds.IsEmpty())
 		{
-			Second->RecordIds.Remove(Id);
-			if (Second->RecordIds.IsEmpty())
-			{
-				const FString SecondNanite = Second->NaniteRecord;
-				const FString SecondLumen = Second->LumenRecord;
-				EraseBuild(NewKey);
-				for (const FString& Side : { SecondNanite, SecondLumen })
-				{
-					if (!Side.IsEmpty())
-					{
-						DropDependentRecord(Side, /*bForce*/ false);
-					}
-				}
-			}
+			EraseBuild(PartKey);
 		}
 	}
-	Record.UpgradeBuild.Reset();
 	return true;
 }
 
@@ -1217,9 +1267,6 @@ void FMantlePlaceAssets::ProcessStreamedRecords()
 		const double DropDeadline = FPlatformTime::Seconds() + MantlePlaceAssetsPrivate::DropSliceSeconds;
 		bool bDroppedOne = false;
 		const double DropStart = FPlatformTime::Seconds();
-		// Every record search (IsRecordNamed) made while letting go: what the pump counted across this loop.
-		const int32 SearchesBeforeDrops = PumpTimes.Searches;
-		const double SearchSecondsBeforeDrops = PumpTimes.SearchSeconds;
 		for (const FString& Key : PendingDrops.Array())
 		{
 			if (bDroppedOne && FPlatformTime::Seconds() >= DropDeadline)
@@ -1235,59 +1282,77 @@ void FMantlePlaceAssets::ProcessStreamedRecords()
 			}
 		}
 		PumpTimes.Steps[static_cast<int32>(EPumpStep::Drops)].Seconds += FPlatformTime::Seconds() - DropStart;
-		FMantleFrameWork::Current().DropSearches += PumpTimes.Searches - SearchesBeforeDrops;
-		FMantleFrameWork::Current().DropSearchSeconds += PumpTimes.SearchSeconds - SearchSecondsBeforeDrops;
 	}
-	const int32 SearchesBeforeRebuilds = PumpTimes.Searches;
-	const double SearchSecondsBeforeRebuilds = PumpTimes.SearchSeconds;
-	ON_SCOPE_EXIT
+	ProcessPendingSolids();
+}
+
+void FMantlePlaceAssets::ProcessPendingSolids()
+{
+	if (PendingSolids.IsEmpty())
 	{
-		FMantleFrameWork::Current().RebuildSearches += PumpTimes.Searches - SearchesBeforeRebuilds;
-		FMantleFrameWork::Current().RebuildSearchSeconds += PumpTimes.SearchSeconds - SearchSecondsBeforeRebuilds;
-	};
-	if (!PendingUpgrades.IsEmpty())
+		return;
+	}
+	// The soonest tier first (MantleAssetTiers). The ground near the player is never held to the time slice; the rest does at least one a pump.
+	TArray<TPair<uint8, FString>> Ordered;
+	for (auto It = PendingSolids.CreateIterator(); It; ++It)
 	{
-		for (const FString& Key : PendingUpgrades.Array())
+		const FRecord* Record = Records.Find(*It);
+		if (!Record || (!Record->bWantSolid && !Record->bSolidPass && !Record->SolidBuild.IsSet()))
 		{
-			FRecord* Record = Records.Find(Key);
-			if (!Record)
+			It.RemoveCurrent();
+			continue;
+		}
+		Ordered.Emplace(Record->Tier, *It);
+	}
+	Ordered.StableSort([](const TPair<uint8, FString>& A, const TPair<uint8, FString>& B) { return A.Key < B.Key; });
+
+	// Attaches.
+	double Deadline = FPlatformTime::Seconds() + MantlePlaceAssetsPrivate::DropSliceSeconds;
+	bool bDidOne = false;
+	for (const TPair<uint8, FString>& Entry : Ordered)
+	{
+		FRecord* Record = Records.Find(Entry.Value);
+		if (!Record || !Record->SolidBuild.IsSet() || (Entry.Key != MantleAssetTiers::Urgent && bDidOne && FPlatformTime::Seconds() >= Deadline))
+		{
+			continue;
+		}
+		const double Start = FPlatformTime::Seconds();
+		const bool bAttached = AttachSolid(*Record);
+		const double Took = FPlatformTime::Seconds() - Start;
+		PumpTimes.Steps[static_cast<int32>(EPumpStep::SolidAttaches)].Seconds += Took;
+		if (bAttached)
+		{
+			bDidOne = true;
+			SolidsAttached += Record->bSolidFailed ? 0 : 1;
+			NotePumpItem(EPumpStep::SolidAttaches, Took, nullptr, Entry.Value);
+			PendingSolids.Remove(Entry.Value);
+		}
+	}
+
+	// Starts.
+	Deadline = FPlatformTime::Seconds() + MantlePlaceAssetsPrivate::DropSliceSeconds;
+	bDidOne = false;
+	for (const TPair<uint8, FString>& Entry : Ordered)
+	{
+		// Looked up each time: a rebuild of a failed mesh adds and removes records.
+		FRecord* Record = Records.Find(Entry.Value);
+		if (!Record || !Record->bWantSolid || Record->SolidBuild.IsSet() || (Entry.Key != MantleAssetTiers::Urgent && bDidOne && FPlatformTime::Seconds() >= Deadline))
+		{
+			continue;
+		}
+		const double Start = FPlatformTime::Seconds();
+		const bool bStartedNow = StartSolid(*Record);
+		const double Took = FPlatformTime::Seconds() - Start;
+		PumpTimes.Steps[static_cast<int32>(EPumpStep::SolidStarts)].Seconds += Took;
+		if (bStartedNow)
+		{
+			bDidOne = true;
+			NotePumpItem(EPumpStep::SolidStarts, Took, nullptr, Entry.Value);
+			Record = Records.Find(Entry.Value);
+			SolidsStarted += Record && Record->SolidBuild.IsSet() ? 1 : 0;
+			if (!Record || (!Record->bWantSolid && !Record->bSolidPass && !Record->SolidBuild.IsSet()))
 			{
-				PendingUpgrades.Remove(Key);
-				continue;
-			}
-			if (!Record->UpgradeBuild.IsSet())
-			{
-				if (!Record->bUpgradeToCollision)
-				{
-					PendingUpgrades.Remove(Key);
-					continue;
-				}
-				const double StartStart = FPlatformTime::Seconds();
-				const bool bRebuilding = UpgradeToCollision(*Record);
-				const double StartTook = FPlatformTime::Seconds() - StartStart;
-				PumpTimes.Steps[static_cast<int32>(EPumpStep::RebuildStarts)].Seconds += StartTook;
-				if (!bRebuilding)
-				{
-					continue;
-				}
-				++RebuildsStarted;
-				NotePumpItem(EPumpStep::RebuildStarts, StartTook, nullptr, Key);
-				Record = Records.Find(Key);
-			}
-			if (!Record || !Record->UpgradeBuild.IsSet())
-			{
-				PendingUpgrades.Remove(Key);
-				continue;
-			}
-			const double FinishStart = FPlatformTime::Seconds();
-			const bool bFinished = FinishUpgrade(*Record);
-			const double FinishTook = FPlatformTime::Seconds() - FinishStart;
-			PumpTimes.Steps[static_cast<int32>(EPumpStep::RebuildFinishes)].Seconds += FinishTook;
-			if (bFinished)
-			{
-				++RebuildsFinished;
-				NotePumpItem(EPumpStep::RebuildFinishes, FinishTook, nullptr, Key);
-				PendingUpgrades.Remove(Key);
+				PendingSolids.Remove(Entry.Value);
 			}
 		}
 	}
