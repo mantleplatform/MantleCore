@@ -480,6 +480,7 @@ void FMantlePlaceAssets::ApplyResolved(FRecord& Record, const FMantleUploadedAss
 		if (Existing->State == EBuildState::Queued)
 		{
 			Existing->Ref.Url = Asset.Url;
+			PromoteQueued(Key, Record.Tier);
 		}
 		// Joined across variants: nothing builds, so this record's Nanite file is not read; it is let go if it is here already.
 		if (const TPair<FString, FString>* Nanite = bJoinedOtherVariant ? MeshNanite.Find(RecordId) : nullptr)
@@ -561,17 +562,12 @@ void FMantlePlaceAssets::ApplyResolved(FRecord& Record, const FMantleUploadedAss
 		SoundFetchQueue.Add(Key);
 		return;
 	}
-	// Kept in tier order: one sooner than the queue's last puts it out of order until StartFetches sorts it (stable: first asked first within a tier).
-	if (!FetchQueue.IsEmpty() && TierOfBuild(Key) < TierOfBuild(FetchQueue.Last()))
-	{
-		bFetchOrderStale = true;
-	}
 	if (FBuild* Queued = Builds.Find(Key))
 	{
 		Queued->Times.Asked = Record.AskedAt;
 		Queued->Times.Resolved = FPlatformTime::Seconds();
 	}
-	FetchQueue.Add(Key);
+	AddToFetchLine(Key);
 	AddNear(Key);
 }
 

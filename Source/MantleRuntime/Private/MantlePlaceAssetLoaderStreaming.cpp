@@ -77,10 +77,13 @@ void FMantlePlaceAssets::HastenRecord(FRecord& Record, const uint8 Tier)
 		return;
 	}
 	Record.Tier = Tier;
-	if (Record.Build.IsSet() || Record.SolidBuild.IsSet())
+	if (Record.Build.IsSet())
 	{
-		// Its build may be queued: StartFetches puts the queue back in order.
-		bFetchOrderStale = true;
+		PromoteQueued(Record.Build.GetValue(), Tier);
+	}
+	if (Record.SolidBuild.IsSet())
+	{
+		PromoteQueued(Record.SolidBuild.GetValue(), Tier);
 	}
 	// A mesh is built with its Nanite and Lumen data, and a material with its textures: what it waits for comes as soon as it does.
 	if (Record.Kind == EAssetKind::Mesh)
@@ -109,6 +112,27 @@ void FMantlePlaceAssets::HastenRecord(FRecord& Record, const uint8 Tier)
 			}
 		}
 	}
+}
+
+void FMantlePlaceAssets::AddToFetchLine(const FBuildKey& Key)
+{
+	const uint8 Tier = FMath::Min<uint8>(TierOfBuild(Key), MantleAssetTiers::Last);
+	if (FBuild* Build = Builds.Find(Key))
+	{
+		Build->LineTier = Tier;
+	}
+	FetchLines[Tier].Add(Key);
+}
+
+void FMantlePlaceAssets::PromoteQueued(const FBuildKey& Key, const uint8 Tier)
+{
+	FBuild* Build = Builds.Find(Key);
+	if (!Build || Build->State != EBuildState::Queued || Key.Kind == EAssetKind::Sound || Tier >= Build->LineTier)
+	{
+		return;
+	}
+	Build->LineTier = Tier;
+	FetchLines[Tier].Add(Key);
 }
 
 uint8 FMantlePlaceAssets::TierOfBuild(const FBuildKey& Key) const
@@ -736,7 +760,11 @@ void FMantlePlaceAssets::EraseBuild(const FBuildKey& Key)
 	Build->NaniteRootPages = 0;
 	HeldTextureBytes -= Build->TextureBytes;
 	Build->TextureBytes = 0;
-	FetchQueue.RemoveSingle(Key);
+	for (TArray<FBuildKey>& Line : FetchLines)
+	{
+		// Every entry: one that moved up left an old one behind.
+		Line.Remove(Key);
+	}
 	SoundFetchQueue.RemoveSingle(Key);
 	DecodeQueue.RemoveSingle(Key);
 	PartDecodeQueue.RemoveSingle(Key);

@@ -1510,34 +1510,6 @@ bool FMantleStreamedAssetsFetchTiersTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("a far set of an urgent slot: still last"), static_cast<int32>(MantleAssetTiers::TierOfHolder(HolderOf(2, MantleAssetTiers::FarHolderBase + 7), Urgent)), static_cast<int32>(MantleAssetTiers::Last));
 	TestEqual(TEXT("no urgent slot set: normal"), static_cast<int32>(MantleAssetTiers::TierOfHolder(HolderOf(2, 7), TSet<int32>())), static_cast<int32>(MantleAssetTiers::Normal));
 
-	// The order: soonest tier first, first asked first within a tier.
-	TArray<TPair<int32, uint8>> Queue = { { 0, 2 }, { 1, 1 }, { 2, 0 }, { 3, 1 }, { 4, 2 }, { 5, 0 } };
-	MantleAssetTiers::OrderByTier(Queue, [](const TPair<int32, uint8>& Item) { return Item.Value; });
-	TArray<int32> Asked;
-	for (const TPair<int32, uint8>& Item : Queue)
-	{
-		Asked.Add(Item.Key);
-	}
-	TestTrue(TEXT("urgent 2 and 5, normal 1 and 3, last 0 and 4"), Asked == TArray<int32>({ 2, 5, 1, 3, 0, 4 }));
-
-	// A long line: the same order a stable sort by tier gives, with each item's tier asked exactly once.
-	FRandomStream Random(20261225);
-	TArray<TPair<int32, uint8>> Long;
-	for (int32 Index = 0; Index < 4000; ++Index)
-	{
-		Long.Emplace(Index, static_cast<uint8>(Random.RandRange(MantleAssetTiers::Urgent, MantleAssetTiers::Last)));
-	}
-	TArray<TPair<int32, uint8>> Sorted = Long;
-	Algo::StableSortBy(Sorted, [](const TPair<int32, uint8>& Item) { return Item.Value; });
-	int32 TierAsks = 0;
-	MantleAssetTiers::OrderByTier(Long, [&TierAsks](const TPair<int32, uint8>& Item)
-	{
-		++TierAsks;
-		return Item.Value;
-	});
-	TestTrue(TEXT("a long line: the order of a stable sort by tier"), Long == Sorted);
-	TestEqual(TEXT("a long line: each item's tier asked exactly once"), TierAsks, Long.Num());
-
 	// The set itself, one download at a time: a far set asks for B first, a picture cell for F, then the collision cell for A. A (with its Nanite file) is fetched first,
 	// then F, then B: a join's far ask never queues ahead of the near cells.
 	FStreamingFixture Fixture(TEXT("StreamedTiers") / FGuid::NewGuid().ToString(), true, [](FMantlePlaceAssetSettings& Settings)
@@ -2242,11 +2214,11 @@ bool FMantleStreamedAssetsSortDropsStartedTest::RunTest(const FString& Parameter
 	}
 	const TArray<FString> Before = Fixture.Assets->GetFetchLineForTests(NotWaiting);
 
-	// A sooner file in the line puts it out of order, so the next pump sorts it.
+	// A sooner file goes ahead of the line.
 	const int64 UrgentHolder = (static_cast<int64>(2) << 32) | 1;
 	Fixture.Assets->AcquireEntityAssets(UrgentHolder, Solid);
 	TArray<FString> After;
-	if (!TestTrue(TEXT("sorted"), Fixture.PumpUntil([&Fixture, &After, &NotWaiting, &Urgent]()
+	if (!TestTrue(TEXT("the sooner file is first"), Fixture.PumpUntil([&Fixture, &After, &NotWaiting, &Urgent]()
 	{
 		After = Fixture.Assets->GetFetchLineForTests(NotWaiting);
 		return After.Num() > 0 && After[0] == Urgent[0];
@@ -2254,7 +2226,6 @@ bool FMantleStreamedAssetsSortDropsStartedTest::RunTest(const FString& Parameter
 	{
 		return false;
 	}
-	TestEqual(TEXT("nothing left in the line that is not waiting"), NotWaiting, 0);
 	for (const FString& Id : Near)
 	{
 		TestFalse(FString::Printf(TEXT("%s left the line"), *Id), After.Contains(Id));

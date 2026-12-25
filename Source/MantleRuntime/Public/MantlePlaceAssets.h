@@ -360,23 +360,6 @@ namespace MantleAssetTiers
 
 	/** A holder of a streamer's slot (FMantlePlaceCellAssets: slot << 32 | cell): Last for a far set, Urgent for a slot in UrgentSlots, else Normal. Pure. */
 	MANTLERUNTIME_API uint8 TierOfHolder(int64 Holder, const TSet<int32>& UrgentSlots);
-
-	/** A queue put in tier order, soonest first, first asked first within a tier. TierOf is asked once per item (it is not cheap, and a sort asks it at every comparison). */
-	template <typename T, typename FTierOf>
-	void OrderByTier(TArray<T>& Queue, FTierOf TierOf)
-	{
-		TArray<T> Tiers[Last + 1];
-		for (T& Item : Queue)
-		{
-			const uint8 Tier = FMath::Min<uint8>(TierOf(Item), Last);
-			Tiers[Tier].Add(MoveTemp(Item));
-		}
-		Queue.Reset();
-		for (TArray<T>& Tier : Tiers)
-		{
-			Queue.Append(MoveTemp(Tier));
-		}
-	}
 }
 
 class MANTLERUNTIME_API FMantlePlaceAssets : public FGCObject, public TSharedFromThis<FMantlePlaceAssets>
@@ -529,7 +512,7 @@ public:
 	void HoldBuildsForTests(TSet<FString> MeshIds) { HeldBuildsForTests = MoveTemp(MeshIds); }
 	int32 GetNearBuildTurns() const { return NearBuildTurn; }
 
-	/** Tests: the ids in the usual download line, in order, and how many of its entries no longer wait to be downloaded. */
+	/** Tests: the ids waiting in the usual download lines, soonest first, and how many of their entries no longer count. */
 	TArray<FString> GetFetchLineForTests(int32& OutNotWaiting) const;
 
 	/** Tests: how many times a build's download tier has been worked out from its records. */
@@ -870,6 +853,8 @@ private:
 		FBuildKey Key;
 		FMantleStoredAssetRef Ref;
 		EBuildState State = EBuildState::Queued;
+		/** The download line it is in (FetchLines): an entry left in another line no longer counts. */
+		uint8 LineTier = MantleAssetTiers::Normal;
 		FString Error;
 
 		/** The first id that asked for it, and every id that shares it (logs). */
@@ -1175,14 +1160,12 @@ private:
 	/** The steps of Pump, in the order they run. */
 	enum class EPumpStep : uint8
 	{
-		Completions, Queued, Drops, SolidStarts, SolidAttaches, TextureDetail, Resolves, FetchSort, Fetches, Decodes, Materials, Builds, Complete, Count
+		Completions, Queued, Drops, SolidStarts, SolidAttaches, TextureDetail, Resolves, Fetches, Decodes, Materials, Builds, Complete, Count
 	};
 	struct FPumpStepTime
 	{
 		double Seconds = 0.0;
 		int32 Items = 0;
-		/** Fetch-sort only: entries taken out of the line before the sort. */
-		int32 Dropped = 0;
 		double WorstSeconds = 0.0;
 		/** The slowest item, kept only when it took a millisecond or more. */
 		FString Worst;
@@ -1384,11 +1367,15 @@ private:
 	/** One record's state in this set. */
 	EMantleLiveAssetState StateOf(const FRecord& Record, FString* OutError) const;
 	FRecord& EnsureRecord(const FString& Id, EAssetKind Kind, EMantleTextureRole Role = EMantleTextureRole::Color);
-	/** Record's tier becomes Tier if that is sooner, with its Nanite and Lumen records; a queued build of it moves up at the next StartFetches. */
+	/** Record's tier becomes Tier if that is sooner, with its Nanite and Lumen records; a queued build of it moves up in the download lines. */
 	void HastenRecord(FRecord& Record, uint8 Tier);
 	/** The soonest tier of the records a build is for. */
 	uint8 TierOfBuild(const FBuildKey& Key) const;
 	mutable int32 TierLookups = 0;
+	/** A queued file (never a sound) joins the back of its tier's download line. */
+	void AddToFetchLine(const FBuildKey& Key);
+	/** A queued file whose tier became sooner joins the back of that line; its old entry no longer counts. */
+	void PromoteQueued(const FBuildKey& Key, uint8 Tier);
 	void FailRecord(FRecord& Record, const FString& Error);
 
 	void FlushResolves();
@@ -1582,9 +1569,11 @@ private:
 	/** The next key to start, from the front line, the next line or the usual one, in the turn's order; Ready says whether a key still counts (row -1: the usual line). */
 	static bool TakeNearTurn(TArray<FBuildKey>& Front, TArray<FBuildKey>& Next, TArray<FBuildKey>& Main, int32 Turn, TFunctionRef<bool(const FBuildKey&, int32)> Ready, FBuildKey& OutKey, bool& bOutNear);
 
-	TArray<FBuildKey> FetchQueue;
-	/** FetchQueue's order is out of date (a queued build's tier became sooner): StartFetches puts it back in tier order, first asked first within a tier. */
-	bool bFetchOrderStale = false;
+	/**
+	 * The usual download lines, one a tier, soonest first; first asked, first served within one. Never sorted: a file whose tier became sooner is added to that line
+	 * (FBuild::LineTier says which entry counts), and one whose tier became later moves when it is reached.
+	 */
+	TArray<FBuildKey> FetchLines[MantleAssetTiers::Last + 1];
 	/** The tier a record made now is given (EnsureRecord): the asking holder's while AcquireEntityAssets runs, the naming record's for its textures. */
 	uint8 CreatingTier = MantleAssetTiers::Normal;
 	/** SetUrgentHolderSlot's slots. */
