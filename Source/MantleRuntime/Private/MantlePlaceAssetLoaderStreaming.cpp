@@ -113,6 +113,7 @@ void FMantlePlaceAssets::HastenRecord(FRecord& Record, const uint8 Tier)
 
 uint8 FMantlePlaceAssets::TierOfBuild(const FBuildKey& Key) const
 {
+	++TierLookups;
 	const FBuild* Build = Builds.Find(Key);
 	if (!Build)
 	{

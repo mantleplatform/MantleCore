@@ -528,6 +528,9 @@ public:
 	/** Tests: the ids in the usual download line, in order, and how many of its entries no longer wait to be downloaded. */
 	TArray<FString> GetFetchLineForTests(int32& OutNotWaiting) const;
 
+	/** Tests: how many times a build's download tier has been worked out from its records. */
+	int32 GetTierLookupsForTests() const { return TierLookups; }
+
 	/** The time a pump spends marking (tests; 0 marks one mesh a pump). */
 	void SetNearSliceSeconds(const double Seconds) { NearSliceSeconds = Seconds; }
 	/** The time a pump may spend starting parts, and attaching those not near (ProcessPendingSolids). */
@@ -1381,6 +1384,7 @@ private:
 	void HastenRecord(FRecord& Record, uint8 Tier);
 	/** The soonest tier of the records a build is for. */
 	uint8 TierOfBuild(const FBuildKey& Key) const;
+	mutable int32 TierLookups = 0;
 	void FailRecord(FRecord& Record, const FString& Error);
 
 	void FlushResolves();
