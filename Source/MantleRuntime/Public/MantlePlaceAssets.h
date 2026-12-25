@@ -1296,6 +1296,8 @@ private:
 	bool StopFullTexture(FRecord& Record);
 	/** Sets every material that uses the texture record to its full or its low texture, where it draws the other one now. */
 	void ShowTextureDetail(const FString& Key, const FRecord& Record, bool bFull);
+	/** Draws the record's full texture and counts its wait, if it is wanted, not shown yet and built. Called from the pass, at the ask, and when the build finishes. */
+	void ShowFullTexture(const FString& Key, FRecord& Record);
 
 	/** The answer of a streaming set for an id no live set has, when the root's manifest lists it: starts it for a script (and says Loading), or NotPrepared. */
 	EMantleLiveAssetState OnDemandStateOf(const FString& Id, EAssetKind Kind);
@@ -1337,6 +1339,12 @@ private:
 		TMap<FString, double> MaterialDistanceSq;
 	};
 	FTextureDetailPass TextureDetailPass;
+	/**
+	 * Full builds asked for and not finished, with every texture record waiting on each; a finished one's records move to FullReady, which UpdateTextureDetail shows first,
+	 * every pump, inside its own time limit. Without this a finished texture waited for the pass to come round to it again (over a second on a busy view).
+	 */
+	TMap<FBuildKey, TArray<FString>> FullWaiting;
+	TArray<FString> FullReady;
 	/** SetTextureDetailReach's: full detail within this, low again past it x FullTextureFarCm / FullTextureNearCm. */
 	double TextureNearCm = FullTextureNearCm;
 	TMap<FString, TArray<TPair<FBuildKey, int32>>> TextureUsers;

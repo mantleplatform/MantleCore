@@ -785,6 +785,10 @@ void FMantlePlaceAssets::MarkReady(FBuild& Build, UObject* Object)
 	Build.Object = Object;
 	Build.State = EBuildState::Ready;
 	Build.Times.Built = FPlatformTime::Seconds();
+	if (TArray<FString> Waiting; Build.Key.Kind == EAssetKind::Texture && FullWaiting.RemoveAndCopyValue(Build.Key, Waiting))
+	{
+		FullReady.Append(MoveTemp(Waiting));
+	}
 	const EAssetKind BuiltKind = Build.Key.Kind;
 	if (BuiltKind == EAssetKind::Mesh || BuiltKind == EAssetKind::Material || BuiltKind == EAssetKind::Texture)
 	{

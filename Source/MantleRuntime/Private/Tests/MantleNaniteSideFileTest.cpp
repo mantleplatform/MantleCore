@@ -3575,6 +3575,175 @@ bool FMantleTextureDetailByDistanceTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleTextureFullShownWhenReadyTest,
+	"Mantle.Runtime.Place.StreamedAssets.FullTextureShownWhenReady",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleTextureFullShownWhenReadyTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleTextureDetailTestPrivate;
+	// A pass that takes one step a pump over many cells comes round every 1,000 pumps and more. A full texture must not wait for that: it is shown when its build
+	// finishes, or at once when the build is there already. Three textures of the same bytes, each on its own material: one full build between them.
+	const TCHAR* const Textures[] = { TEXT("ast_u000000000000000000000000000000f1"), TEXT("ast_u000000000000000000000000000000f2"), TEXT("ast_u000000000000000000000000000000f3") };
+	const TCHAR* const Materials[] = { TEXT("ast_u000000000000000000000000000000f4"), TEXT("ast_u000000000000000000000000000000f5"), TEXT("ast_u000000000000000000000000000000f6") };
+	const TSharedRef<FServingResolver> Server = MakeShared<FServingResolver>();
+	FServedAsset Mesh;
+	Mesh.Kind = TEXT("mesh");
+	Mesh.Bytes = MantleTestMesh::PackBox(50.0f);
+	Server->Assets.Add(DetailMesh, Mesh);
+	FString Listed = FString::Printf(TEXT("{\"id\":\"%s\",\"kind\":\"StaticMesh\",\"hash\":\"%s\",\"bytes\":100}"), DetailMesh, *MeshTag);
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		FServedAsset Material;
+		Material.Kind = TEXT("material");
+		const FTCHARToUTF8 Document(*FString::Printf(TEXT("{\"schemaVersion\":1,\"alphaMode\":\"opaque\",\"doubleSided\":false,\"textures\":{\"baseColor\":\"%s\"}}"), Textures[Index]));
+		Material.Bytes.Append(reinterpret_cast<const uint8*>(Document.Get()), Document.Length());
+		Server->Assets.Add(Materials[Index], Material);
+		FServedAsset Texture;
+		Texture.Kind = TEXT("texture");
+		Texture.Bytes = MakeMtx3(1024, 21);
+		Texture.LowBytes = MakeMtx3(512, 22);
+		Server->Assets.Add(Textures[Index], Texture);
+		Listed += FString::Printf(TEXT(",{\"id\":\"%s\",\"kind\":\"Material\",\"hash\":\"%s\",\"bytes\":100},{\"id\":\"%s\",\"kind\":\"Texture\",\"hash\":\"%s\",\"bytes\":100}"),
+			Materials[Index], *MeshTag, Textures[Index], *MeshTag);
+	}
+	const FMantleParseResult Parsed = FMantlePlaceParser::ParseFromString(FString::Printf(
+		TEXT("{\"schemaVersion\":1,\"placeId\":\"plc_detail002\",\"revision\":{\"number\":1,\"state\":\"draft\"},")
+		TEXT("\"metadata\":{\"name\":\"Detail\",\"authorId\":\"usr_4b1d\"},\"settings\":{},\"assets\":[%s],\"entities\":[]}"), *Listed));
+	if (!TestTrue(TEXT("the place parses"), Parsed.bSuccess))
+	{
+		return false;
+	}
+
+	FMantleAssetStoreSettings StoreSettings;
+	StoreSettings.RootDir = FPaths::AutomationTransientDir() / TEXT("TextureReady") / FGuid::NewGuid().ToString();
+	StoreSettings.MaxAttempts = 1;
+	const TSharedRef<FServingFetcher> Fetcher = MakeShared<FServingFetcher>();
+	Fetcher->Source = Server;
+	FMantlePlaceAssetSettings Settings;
+	Settings.bAutoPump = false;
+	Settings.bRenderAssets = true;
+	Settings.bLoadNanite = false;
+	Settings.bAsyncCollisionCook = false;
+	Settings.Resolver = Server;
+	const TSharedRef<FMantleAssetStore> Store = FMantleAssetStore::Create(StoreSettings, Fetcher);
+	Settings.Store = Store;
+	const TSharedRef<FMantlePlaceAssets> Assets = FMantlePlaceAssets::PrepareStreaming(Parsed.Place, Settings, FMantlePlaceAssetsDone());
+	// bStore false holds every download and decode where it is: only the set itself runs.
+	auto Step = [&Store, &Assets](const bool bStore)
+	{
+		if (bStore)
+		{
+			Store->Pump();
+		}
+		Assets->Pump();
+		FTaskGraphInterface::Get().ProcessThreadUntilIdle(ENamedThreads::GameThread);
+		FPlatformProcess::Sleep(0.001f);
+	};
+	auto PumpUntil = [&Step](TFunctionRef<bool()> Done, const bool bStore)
+	{
+		const double Deadline = FPlatformTime::Seconds() + 120.0;
+		while (!Done())
+		{
+			if (FPlatformTime::Seconds() > Deadline)
+			{
+				return false;
+			}
+			Step(bStore);
+		}
+		return true;
+	};
+	auto Entity = [&Materials](const int32 Index)
+	{
+		FMantleEntity Made = DetailEntity();
+		Made.Id = FString::Printf(TEXT("ent_ready%d"), Index);
+		Made.Props.Get<FMantleStaticMeshProps>().Materials = { FString(Materials[Index]) };
+		return Made;
+	};
+	if (!TestTrue(TEXT("the root completes"), PumpUntil([&Assets]() { return Assets->IsComplete(); }, true)))
+	{
+		return false;
+	}
+	// The same two entities under many holders: a pass walks every one, so at a step a pump it is long.
+	const TArray<FMantleEntity> Pair = { Entity(0), Entity(1) };
+	constexpr int32 Holders = 500;
+	for (int32 Holder = 0; Holder < Holders; ++Holder)
+	{
+		Assets->AcquireEntityAssets(100 + Holder, Pair);
+	}
+	if (!TestTrue(TEXT("the cells' assets settle"), PumpUntil([&Assets]() { return Assets->GetHolderAssets(100 + Holders - 1).IsSettled(); }, true)))
+	{
+		return false;
+	}
+	auto Counts = [&Assets]() { return Assets->GetStreamedCounts(); };
+	TestEqual(TEXT("both textures were built low"), Counts().LowTextures, 2);
+	Assets->SetTextureDetailSlice(0.0);
+	Assets->SetTextureView(FVector(100.0, 0.0, 0.0));
+
+	// Not wanted any more by the time it is built: asked for, then the view leaves with the downloads held, then they run.
+	if (!TestTrue(TEXT("both full textures are asked for"), PumpUntil([&Counts]() { return Counts().FullTexturesWanted == 2; }, false)))
+	{
+		return false;
+	}
+	Assets->SetTextureView(FVector(100000.0, 0.0, 0.0));
+	TestTrue(TEXT("and let go of again while they are still on the way"), PumpUntil([&Counts]() { return Counts().FullTexturesWanted == 0; }, false));
+	int32 MostShown = 0;
+	for (int32 Pump = 0; Pump < 300; ++Pump)
+	{
+		Step(true);
+		MostShown = FMath::Max(MostShown, Counts().FullTexturesShown);
+	}
+	TestEqual(TEXT("a texture no longer wanted is not shown when its build finishes"), MostShown, 0);
+	TestEqual(TEXT("and no wait is counted for it"), Counts().FullTexturesTimed, 0);
+	// Long enough for the pass to have let the finished build go, so the next ask starts it afresh.
+	for (int32 Pump = 0; Pump < 3000; ++Pump)
+	{
+		Step(true);
+	}
+
+	// Finished in the middle of a pass: shown by both records within a pump or two, not at the pass's next visit.
+	Assets->SetTextureView(FVector(100.0, 0.0, 0.0));
+	if (!TestTrue(TEXT("both are asked for again"), PumpUntil([&Counts]() { return Counts().FullTexturesWanted == 2; }, false)))
+	{
+		return false;
+	}
+	TestEqual(TEXT("nothing shown with the downloads held"), Counts().FullTexturesShown, 0);
+	int32 Waited = 0;
+	int32 FirstShown = -1;
+	while (Counts().FullTexturesShown < 2 && Waited < 4000)
+	{
+		Step(true);
+		++Waited;
+		if (FirstShown < 0 && Counts().FullTexturesShown > 0)
+		{
+			FirstShown = Waited;
+		}
+	}
+	TestTrue(FString::Printf(TEXT("the finished build is shown long before the pass comes round (%d pumps)"), Waited), Waited < Holders);
+	TestTrue(FString::Printf(TEXT("by both records on it, within a pump or two (%d and %d)"), FirstShown, Waited), Waited - FirstShown <= 2);
+	TestEqual(TEXT("both waits are counted"), Counts().FullTexturesTimed, 2);
+
+	// Built already: a third texture of the same bytes is shown in the pump that asks for it.
+	Assets->AcquireEntityAssets(10, { Entity(2) });
+	if (!TestTrue(TEXT("the third cell settles"), PumpUntil([&Assets]() { return Assets->GetHolderAssets(10).IsSettled(); }, true)))
+	{
+		return false;
+	}
+	if (!TestTrue(TEXT("its full texture is asked for"), PumpUntil([&Counts]() { return Counts().FullTexturesWanted == 3; }, true)))
+	{
+		return false;
+	}
+	TestEqual(TEXT("and is shown in that same pump, its build being there"), Counts().FullTexturesShown, 3);
+	TestEqual(TEXT("with its wait counted"), Counts().FullTexturesTimed, 3);
+	for (int32 Holder = 0; Holder < Holders; ++Holder)
+	{
+		Assets->ReleaseEntityAssets(100 + Holder);
+	}
+	Assets->ReleaseEntityAssets(10);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FMantleTextureLowFallsBackToFullTest,
 	"Mantle.Runtime.Place.StreamedAssets.LowTextureFallsBackToFull",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)

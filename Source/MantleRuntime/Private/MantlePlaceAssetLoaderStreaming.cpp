@@ -713,6 +713,7 @@ bool FMantlePlaceAssets::CheckSolidNeeds(FString& OutError) const
 
 void FMantlePlaceAssets::EraseBuild(const FBuildKey& Key)
 {
+	FullWaiting.Remove(Key);
 	FBuild* Build = Builds.Find(Key);
 	if (!Build)
 	{
@@ -1106,11 +1107,29 @@ void FMantlePlaceAssets::UpdateTextureDetail()
 	}
 	TRACE_CPUPROFILER_EVENT_SCOPE(MantlePlaceAssets_TextureDetail);
 	const double Now = FPlatformTime::Seconds();
+	const double Deadline = Now + TextureDetailSliceSeconds;
+	// Finished full builds first, between passes too. Only the swap: the pass's distances are half filled while it runs, so nothing is decided from them here.
+	if (!FullReady.IsEmpty())
+	{
+		int32 Taken = 0;
+		do
+		{
+			const FString Key = FullReady[Taken++];
+			if (FRecord* Record = Records.Find(Key))
+			{
+				ShowFullTexture(Key, *Record);
+			}
+		} while (Taken < FullReady.Num() && FPlatformTime::Seconds() < Deadline);
+		FullReady.RemoveAt(0, Taken);
+		if (FPlatformTime::Seconds() >= Deadline && TextureDetailSliceSeconds > 0.0)
+		{
+			return;
+		}
+	}
 	if (!TextureDetailPass.bRunning && Now < NextTextureDetailSeconds)
 	{
 		return;
 	}
-	const double Deadline = Now + TextureDetailSliceSeconds;
 	FTextureDetailPass& Pass = TextureDetailPass;
 	if (!Pass.bRunning)
 	{
@@ -1226,29 +1245,52 @@ void FMantlePlaceAssets::UpdateTextureDetailOf(const FString& Key)
 					Again->bWantFull = false;
 				}
 			}
-			return;
-		}
-		if (!Record->bFullShown && Full && Full->State == EBuildState::Ready && Full->Object)
-		{
-			ShowTextureDetail(Key, *Record, /*bFull*/ true);
-			Record->bFullShown = true;
-			if (Record->FullAskedAt > 0.0)
+			// Built already (shared with another record, or kept): shown now. Else it is shown when the build finishes (MarkReady).
+			if (FRecord* Asked = Records.Find(Key); Asked && Asked->FullBuild.IsSet())
 			{
-				const double Waited = FPlatformTime::Seconds() - Record->FullAskedAt;
-				Record->FullAskedAt = 0.0;
-				++FullTexturesTimed;
-				FullTextureWaitSeconds += Waited;
-				LongestFullTextureWaitSeconds = FMath::Max(LongestFullTextureWaitSeconds, Waited);
-				if (FMantleFrameWork::MarksAll())
+				if (const FBuild* Made = Builds.Find(Asked->FullBuild.GetValue()); Made && !Made->IsTerminal())
 				{
-					UE_LOG(LogMantle, Log, TEXT("MANTLE_TEXTURE_FULL %s waited=%.2f"), *Record->Id, Waited);
+					FullWaiting.FindOrAdd(Asked->FullBuild.GetValue()).AddUnique(Key);
+				}
+				else
+				{
+					ShowFullTexture(Key, *Asked);
 				}
 			}
+			return;
 		}
+		ShowFullTexture(Key, *Record);
 	}
 	else if (Record->FullBuild.IsSet())
 	{
 		StopFullTexture(*Record);
+	}
+}
+
+void FMantlePlaceAssets::ShowFullTexture(const FString& Key, FRecord& Record)
+{
+	if (!Record.bWantFull || Record.bFullShown || !Record.FullBuild.IsSet())
+	{
+		return;
+	}
+	const FBuild* Full = Builds.Find(Record.FullBuild.GetValue());
+	if (!Full || Full->State != EBuildState::Ready || !Full->Object)
+	{
+		return;
+	}
+	ShowTextureDetail(Key, Record, /*bFull*/ true);
+	Record.bFullShown = true;
+	if (Record.FullAskedAt > 0.0)
+	{
+		const double Waited = FPlatformTime::Seconds() - Record.FullAskedAt;
+		Record.FullAskedAt = 0.0;
+		++FullTexturesTimed;
+		FullTextureWaitSeconds += Waited;
+		LongestFullTextureWaitSeconds = FMath::Max(LongestFullTextureWaitSeconds, Waited);
+		if (FMantleFrameWork::MarksAll())
+		{
+			UE_LOG(LogMantle, Log, TEXT("MANTLE_TEXTURE_FULL %s waited=%.2f"), *Record.Id, Waited);
+		}
 	}
 }
 
