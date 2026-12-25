@@ -366,8 +366,6 @@ bool FMantleCellStreamPlanHugeBoundsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-#endif // WITH_DEV_AUTOMATION_TESTS
-
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FMantleCellStreamPlanNearCoversTheGateTest,
 	"Mantle.Runtime.CellStream.Plan.NearCoversTheGate",
@@ -451,3 +449,5 @@ bool FMantleCellStreamPlanNearCoversATurnTest::RunTest(const FString& Parameters
 	}
 	return true;
 }
+
+#endif // WITH_DEV_AUTOMATION_TESTS

@@ -682,6 +682,8 @@ private:
 	/** A picture square's assets arrived. */
 	void NotePictureReady(int32 CellIndex, double WaitedSeconds);
 	TFunction<double()> BodyRadiusProvider;
+	/** The body radius the near squares use: read once a Refresh, the provider looking the player up each time. */
+	double NearBodyRadiusCm = 0.0;
 	/** What SendNearCells sent last. A cell let go leaves them, so asking for it again is told again. */
 	TArray<int32> SentNearFront;
 	TArray<int32> SentNearNext;

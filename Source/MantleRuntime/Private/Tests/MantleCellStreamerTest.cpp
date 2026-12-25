@@ -3384,8 +3384,6 @@ bool FMantleGroundWatchTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-#endif // WITH_DEV_AUTOMATION_TESTS
-
 // ---- Near squares -------------------------------------------------------------------------------------
 
 namespace MantleCellStreamerTestPrivate
@@ -3480,3 +3478,5 @@ bool FMantleCellStreamerNearIsToldOnceTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("a streamer that is not the collision one tells nothing"), Pictures.CellAssets->NearCalls, 0);
 	return true;
 }
+
+#endif // WITH_DEV_AUTOMATION_TESTS

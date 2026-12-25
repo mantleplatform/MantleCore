@@ -449,7 +449,7 @@ FMantleCellStreamPlan::ENearPart FMantleCellStreamer::NearPartOf(const int32 Cel
 	{
 		return FMantleCellStreamPlan::ENearPart::None;
 	}
-	return FMantleCellStreamPlan::NearPartOf(InfoOf(CellIndex), View, BodyRadiusProvider ? BodyRadiusProvider() : 0.0, Settings);
+	return FMantleCellStreamPlan::NearPartOf(InfoOf(CellIndex), View, NearBodyRadiusCm, Settings);
 }
 
 bool FMantleCellStreamer::IsHeldNear(const int32 CellIndex) const
@@ -517,6 +517,10 @@ void FMantleCellStreamer::Refresh()
 			Pair.Value.LastRefreshLocation = Pair.Value.View.Location;
 		}
 		return;
+	}
+	if (HasNearSquares())
+	{
+		NearBodyRadiusCm = BodyRadiusProvider ? BodyRadiusProvider() : 0.0;
 	}
 	++Stats.PlansRun;
 	++TickReport.Plans;
@@ -616,7 +620,7 @@ void FMantleCellStreamer::Refresh()
 		if (HasNearSquares())
 		{
 			// The near squares too, whatever their draw distance: along the line the car is on, and around it.
-			const double Radius = FMantleCellStreamPlan::NearRadiusCm(View, BodyRadiusProvider ? BodyRadiusProvider() : 0.0);
+			const double Radius = FMantleCellStreamPlan::NearRadiusCm(View, NearBodyRadiusCm);
 			const double Speed = View.Velocity.Size();
 			const double Length = FMath::Min(Speed * Settings.LookAheadSeconds, Settings.MaxLookAheadCm);
 			const FVector Direction = Speed > UE_DOUBLE_SMALL_NUMBER ? View.Velocity / Speed : FVector::ZeroVector;
@@ -630,7 +634,7 @@ void FMantleCellStreamer::Refresh()
 			Radii.Init(1.2 * Radius, LevelRadii.Num());
 			TArray<int32> AlongLine;
 			FMantleCellStreamPlan::CellsNear(Index, LevelOverhangs, Radii, Line, AlongLine);
-			Radii.Init(FMantleCellStreamPlan::NearTurnCm(View, BodyRadiusProvider ? BodyRadiusProvider() : 0.0), LevelRadii.Num());
+			Radii.Init(FMantleCellStreamPlan::NearTurnCm(View, NearBodyRadiusCm), LevelRadii.Num());
 			const FMantleCellStreamPlan::FPath Here = { View.Location };
 			TArray<int32> Around;
 			FMantleCellStreamPlan::CellsNear(Index, LevelOverhangs, Radii, Here, Around);
