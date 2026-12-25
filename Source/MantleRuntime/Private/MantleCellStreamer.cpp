@@ -243,6 +243,10 @@ void FMantleCellStreamer::Tick(const double DeltaSeconds)
 			const int64 FarSetsBuiltBefore = Stats.FarSetsBuiltEver;
 			const int64 FarSetsReleasedBefore = Stats.FarSetsReleased;
 			RunWork(Budget);
+			if (MarksGround())
+			{
+				CheckGround();
+			}
 			const double WorkEnd = FPlatformTime::Seconds();
 			TickReport.Seconds[FPhase::Remove] = Stats.RemoveSeconds - RemoveBefore;
 			TickReport.Seconds[FPhase::Build] = Stats.BuildSeconds - BuildBefore;
@@ -627,7 +631,15 @@ void FMantleCellStreamer::Refresh()
 			FCell& Cell = Cells.Add(CellIndex);
 			Cell.State = ECellState::Loading;
 			LoadingCells.Add(CellIndex);
+			if (MarksGround() && InfoOf(CellIndex).Solid > 0)
+			{
+				Ground.FindOrAdd(CellIndex);
+			}
 		}
+	}
+	if (MarksGround())
+	{
+		NoteGroundReach(Candidates);
 	}
 	// Loading cells in the order the loader works them.
 	LoadingCells = WantList;
@@ -776,6 +788,7 @@ void FMantleCellStreamer::TakeAssetCells()
 		Stats.LongestAssetWaitSeconds = FMath::Max(Stats.LongestAssetWaitSeconds, Waited);
 		AssetCells.RemoveSingle(CellIndex);
 		++TickReport.AssetCellsDone;
+		NotePictureReady(CellIndex, Waited);
 		if (!Failed.IsEmpty())
 		{
 			LeaveOutMissing(CellIndex, Cell, Failed);
@@ -1684,11 +1697,12 @@ void FMantleCellStreamer::UpdateStats()
 void FMantleCellStreamer::LogSummary(const TCHAR* Why) const
 {
 	UE_LOG(LogMantle, Log,
-		TEXT("MANTLE_CELLS_SUMMARY %s: cells built %lld released %lld standing %d, pieces %lld (over 2 ms %lld, 5 ms %lld, 10 ms %lld, 20 ms %lld), instances %lld, actors taken down %lld, build %.2f s remove %.2f s, longest piece %.2f ms (%s), worst tick %.2f ms, slow ticks %lld, build errors %d; cell assets asked %lld, longest wait %.2f s, timeouts %d, missing %d, entities left out %lld"),
+		TEXT("MANTLE_CELLS_SUMMARY %s: cells built %lld released %lld standing %d, pieces %lld (over 2 ms %lld, 5 ms %lld, 10 ms %lld, 20 ms %lld), instances %lld, actors taken down %lld, build %.2f s remove %.2f s, longest piece %.2f ms (%s), worst tick %.2f ms, slow ticks %lld, build errors %d; cell assets asked %lld, longest wait %.2f s, timeouts %d, missing %d, entities left out %lld; picture cells waited for assets %lld (late %lld), %.1f s in all, %.2f s longest"),
 		Why, Stats.CellsBuiltEver, Stats.CellsReleasedEver, Stats.CellsBuilt, Stats.UnitsBuilt, Stats.PiecesOver2Ms, Stats.PiecesOver5Ms, Stats.PiecesOver10Ms, Stats.PiecesOver20Ms,
 		Stats.InstancesBuilt, Stats.ActorsRemoved, Stats.BuildSeconds, Stats.RemoveSeconds,
 		Stats.LongestUnitSeconds * 1000.0, Stats.LongestUnitEntity.IsEmpty() ? TEXT("-") : *Stats.LongestUnitEntity, Stats.WorstWorkSeconds * 1000.0, Stats.SlowTicks, Stats.BuildErrors,
-		Stats.CellAssetsAsked, Stats.LongestAssetWaitSeconds, Stats.AssetWaitTimeouts, Stats.AssetsMissing, Stats.EntitiesWithoutMesh);
+		Stats.CellAssetsAsked, Stats.LongestAssetWaitSeconds, Stats.AssetWaitTimeouts, Stats.AssetsMissing, Stats.EntitiesWithoutMesh,
+		PicturesReady, PicturesLate, PictureWaitSeconds, LongestPictureWaitSeconds);
 	LogFarSummary(Why);
 	// What the place's meshes still hold in RAM beside their GPU copy (the engine's own count of the buffers that keep CPU access), split by whether the mesh is solid. A mesh made solid after it was built keeps no CPU copies.
 	{
@@ -1780,6 +1794,7 @@ void FMantleCellStreamer::Stop()
 	// Nothing reads the index any more: the loader is going.
 	bIndexReady = false;
 	ExtraViews.Reset();
+	Ground.Reset();
 	int32 Destroyed = 0;
 	for (TPair<int32, FCell>& Pair : Cells)
 	{

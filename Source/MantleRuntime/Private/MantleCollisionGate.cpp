@@ -104,5 +104,13 @@ bool FMantleCollisionGate::Update(UWorld* World, const FVector& Point, const dou
 	}
 	UE_LOG(LogMantle, Log, TEXT("MANTLE_COL_GATE body=%s kind=%s state=%s reason=%s t=%.2f at=(%.0f, %.0f, %.0f)"), *Name, Kind, bClosed ? TEXT("closed") : TEXT("open"),
 		bClosed ? TEXT("the solid cells around it are not built here") : TEXT("the solid cells around it stand"), Now, Point.X, Point.Y, Point.Z);
+	if (bClosed && FMantleCellArea::WaitReporter)
+	{
+		FMantleCellAreaQuery Waiting;
+		Waiting.Point = Point;
+		Waiting.RadiusCm = RadiusCm(BodyRadiusCm, SpeedCmPerSecond);
+		Waiting.bSolidOnly = true;
+		FMantleCellArea::WaitReporter(World, Waiting, Name, SpeedCmPerSecond);
+	}
 	return true;
 }

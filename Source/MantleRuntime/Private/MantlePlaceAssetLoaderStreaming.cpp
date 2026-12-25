@@ -328,6 +328,47 @@ bool FMantlePlaceAssets::IsHolderSettled(const int64 Holder) const
 	return true;
 }
 
+FMantleGroundAssets FMantlePlaceAssets::DescribeGround(const int64 Holder) const
+{
+	FMantleGroundAssets Out;
+	const TArray<FMantleCellAssetNeed>* Needs = CellUse.NeedsOf(Holder);
+	if (!Needs)
+	{
+		return Out;
+	}
+	double Latest = -1.0;
+	for (const FMantleCellAssetNeed& Need : *Needs)
+	{
+		++Out.Total;
+		Out.Missing += NeedStateOf(Need) == ENeedState::Pending ? 1 : 0;
+		const FRecord* Record = Need.bMaterial ? nullptr : Records.Find(RecordKey(Need.Id, EAssetKind::Mesh, EMantleTextureRole::Color));
+		const FBuild* Build = Record && Record->Build.IsSet() ? Builds.Find(Record->Build.GetValue()) : nullptr;
+		if (!Build)
+		{
+			continue;
+		}
+		// A part not yet attached is what the model is waiting for.
+		const FBuild* Part = Record->SolidBuild.IsSet() ? Builds.Find(Record->SolidBuild.GetValue()) : nullptr;
+		const FMantleGroundTimes& Times = Part ? Part->Times : Build->Times;
+		const double SolidAt = !Part && Times.Solid > 0.0 ? Times.Solid : TNumericLimits<double>::Max();
+		if (SolidAt > Latest)
+		{
+			Latest = SolidAt;
+			Out.bHasLast = true;
+			Out.Last.Id = Need.Id;
+			Out.Last.bPart = Part || Build->bFromPart;
+			Out.Last.Times = Times;
+			// Still in the line: the count noted when it joined is not yet a number of files ahead of it.
+			if (Times.Unpack <= 0.0)
+			{
+				Out.Last.Times.Ahead = DecodesStarted - Times.Ahead;
+				Out.Last.Times.AheadTextures = TextureDecodesStarted - Times.AheadTextures;
+			}
+		}
+	}
+	return Out;
+}
+
 FMantlePlaceAssets::FStreamedCounts FMantlePlaceAssets::GetStreamedCounts() const
 {
 	FStreamedCounts Counts;
@@ -357,6 +398,9 @@ FMantlePlaceAssets::FStreamedCounts FMantlePlaceAssets::GetStreamedCounts() cons
 	Counts.SlowestStepSeconds = SlowestStepSeconds;
 	Counts.SolidsStarted = SolidsStarted;
 	Counts.SolidsAttached = SolidsAttached;
+	Counts.FullTexturesTimed = FullTexturesTimed;
+	Counts.FullTextureWaitSeconds = FullTextureWaitSeconds;
+	Counts.LongestFullTextureWaitSeconds = LongestFullTextureWaitSeconds;
 	for (const TPair<FString, FRecord>& Pair : Records)
 	{
 		const FBuild* Build = Pair.Value.Build.IsSet() ? Builds.Find(Pair.Value.Build.GetValue()) : nullptr;
@@ -986,6 +1030,10 @@ bool FMantlePlaceAssets::AttachSolid(FRecord& Record)
 		{
 			FMantleRuntimeStaticMeshBuilder::AttachCollisionBody(*Mesh, *Source);
 			Build->bSolid = true;
+			// The part is erased below: its times stay with the mesh.
+			Build->Times = Part->Times;
+			Build->Times.Solid = FPlatformTime::Seconds();
+			Build->bFromPart = true;
 			// A record that asks for the mesh solid from the start finds this object.
 			MantlePlaceAssetsPrivate::GBuiltObjects.Add(FString::Printf(TEXT("%s:%d:1"), *Build->Key.Hash.ToHex(), static_cast<int32>(EAssetKind::Mesh)), Mesh);
 		}
@@ -1154,6 +1202,18 @@ void FMantlePlaceAssets::UpdateTextureDetailOf(const FString& Key)
 		{
 			ShowTextureDetail(Key, *Record, /*bFull*/ true);
 			Record->bFullShown = true;
+			if (Record->FullAskedAt > 0.0)
+			{
+				const double Waited = FPlatformTime::Seconds() - Record->FullAskedAt;
+				Record->FullAskedAt = 0.0;
+				++FullTexturesTimed;
+				FullTextureWaitSeconds += Waited;
+				LongestFullTextureWaitSeconds = FMath::Max(LongestFullTextureWaitSeconds, Waited);
+				if (FMantleFrameWork::MarksAll())
+				{
+					UE_LOG(LogMantle, Log, TEXT("MANTLE_TEXTURE_FULL %s waited=%.2f"), *Record->Id, Waited);
+				}
+			}
 		}
 	}
 	else if (Record->FullBuild.IsSet())
@@ -1170,6 +1230,7 @@ bool FMantlePlaceAssets::StartFullTexture(FRecord& Record)
 	{
 		return false;
 	}
+	Record.FullAskedAt = FPlatformTime::Seconds();
 	const FString Key = RecordKey(Record.Id, EAssetKind::Texture, Record.Role);
 	const FMantleUploadedAsset Answer = *Cached;
 	const TOptional<FBuildKey> LowKey = Record.Build;

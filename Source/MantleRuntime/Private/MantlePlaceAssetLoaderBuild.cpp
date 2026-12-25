@@ -751,12 +751,14 @@ void FMantlePlaceAssets::MarkReady(FBuild& Build, UObject* Object)
 {
 	Build.Object = Object;
 	Build.State = EBuildState::Ready;
+	Build.Times.Built = FPlatformTime::Seconds();
 	UnpinBuilt(Build);
 	if (const UStaticMesh* Mesh = Cast<UStaticMesh>(Object); Mesh && Build.Key.Kind == EAssetKind::Mesh)
 	{
 		// A reused mesh may have been made solid after it was built.
 		Build.bSolid = (Build.Key.Variant & 1) != 0 || CollidesAfterCook(Mesh->GetBodySetup());
 	}
+	Build.Times.Solid = Build.bSolid ? Build.Times.Built : 0.0;
 	if (const UTexture2D* Texture = Cast<UTexture2D>(Object); Texture && Build.TextureBytes == 0)
 	{
 		// What it holds on the card: the mips it uploaded (the Textures setting may have left the top ones out).

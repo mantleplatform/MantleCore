@@ -3,6 +3,7 @@
 
 FMantleCellArea::FResolver FMantleCellArea::Resolver = nullptr;
 FMantleCellArea::FTakeDownResolver FMantleCellArea::TakeDownResolver = nullptr;
+FMantleCellArea::FWaitReporter FMantleCellArea::WaitReporter = nullptr;
 
 bool FMantleCellArea::Ask(UWorld* World, const FMantleCellAreaQuery& Query, FMantleCellAreaState& OutState, uint64& OutSerial)
 {

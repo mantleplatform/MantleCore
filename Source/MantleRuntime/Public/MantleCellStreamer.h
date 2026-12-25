@@ -408,6 +408,12 @@ public:
 
 	void SetHoldChangedCallback(FHoldChanged InCallback) { HoldChanged = MoveTemp(InCallback); }
 
+	/** Ground markers: how far the player's own body reaches from the view (cm), as the gate counts it. Without it, 0. */
+	void SetBodyRadiusProvider(TFunction<double()> InProvider) { BodyRadiusProvider = MoveTemp(InProvider); }
+
+	/** Ground markers: the gate closed on the player's own body; one MANTLE_GROUND_WAIT line says which squares of Query are not standing and why. */
+	void LogGroundWait(const FMantleCellAreaQuery& Query, const FString& Body, double SpeedCmPerSecond);
+
 	/** Who says whether an entity was changed here (see FEntityChanged). Without it no entity is. */
 	void SetEntityChangedQuery(FEntityChanged InQuery) { EntityChanged = MoveTemp(InQuery); }
 	void SetEntityChangeSerialQuery(FEntityChangeSerial InQuery) { EntityChangeSerial = MoveTemp(InQuery); }
@@ -644,6 +650,35 @@ private:
 	/** The fastest of the views, cm a second: what the budget follows. */
 	double FastestViewSpeed() const;
 	void Refresh();
+
+	// ---- Ground markers (MantleCellStreamerGround.cpp): log lines only, nothing they keep changes what is streamed ----
+	/** A solid square that is not standing yet. */
+	struct FGroundWatch
+	{
+		/** When it was first inside the gate's reach, or negative. */
+		double TouchedAt = -1.0;
+		/** The player was put there (a hold), rather than travelling there. */
+		bool bPlaced = false;
+		bool bSaidNo = false;
+		/** A closed gate named it: it is told when it stands, with or without -MantleFrameMarksAll. */
+		bool bNamed = false;
+	};
+	/** The collision streamer of a process that draws. */
+	bool MarksGround() const;
+	double GroundReachCm() const;
+	static bool SquareStands(const FCell& Cell);
+	void NoteGroundReach(const TArray<int32>& Candidates);
+	void CheckGround();
+	void LogGroundReady(int32 CellIndex, const FCell& Cell, const FGroundWatch& Watch, bool bStands) const;
+	/** A picture square's assets arrived. */
+	void NotePictureReady(int32 CellIndex, double WaitedSeconds);
+	TFunction<double()> BodyRadiusProvider;
+	TMap<int32, FGroundWatch> Ground;
+	int64 PicturesReady = 0;
+	int64 PicturesLate = 0;
+	double PictureWaitSeconds = 0.0;
+	double LongestPictureWaitSeconds = 0.0;
+
 	void TakeFinishedCells();
 	/** Cells waiting for their assets: those whose assets are in (or failed, or took too long) go on to the builder. */
 	void TakeAssetCells();

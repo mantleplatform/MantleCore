@@ -132,6 +132,7 @@ void FMantlePlaceAssets::StartFetches()
 			const TWeakPtr<FMantlePlaceAssets> Weak = AsShared();
 			// A Nanite file is read from its place in the store (its head at load, a streamed page when the engine asks), never held in memory: the store verifies it (hashes the whole file once per process) and says where it is.
 			Build->FetchStartedAt = FPlatformTime::Seconds();
+			Build->Times.Fetch = Build->FetchStartedAt;
 			// #189: so is a full-detail texture: the engine's streamer reads its top mips from the file when it wants them (a client-cut copy is decoded from the bytes).
 			const bool bPathOnly = Key.Kind == EAssetKind::Nanite || (Key.Kind == EAssetKind::Texture && !MantlePlaceAssetsPrivate::IsTextureCut(Key.Variant));
 			++PumpTimes.Steps[static_cast<int32>(EPumpStep::Fetches)].Items;
@@ -287,6 +288,10 @@ void FMantlePlaceAssets::OnFetched(const FBuildKey& Key, const FMantleAssetResul
 	Build->PendingBytes = Fetched.SizeBytes;
 	PendingBuildBytes += Build->PendingBytes;
 	Build->State = EBuildState::Fetched;
+	Build->Times.Fetched = FPlatformTime::Seconds();
+	Build->Times.Unpack = 0.0;
+	Build->Times.Ahead = DecodesStarted;
+	Build->Times.AheadTextures = TextureDecodesStarted;
 	DecodeQueue.Add(Key);
 }
 
@@ -306,6 +311,11 @@ void FMantlePlaceAssets::StartDecodes()
 			continue;
 		}
 		Build->State = EBuildState::Decoding;
+		Build->Times.Unpack = FPlatformTime::Seconds();
+		Build->Times.Ahead = DecodesStarted - Build->Times.Ahead;
+		Build->Times.AheadTextures = TextureDecodesStarted - Build->Times.AheadTextures;
+		++DecodesStarted;
+		TextureDecodesStarted += Key.Kind == EAssetKind::Texture ? 1 : 0;
 		++DecodesInFlight;
 		++PumpTimes.Steps[static_cast<int32>(EPumpStep::Decodes)].Items;
 
@@ -603,6 +613,7 @@ void FMantlePlaceAssets::OnDecoded(const FBuildKey& Key, const FDecodedAsset& As
 	{
 		return;
 	}
+	Build->Times.Unpacked = FPlatformTime::Seconds();
 	// #149: a Lumen side file was read whole by the decode task; each mesh takes its own copy as it builds (FMantleMeshLumenFile::Take).
 	if (Key.Kind == EAssetKind::Lumen)
 	{

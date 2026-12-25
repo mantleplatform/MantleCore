@@ -473,6 +473,9 @@ public:
 	};
 	FHolderAssets GetHolderAssets(int64 Holder) const;
 
+	/** Ground markers: how many of Holder's needs are still pending, and the times of the model that became solid last (or one that is not solid yet). */
+	FMantleGroundAssets DescribeGround(int64 Holder) const;
+
 	/**
 	 * Whether nothing Holder needs is pending: GetHolderAssets(Holder).IsSettled(), for a streamer that asks every tick while a cell waits (City Sample, 2026-11-22:
 	 * 160 waiting far sets of thousands of needs each took 125 ms a frame through GetHolderAssets). It picks up at the need that was pending when it last looked,
@@ -527,6 +530,10 @@ public:
 		double SlowestStepSeconds = 0.0;
 		int64 SolidsStarted = 0;
 		int64 SolidsAttached = 0;
+		/** Ground markers: full-detail textures shown, and their waits. */
+		int32 FullTexturesTimed = 0;
+		double FullTextureWaitSeconds = 0.0;
+		double LongestFullTextureWaitSeconds = 0.0;
 	};
 
 	/**
@@ -795,6 +802,10 @@ private:
 		/** An earlier set's object, still alive, was taken as it was. */
 		bool bReused = false;
 
+		/** Ground markers. bFromPart: Times are those of the collision part that made this mesh solid. */
+		FMantleGroundTimes Times;
+		bool bFromPart = false;
+
 		/** Bytes held for the game thread (downloaded, then decoded), counted against MaxPendingBuildBytes. */
 		int64 PendingBytes = 0;
 
@@ -977,6 +988,8 @@ private:
 		bool bFullFailed = false;
 		bool bFullPass = false;
 		TOptional<FBuildKey> FullBuild;
+		/** When FullBuild was asked for (ground markers), 0 once its wait has been counted. */
+		double FullAskedAt = 0.0;
 
 		/** Set when the record itself failed (unknown id, wrong kind, not approved); else the build decides. */
 		FString Error;
@@ -1428,6 +1441,13 @@ private:
 	TArray<FBuildKey> SoundFetchQueue;
 
 	TArray<FBuildKey> DecodeQueue;
+	/** Files that began unpacking, all and textures: a build notes both as it joins the line and again at its turn (FMantleGroundTimes::Ahead). */
+	int32 DecodesStarted = 0;
+	int32 TextureDecodesStarted = 0;
+	/** Full-detail textures shown, and their waits from StartFullTexture. */
+	int32 FullTexturesTimed = 0;
+	double FullTextureWaitSeconds = 0.0;
+	double LongestFullTextureWaitSeconds = 0.0;
 	TArray<FBuildKey> BuildQueue;
 	TArray<FBuildKey> WaitingMaterials;
 

@@ -195,6 +195,23 @@ bool FMantleFrameWork::TakeLoadingLine(const double Seconds, int32& OutHeldBack)
 	return FApp::CanEverRender() && Seconds > SlowFrameSeconds && Limit.Take(FPlatformTime::Seconds(), OutHeldBack);
 }
 
+bool FMantleGroundLineLimit::Take(const EMantleGroundLine Kind, const double Now, const bool bEverything, const bool bDraws, int32& OutHeldBack)
+{
+	OutHeldBack = 0;
+	return bDraws && (bEverything || Limits[static_cast<int32>(Kind)].Take(Now, OutHeldBack));
+}
+
+bool FMantleFrameWork::MarksAll()
+{
+	return MantleFrameMarksPrivate::LogsEverything();
+}
+
+bool FMantleFrameWork::TakeGroundLine(const EMantleGroundLine Kind, int32& OutHeldBack)
+{
+	static FMantleGroundLineLimit Limit;
+	return Limit.Take(Kind, FPlatformTime::Seconds(), MarksAll(), FApp::CanEverRender(), OutHeldBack);
+}
+
 FMantleFrameWork& FMantleFrameWork::Current()
 {
 	return MantleFrameMarksPrivate::Watch().Work;

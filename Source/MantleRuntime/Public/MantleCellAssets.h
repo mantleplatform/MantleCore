@@ -37,6 +37,9 @@ public:
 	/** The cell no longer needs them: an asset no other cell wants is let go. */
 	virtual void Release(int32 CellIndex) = 0;
 
+	/** Ground markers: what the cell's assets are doing. */
+	virtual FMantleGroundAssets DescribeGround(int32 CellIndex) const { return FMantleGroundAssets(); }
+
 	/** How long the assets may spend building this tick (seconds): the streamer shares its budget with them. */
 	virtual void SetBuildSlice(double Seconds) { (void)Seconds; }
 
@@ -84,6 +87,8 @@ public:
 	virtual void Release(int32 CellIndex) override { Set->ReleaseEntityAssets(HolderOf(CellIndex)); }
 
 	virtual void SetBuildSlice(double Seconds) override { Set->SetStreamBuildSlice(Seconds); }
+
+	virtual FMantleGroundAssets DescribeGround(int32 CellIndex) const override { return Set->DescribeGround(HolderOf(CellIndex)); }
 
 	virtual void SetView(const FVector& Location) override { Set->SetTextureView(Location); }
 

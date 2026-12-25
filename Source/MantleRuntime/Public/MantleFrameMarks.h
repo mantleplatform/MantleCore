@@ -21,6 +21,18 @@ private:
 	int32 Held = 0;
 };
 
+/** The ground markers' two limited kinds of line. */
+enum class EMantleGroundLine : uint8 { Wait, Ready };
+
+/** Each kind of ground marker line has a limit of its own; with everything wanted there is none, and a process that draws nothing writes none. */
+struct MANTLERUNTIME_API FMantleGroundLineLimit
+{
+	bool Take(EMantleGroundLine Kind, double Now, bool bEverything, bool bDraws, int32& OutHeldBack);
+
+private:
+	FMantleLogLimit Limits[2];
+};
+
 /**
  * What happened in one game frame, so a slow one can say it. The streamer and the loader add to the current frame; garbage collection is watched through the engine's own
  * delegates. At the end of each frame, one over 50 ms logs one MANTLE_FRAME_SLOW line, at most FMantleLogLimit::PerMinute a minute. With -MantleFrameMarksAll (our test runs) a
@@ -72,4 +84,10 @@ struct MANTLERUNTIME_API FMantleFrameWork
 	 * over 50 ms and limited, or every one with -MantleFrameMarksAll. OutHeldBack as in FMantleLogLimit::Take.
 	 */
 	static bool TakeLoadingLine(double Seconds, int32& OutHeldBack);
+
+	/** -MantleFrameMarksAll (our test runs). */
+	static bool MarksAll();
+
+	/** Whether this process writes a ground marker line of Kind now (FMantleGroundLineLimit). */
+	static bool TakeGroundLine(EMantleGroundLine Kind, int32& OutHeldBack);
 };
