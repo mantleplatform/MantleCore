@@ -38,8 +38,10 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
+#include "UObject/LinkerLoad.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
+#include "UObject/UObjectHash.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -108,16 +110,43 @@ namespace MantleLevelInstanceContentTestPrivate
 		return Out;
 	}
 
-	/** The level file a Level Instance reads, deleted with the object. */
+	/** The level file a Level Instance reads, deleted with the object. Declare it before the world that places it, so that world goes first. */
 	struct FSavedLevel
 	{
+		FAutomationTestBase& Test;
 		FString PackageName = FString::Printf(TEXT("/Game/MantleAutomation/_LevelInstance_%s/District"), *FGuid::NewGuid().ToString());
 		FString File = FPackageName::LongPackageNameToFilename(PackageName, FPackageName::GetMapPackageExtension());
 
+		explicit FSavedLevel(FAutomationTestBase& InTest) : Test(InTest) {}
+		FSavedLevel(const FSavedLevel&) = delete;
+		FSavedLevel& operator=(const FSavedLevel&) = delete;
+
 		~FSavedLevel()
 		{
-			IFileManager::Get().Delete(*File, false, true, true);
-			IFileManager::Get().DeleteDirectory(*FPaths::GetPath(File), false, true);
+			// Every package read from the file, a loaded Level Instance's among them, keeps it open through its linker, and Windows
+			// does not delete an open file.
+			const FPackagePath Path = FPackagePath::FromLocalPath(File);
+			TArray<UObject*> Readers;
+			ForEachObjectOfClass(UPackage::StaticClass(), [&Path, &Readers](UObject* Object)
+			{
+				const FLinkerLoad* Linker = FLinkerLoad::FindExistingLinkerForPackage(CastChecked<UPackage>(Object));
+				if (Linker && Linker->GetPackagePath() == Path)
+				{
+					Readers.Add(Object);
+				}
+			});
+			ResetLoaders(Readers);
+
+			IFileManager& Files = IFileManager::Get();
+			const FString Folder = FPaths::GetPath(File);
+			Files.Delete(*File, false, true, true);
+			Files.DeleteDirectory(*Folder, false, true);
+			// The folder the tests share goes too when this was the last thing in it.
+			Files.DeleteDirectory(*FPaths::GetPath(Folder), false, false);
+			if (Files.FileExists(*File))
+			{
+				Test.AddError(FString::Printf(TEXT("the test left its level behind in the project: %s"), *File));
+			}
 		}
 
 		TSoftObjectPtr<UWorld> Asset() const { return TSoftObjectPtr<UWorld>(FSoftObjectPath(PackageName + TEXT(".District"))); }
@@ -320,7 +349,7 @@ bool FMantleLevelInstanceContentTest::RunTest(const FString& Parameters)
 	const FMantleExportResult Expected = FMantlePlaceExporter::Export(Open.World, FMantleExportOptions());
 	TestEqual(TEXT("the open level publishes every crate"), CountInstances(Expected), static_cast<int64>(CrateCount));
 
-	FSavedLevel District;
+	FSavedLevel District(*this);
 	if (!TestTrue(TEXT("the district level saved"), District.Save(&BuildDistrict)))
 	{
 		return false;
@@ -435,7 +464,7 @@ bool FMantleLevelInstanceLookTest::RunTest(const FString& Parameters)
 {
 	using namespace MantleLevelInstanceContentTestPrivate;
 
-	FSavedLevel District;
+	FSavedLevel District(*this);
 	const bool bSaved = District.Save([](UWorld* World)
 	{
 		SpawnCrates(World, TEXT("Crates"), CubePath, CrateCount);
