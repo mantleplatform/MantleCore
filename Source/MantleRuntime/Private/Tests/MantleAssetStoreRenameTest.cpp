@@ -8,6 +8,8 @@
 #include "Misc/Guid.h"
 #include "Misc/Paths.h"
 
+#include <atomic>
+
 #if WITH_DEV_AUTOMATION_TESTS
 
 // Renaming a download into place can take a second or more on Windows. The game thread's pump must not wait for it.
