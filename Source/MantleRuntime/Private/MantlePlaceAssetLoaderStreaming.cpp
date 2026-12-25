@@ -358,11 +358,13 @@ FMantleGroundAssets FMantlePlaceAssets::DescribeGround(const int64 Holder) const
 			Out.Last.Id = Need.Id;
 			Out.Last.bPart = Part || Build->bFromPart;
 			Out.Last.Times = Times;
-			// Still in the line: the count noted when it joined is not yet a number of files ahead of it.
+			// Still in the line: the count noted when it joined is not yet a number of files ahead of it. A model still downloading, or reused from an earlier load, never
+			// joined it and has no such number (-1).
 			if (Times.Unpack <= 0.0)
 			{
-				Out.Last.Times.Ahead = DecodesStarted - Times.Ahead;
-				Out.Last.Times.AheadTextures = TextureDecodesStarted - Times.AheadTextures;
+				const bool bInLine = Times.Fetched > 0.0;
+				Out.Last.Times.Ahead = bInLine ? DecodesStarted - Times.Ahead : -1;
+				Out.Last.Times.AheadTextures = bInLine ? TextureDecodesStarted - Times.AheadTextures : -1;
 			}
 		}
 	}

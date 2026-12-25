@@ -155,9 +155,10 @@ void FMantleCellStreamer::LogGroundReady(const int32 CellIndex, const FCell* Cel
 			const FMantleGroundModel& Model = Assets.Last;
 			// Against when the square asked for its models; "-" for a step not reached.
 			const auto Since = [Asked](const double At) { return At > 0.0 && Asked > 0.0 ? FString::Printf(TEXT("%+.1f"), At - Asked) : FString(TEXT("-")); };
-			Last = FString::Printf(TEXT("last_model=%s %s fetch=%s fetched=%s unpack=%s unpacked=%s built=%s solid=%s ahead=%d (near 0, textures %d, other %d)"), *Model.Id,
+			Last = FString::Printf(TEXT("last_model=%s %s fetch=%s fetched=%s unpack=%s unpacked=%s built=%s solid=%s ahead=%s"), *Model.Id,
 				Model.bPart ? TEXT("part") : TEXT("first_build"), *Since(Model.Times.Fetch), *Since(Model.Times.Fetched), *Since(Model.Times.Unpack), *Since(Model.Times.Unpacked),
-				*Since(Model.Times.Built), *Since(Model.Times.Solid), Model.Times.Ahead, Model.Times.AheadTextures, Model.Times.Ahead - Model.Times.AheadTextures);
+				*Since(Model.Times.Built), *Since(Model.Times.Solid),
+				Model.Times.Ahead < 0 ? TEXT("-") : *FString::Printf(TEXT("%d (near 0, textures %d, other %d)"), Model.Times.Ahead, Model.Times.AheadTextures, Model.Times.Ahead - Model.Times.AheadTextures));
 		}
 	}
 	UE_LOG(LogMantle, Log, TEXT("MANTLE_GROUND_READY square=%s near=none asked=%s reach_in=%s placed=%s ready=%s%s%s %s describe=%.2f ms (held back %d)"), *Info.KeyString(),
