@@ -1,11 +1,13 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantlePlaceAssets.h"
+#include "MantleFrameMarks.h"
 
 #include "MantlePlaceAssetLoaderShared.h"
 #include "MantleRuntime.h"
 
 #include "Engine/Texture.h"
 #include "HAL/PlatformTime.h"
+#include "Misc/ScopeExit.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 
@@ -344,6 +346,12 @@ FMantlePlaceAssets::FStreamedCounts FMantlePlaceAssets::GetStreamedCounts() cons
 	Counts.WorstPumpSeconds = StreamWorstPumpSeconds;
 	Counts.NaniteFilesBuilt = NaniteFilesBuiltCount;
 	Counts.NaniteFileMisses = NaniteFileMisses;
+	Counts.SlowestStep = SlowestStepName;
+	Counts.SlowestStepSeconds = SlowestStepSeconds;
+	Counts.RebuildsStarted = RebuildsStarted;
+	Counts.RebuildsFinished = RebuildsFinished;
+	Counts.Searches = TotalSearches;
+	Counts.SearchSeconds = TotalSearchSeconds;
 	for (const TPair<FString, FRecord>& Pair : Records)
 	{
 		const FBuild* Build = Pair.Value.Build.IsSet() ? Builds.Find(Pair.Value.Build.GetValue()) : nullptr;
@@ -402,6 +410,12 @@ EMantleLiveAssetState FMantlePlaceAssets::OnDemandStateOf(const FString& Id, con
 
 bool FMantlePlaceAssets::IsRecordNamed(const FString& Key) const
 {
+	const double SearchStart = FPlatformTime::Seconds();
+	ON_SCOPE_EXIT
+	{
+		++PumpTimes.Searches;
+		PumpTimes.SearchSeconds += FPlatformTime::Seconds() - SearchStart;
+	};
 	for (const TPair<FBuildKey, FBuild>& Pair : Builds)
 	{
 		for (const FString& Name : Pair.Value.TextureRecords)
@@ -1008,6 +1022,7 @@ bool FMantlePlaceAssets::StopFullTexture(FRecord& Record)
 
 void FMantlePlaceAssets::ShowTextureDetail(const FString& Key, const FRecord& Record, const bool bFull)
 {
+	++FMantleFrameWork::Current().TextureSwaps;
 	const FBuild* Low = Record.Build.IsSet() ? Builds.Find(Record.Build.GetValue()) : nullptr;
 	const FBuild* Full = Record.FullBuild.IsSet() ? Builds.Find(Record.FullBuild.GetValue()) : nullptr;
 	UTexture* LowTexture = Low && Low->State == EBuildState::Ready ? Cast<UTexture>(Low->Object.Get()) : nullptr;
@@ -1043,19 +1058,35 @@ void FMantlePlaceAssets::ProcessStreamedRecords()
 		// Inside a time slice, at least one a pump (a record whose build is still in flight stays and costs nothing, so a stuck one never holds the rest up).
 		const double DropDeadline = FPlatformTime::Seconds() + MantlePlaceAssetsPrivate::DropSliceSeconds;
 		bool bDroppedOne = false;
+		const double DropStart = FPlatformTime::Seconds();
+		// Every record search (IsRecordNamed) made while letting go: what the pump counted across this loop.
+		const int32 SearchesBeforeDrops = PumpTimes.Searches;
+		const double SearchSecondsBeforeDrops = PumpTimes.SearchSeconds;
 		for (const FString& Key : PendingDrops.Array())
 		{
 			if (bDroppedOne && FPlatformTime::Seconds() >= DropDeadline)
 			{
 				break;
 			}
+			const double ItemStart = FPlatformTime::Seconds();
 			if (DropRecord(Key))
 			{
 				PendingDrops.Remove(Key);
 				bDroppedOne = true;
+				NotePumpItem(EPumpStep::Drops, FPlatformTime::Seconds() - ItemStart, nullptr, Key);
 			}
 		}
+		PumpTimes.Steps[static_cast<int32>(EPumpStep::Drops)].Seconds += FPlatformTime::Seconds() - DropStart;
+		FMantleFrameWork::Current().DropSearches += PumpTimes.Searches - SearchesBeforeDrops;
+		FMantleFrameWork::Current().DropSearchSeconds += PumpTimes.SearchSeconds - SearchSecondsBeforeDrops;
 	}
+	const int32 SearchesBeforeRebuilds = PumpTimes.Searches;
+	const double SearchSecondsBeforeRebuilds = PumpTimes.SearchSeconds;
+	ON_SCOPE_EXIT
+	{
+		FMantleFrameWork::Current().RebuildSearches += PumpTimes.Searches - SearchesBeforeRebuilds;
+		FMantleFrameWork::Current().RebuildSearchSeconds += PumpTimes.SearchSeconds - SearchSecondsBeforeRebuilds;
+	};
 	if (!PendingUpgrades.IsEmpty())
 	{
 		for (const FString& Key : PendingUpgrades.Array())
@@ -1073,14 +1104,31 @@ void FMantlePlaceAssets::ProcessStreamedRecords()
 					PendingUpgrades.Remove(Key);
 					continue;
 				}
-				if (!UpgradeToCollision(*Record))
+				const double StartStart = FPlatformTime::Seconds();
+				const bool bRebuilding = UpgradeToCollision(*Record);
+				const double StartTook = FPlatformTime::Seconds() - StartStart;
+				PumpTimes.Steps[static_cast<int32>(EPumpStep::RebuildStarts)].Seconds += StartTook;
+				if (!bRebuilding)
 				{
 					continue;
 				}
+				++RebuildsStarted;
+				NotePumpItem(EPumpStep::RebuildStarts, StartTook, nullptr, Key);
 				Record = Records.Find(Key);
 			}
-			if (!Record || !Record->UpgradeBuild.IsSet() || FinishUpgrade(*Record))
+			if (!Record || !Record->UpgradeBuild.IsSet())
 			{
+				PendingUpgrades.Remove(Key);
+				continue;
+			}
+			const double FinishStart = FPlatformTime::Seconds();
+			const bool bFinished = FinishUpgrade(*Record);
+			const double FinishTook = FPlatformTime::Seconds() - FinishStart;
+			PumpTimes.Steps[static_cast<int32>(EPumpStep::RebuildFinishes)].Seconds += FinishTook;
+			if (bFinished)
+			{
+				++RebuildsFinished;
+				NotePumpItem(EPumpStep::RebuildFinishes, FinishTook, nullptr, Key);
 				PendingUpgrades.Remove(Key);
 			}
 		}

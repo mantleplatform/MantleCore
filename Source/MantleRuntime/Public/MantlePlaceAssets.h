@@ -520,6 +520,13 @@ public:
 		int32 LowTextures = 0;
 		int32 FullTexturesWanted = 0;
 		int32 FullTexturesShown = 0;
+		/** The slowest single loading step of any one pump since the set was made (its name, seconds), builds with collision started and finished, and record searches run. */
+		const TCHAR* SlowestStep = TEXT("-");
+		double SlowestStepSeconds = 0.0;
+		int64 RebuildsStarted = 0;
+		int64 RebuildsFinished = 0;
+		int64 Searches = 0;
+		double SearchSeconds = 0.0;
 	};
 
 	/**
@@ -1035,6 +1042,48 @@ private:
 	int32 StreamedTexturesBuilt = 0;
 	int32 NaniteFileMisses = 0;
 	double StreamSliceSeconds = -1.0;
+
+	// ---- Pump timing: where a slow frame's loading time went (MANTLE_PLACE_ASSETS_PUMP) ----
+
+	/** The steps of Pump, in the order they run. */
+	enum class EPumpStep : uint8
+	{
+		Completions, Queued, Drops, RebuildStarts, RebuildFinishes, TextureDetail, Resolves, FetchSort, Fetches, Decodes, Materials, Builds, Complete, Count
+	};
+	struct FPumpStepTime
+	{
+		double Seconds = 0.0;
+		int32 Items = 0;
+		double WorstSeconds = 0.0;
+		/** The slowest item, kept only when it took a millisecond or more. */
+		FString Worst;
+	};
+	struct FPumpTimes
+	{
+		FPumpStepTime Steps[static_cast<int32>(EPumpStep::Count)];
+		/** Costs inside the steps above: searches for a record's name, walks of the Nanite file list, sweeps of the built-object list. */
+		int32 Searches = 0;
+		int32 NaniteWalks = 0;
+		int32 Sweeps = 0;
+		double SearchSeconds = 0.0;
+		double NaniteWalkSeconds = 0.0;
+		double SweepSeconds = 0.0;
+	};
+	/** A Pump longer than this logs its steps. */
+	static constexpr double SlowPumpSeconds = 0.016;
+	static const TCHAR* PumpStepName(EPumpStep Step);
+	/** One item of a step took Seconds. Kind may be null. */
+	void NotePumpItem(EPumpStep Step, double Seconds, const TCHAR* Kind, const FString& Name);
+	void LogSlowPump(double Took);
+
+	/** The pump in progress; mutable for the const searches that count themselves. */
+	mutable FPumpTimes PumpTimes;
+	const TCHAR* SlowestStepName = TEXT("-");
+	double SlowestStepSeconds = 0.0;
+	int64 RebuildsStarted = 0;
+	int64 RebuildsFinished = 0;
+	mutable int64 TotalSearches = 0;
+	mutable double TotalSearchSeconds = 0.0;
 
 	/** Meshes (by id) that some cell has needed with collision: a mesh made again is made with it, so it is built again at most once. */
 	TSet<FString> MeshesNeedingCollision;
