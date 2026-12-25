@@ -1177,6 +1177,10 @@ void FMantleAssetStore::Finalize(
 
 		// Windows' rename refuses to replace; a leftover file under this name is either an
 		// evicted copy not deleted yet or another process's. Both are replaceable.
+		if (Settings.BeforeRenameForTests)
+		{
+			Settings.BeforeRenameForTests(Hash);
+		}
 		if (Files.FileExists(*FinalPath))
 		{
 			Files.DeleteFile(*FinalPath);

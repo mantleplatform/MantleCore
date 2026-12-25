@@ -221,6 +221,9 @@ struct MANTLERUNTIME_API FMantleAssetStoreSettings
 	/** Pump from the core ticker every frame. Tests turn it off and pump by hand. */
 	bool bAutoPump = true;
 
+	/** Tests only: called on a worker just before a verified download is renamed into place, so a test can hold the rename there. */
+	TFunction<void(const FMantleContentHash&)> BeforeRenameForTests;
+
 	static FMantleAssetStoreSettings FromConfig();
 };
 
