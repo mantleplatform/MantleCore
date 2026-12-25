@@ -3349,4 +3349,28 @@ bool FMantleCellStreamerCountsActorsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleGroundWatchTest,
+	"Mantle.Runtime.Place.CellStream.GroundWatch",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleGroundWatchTest::RunTest(const FString& Parameters)
+{
+	FMantleGroundWatch Watch;
+	Watch.bNamed = true;
+	TestFalse(TEXT("moving off a square never touched says nothing"), Watch.Leave());
+	Watch.Touch(10.0, false);
+	Watch.Touch(10.5, true);
+	TestEqual(TEXT("the first touch counts"), Watch.TouchedAt, 10.0);
+	TestFalse(TEXT("and it travelled there"), Watch.bPlaced);
+	TestTrue(TEXT("moving off before it stood is said"), Watch.Leave());
+	Watch.Touch(100.0, false);
+	TestEqual(TEXT("a later visit counts from its own start, so an on-time square has no long negative reach_in"), Watch.TouchedAt, 100.0);
+	Watch.bSaidNo = true;
+	TestFalse(TEXT("already said late: not said again"), Watch.Leave());
+	TestFalse(TEXT("cleared for the next visit"), Watch.bSaidNo);
+	TestTrue(TEXT("still named"), Watch.bNamed);
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

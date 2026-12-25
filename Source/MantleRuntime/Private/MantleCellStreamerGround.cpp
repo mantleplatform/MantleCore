@@ -18,6 +18,25 @@ namespace MantleCellGroundPrivate
 	constexpr int32 SquaresNamed = 6;
 }
 
+void FMantleGroundWatch::Touch(const double Now, const bool bHolding)
+{
+	if (TouchedAt < 0.0)
+	{
+		TouchedAt = Now;
+		// A join, a placement or a teleport holds: the player was put inside the reach, and did not travel there.
+		bPlaced = bHolding;
+	}
+}
+
+bool FMantleGroundWatch::Leave()
+{
+	const bool bUnsaid = TouchedAt >= 0.0 && !bSaidNo;
+	TouchedAt = -1.0;
+	bPlaced = false;
+	bSaidNo = false;
+	return bUnsaid;
+}
+
 bool FMantleCellStreamer::MarksGround() const
 {
 	return Settings.Entities == EMantleCellEntities::CollisionOnly && FApp::CanEverRender();
@@ -50,41 +69,50 @@ void FMantleCellStreamer::NoteGroundReach(const TArray<int32>& Candidates)
 		{
 			continue;
 		}
-		FGroundWatch& Watch = Ground.FindOrAdd(CellIndex);
-		if (Watch.TouchedAt < 0.0)
-		{
-			Watch.TouchedAt = Now;
-			// A join, a placement or a teleport holds: the player was put inside the reach, and did not travel there.
-			Watch.bPlaced = bHolding;
-		}
+		Ground.FindOrAdd(CellIndex).Touch(Now, bHolding);
 	}
 }
 
 void FMantleCellStreamer::CheckGround()
 {
 	const double Now = FPlatformTime::Seconds();
+	const double Reach = GroundReachCm();
 	for (auto It = Ground.CreateIterator(); It; ++It)
 	{
-		FGroundWatch& Watch = It.Value();
+		FMantleGroundWatch& Watch = It.Value();
 		const FCell* Cell = Cells.Find(It.Key());
-		if (Loader->IsCellFailed(It.Key()) || (Cell && Cell->State == ECellState::Removing) || (!Cell && !Watch.bNamed && Watch.TouchedAt < 0.0))
+		if (Loader->IsCellFailed(It.Key()))
+		{
+			It.RemoveCurrent();
+			continue;
+		}
+		if (Cell && SquareStands(*Cell))
+		{
+			LogGroundReady(It.Key(), Cell, Watch, true, false);
+			It.RemoveCurrent();
+			continue;
+		}
+		if (Watch.TouchedAt >= 0.0 && FMantleCellStreamPlan::DistanceToCell(InfoOf(It.Key()), View.Location) > Reach)
+		{
+			const FMantleGroundWatch Before = Watch;
+			if (Watch.Leave())
+			{
+				LogGroundReady(It.Key(), Cell, Before, false, true);
+			}
+		}
+		if ((Cell && Cell->State == ECellState::Removing) || (!Cell && !Watch.bNamed && Watch.TouchedAt < 0.0))
 		{
 			It.RemoveCurrent();
 		}
-		else if (Cell && SquareStands(*Cell))
-		{
-			LogGroundReady(It.Key(), *Cell, Watch, true);
-			It.RemoveCurrent();
-		}
-		else if (Cell && !Watch.bSaidNo && Watch.TouchedAt >= 0.0 && Now - Watch.TouchedAt >= MantleCellGroundPrivate::LateSeconds)
+		else if (!Watch.bSaidNo && Watch.TouchedAt >= 0.0 && Now - Watch.TouchedAt >= MantleCellGroundPrivate::LateSeconds)
 		{
 			Watch.bSaidNo = true;
-			LogGroundReady(It.Key(), *Cell, Watch, false);
+			LogGroundReady(It.Key(), Cell, Watch, false, false);
 		}
 	}
 }
 
-void FMantleCellStreamer::LogGroundReady(const int32 CellIndex, const FCell& Cell, const FGroundWatch& Watch, const bool bStands) const
+void FMantleCellStreamer::LogGroundReady(const int32 CellIndex, const FCell* Cell, const FMantleGroundWatch& Watch, const bool bStands, const bool bLeft) const
 {
 	int32 HeldBack = 0;
 	if ((!FMantleFrameWork::MarksAll() && !Watch.bNamed) || !FMantleFrameWork::TakeGroundLine(EMantleGroundLine::Ready, HeldBack))
@@ -93,7 +121,7 @@ void FMantleCellStreamer::LogGroundReady(const int32 CellIndex, const FCell& Cel
 	}
 	const double Now = FPlatformTime::Seconds();
 	const FMantleCellInfo& Info = InfoOf(CellIndex);
-	const double Asked = Cell.AssetsAskedAt;
+	const double Asked = Cell ? Cell->AssetsAskedAt : 0.0;
 
 	FString ReachIn = TEXT("none");
 	if (Watch.TouchedAt >= 0.0)
@@ -115,9 +143,13 @@ void FMantleCellStreamer::LogGroundReady(const int32 CellIndex, const FCell& Cel
 	}
 
 	FString Last = TEXT("last_model=-");
-	if (CellAssets.IsValid())
+	// The marker's own cost, printed, so a run can tell it from the game's.
+	double DescribeMs = 0.0;
+	if (Cell && CellAssets.IsValid())
 	{
+		const double DescribeStart = FPlatformTime::Seconds();
 		const FMantleGroundAssets Assets = CellAssets->DescribeGround(CellIndex);
+		DescribeMs = (FPlatformTime::Seconds() - DescribeStart) * 1000.0;
 		if (Assets.bHasLast)
 		{
 			const FMantleGroundModel& Model = Assets.Last;
@@ -128,8 +160,9 @@ void FMantleCellStreamer::LogGroundReady(const int32 CellIndex, const FCell& Cel
 				*Since(Model.Times.Built), *Since(Model.Times.Solid), Model.Times.Ahead, Model.Times.AheadTextures, Model.Times.Ahead - Model.Times.AheadTextures);
 		}
 	}
-	UE_LOG(LogMantle, Log, TEXT("MANTLE_GROUND_READY square=%s near=none asked=%s reach_in=%s placed=%s ready=%s %s (held back %d)"), *Info.KeyString(),
-		Asked > 0.0 ? *FString::Printf(TEXT("%.1f s ago"), Now - Asked) : TEXT("-"), *ReachIn, Watch.bPlaced ? TEXT("yes") : TEXT("no"), bStands ? TEXT("yes") : TEXT("no"), *Last, HeldBack);
+	UE_LOG(LogMantle, Log, TEXT("MANTLE_GROUND_READY square=%s near=none asked=%s reach_in=%s placed=%s ready=%s%s%s %s describe=%.2f ms (held back %d)"), *Info.KeyString(),
+		Asked > 0.0 ? *FString::Printf(TEXT("%.1f s ago"), Now - Asked) : TEXT("-"), *ReachIn, Watch.bPlaced ? TEXT("yes") : TEXT("no"), bStands ? TEXT("yes") : TEXT("no"),
+		bLeft ? TEXT(" left=yes") : TEXT(""), Cell ? TEXT("") : TEXT(" state=not asked"), *Last, DescribeMs, HeldBack);
 }
 
 void FMantleCellStreamer::LogGroundWait(const FMantleCellAreaQuery& Query, const FString& Body, const double SpeedCmPerSecond)
@@ -146,9 +179,7 @@ void FMantleCellStreamer::LogGroundWait(const FMantleCellAreaQuery& Query, const
 	TArray<int32> Near;
 	FMantleCellStreamPlan::CellsNear(Index, LevelOverhangs, Radii, Path, Near);
 
-	const double Now = FPlatformTime::Seconds();
-	FString Squares;
-	int32 Waiting = 0;
+	TArray<int32> Waiting;
 	for (const int32 CellIndex : Near)
 	{
 		const FMantleCellInfo& Info = Index.Cells[CellIndex];
@@ -162,16 +193,28 @@ void FMantleCellStreamer::LogGroundWait(const FMantleCellAreaQuery& Query, const
 			continue;
 		}
 		Ground.FindOrAdd(CellIndex).bNamed = true;
-		if (++Waiting > MantleCellGroundPrivate::SquaresNamed)
-		{
-			continue;
-		}
+		Waiting.Add(CellIndex);
+	}
+	int32 HeldBack = 0;
+	if (!FMantleFrameWork::TakeGroundLine(EMantleGroundLine::Wait, HeldBack))
+	{
+		return;
+	}
+	const double Now = FPlatformTime::Seconds();
+	FString Squares;
+	double DescribeSeconds = 0.0;
+	for (int32 At = 0; At < FMath::Min(Waiting.Num(), MantleCellGroundPrivate::SquaresNamed); ++At)
+	{
+		const int32 CellIndex = Waiting[At];
+		const FCell* Cell = Cells.Find(CellIndex);
 		const TCHAR* State = !Cell ? TEXT("not asked") : Cell->State == ECellState::Loading ? TEXT("reading")
 			: Cell->State == ECellState::Assets ? TEXT("waiting for models") : TEXT("building pieces");
-		Squares += FString::Printf(TEXT("%s%s %s"), Squares.IsEmpty() ? TEXT("") : TEXT("; "), *Info.KeyString(), State);
+		Squares += FString::Printf(TEXT("%s%s %s"), Squares.IsEmpty() ? TEXT("") : TEXT("; "), *Index.Cells[CellIndex].KeyString(), State);
 		if (Cell && Cell->State == ECellState::Assets && CellAssets.IsValid())
 		{
+			const double DescribeStart = FPlatformTime::Seconds();
 			const FMantleGroundAssets Assets = CellAssets->DescribeGround(CellIndex);
+			DescribeSeconds += FPlatformTime::Seconds() - DescribeStart;
 			Squares += FString::Printf(TEXT(", %d of %d missing"), Assets.Missing, Assets.Total);
 		}
 		Squares += TEXT(", near=none");
@@ -180,15 +223,12 @@ void FMantleCellStreamer::LogGroundWait(const FMantleCellAreaQuery& Query, const
 			Squares += FString::Printf(TEXT(", asked %.1f s ago"), Now - Cell->AssetsAskedAt);
 		}
 	}
-	if (Waiting > MantleCellGroundPrivate::SquaresNamed)
+	if (Waiting.Num() > MantleCellGroundPrivate::SquaresNamed)
 	{
-		Squares += FString::Printf(TEXT("; and %d more"), Waiting - MantleCellGroundPrivate::SquaresNamed);
+		Squares += FString::Printf(TEXT("; and %d more"), Waiting.Num() - MantleCellGroundPrivate::SquaresNamed);
 	}
-	int32 HeldBack = 0;
-	if (FMantleFrameWork::TakeGroundLine(EMantleGroundLine::Wait, HeldBack))
-	{
-		UE_LOG(LogMantle, Log, TEXT("MANTLE_GROUND_WAIT body=%s speed=%.1f squares=%d: %s (held back %d)"), *Body, SpeedCmPerSecond / 100.0, Waiting, *Squares, HeldBack);
-	}
+	UE_LOG(LogMantle, Log, TEXT("MANTLE_GROUND_WAIT body=%s speed=%.1f squares=%d: %s describe=%.2f ms (held back %d)"), *Body, SpeedCmPerSecond / 100.0, Waiting.Num(), *Squares,
+		DescribeSeconds * 1000.0, HeldBack);
 }
 
 void FMantleCellStreamer::NotePictureReady(const int32 CellIndex, const double WaitedSeconds)

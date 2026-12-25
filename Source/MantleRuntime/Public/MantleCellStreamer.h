@@ -341,6 +341,23 @@ struct MANTLERUNTIME_API FMantleCellActorCount
  * Scenery only: cells hold StaticMesh and InstancedMesh entities with no parent, tags or script names (contract 5.2), so nothing a script can name is
  * ever missing because its cell is not built.
  */
+/** Ground markers: what is known of one solid square that is not standing yet. */
+struct MANTLERUNTIME_API FMantleGroundWatch
+{
+	/** When it was first inside the gate's reach, or negative. */
+	double TouchedAt = -1.0;
+	/** The player was put there (a hold), rather than travelling there. */
+	bool bPlaced = false;
+	bool bSaidNo = false;
+	/** A closed gate named it: it is told when it stands, with or without -MantleFrameMarksAll. */
+	bool bNamed = false;
+
+	/** The reach touches it. */
+	void Touch(double Now, bool bHolding);
+	/** The reach moved off it before it stood: true when that has not been said yet. A later visit counts from its own start. */
+	bool Leave();
+};
+
 class MANTLERUNTIME_API FMantleCellStreamer : public TSharedFromThis<FMantleCellStreamer>
 {
 public:
@@ -652,28 +669,18 @@ private:
 	void Refresh();
 
 	// ---- Ground markers (MantleCellStreamerGround.cpp): log lines only, nothing they keep changes what is streamed ----
-	/** A solid square that is not standing yet. */
-	struct FGroundWatch
-	{
-		/** When it was first inside the gate's reach, or negative. */
-		double TouchedAt = -1.0;
-		/** The player was put there (a hold), rather than travelling there. */
-		bool bPlaced = false;
-		bool bSaidNo = false;
-		/** A closed gate named it: it is told when it stands, with or without -MantleFrameMarksAll. */
-		bool bNamed = false;
-	};
 	/** The collision streamer of a process that draws. */
 	bool MarksGround() const;
 	double GroundReachCm() const;
 	static bool SquareStands(const FCell& Cell);
 	void NoteGroundReach(const TArray<int32>& Candidates);
 	void CheckGround();
-	void LogGroundReady(int32 CellIndex, const FCell& Cell, const FGroundWatch& Watch, bool bStands) const;
+	/** Cell is null for a square never asked for. bLeft: the reach moved off it before it stood. */
+	void LogGroundReady(int32 CellIndex, const FCell* Cell, const FMantleGroundWatch& Watch, bool bStands, bool bLeft) const;
 	/** A picture square's assets arrived. */
 	void NotePictureReady(int32 CellIndex, double WaitedSeconds);
 	TFunction<double()> BodyRadiusProvider;
-	TMap<int32, FGroundWatch> Ground;
+	TMap<int32, FMantleGroundWatch> Ground;
 	int64 PicturesReady = 0;
 	int64 PicturesLate = 0;
 	double PictureWaitSeconds = 0.0;
