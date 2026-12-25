@@ -325,7 +325,8 @@ void FMantleCellStreamer::Tick(const double DeltaSeconds)
 		FrameSolidsSeen = Stats.SolidBuilt;
 		Frame.At = View.Location;
 	}
-	if (TickReport.TotalSeconds >= Settings.SlowTickLogSeconds)
+	// With frame marks on, from 40 ms: a frame over 50 ms must find its tick's line.
+	if (TickReport.TotalSeconds >= (FMantleFrameWork::MarksAll() ? FMath::Min(Settings.SlowTickLogSeconds, 0.040) : Settings.SlowTickLogSeconds))
 	{
 		// Only now is anything counted or written: a fast tick ends at the comparison above.
 		TickReport.bHolding = bHolding;
@@ -843,7 +844,12 @@ void FMantleCellStreamer::TakeFinishedCells()
 			// The cell's meshes and materials are asked for now; it is built when they are here.
 			{
 				FMantleCellPartClock Clock(TickReport, FMantleCellTickReport::TakeAcquire);
+				const int64 AskedBefore = CellAssets->GetAssetsAsked();
 				CellAssets->Acquire(CellIndex, Cell.Content.Entities);
+				if (FMantleFrameWork::MarksAll())
+				{
+					TickReport.TakenAsks += FString::Printf(TEXT(" cell %d entities %d asked %lld,"), CellIndex, Cell.Content.Entities.Num(), CellAssets->GetAssetsAsked() - AskedBefore);
+				}
 			}
 			Cell.State = ECellState::Assets;
 			Cell.AssetsAskedAt = FPlatformTime::Seconds();
@@ -1694,6 +1700,10 @@ FString FMantleCellTickReport::ToLogLine() const
 		}
 	}
 	Line += FString::Printf(TEXT("; parts (>= 1 ms): %s"), Parts.IsEmpty() ? TEXT("none") : *Parts);
+	if (!TakenAsks.IsEmpty())
+	{
+		Line += TEXT("; asked by") + TakenAsks;
+	}
 	Line += FString::Printf(TEXT("; now holding %d, ladder %.2f, cells standing %d ready %d waiting for assets %d loading %d going %d, far sets %d"),
 		bHolding ? 1 : 0, Ladder, CellsStanding, CellsReady, CellsAssetWait, CellsLoading, CellsRemoving, FarSets);
 	return Line;

@@ -34,6 +34,9 @@ public:
 		return Pending.IsEmpty();
 	}
 
+	/** Assets ever started for cells (the slow tick's line says how many each taken cell added). Zero where nothing counts them (tests). */
+	virtual int64 GetAssetsAsked() const { return 0; }
+
 	/** The cell no longer needs them: an asset no other cell wants is let go. */
 	virtual void Release(int32 CellIndex) = 0;
 
@@ -86,6 +89,8 @@ public:
 	}
 
 	virtual bool IsSettled(int32 CellIndex) override { return Set->IsHolderSettled(HolderOf(CellIndex)); }
+
+	virtual int64 GetAssetsAsked() const override { return Set->GetAssetsAsked(); }
 
 	virtual void Release(int32 CellIndex) override { Set->ReleaseEntityAssets(HolderOf(CellIndex)); }
 

@@ -238,6 +238,8 @@ struct MANTLERUNTIME_API FMantleCellTickReport
 	int32 CellsTaken = 0;
 	int32 CellEntitiesTaken = 0;
 	int32 CellsFailed = 0;
+	/** TakeFinished, frame marks only: each cell that asked for assets, with its entities and how many assets it started. */
+	FString TakenAsks;
 	/** TakeAssets and TakeFarAssets: cells (far sets) waiting for their assets as the phase began, and the ones that went on. */
 	int32 AssetCellsWaiting = 0;
 	int32 AssetCellsDone = 0;

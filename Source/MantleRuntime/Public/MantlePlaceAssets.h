@@ -628,6 +628,8 @@ public:
 	 * FullTextureFarCm they are swapped back and let go. The cell streamer calls it as the view moves (IMantleCellAssets::SetView); until it does, everything stays low.
 	 */
 	void SetTextureView(const FVector& Location) { TextureView = Location; }
+	/** Records ever started for cells and scripts (FStreamedCounts::Acquired, without walking the set). */
+	int64 GetAssetsAsked() const { return StreamAcquired; }
 	/** The most one pump spends on the texture detail pass; 0 takes one step a pump (tests). */
 	void SetTextureDetailSlice(double Seconds) { TextureDetailSliceSeconds = Seconds; }
 	static constexpr double FullTextureNearCm = 15000.0;
