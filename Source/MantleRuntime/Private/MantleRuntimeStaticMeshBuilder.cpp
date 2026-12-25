@@ -8,6 +8,7 @@
 #include "MantleDistanceFieldSource.h"
 #include "MantleMeshLumenData.h"
 #include "MantleNaniteSideFile.h"
+#include "MantlePlaceAssets.h"
 #include "MantleNanitePageSource.h"
 #include "MeshDescription.h"
 #include "Misc/DefinePrivateMemberPtr.h"
@@ -216,6 +217,7 @@ namespace MantleRuntimeStaticMeshBuilderPrivate
 		// field; there the Nanite proxy is chosen from the render data alone (FNaniteResourcesHelper::HasValidNaniteData: PageStreamingStates.Num() > 0).
 		Mesh.GetNaniteSettings().bEnabled = true;
 #endif
+		FMantleNaniteRootPages::Track(Mesh, static_cast<int32>(RootPages));
 		UE_LOG(LogMantle, Log, TEXT("MANTLE_NANITE attached %s: %u triangles, %d pages (%u root), %d root bytes, %lld streamed bytes (%.1f ms)"),
 			*Params.NaniteMeshTag, SourceTriangles, Pages, RootPages, RootBytes, Streamed.Size, (FPlatformTime::Seconds() - Start) * 1000.0);
 		return true;

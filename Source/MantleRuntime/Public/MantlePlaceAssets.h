@@ -56,7 +56,7 @@ struct MANTLERUNTIME_API FMantleNaniteFrameLimit
 };
 
 /**
- * The Nanite root pages the asset set will have attached at once. The engine's root pool has a hard ceiling (NaniteStreamingManager.cpp:299-304 and 646-648: (2048 MB less the
+ * The Nanite root pages the process will have in the engine at once. The engine's root pool has a hard ceiling (NaniteStreamingManager.cpp:299-304 and 646-648: (2048 MB less the
  * streaming pool) / 32 KB = 49,152 pages with a 512 MB pool (the ceiling this budget is taken from; DefaultEngine.ini now has 256 MB, which allows more), on Nvidia and Intel cards; about twice that on AMD) guarded only by a check that a shipping
  * build does not run, and nothing else counts against it. Past the budget a mesh is drawn as its plain model. Pages, not bytes: a root page is 32 KB of GPU memory whatever it holds.
  */
@@ -66,15 +66,25 @@ struct MANTLERUNTIME_API FMantleNaniteRootPages
 	static constexpr int64 EngineCeilingPages = (2048 - 512) * 1024 * 1024 / 32768;
 
 	/**
-	 * What the asset set may attach: 36,864 pages = 1.125 GB, 75% of the ceiling. The rest (12,288 pages, 384 MB) is left for what the count cannot see: a mesh needs one
-	 * run of free pages as long as itself (a 2,863-page whole-resident mesh needs 2,863 in a row after others were freed), the pool grows in 16 MB steps, meshes released
-	 * here live until the next garbage collection, and anything else registered in the process. Medieval's version 1 files attach 26,958 pages over a whole run (73% of this)
+	 * What the process may attach: 36,864 pages = 1.125 GB, 75% of the ceiling. The rest (12,288 pages, 384 MB) is left for what the count cannot see: a mesh needs one
+	 * run of free pages as long as itself (a 2,863-page whole-resident mesh needs 2,863 in a row after others were freed), the pool grows in 16 MB steps, and anything else registered
+	 * in the process (meshes let go but not yet collected are counted: Track). Medieval's version 1 files attach 26,958 pages over a whole run (73% of this)
 	 * and its version 2 files about 2,500 (at most 32 root pages a mesh), so today's places stay under it.
 	 */
 	static constexpr int64 BudgetPages = 36864;
 
 	/** Whether Attached pages and a mesh of MeshPages fit in the budget. */
 	static bool Allows(int64 Attached, int64 MeshPages);
+
+	/**
+	 * The one count for the process, against BudgetPages: the root pages of every mesh that attached Nanite data and has not been destroyed. The engine takes a mesh's
+	 * pages back in FStreamingManager::Remove, a render command that UStaticMesh::BeginDestroy queues at a garbage collection's purge, and FinishDestroy waits for the
+	 * fence behind that command (UStaticMesh::IsReadyForFinishDestroy): so a mesh object that is gone is pages that are free. Game thread.
+	 */
+	static void Track(UStaticMesh& Mesh, int32 Pages);
+
+	/** The pages counted now. */
+	static int64 Held();
 };
 
 /** What one resolve call got back. */

@@ -21,6 +21,8 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "Tasks/Task.h"
+#include "UObject/ObjectKey.h"
+#include "UObject/UObjectGlobals.h"
 #include "UObject/Package.h"
 #include "UObject/WeakObjectPtrTemplates.h"
 
@@ -183,6 +185,56 @@ bool FMantleNaniteRootPages::Allows(const int64 Attached, const int64 MeshPages)
 	return Attached + MeshPages <= BudgetPages;
 }
 
+namespace MantleNaniteRootPagesPrivate
+{
+	struct FHeld
+	{
+		TWeakObjectPtr<UStaticMesh> Mesh;
+		int32 Pages = 0;
+	};
+
+	TMap<FObjectKey, FHeld> GHeld;
+	/** The sum of GHeld's pages, kept as meshes attach: every build asks for it, and there are thousands of meshes. */
+	int64 GTotal = 0;
+	/** A purge has destroyed objects since GTotal was last corrected. */
+	bool bGPurged = false;
+
+	int64 Sum()
+	{
+		check(IsInGameThread());
+		if (bGPurged)
+		{
+			bGPurged = false;
+			for (auto It = GHeld.CreateIterator(); It; ++It)
+			{
+				if (!It->Value.Mesh.GetEvenIfUnreachable())
+				{
+					GTotal -= It->Value.Pages;
+					It.RemoveCurrent();
+				}
+			}
+		}
+		return GTotal;
+	}
+}
+
+void FMantleNaniteRootPages::Track(UStaticMesh& Mesh, const int32 Pages)
+{
+	using namespace MantleNaniteRootPagesPrivate;
+	check(IsInGameThread());
+	// After a purge, not after the mark: until then the engine may not have had the mesh's pages back. Late only keeps the count high.
+	static const FDelegateHandle Purged = FCoreUObjectDelegates::GetPostPurgeGarbageDelegate().AddLambda([]() { bGPurged = true; });
+	FHeld& Entry = GHeld.FindOrAdd(FObjectKey(&Mesh));
+	GTotal += Pages - Entry.Pages;
+	Entry.Mesh = &Mesh;
+	Entry.Pages = Pages;
+}
+
+int64 FMantleNaniteRootPages::Held()
+{
+	return MantleNaniteRootPagesPrivate::Sum();
+}
+
 int64 FMantlePlaceAssets::NaniteRootBytesOf(FBuild& Build)
 {
 	if (Build.NaniteRootBytes >= 0)
@@ -294,7 +346,7 @@ void FMantlePlaceAssets::BuildOne(FBuild& Build)
 				Params.NanitePath = NaniteBuild->NanitePath;
 				Params.NaniteAssetStore = Store;
 				Params.NaniteHash = &NaniteBuild->Key.Hash;
-				Params.NaniteRootPagesLeft = FMath::Max<int64>(0, FMantleNaniteRootPages::BudgetPages - NaniteRootPagesAttached);
+				Params.NaniteRootPagesLeft = FMath::Max<int64>(0, FMantleNaniteRootPages::BudgetPages - FMantleNaniteRootPages::Held());
 			}
 			else
 			{

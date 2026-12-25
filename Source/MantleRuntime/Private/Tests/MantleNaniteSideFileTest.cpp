@@ -3357,4 +3357,122 @@ bool FMantleStreamedAssetsReleaseIsQueuedTest::RunTest(const FString& Parameters
 	return true;
 }
 
+namespace MantleNaniteSideFileTestPrivate
+{
+	/** A one-mesh place whose box is its own (no earlier set's mesh is reused), loading Nanite, not yet pumped. */
+	TSharedRef<FMantlePlaceAssets> PrepareOwnBox(const FString& Run, TSharedPtr<FMantleAssetStore>& OutStore)
+	{
+		const TSharedRef<FServingResolver> Server = MakeShared<FServingResolver>();
+		FServedAsset Mesh;
+		Mesh.Kind = TEXT("mesh");
+		Mesh.Bytes = PackTwoSlotBox(50.0f + static_cast<float>(FMath::RandRange(1, 1 << 20)) / 64.0f);
+		Server->Assets.Add(FlowMeshA, Mesh);
+		FServedAsset Nanite;
+		Nanite.Kind = TEXT("nanite");
+		Nanite.Bytes = MakeContainer(WriteFile(MeshTag, { 0, 1 }));
+		Server->Assets.Add(FlowNaniteA, Nanite);
+		FMantleAssetStoreSettings StoreSettings;
+		StoreSettings.RootDir = FPaths::AutomationTransientDir() / TEXT("NaniteLedger") / Run;
+		StoreSettings.MaxAttempts = 1;
+		const TSharedRef<FServingFetcher> Fetcher = MakeShared<FServingFetcher>();
+		Fetcher->Source = Server;
+		FMantlePlaceAssetSettings Settings;
+		Settings.bAutoPump = false;
+		Settings.bRenderAssets = true;
+		Settings.bLoadNanite = true;
+		Settings.bAsyncCollisionCook = false;
+		Settings.Resolver = Server;
+		Settings.Store = FMantleAssetStore::Create(StoreSettings, Fetcher);
+		OutStore = Settings.Store;
+		return FMantlePlaceAssets::Prepare(MakeOneMeshPlace(), Settings, FMantlePlaceAssetsDone());
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleNaniteRootPageLedgerTest,
+	"Mantle.Runtime.StaticMesh.NaniteRootPageLedger",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleNaniteRootPageLedgerTest::RunTest(const FString& Parameters)
+{
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	const int64 Base = FMantleNaniteRootPages::Held();
+	const int32 Fill = static_cast<int32>(FMantleNaniteRootPages::BudgetPages - Base);
+
+	UStaticMesh* Loose = NewObject<UStaticMesh>(GetTransientPackage());
+	FMantleNaniteRootPages::Track(*Loose, Fill);
+	TestEqual(TEXT("let go and not yet collected: still held"), FMantleNaniteRootPages::Held(), FMantleNaniteRootPages::BudgetPages);
+	TestFalse(TEXT("so one more page does not fit"), FMantleNaniteRootPages::Allows(FMantleNaniteRootPages::Held(), 1));
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	TestEqual(TEXT("collected: freed"), FMantleNaniteRootPages::Held(), Base);
+
+	TStrongObjectPtr<UStaticMesh> Kept(NewObject<UStaticMesh>(GetTransientPackage()));
+	FMantleNaniteRootPages::Track(*Kept, Fill);
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	TestEqual(TEXT("still referenced after a collection: still held"), FMantleNaniteRootPages::Held(), FMantleNaniteRootPages::BudgetPages);
+	Kept.Reset();
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	TestEqual(TEXT("let go and collected: freed"), FMantleNaniteRootPages::Held(), Base);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleNaniteRootPageSetsTest,
+	"Mantle.Runtime.StaticMesh.NaniteRootPageSets",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleNaniteRootPageSetsTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleNaniteSideFileTestPrivate;
+
+	if (!FMantleRuntimeStaticMeshBuilder::ShouldInitRenderResources(true))
+	{
+		AddInfo(TEXT("skipped: this run cannot render, so no asset set attaches Nanite data"));
+		return true;
+	}
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	const int64 Base = FMantleNaniteRootPages::Held();
+	TSharedPtr<FMantleAssetStore> Store;
+
+	// Two live sets, room for one page: the second draws plain.
+	{
+		TStrongObjectPtr<UStaticMesh> Filler(NewObject<UStaticMesh>(GetTransientPackage()));
+		FMantleNaniteRootPages::Track(*Filler, static_cast<int32>(FMantleNaniteRootPages::BudgetPages - Base - 1));
+		const TSharedRef<FMantlePlaceAssets> First = PrepareOwnBox(FGuid::NewGuid().ToString(), Store);
+		First->WaitUntilComplete(60.0f);
+		const TSharedRef<FMantlePlaceAssets> Second = PrepareOwnBox(FGuid::NewGuid().ToString(), Store);
+		Second->WaitUntilComplete(60.0f);
+		const UStaticMesh* A = First->FindMesh(FlowMeshA);
+		const UStaticMesh* B = Second->FindMesh(FlowMeshA);
+		if (TestNotNull(TEXT("the first set's mesh"), A) && TestNotNull(TEXT("the second set's mesh"), B))
+		{
+			TestTrue(TEXT("the first set attached"), A->HasValidNaniteData());
+			TestFalse(TEXT("the second did not: the sets share one budget"), B->HasValidNaniteData());
+		}
+		TestEqual(TEXT("exactly the budget"), FMantleNaniteRootPages::Held(), FMantleNaniteRootPages::BudgetPages);
+	}
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+
+	// Let go then attach before a collection: drawn plain at once, the budget never passed; after one, the next load attaches.
+	const int64 After = FMantleNaniteRootPages::Held();
+	UStaticMesh* Old = NewObject<UStaticMesh>(GetTransientPackage());
+	FMantleNaniteRootPages::Track(*Old, static_cast<int32>(FMantleNaniteRootPages::BudgetPages - After));
+	for (const bool bCollected : { false, true })
+	{
+		if (bCollected)
+		{
+			CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+		}
+		const TSharedRef<FMantlePlaceAssets> Assets = PrepareOwnBox(FGuid::NewGuid().ToString(), Store);
+		Assets->WaitUntilComplete(60.0f);
+		const UStaticMesh* Built = Assets->FindMesh(FlowMeshA);
+		if (TestNotNull(TEXT("the mesh is made at once either way"), Built))
+		{
+			TestEqual(TEXT("Nanite only once the pages are free"), Built->HasValidNaniteData(), bCollected);
+		}
+		TestTrue(TEXT("never over the budget"), FMantleNaniteRootPages::Held() <= FMantleNaniteRootPages::BudgetPages);
+	}
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS
