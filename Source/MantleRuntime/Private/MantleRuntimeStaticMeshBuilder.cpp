@@ -445,6 +445,7 @@ namespace MantleRuntimeStaticMeshBuilderPrivate
 
 		if (Params.bComplexCollision)
 		{
+			TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_CollisionBody");
 			UBodySetup* Body = Built->GetBodySetup();
 			if (!Body)
 			{
@@ -686,9 +687,12 @@ bool FMantleRuntimeStaticMeshBuilder::BuildRenderData(UStaticMesh& Mesh, const T
 		TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_InitResources");
 		Mesh.InitResources();
 	}
-	TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_BoundsAndBody");
-	RenderData->Bounds = Descriptions[0]->GetBounds();
-	Mesh.CalculateExtendedBounds();
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_Bounds");
+		RenderData->Bounds = Descriptions[0]->GetBounds();
+		Mesh.CalculateExtendedBounds();
+	}
+	TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_BodySetup");
 	for (int32 LODIndex = 0; LODIndex < Descriptions.Num(); ++LODIndex)
 	{
 		// The engine's own default; the caller replaces it with its own sizes.

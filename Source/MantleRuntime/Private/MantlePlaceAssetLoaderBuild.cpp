@@ -391,6 +391,8 @@ void FMantlePlaceAssets::BuildOne(FBuild& Build)
 			const TWeakPtr<FMantlePlaceAssets> Weak = AsShared();
 			const FBuildKey Key = Build.Key;
 			// May finish at once (inside this call) when there is nothing to cook; Build is not touched after it.
+			// The engine copies the triangles for the cook here, on the game thread.
+			TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_CookStart");
 			Body->CreatePhysicsMeshesAsync(FOnAsyncPhysicsCookFinished::CreateLambda([Weak, Key](const bool bSucceeded)
 			{
 				if (const TSharedPtr<FMantlePlaceAssets> Pinned = Weak.Pin())
@@ -425,6 +427,7 @@ void FMantlePlaceAssets::BuildOne(FBuild& Build)
 		const TWeakPtr<FMantlePlaceAssets> Weak = AsShared();
 		const FBuildKey Key = Build.Key;
 		// Always off the game thread: outside the editor the other cook needs the body in a game world. May finish at once; Build is not touched after it.
+		TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_CookStart");
 		Source->Body->CreatePhysicsMeshesAsync(FOnAsyncPhysicsCookFinished::CreateLambda([Weak, Key](const bool bSucceeded)
 		{
 			if (const TSharedPtr<FMantlePlaceAssets> Pinned = Weak.Pin())
