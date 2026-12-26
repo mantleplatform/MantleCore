@@ -1546,7 +1546,7 @@ bool FMantleCellStreamerJoinAsksPastItsRadiusLastTest::RunTest(const FString& Pa
 	TestFalse(TEXT("cell 2 is not, while a file waits to start"), Fixture.CellAssets->Acquired.Contains(2));
 
 	Fixture.CellAssets->bUnstarted = false;
-	for (int32 Tick = 0; Tick < 2000 && !Fixture.CellAssets->Acquired.Contains(2); ++Tick)
+	for (int32 Tick = 0; Tick < 2000 && Fixture.CellAssets->Acquired.Num() < 3; ++Tick)
 	{
 		Fixture.Tick();
 	}
@@ -1633,7 +1633,7 @@ bool FMantleCellStreamerJoinSpotWaitHasALimitTest::RunTest(const FString& Parame
 	Settings.JoinHoldRadiusCm = 20000.0;
 	AddExpectedMessage(TEXT("MANTLE_CELLS_JOIN_SPOT the character has not arrived"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
 	Fixture.StartStreamer(Settings);
-	for (int32 Tick = 0; Tick < 2000 && !Fixture.CellAssets->Acquired.Contains(2); ++Tick)
+	for (int32 Tick = 0; Tick < 2000 && Fixture.CellAssets->Acquired.Num() < 3; ++Tick)
 	{
 		Fixture.Tick();
 	}
@@ -1677,7 +1677,7 @@ bool FMantleCellStreamerJoinHeldSpawnTest::RunTest(const FString& Parameters)
 	FMantleCellStreamSettings Settings = SteadySettings();
 	Settings.JoinSpotKnown = [&bKnown]() { return bKnown; };
 	Fixture.StartStreamer(Settings);
-	for (int32 Tick = 0; Tick < 2000 && !Fixture.CellAssets->Acquired.Contains(2); ++Tick)
+	for (int32 Tick = 0; Tick < 2000 && Fixture.CellAssets->Acquired.Num() < 3; ++Tick)
 	{
 		Fixture.Tick();
 	}

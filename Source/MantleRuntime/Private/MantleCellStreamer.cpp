@@ -1572,7 +1572,7 @@ void FMantleCellStreamer::UpdateJoinSpotWait()
 		{
 			bWaitingForJoinSpot = false;
 			bRefreshNeeded = true;
-			UE_LOG(LogMantle, Log, TEXT("MANTLE_CELLS_JOIN_SPOT %s: the character arrived after %.1f s; its cells are asked for now"),
+			UE_LOG(LogMantle, Log, TEXT("MANTLE_CELLS_JOIN_SPOT %s: the spot is known after %.1f s (the character is here, or a script holds its spawn); its cells are asked for now"),
 				BuildsOnlySolids(Settings.Entities) ? TEXT("collision") : TEXT("picture"), FPlatformTime::Seconds() - JoinSpotWaitStartSeconds);
 		}
 		return;
