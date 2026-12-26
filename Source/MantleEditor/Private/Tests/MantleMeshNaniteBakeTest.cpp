@@ -509,6 +509,97 @@ bool FMantleMeshNaniteFastBuildTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleMeshNaniteFastBuildCacheTest,
+	"Mantle.Editor.Nanite.AFastBuildInTheEngineCacheIsNotBaked",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleMeshNaniteFastBuildCacheTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleMeshNaniteBakeTestPrivate;
+
+	if (!NaniteBuilds())
+	{
+		AddWarning(TEXT("SKIPPED, not passed: this editor builds no Nanite data (started without a graphics device)"));
+		return true;
+	}
+
+	// A fast build mesh that already has the build settings the bake gives its copy, so those alone do not change the copy's cache key.
+	// Its shape is this test's own (29 cells): a normal build of the same shape in another test would be in the cache first.
+	constexpr int32 Cells = 29;
+	UStaticMesh* Source = MakeGrid(Cells, /*bNanite*/ false, 0, 2);
+	const FMeshDescription* Description = Source->GetMeshDescription(0);
+	if (!TestNotNull(TEXT("the grid's mesh description"), Description))
+	{
+		return false;
+	}
+	UPackage* Transient = GetTransientPackage();
+	UStaticMesh* Fast = NewObject<UStaticMesh>(Transient, MakeUniqueObjectName(Transient, UStaticMesh::StaticClass(), TEXT("NaniteFastBuildCached")), RF_Transient);
+	for (int32 Slot = 0; Slot < 2; ++Slot)
+	{
+		Fast->GetStaticMaterials().Add(FStaticMaterial(UMaterial::GetDefaultMaterial(MD_Surface), SlotName(Slot), SlotName(Slot)));
+	}
+	UStaticMesh::FBuildMeshDescriptionsParams Params;
+	Params.bMarkPackageDirty = false;
+	Params.bFastBuild = true;
+	Fast->BuildFromMeshDescriptions({ Description }, Params);
+	FMeshBuildSettings& FastSettings = Fast->GetSourceModel(0).BuildSettings;
+	FastSettings.bRecomputeNormals = false;
+	FastSettings.bRecomputeTangents = false;
+	FastSettings.bGenerateLightmapUVs = false;
+	FastSettings.BuildScale3D = FVector::OneVector;
+
+	// The bake as it was before it looked at the option: the copy fast builds, and the engine stores that under the copy's key.
+	// With bClearOption the copy is only told not to fast build, which is not enough: the same key finds the fast build again.
+	const auto BuildUnmarkedCopy = [&](const bool bClearOption, bool& bOutHasNanite)
+	{
+		UStaticMesh* Copy = DuplicateObject<UStaticMesh>(Fast, Transient);
+		Copy->SetFlags(RF_Transient);
+		FStaticMeshCompilingManager::Get().FinishCompilation({ Copy });
+		if (bClearOption)
+		{
+			Copy->bDoFastBuild = false;
+		}
+		FString Why;
+		const bool bConformed = FMantleMeshNaniteBake::ConformToPublished(Copy, { 0, 1 }, Why);
+		FMeshNaniteSettings Settings = Copy->GetNaniteSettings();
+		Settings.bEnabled = true;
+		Settings.TargetMinimumResidencyInKB = FMantleMeshNaniteFile::ResidencyKB;
+		Copy->SetNaniteSettings(Settings);
+		Copy->Build(/*bInSilent*/ true);
+		FStaticMeshCompilingManager::Get().FinishCompilation({ Copy });
+		bOutHasNanite = Copy->GetRenderData() && Copy->GetRenderData()->HasValidNaniteData();
+		Copy->MarkAsGarbage();
+		return bConformed;
+	};
+	bool bFastHasNanite = true;
+	TestTrue(TEXT("the fast built copy conforms"), BuildUnmarkedCopy(false, bFastHasNanite));
+	TestFalse(TEXT("a fast build makes no Nanite data"), bFastHasNanite);
+	bool bClearedHasNanite = true;
+	TestTrue(TEXT("the copy with the option cleared conforms"), BuildUnmarkedCopy(true, bClearedHasNanite));
+	TestFalse(TEXT("clearing the option alone loads the fast build back (if this fails, the engine's key has changed and FastBuildCopyMark may go)"), bClearedHasNanite);
+
+	// The bake itself, with that fast build in the cache.
+	TArray<uint8> File;
+	FString Why;
+	if (TestTrue(TEXT("the bake makes its own build"), FMantleMeshNaniteBake::Bake(Fast, { 0, 1 }, MeshTag, File, Why)))
+	{
+		Nanite::FResources Back;
+		TArray<int32> Slots;
+		TestTrue(TEXT("its file reads back"), FMantleMeshNaniteFile::Read(File, MeshTag, Back, Slots, &Why));
+		TestEqual(TEXT("with all its triangles"), Back.NumInputTriangles, static_cast<uint32>(Cells * Cells * 2));
+	}
+	else
+	{
+		AddError(Why);
+	}
+	TestTrue(TEXT("the creator's mesh still has the option"), Fast->bDoFastBuild != 0);
+	TestNotEqual(TEXT("and not the copy's mark"), Fast->GetSourceModel(0).BuildSettings.MinLightmapResolution, FMantleMeshNaniteBake::FastBuildCopyMark);
+	Source->MarkAsGarbage();
+	Fast->MarkAsGarbage();
+	return true;
+}
+
 namespace MantleMeshNaniteBakeTestPrivate
 {
 	TArray<uint8> Pattern(const int32 Num, const uint8 Seed)
