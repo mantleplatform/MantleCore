@@ -1427,7 +1427,7 @@ bool FMantleCellStreamerJoinWaitsForNearbyAreaTest::RunTest(const FString& Param
 {
 	using namespace MantleCellStreamerTestPrivate;
 	// City Sample (#189): the join let the player in once the cells within 100 m stood, and the buildings that draw from farther popped in over a black view. The join is behind the
-	// loading screen, so it waits for every cell the spot wants within JoinHoldRadiusCm (200 m; this row's cells all draw from 150 m, so all of them); a teleport afterwards
+	// loading screen, so it waits for every cell the spot wants within JoinHoldRadiusCm (600 m; this row's cells all draw from 150 m, so all of them); a teleport afterwards
 	// (no screen) waits for the 100 m round the player, as before. Last, a join radius shorter than a wanted cell's distance leaves that cell to stream in after the screen.
 	FFixture Fixture;
 	if (!TestNotNull(TEXT("a world"), Fixture.World))

@@ -359,6 +359,7 @@ void FMantleCellStreamer::SampleView(const double DeltaSeconds)
 			// Not travel: the player was moved (a long frame is allowed the distance a fast player covers in it). Hold until what is around the new spot stands.
 			View.Velocity = FVector::ZeroVector;
 			bRefreshNeeded = true;
+			bPastJoinOpen = false;
 			bDropStrayJoinCells = bJoinPending && Settings.JoinSpotKnown && !Settings.bKeepEveryCell;
 			// With every cell kept there is nothing to wait for: everything stands or is on its way.
 			if (!Settings.bKeepEveryCell)
@@ -665,7 +666,8 @@ void FMantleCellStreamer::Refresh()
 	}
 	// While the loading screen is up the squares past the join's radius wait, so they take none of the download the join's own squares need.
 	const bool bJoinHolding = bHolding && bJoinPending && !Settings.bKeepEveryCell;
-	const bool bAskPast = bJoinHolding && MayAskPastJoin(Candidates);
+	const bool bAskPast = bJoinHolding && (bPastJoinOpen || MayAskPastJoin(Candidates));
+	bPastJoinOpen = bPastJoinOpen || bAskPast;
 	if (bJoinHolding)
 	{
 		HastenNeededLater();
@@ -1619,6 +1621,7 @@ void FMantleCellStreamer::DropStrayJoinCells()
 void FMantleCellStreamer::NoteJoinDone()
 {
 	bJoinPending = false;
+	bPastJoinOpen = false;
 	bWaitingForJoinSpot = false;
 	bRefreshNeeded = true;
 	for (TPair<int32, FCell>& Pair : Cells)

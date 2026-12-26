@@ -458,7 +458,7 @@ public:
 
 	/**
 	 * The join has gone on (the owner's Done ran). Until then every hold, the join's own and a teleport's (the server's character arriving somewhere other than the
-	 * spot the join started at), waits for JoinHoldRadiusCm (200 m round the spot); from then on a hold waits for HoldRadiusCm.
+	 * spot the join started at), waits for JoinHoldRadiusCm (600 m round the spot); from then on a hold waits for HoldRadiusCm.
 	 */
 	void NoteJoinDone();
 	bool IsJoinPending() const { return bJoinPending; }
@@ -886,6 +886,8 @@ private:
 	bool bWaitingForJoinSpot = false;
 	bool bJoinSpotWaitOver = false;
 	bool bDropStrayJoinCells = false;
+	/** The squares past the join's radius have been started (MayAskPastJoin said so once): they are not given up if a file of the join's turns up after. */
+	bool bPastJoinOpen = false;
 	double JoinSpotWaitStartSeconds = 0.0;
 	/** The own-ground hold timed out with its cells still not standing: no new one starts until they do (a cell stuck on its assets must not freeze the player again every minute). */
 	bool bOwnGroundGaveUp = false;

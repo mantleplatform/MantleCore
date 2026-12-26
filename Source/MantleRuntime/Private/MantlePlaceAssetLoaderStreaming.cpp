@@ -90,11 +90,31 @@ void FMantlePlaceAssets::HastenHolder(const int64 Holder)
 
 bool FMantlePlaceAssets::HasFilesStillComing() const
 {
-	const double Now = FPlatformTime::Seconds();
+	// An id not answered yet names a file nobody has asked for. One whose answer has failed once is not waited for.
+	for (const auto& Pair : Records)
+	{
+		const FRecord& Record = Pair.Value;
+		if (!Record.bResolved && !Record.bFailed && Record.Kind != EAssetKind::Sound && Record.Tier < MantleAssetTiers::Last
+			&& (Record.ResolveAttempts == 0 || (Record.bResolving && Record.ResolveAttempts == 1)))
+		{
+			return true;
+		}
+	}
 	for (const auto& Pair : Builds)
 	{
-		// A file waiting out a failed download does not use the line now: it holds the next squares back no more than it holds other files.
-		if (Pair.Value.State == EBuildState::Queued && Pair.Key.Kind != EAssetKind::Sound && Pair.Value.LineTier < MantleAssetTiers::Last && Pair.Value.NextFetchAt <= Now)
+		const FBuild& Build = Pair.Value;
+		if (Pair.Key.Kind == EAssetKind::Sound || Build.LineTier >= MantleAssetTiers::Last)
+		{
+			continue;
+		}
+		// Not on disk yet. A file that has failed once does not hold the next squares back, whether it waits to be asked again or is being asked.
+		if ((Build.State == EBuildState::Queued || Build.State == EBuildState::Fetching) && Build.FetchFailures == 0)
+		{
+			return true;
+		}
+		// On disk, but not read: a material (and a wheel) names its files only once it is.
+		if ((Build.State == EBuildState::Fetched || Build.State == EBuildState::Decoding) && Pair.Key.Kind != EAssetKind::Mesh && Pair.Key.Kind != EAssetKind::Texture
+			&& Pair.Key.Kind != EAssetKind::MeshCollision)
 		{
 			return true;
 		}
