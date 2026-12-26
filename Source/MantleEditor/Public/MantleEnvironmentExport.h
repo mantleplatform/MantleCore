@@ -101,6 +101,9 @@ public:
 	 */
 	static bool IsReported(const AActor* Actor);
 
+	/** Whether Actor is one of those inside a loaded Level Instance: not used, so only the open level's own set the look of the place. */
+	static bool IsInsideLevelInstance(const AActor* Actor);
+
 	/**
 	 * The hour and heading that put the clock's sun in the direction the level's light shines toward the sun
 	 * (TowardSun, a unit vector from the world to the sun). AuthoredYaw, the light's own yaw, picks between the two
