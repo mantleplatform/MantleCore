@@ -865,6 +865,12 @@ private:
 	/** While the join holds: whether the squares past its radius may be asked for yet (every one of its own is asked for and nothing of them waits to start). */
 	bool MayAskPastJoin(const TArray<int32>& Candidates) const;
 
+	/** Whether the join still waits to learn where the player arrives (FMantleCellStreamSettings::JoinSpotKnown); the hold does not give up meanwhile. Every tick. */
+	void UpdateJoinSpotWait();
+
+	/** The character arrived far from the guess after the wait ran out: what the guess asked for and the join does not need is given back. */
+	void DropStrayJoinCells();
+
 	/** A square asked for "later" that is now one of the join's own, or ground near the player, comes forward. */
 	void HastenNeededLater();
 
@@ -877,6 +883,10 @@ private:
 	bool bJoinPending = true;
 	/** A hold gave up (nothing arriving) while the join was pending: NeedsJoinHold does not ask for another. */
 	bool bJoinHoldGaveUp = false;
+	bool bWaitingForJoinSpot = false;
+	bool bJoinSpotWaitOver = false;
+	bool bDropStrayJoinCells = false;
+	double JoinSpotWaitStartSeconds = 0.0;
 	/** The own-ground hold timed out with its cells still not standing: no new one starts until they do (a cell stuck on its assets must not freeze the player again every minute). */
 	bool bOwnGroundGaveUp = false;
 	/** The solid instances already counted into a frame's work (MANTLE_FRAME_SLOW). */

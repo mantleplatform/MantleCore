@@ -192,6 +192,7 @@ void FMantleCellStreamer::Tick(const double DeltaSeconds)
 	const double TickStart = FPlatformTime::Seconds();
 	PhaseMark = TickStart;
 	SampleView(DeltaSeconds);
+	UpdateJoinSpotWait();
 	// Before the plan, so the first plan already has the View Distance setting's ring and a change in the settings screen re-plans this tick.
 	UpdateViewScale();
 	Lap(FPhase::View);
@@ -358,6 +359,7 @@ void FMantleCellStreamer::SampleView(const double DeltaSeconds)
 			// Not travel: the player was moved (a long frame is allowed the distance a fast player covers in it). Hold until what is around the new spot stands.
 			View.Velocity = FVector::ZeroVector;
 			bRefreshNeeded = true;
+			bDropStrayJoinCells = bJoinPending && Settings.JoinSpotKnown && !Settings.bKeepEveryCell;
 			// With every cell kept there is nothing to wait for: everything stands or is on its way.
 			if (!Settings.bKeepEveryCell)
 			{
@@ -656,6 +658,11 @@ void FMantleCellStreamer::Refresh()
 	}
 	PartLap(FMantleCellTickReport::PlanNear);
 
+	if (bDropStrayJoinCells)
+	{
+		bDropStrayJoinCells = false;
+		DropStrayJoinCells();
+	}
 	// While the loading screen is up the squares past the join's radius wait, so they take none of the download the join's own squares need.
 	const bool bJoinHolding = bHolding && bJoinPending && !Settings.bKeepEveryCell;
 	const bool bAskPast = bJoinHolding && MayAskPastJoin(Candidates);
@@ -678,6 +685,10 @@ void FMantleCellStreamer::Refresh()
 			continue;
 		}
 		const FMantleCellInfo& Info = Index.Cells[CellIndex];
+		if (bWaitingForJoinSpot)
+		{
+			continue;
+		}
 		if (bJoinHolding && !bAskPast && !IsJoinCell(Info) && !IsHeldNear(CellIndex))
 		{
 			continue;
@@ -1550,9 +1561,65 @@ void FMantleCellStreamer::HastenNeededLater()
 	}
 }
 
+void FMantleCellStreamer::UpdateJoinSpotWait()
+{
+	const bool bUnknown = bJoinPending && !bJoinSpotWaitOver && !Settings.bKeepEveryCell && Settings.JoinSpotKnown && !Settings.JoinSpotKnown();
+	if (!bUnknown)
+	{
+		if (bWaitingForJoinSpot)
+		{
+			bWaitingForJoinSpot = false;
+			bRefreshNeeded = true;
+			UE_LOG(LogMantle, Log, TEXT("MANTLE_CELLS_JOIN_SPOT %s: the character arrived after %.1f s; its cells are asked for now"),
+				BuildsOnlySolids(Settings.Entities) ? TEXT("collision") : TEXT("picture"), FPlatformTime::Seconds() - JoinSpotWaitStartSeconds);
+		}
+		return;
+	}
+	const double Now = FPlatformTime::Seconds();
+	if (!bWaitingForJoinSpot)
+	{
+		bWaitingForJoinSpot = true;
+		JoinSpotWaitStartSeconds = Now;
+	}
+	// Nothing is asked for, so nothing arrives: the hold must not take that for a stall.
+	LastProgressSeconds = Now;
+	if (Now - JoinSpotWaitStartSeconds >= Settings.JoinSpotWaitSeconds)
+	{
+		bWaitingForJoinSpot = false;
+		bJoinSpotWaitOver = true;
+		bRefreshNeeded = true;
+		UE_LOG(LogMantle, Warning, TEXT("MANTLE_CELLS_JOIN_SPOT the character has not arrived after %.0f s: the join goes on round (%.0f, %.0f, %.0f)"),
+			Now - JoinSpotWaitStartSeconds, View.Location.X, View.Location.Y, View.Location.Z);
+	}
+}
+
+void FMantleCellStreamer::DropStrayJoinCells()
+{
+	TArray<int32> Stray;
+	for (const TPair<int32, FCell>& Pair : Cells)
+	{
+		if ((Pair.Value.State == ECellState::Loading || Pair.Value.State == ECellState::Assets) && !IsJoinCell(InfoOf(Pair.Key)) && !IsHeldNear(Pair.Key))
+		{
+			Stray.Add(Pair.Key);
+		}
+	}
+	for (const int32 CellIndex : Stray)
+	{
+		ReleaseAssets(CellIndex);
+		AssetCells.RemoveSingle(CellIndex);
+		LoadingCells.RemoveSingle(CellIndex);
+		Cells.Remove(CellIndex);
+	}
+	if (!Stray.IsEmpty())
+	{
+		UE_LOG(LogMantle, Log, TEXT("MANTLE_CELLS_JOIN_SPOT gave back %d cells asked for round the guess"), Stray.Num());
+	}
+}
+
 void FMantleCellStreamer::NoteJoinDone()
 {
 	bJoinPending = false;
+	bWaitingForJoinSpot = false;
 	bRefreshNeeded = true;
 	for (TPair<int32, FCell>& Pair : Cells)
 	{
