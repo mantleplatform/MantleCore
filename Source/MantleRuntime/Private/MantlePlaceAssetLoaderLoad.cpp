@@ -505,6 +505,7 @@ void FMantlePlaceAssets::StartDecodes()
 				break;
 
 			case EAssetKind::Mesh:
+			{
 				Asset.MeshV2 = MakeShared<FMantleStaticMeshData>();
 				if (!FMantleStaticMeshReader::Read(View, *Asset.MeshV2, &Asset.Error))
 				{
@@ -512,15 +513,17 @@ void FMantlePlaceAssets::StartDecodes()
 				}
 				else
 				{
-					// The mesh descriptions and their UV channels are made here, off the game thread (a 60,000-vertex mesh is 50 to 70 ms of it); the build there finishes from them.
+					// The mesh's drawing data is made here, off the game thread; the build there only hands it over. MeshBuildParams gives BuildOne the same settings.
+					const FMantleStaticMeshBuildParams MeshParams = MantlePlaceAssetsPrivate::MeshBuildParams(Key.Variant);
 					Asset.Prepared = MakeShared<FMantlePreparedStaticMesh>();
-					if (!FMantleRuntimeStaticMeshBuilder::Prepare(*Asset.MeshV2, !IsRunningDedicatedServer(), *Asset.Prepared, &Asset.Error))
+					if (!FMantleRuntimeStaticMeshBuilder::Prepare(*Asset.MeshV2, MeshParams, *Asset.Prepared, &Asset.Error))
 					{
 						Asset.MeshV2.Reset();
 						Asset.Prepared.Reset();
 					}
 				}
 				break;
+			}
 
 			case EAssetKind::MeshCollision:
 			{

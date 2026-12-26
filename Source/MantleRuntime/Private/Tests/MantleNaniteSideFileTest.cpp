@@ -454,9 +454,27 @@ namespace MantleNaniteSideFileTestPrivate
 		TMap<FString, int32> Fetched;
 		/** Every url in the order it was asked for. */
 		TArray<FString> Order;
+		/** Urls whose fetch waits for Release, and the fetches waiting. */
+		TSet<FString> Holding;
+		TMap<FString, TFunction<void()>> Held;
+
+		void Release(const FString& Url)
+		{
+			Holding.Remove(Url);
+			TFunction<void()> Go;
+			if (Held.RemoveAndCopyValue(Url, Go))
+			{
+				Go();
+			}
+		}
 
 		virtual void Fetch(const FString& Url, const TSharedRef<FArchive>& Sink, TFunction<void(const FMantleAssetFetchResult&)> OnDone) override
 		{
+			if (Holding.Contains(Url))
+			{
+				Held.Add(Url, [this, Url, Sink, OnDone]() { Fetch(Url, Sink, OnDone); });
+				return;
+			}
 			FMantleAssetFetchResult Result;
 			Result.bConnected = true;
 			Result.StatusCode = 404;
@@ -753,6 +771,8 @@ bool FMantleStaticMeshPrepareTest::RunTest(const FString& Parameters)
 
 	// The box (8 corners, 6 + 6 triangles in two sections, slots "A" and "B") described on a worker thread, not the game thread.
 	const FMantleStaticMeshData Box = MakeTwoSlotBox();
+	FMantleStaticMeshBuildParams Params;
+	Params.bInitRenderResources = false;
 	FMantlePreparedStaticMesh Prepared;
 	bool bPrepared = false;
 	bool bOnGameThread = true;
@@ -760,19 +780,19 @@ bool FMantleStaticMeshPrepareTest::RunTest(const FString& Parameters)
 	Async(EAsyncExecution::Thread, [&]()
 	{
 		bOnGameThread = IsInGameThread();
-		bPrepared = FMantleRuntimeStaticMeshBuilder::Prepare(Box, true, Prepared, nullptr);
+		bPrepared = FMantleRuntimeStaticMeshBuilder::Prepare(Box, Params, Prepared, nullptr);
 	}).Wait();
 	TestFalse(TEXT("it ran off the game thread"), bOnGameThread);
 	if (!TestTrue(TEXT("a good mesh prepares"), bPrepared))
 	{
 		return false;
 	}
-	TestEqual(TEXT("one LOD (no screen sizes to switch at)"), Prepared.Descriptions.Num(), 1);
+	TestEqual(TEXT("one LOD (no screen sizes to switch at)"), Prepared.RenderData->LODResources.Num(), 1);
 	TestEqual(TEXT("two slots"), Prepared.Slots.SlotNames.Num(), 2);
 	TestEqual(TEXT("slot 0 is A"), Prepared.Slots.SlotNames[0], FName(TEXT("A")));
 	TestEqual(TEXT("slot 1 is B"), Prepared.Slots.SlotNames[1], FName(TEXT("B")));
 	TestEqual(TEXT("12 triangles"), Prepared.Triangles, 12);
-	TestEqual(TEXT("the description holds 12 triangles"), Prepared.Descriptions[0].Triangles().Num(), 12);
+	TestEqual(TEXT("the drawing data holds 12 triangles"), Prepared.RenderData->LODResources[0].IndexBuffer.GetNumIndices(), 36);
 	TestEqual(TEXT("none dropped"), Prepared.Dropped, 0);
 	TestEqual(TEXT("the file authored one UV channel"), Prepared.AuthoredChannels, TArray<int32>({ 1 }));
 	// A section starts at its first index in the built index buffer: A at 0, B after A's 6 triangles (18 indices).
@@ -784,11 +804,19 @@ bool FMantleStaticMeshPrepareTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("B at index 18"), ByFirst.FindRef(18), 1);
 	}
 
-	// The engine's fast build reads every channel, so each is filled from channel 0.
-	FStaticMeshAttributes Attributes(Prepared.Descriptions[0]);
+	// The description Prepare fills from has every UV channel filled from channel 0, as the engine's fast build needs it.
+	TArray<FMeshDescription> Descriptions;
+	FMantleStaticMeshSlots Slots;
+	TArray<int32> Channels;
+	int32 Dropped = 0;
+	if (!TestTrue(TEXT("the box is described"), FMantleRuntimeStaticMeshBuilder::Describe(Box, true, Descriptions, Slots, Channels, Dropped, nullptr)))
+	{
+		return false;
+	}
+	FStaticMeshAttributes Attributes(Descriptions[0]);
 	const auto UVs = Attributes.GetVertexInstanceUVs();
 	TestEqual(TEXT("filled to every channel"), UVs.GetNumChannels(), static_cast<int32>(MAX_STATIC_TEXCOORDS));
-	for (const FVertexInstanceID Instance : Prepared.Descriptions[0].VertexInstances().GetElementIDs())
+	for (const FVertexInstanceID Instance : Descriptions[0].VertexInstances().GetElementIDs())
 	{
 		for (int32 Channel = 1; Channel < MAX_STATIC_TEXCOORDS; ++Channel)
 		{
@@ -800,14 +828,10 @@ bool FMantleStaticMeshPrepareTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	// The decode counts what it holds: 150 bytes a vertex instance, 100 a triangle (12 triangles = 1,200 bytes).
-	const int64 Instances = Prepared.Descriptions[0].VertexInstances().GetArraySize();
-	TestTrue(TEXT("at least one instance per corner"), Instances >= 8);
-	TestEqual(TEXT("its bytes"), Prepared.GetAllocatedBytes(), Instances * 150 + 12 * 100);
+	// The decode counts what it holds: 8 vertices of 28 bytes (position 12, tangents 8, one UV 4, color 4), and one to four index buffers of 36 16-bit indices.
+	TestTrue(TEXT("its bytes"), Prepared.GetAllocatedBytes() >= 8 * 28 + 72 && Prepared.GetAllocatedBytes() <= 8 * 28 + 4 * 72);
 
 	// The two halves make the mesh Build makes.
-	FMantleStaticMeshBuildParams Params;
-	Params.bInitRenderResources = false;
 	TStrongObjectPtr<UStaticMesh> FromHalves(FMantleRuntimeStaticMeshBuilder::BuildPrepared(Box, MoveTemp(Prepared), Params));
 	TStrongObjectPtr<UStaticMesh> Whole(FMantleRuntimeStaticMeshBuilder::Build(Box, Params));
 	if (TestNotNull(TEXT("BuildPrepared builds"), FromHalves.Get()) && TestNotNull(TEXT("Build builds"), Whole.Get()))
@@ -823,7 +847,7 @@ bool FMantleStaticMeshPrepareTest::RunTest(const FString& Parameters)
 	FMantlePreparedStaticMesh Refused;
 	FString Error;
 	AddExpectedError(TEXT("MANTLE_STATICMESH FAIL"), EAutomationExpectedErrorFlags::Contains, 0);
-	TestFalse(TEXT("a bad mesh is refused"), FMantleRuntimeStaticMeshBuilder::Prepare(Bad, true, Refused, &Error));
+	TestFalse(TEXT("a bad mesh is refused"), FMantleRuntimeStaticMeshBuilder::Prepare(Bad, Params, Refused, &Error));
 	TestTrue(TEXT("with the reason"), Error.Contains(TEXT("inconsistent")));
 	return true;
 }
@@ -5571,6 +5595,90 @@ bool FMantleStreamedAssetsBuildTimeIsTheLargestTest::RunTest(const FString& Para
 	TestEqual(TEXT("a stopped streamer no longer counts"), Assets.GetStreamBuildSlice(), 0.0005);
 	Assets.SetStreamBuildSlice(2, -1.0);
 	TestTrue(TEXT("none left"), Assets.GetStreamBuildSlice() < 0.0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedAssetsStillComingTest,
+	"Mantle.Runtime.Place.StreamedAssets.StillComing",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedAssetsStillComingTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleTextureDetailTestPrivate;
+	// What a first visit asks before it starts the squares past its distance: a material names its textures only once it is read, so a material still downloading counts, and
+	// so does its texture after it. A file that has failed does not: it must not hold the next squares back for good.
+	const TSharedRef<FServingResolver> Server = MakeShared<FServingResolver>();
+	FServedAsset Mesh;
+	Mesh.Kind = TEXT("mesh");
+	Mesh.Bytes = MantleTestMesh::PackBox(50.0f);
+	Server->Assets.Add(DetailMesh, Mesh);
+	FServedAsset Material;
+	Material.Kind = TEXT("material");
+	const FTCHARToUTF8 Document(*FString::Printf(TEXT("{\"schemaVersion\":1,\"alphaMode\":\"opaque\",\"doubleSided\":false,\"textures\":{\"baseColor\":\"%s\"}}"), DetailTexture));
+	Material.Bytes.Append(reinterpret_cast<const uint8*>(Document.Get()), Document.Length());
+	Server->Assets.Add(DetailMaterial, Material);
+	FServedAsset Texture;
+	Texture.Kind = TEXT("texture");
+	Texture.Bytes = MakeMtx3(256, static_cast<uint8>(FPlatformTime::Cycles() % 251));
+	Server->Assets.Add(DetailTexture, Texture);
+
+	FMantleAssetStoreSettings StoreSettings;
+	StoreSettings.RootDir = FPaths::AutomationTransientDir() / TEXT("StillComing") / FGuid::NewGuid().ToString();
+	StoreSettings.MaxAttempts = 1;
+	const TSharedRef<FServingFetcher> Fetcher = MakeShared<FServingFetcher>();
+	Fetcher->Source = Server;
+	const FString MaterialUrl = FString(TEXT("test://")) + DetailMaterial;
+	const FString TextureUrl = FString(TEXT("test://")) + DetailTexture;
+	Fetcher->Holding = { MaterialUrl, TextureUrl };
+	FMantlePlaceAssetSettings Settings;
+	Settings.bAutoPump = false;
+	Settings.bRenderAssets = true;
+	Settings.bLoadNanite = false;
+	Settings.bAsyncCollisionCook = false;
+	Settings.Resolver = Server;
+	const TSharedRef<FMantleAssetStore> Store = FMantleAssetStore::Create(StoreSettings, Fetcher);
+	Settings.Store = Store;
+	const TSharedRef<FMantlePlaceAssets> Assets = FMantlePlaceAssets::PrepareStreaming(MakeDetailPlace(), Settings, FMantlePlaceAssetsDone());
+	auto PumpUntil = [&Store, &Assets](TFunctionRef<bool()> Done)
+	{
+		const double Deadline = FPlatformTime::Seconds() + 30.0;
+		while (!Done())
+		{
+			if (FPlatformTime::Seconds() > Deadline)
+			{
+				return false;
+			}
+			Store->Pump();
+			Assets->Pump();
+			FTaskGraphInterface::Get().ProcessThreadUntilIdle(ENamedThreads::GameThread);
+			FPlatformProcess::Sleep(0.001f);
+		}
+		return true;
+	};
+	if (!TestTrue(TEXT("the root completes"), PumpUntil([&Assets]() { return Assets->IsComplete(); })))
+	{
+		return false;
+	}
+
+	TArray<FMantleEntity> Cell;
+	Cell.Add(DetailEntity());
+	Assets->AcquireEntityAssets(80, Cell);
+	if (!TestTrue(TEXT("the material is asked for"), PumpUntil([&Fetcher, &MaterialUrl]() { return Fetcher->Held.Contains(MaterialUrl); })))
+	{
+		return false;
+	}
+	TestTrue(TEXT("a material still downloading: more is coming"), Assets->HasFilesStillComing());
+	Fetcher->Release(MaterialUrl);
+	if (!TestTrue(TEXT("read, it names its texture"), PumpUntil([&Fetcher, &TextureUrl]() { return Fetcher->Held.Contains(TextureUrl); })))
+	{
+		return false;
+	}
+	TestTrue(TEXT("the texture still downloading: more is coming"), Assets->HasFilesStillComing());
+	// The server is in trouble and stays so: the download fails and is put off.
+	Server->Assets[DetailTexture].BusyFirst = 1000;
+	Fetcher->Release(TextureUrl);
+	TestTrue(TEXT("a file that keeps failing is not waited for"), PumpUntil([&Assets]() { return !Assets->HasFilesStillComing(); }));
 	return true;
 }
 

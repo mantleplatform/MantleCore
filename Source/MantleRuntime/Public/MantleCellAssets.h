@@ -34,6 +34,15 @@ public:
 		return Pending.IsEmpty();
 	}
 
+	/** As Acquire, but behind everything else in the download: a square past the join's radius, asked for while the loading screen is still up. */
+	virtual void AcquireLater(int32 CellIndex, const TArray<FMantleEntity>& Entities) { Acquire(CellIndex, Entities); }
+
+	/** A cell asked for with AcquireLater comes forward to where Acquire would have put it: the join has gone on. */
+	virtual void Hasten(int32 CellIndex) {}
+
+	/** Whether a file that is not behind everything else (AcquireLater, far sets) is still to come (FMantlePlaceAssets::HasFilesStillComing). */
+	virtual bool HasFilesStillComing() const { return false; }
+
 	/** A hold that has stopped moving: says in the log what the waiting cells' assets are doing. Nothing where nothing counts them (tests). */
 	virtual void LogStall(TConstArrayView<int32> CellIndexes, TConstArrayView<FString> CellNames, int32 MaxLines) {}
 
@@ -83,6 +92,12 @@ public:
 	}
 
 	virtual void Acquire(int32 CellIndex, const TArray<FMantleEntity>& Entities) override { Set->AcquireEntityAssets(HolderOf(CellIndex), Entities); }
+
+	virtual void AcquireLater(int32 CellIndex, const TArray<FMantleEntity>& Entities) override { Set->AcquireEntityAssets(HolderOf(CellIndex), Entities, /*bLater*/ true); }
+
+	virtual void Hasten(int32 CellIndex) override { Set->HastenHolder(HolderOf(CellIndex)); }
+
+	virtual bool HasFilesStillComing() const override { return Set->HasFilesStillComing(); }
 
 	virtual void GetState(int32 CellIndex, TArray<FString>& OutPending, TArray<FString>& OutFailed) override
 	{

@@ -199,6 +199,20 @@ namespace MantleCellStreamerTestPrivate
 		bool bDownloadsMoving = false;
 		mutable int64 Mark = 0;
 
+		/** Cells asked for behind everything else (AcquireLater), and those brought forward again (Hasten). */
+		TArray<int32> AskedLater;
+		TArray<int32> Hastened;
+		/** True: files of the cells asked for are still waiting to start. */
+		bool bUnstarted = false;
+
+		virtual void AcquireLater(int32 CellIndex, const TArray<FMantleEntity>& Entities) override
+		{
+			AskedLater.Add(CellIndex);
+			Acquire(CellIndex, Entities);
+		}
+		virtual void Hasten(int32 CellIndex) override { Hastened.Add(CellIndex); }
+		virtual bool HasFilesStillComing() const override { return bUnstarted; }
+
 		virtual void Acquire(int32 CellIndex, const TArray<FMantleEntity>& Entities) override
 		{
 			Acquired.Add(CellIndex);
@@ -1499,6 +1513,199 @@ bool FMantleCellStreamerJoinWaitsForNearbyAreaTest::RunTest(const FString& Param
 		TestTrue(TEXT("once cells 0 and 1 stand"), Near.Built(0) && Near.Built(1));
 		TestFalse(TEXT("with cell 2 still on its way"), Near.Built(2));
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleCellStreamerJoinAsksPastItsRadiusLastTest,
+	"Mantle.Runtime.CellStream.Streamer.JoinAsksPastItsRadiusLast",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleCellStreamerJoinAsksPastItsRadiusLastTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCellStreamerTestPrivate;
+	// A first visit: the squares past the join's radius are not asked for while a file of the join's own waits to start, so they take none of its download. Once nothing is left
+	// to start they are asked, behind everything else, and brought forward when the join goes on. As above, cell 2 is 127 m off: past a 120 m join.
+	FFixture Fixture;
+	if (!TestNotNull(TEXT("a world"), Fixture.World))
+	{
+		return false;
+	}
+	Fixture.bJoinDoneOnFirstRelease = false;
+	Fixture.CellAssets = MakeShared<FFakeCellAssets>();
+	Fixture.CellAssets->SlowCells = { 0, 2 };
+	Fixture.CellAssets->bUnstarted = true;
+	FMantleCellStreamSettings Settings = SteadySettings();
+	Settings.JoinHoldRadiusCm = 12000.0;
+	Fixture.StartStreamer(Settings);
+	for (int32 Tick = 0; Tick < 200; ++Tick)
+	{
+		Fixture.Tick();
+	}
+	TestTrue(TEXT("the join's cells are asked for"), Fixture.CellAssets->Acquired.Contains(0) && Fixture.CellAssets->Acquired.Contains(1));
+	TestFalse(TEXT("cell 2 is not, while a file waits to start"), Fixture.CellAssets->Acquired.Contains(2));
+
+	Fixture.CellAssets->bUnstarted = false;
+	for (int32 Tick = 0; Tick < 2000 && Fixture.CellAssets->Acquired.Num() < 3; ++Tick)
+	{
+		Fixture.Tick();
+	}
+	TestTrue(TEXT("with nothing left to start cell 2 is asked for, behind the rest"), Fixture.CellAssets->AskedLater.Contains(2));
+	TestFalse(TEXT("the join's own are asked for as usual"), Fixture.CellAssets->AskedLater.Contains(0) || Fixture.CellAssets->AskedLater.Contains(1));
+	TestTrue(TEXT("the join still holds for cell 0"), Fixture.Streamer->IsHolding());
+	// Once started they are not given up again, whatever is asked for after (a near texture at full detail).
+	Fixture.CellAssets->bUnstarted = true;
+	for (int32 Tick = 0; Tick < 200; ++Tick)
+	{
+		Fixture.Tick();
+	}
+	TestFalse(TEXT("cell 2 is not given up"), Fixture.CellAssets->Released.Contains(2));
+
+	Fixture.Streamer->NoteJoinDone();
+	TestTrue(TEXT("the join done, cell 2 comes forward"), Fixture.CellAssets->Hastened.Contains(2));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleCellStreamerJoinAsksNothingBeforeItsCharacterTest,
+	"Mantle.Runtime.CellStream.Streamer.JoinAsksNothingBeforeItsCharacter",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleCellStreamerJoinAsksNothingBeforeItsCharacterTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCellStreamerTestPrivate;
+	// A joined client starts with a guess for its view (RP City: 540 m from where its character arrives, seconds later). What it asks for there stays in the download line in
+	// front of what it needs, so it asks for no cell until it knows the spot. Cells 0 to 2 are wanted from the guess only.
+	FFixture Fixture;
+	if (!TestNotNull(TEXT("a world"), Fixture.World))
+	{
+		return false;
+	}
+	Fixture.bJoinDoneOnFirstRelease = false;
+	Fixture.CellAssets = MakeShared<FFakeCellAssets>();
+	bool bCharacter = false;
+	FMantleCellStreamSettings Settings = SteadySettings();
+	Settings.JoinSpotKnown = [&bCharacter]() { return bCharacter; };
+	Fixture.StartStreamer(Settings);
+	for (int32 Tick = 0; Tick < 200; ++Tick)
+	{
+		Fixture.Tick();
+	}
+	TestEqual(TEXT("nothing is asked for before the character is here"), Fixture.CellAssets->Acquired.Num(), 0);
+	TestTrue(TEXT("and the join holds"), Fixture.Streamer->IsHolding());
+
+	bCharacter = true;
+	Fixture.View = FVector(54000.0, 100.0, 100.0);
+	Fixture.Tick();
+	if (!TestTrue(TEXT("the join settles at the character"), Fixture.Settle()))
+	{
+		return false;
+	}
+	TestTrue(TEXT("its cells stand"), Fixture.Built(8));
+	TestFalse(TEXT("nothing that only the guess needed was asked for"),
+		Fixture.CellAssets->Acquired.Contains(0) || Fixture.CellAssets->Acquired.Contains(1) || Fixture.CellAssets->Acquired.Contains(2));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleCellStreamerJoinSpotWaitHasALimitTest,
+	"Mantle.Runtime.CellStream.Streamer.JoinSpotWaitHasALimit",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleCellStreamerJoinSpotWaitHasALimitTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCellStreamerTestPrivate;
+	// A character that takes longer than the limit: the join goes on as before, round the guess, so a slow server never leaves the screen stuck. If the character then arrives far
+	// away, what was asked for at the guess and is not built is given back.
+	FFixture Fixture;
+	if (!TestNotNull(TEXT("a world"), Fixture.World))
+	{
+		return false;
+	}
+	Fixture.bJoinDoneOnFirstRelease = false;
+	Fixture.CellAssets = MakeShared<FFakeCellAssets>();
+	Fixture.CellAssets->SlowCells = { 0, 1, 2 };
+	bool bCharacter = false;
+	FMantleCellStreamSettings Settings = SteadySettings();
+	Settings.JoinSpotKnown = [&bCharacter]() { return bCharacter; };
+	Settings.JoinSpotWaitSeconds = 0.0;
+	// A short join, so the guess's cells (540 m from the character) are none of the join's own.
+	Settings.JoinHoldRadiusCm = 20000.0;
+	AddExpectedMessage(TEXT("MANTLE_CELLS_JOIN_SPOT the character has not arrived"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
+	Fixture.StartStreamer(Settings);
+	for (int32 Tick = 0; Tick < 2000 && Fixture.CellAssets->Acquired.Num() < 3; ++Tick)
+	{
+		Fixture.Tick();
+	}
+	TestTrue(TEXT("past the limit the guess's cells are asked for"), Fixture.CellAssets->Acquired.Contains(0) && Fixture.CellAssets->Acquired.Contains(2));
+
+	bCharacter = true;
+	Fixture.View = FVector(54000.0, 100.0, 100.0);
+	for (int32 Tick = 0; Tick < 100; ++Tick)
+	{
+		Fixture.Tick();
+	}
+	TestTrue(TEXT("the character far off: the guess's cells are given back"),
+		Fixture.CellAssets->Released.Contains(0) && Fixture.CellAssets->Released.Contains(1) && Fixture.CellAssets->Released.Contains(2));
+	Fixture.CellAssets->SlowCells.Reset();
+	if (!TestTrue(TEXT("the join settles at the character"), Fixture.Settle()))
+	{
+		return false;
+	}
+	TestTrue(TEXT("its cells stand"), Fixture.Built(8));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleCellStreamerJoinHeldSpawnTest,
+	"Mantle.Runtime.CellStream.Streamer.JoinHeldSpawnThenSpawned",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleCellStreamerJoinHeldSpawnTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCellStreamerTestPrivate;
+	// A script holds the spawn (the spot is as good as it gets), and lets go in the middle of the join: the hold is let go before the character is here, then it is here, far off.
+	FFixture Fixture;
+	if (!TestNotNull(TEXT("a world"), Fixture.World))
+	{
+		return false;
+	}
+	Fixture.bJoinDoneOnFirstRelease = false;
+	Fixture.CellAssets = MakeShared<FFakeCellAssets>();
+	Fixture.CellAssets->SlowCells = { 0, 1, 2 };
+	bool bKnown = true;
+	FMantleCellStreamSettings Settings = SteadySettings();
+	Settings.JoinSpotKnown = [&bKnown]() { return bKnown; };
+	Fixture.StartStreamer(Settings);
+	for (int32 Tick = 0; Tick < 2000 && Fixture.CellAssets->Acquired.Num() < 3; ++Tick)
+	{
+		Fixture.Tick();
+	}
+	TestTrue(TEXT("a held player's cells are asked for at once"), Fixture.CellAssets->Acquired.Contains(2));
+
+	bKnown = false;
+	for (int32 Tick = 0; Tick < 50; ++Tick)
+	{
+		Fixture.Tick();
+	}
+	bKnown = true;
+	Fixture.View = FVector(54000.0, 100.0, 100.0);
+	Fixture.Tick();
+	TestTrue(TEXT("spawned far off: it holds"), Fixture.Streamer->IsHolding());
+	Fixture.CellAssets->SlowCells.Reset();
+	if (!TestTrue(TEXT("and settles there"), Fixture.Settle()))
+	{
+		return false;
+	}
+	TestTrue(TEXT("its cells stand"), Fixture.Built(8));
+
+	// The same after the join: a script that spawns the player later, somewhere far, is an ordinary teleport.
+	Fixture.Streamer->NoteJoinDone();
+	Fixture.View = FVector(100.0, 100.0, 100.0);
+	Fixture.Tick();
+	TestTrue(TEXT("a later spawn far off holds until the ground there stands"), Fixture.Streamer->IsHolding() && !Fixture.Built(0));
+	TestTrue(TEXT("and settles"), Fixture.Settle());
+	TestTrue(TEXT("with the ground there"), Fixture.Built(0));
 	return true;
 }
 

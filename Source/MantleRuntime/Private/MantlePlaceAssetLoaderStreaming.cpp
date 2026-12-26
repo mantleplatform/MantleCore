@@ -33,7 +33,7 @@ uint8 MantleAssetTiers::TierOfHolder(const int64 Holder, const TSet<int32>& Urge
 	return UrgentSlots.Contains(static_cast<int32>(Holder >> 32)) ? Urgent : Normal;
 }
 
-void FMantlePlaceAssets::AcquireEntityAssets(const int64 Holder, const TArray<FMantleEntity>& Entities)
+void FMantlePlaceAssets::AcquireEntityAssets(const int64 Holder, const TArray<FMantleEntity>& Entities, const bool bLater)
 {
 	check(IsInGameThread());
 	if (!bStreaming)
@@ -54,7 +54,7 @@ void FMantlePlaceAssets::AcquireEntityAssets(const int64 Holder, const TArray<FM
 	TArray<FMantleCellAssetNeed> Started;
 	CellUse.Acquire(Holder, Needs, Started);
 	SettleCursors.Remove(Holder);
-	const uint8 Tier = MantleAssetTiers::TierOfHolder(Holder, UrgentSlots);
+	const uint8 Tier = bLater ? static_cast<uint8>(MantleAssetTiers::Last) : MantleAssetTiers::TierOfHolder(Holder, UrgentSlots);
 	TGuardValue<uint8> Creating(CreatingTier, Tier);
 	StartRecordsFor(Started);
 	// Needs another holder asked for first keep their records: a sooner holder hastens them (and what they name) in the download.
@@ -68,6 +68,58 @@ void FMantlePlaceAssets::AcquireEntityAssets(const int64 Holder, const TArray<FM
 			}
 		}
 	}
+}
+
+void FMantlePlaceAssets::HastenHolder(const int64 Holder)
+{
+	check(IsInGameThread());
+	const auto* Needs = CellUse.NeedsOf(Holder);
+	if (!Needs)
+	{
+		return;
+	}
+	const uint8 Tier = MantleAssetTiers::TierOfHolder(Holder, UrgentSlots);
+	for (const FMantleCellAssetNeed& Need : *Needs)
+	{
+		if (FRecord* Record = Records.Find(RecordKey(Need.Id, Need.bMaterial ? EAssetKind::Material : EAssetKind::Mesh, EMantleTextureRole::Color)))
+		{
+			HastenRecord(*Record, Tier);
+		}
+	}
+}
+
+bool FMantlePlaceAssets::HasFilesStillComing() const
+{
+	// An id not answered yet names a file nobody has asked for. One whose answer has failed once is not waited for.
+	for (const auto& Pair : Records)
+	{
+		const FRecord& Record = Pair.Value;
+		if (!Record.bResolved && !Record.bFailed && Record.Kind != EAssetKind::Sound && Record.Tier < MantleAssetTiers::Last
+			&& (Record.ResolveAttempts == 0 || (Record.bResolving && Record.ResolveAttempts == 1)))
+		{
+			return true;
+		}
+	}
+	for (const auto& Pair : Builds)
+	{
+		const FBuild& Build = Pair.Value;
+		if (Pair.Key.Kind == EAssetKind::Sound || Build.LineTier >= MantleAssetTiers::Last)
+		{
+			continue;
+		}
+		// Not on disk yet. A file that has failed once does not hold the next squares back, whether it waits to be asked again or is being asked.
+		if ((Build.State == EBuildState::Queued || Build.State == EBuildState::Fetching) && Build.FetchFailures == 0)
+		{
+			return true;
+		}
+		// On disk, but not read: a material (and a wheel) names its files only once it is.
+		if ((Build.State == EBuildState::Fetched || Build.State == EBuildState::Decoding) && Pair.Key.Kind != EAssetKind::Mesh && Pair.Key.Kind != EAssetKind::Texture
+			&& Pair.Key.Kind != EAssetKind::MeshCollision)
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 void FMantlePlaceAssets::HastenRecord(FRecord& Record, const uint8 Tier)

@@ -332,7 +332,7 @@ bool FMantleStaticMeshUVDensityTest::RunTest(const FString& Parameters)
 
 	// A 4 m square with its UVs once across: 400 cm per UV. The same square tiling its UVs 4 times: 100.
 	FMantlePreparedStaticMesh Once;
-	TestTrue(TEXT("the square prepares"), FMantleRuntimeStaticMeshBuilder::Prepare(MakeQuad(400.0f), false, Once));
+	TestTrue(TEXT("the square prepares"), FMantleRuntimeStaticMeshBuilder::Prepare(MakeQuad(400.0f), FMantleStaticMeshBuildParams(), Once));
 	if (TestEqual(TEXT("one slot"), Once.Slots.UVDensities.Num(), 1))
 	{
 		TestEqual(TEXT("once across: 400 cm per UV"), Once.Slots.UVDensities[0].X, 400.0f, 0.01f);
@@ -343,7 +343,7 @@ bool FMantleStaticMeshUVDensityTest::RunTest(const FString& Parameters)
 		UV *= 4.0f;
 	}
 	FMantlePreparedStaticMesh Four;
-	TestTrue(TEXT("the tiled square prepares"), FMantleRuntimeStaticMeshBuilder::Prepare(Tiled, false, Four));
+	TestTrue(TEXT("the tiled square prepares"), FMantleRuntimeStaticMeshBuilder::Prepare(Tiled, FMantleStaticMeshBuildParams(), Four));
 	if (TestEqual(TEXT("one slot"), Four.Slots.UVDensities.Num(), 1))
 	{
 		TestEqual(TEXT("tiled 4 times: 100 cm per UV"), Four.Slots.UVDensities[0].X, 100.0f, 0.01f);
@@ -371,7 +371,7 @@ bool FMantleStaticMeshUVDensityTest::RunTest(const FString& Parameters)
 	Two.Sections.Add(B);
 	FMantlePreparedStaticMesh TwoSlots;
 	FString Error;
-	TestTrue(*FString::Printf(TEXT("the two-slot mesh prepares (%s)"), *Error), FMantleRuntimeStaticMeshBuilder::Prepare(Two, false, TwoSlots, &Error));
+	TestTrue(*FString::Printf(TEXT("the two-slot mesh prepares (%s)"), *Error), FMantleRuntimeStaticMeshBuilder::Prepare(Two, FMantleStaticMeshBuildParams(), TwoSlots, &Error));
 	if (TestEqual(TEXT("two slots"), TwoSlots.Slots.UVDensities.Num(), 2))
 	{
 		TestEqual(TEXT("slot A: 400"), TwoSlots.Slots.UVDensities[0].X, 400.0f, 0.01f);

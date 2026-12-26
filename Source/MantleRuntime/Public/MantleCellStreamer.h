@@ -460,7 +460,7 @@ public:
 	 * The join has gone on (the owner's Done ran). Until then every hold, the join's own and a teleport's (the server's character arriving somewhere other than the
 	 * spot the join started at), waits for JoinHoldRadiusCm (600 m round the spot); from then on a hold waits for HoldRadiusCm.
 	 */
-	void NoteJoinDone() { bJoinPending = false; }
+	void NoteJoinDone();
 	bool IsJoinPending() const { return bJoinPending; }
 
 	/** How far from the view the hold waits for cells now: JoinHoldRadiusCm while the join is pending, else HoldRadiusCm. */
@@ -580,6 +580,8 @@ private:
 		ECellState State = ECellState::Loading;
 		/** Where it stands in the build order, as of the last plan. */
 		FMantleCellStreamPlan::FRank Rank;
+		/** Past the join's radius, asked for while the loading screen was up: its assets are asked for behind everything else. */
+		bool bLater = false;
 		bool bSolid = false;
 		/** Ready: how many of Content's entities, from the front, are solid (they are built first): the cell's solid part stands once Cursor has passed them. */
 		int32 SolidPieces = 0;
@@ -854,10 +856,39 @@ private:
 	bool bKeepAllSettled = false;
 
 	bool bHolding = false;
+	/** How far round the spot the join waits for this cell. The one place the join's list is chosen (stand-ins for far squares would be added to it here). */
+	double JoinReachFor(const FMantleCellInfo& Info) const;
+
+	/** Whether the join waits for this cell, seen from the view. */
+	bool IsJoinCell(const FMantleCellInfo& Info) const;
+
+	/** While the join holds: whether the squares past its radius may be asked for yet (every one of its own is asked for and nothing of them waits to start). */
+	bool MayAskPastJoin(const TArray<int32>& Candidates) const;
+
+	/** Whether the join still waits to learn where the player arrives (FMantleCellStreamSettings::JoinSpotKnown); the hold does not give up meanwhile. Every tick. */
+	void UpdateJoinSpotWait();
+
+	/** The character arrived far from the guess after the wait ran out: what the guess asked for and the join does not need is given back. */
+	void DropStrayJoinCells();
+
+	/** A square asked for "later" that is now one of the join's own, or ground near the player, comes forward. */
+	void HastenNeededLater();
+
+	/** The squares past the join's radius, for the log line when the join ends: asked for, given up before they were read, and brought forward. */
+	int32 LaterAsked = 0;
+	int32 LaterDropped = 0;
+	int32 LaterHastened = 0;
+
 	/** The join has not gone on yet (see NoteJoinDone): holds wait for JoinHoldRadiusCm. */
 	bool bJoinPending = true;
 	/** A hold gave up (nothing arriving) while the join was pending: NeedsJoinHold does not ask for another. */
 	bool bJoinHoldGaveUp = false;
+	bool bWaitingForJoinSpot = false;
+	bool bJoinSpotWaitOver = false;
+	bool bDropStrayJoinCells = false;
+	/** The squares past the join's radius have been started (MayAskPastJoin said so once): they are not given up if a file of the join's turns up after. */
+	bool bPastJoinOpen = false;
+	double JoinSpotWaitStartSeconds = 0.0;
 	/** The own-ground hold timed out with its cells still not standing: no new one starts until they do (a cell stuck on its assets must not freeze the player again every minute). */
 	bool bOwnGroundGaveUp = false;
 	/** The solid instances already counted into a frame's work (MANTLE_FRAME_SLOW). */

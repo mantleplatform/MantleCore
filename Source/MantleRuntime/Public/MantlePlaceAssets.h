@@ -464,7 +464,13 @@ public:
 	 * once however many holders want it, with the mesh's Nanite and Lumen data and a material's textures, exactly as the root's are. A holder that holds something already
 	 * is given it back first. Streaming sets only.
 	 */
-	void AcquireEntityAssets(int64 Holder, const TArray<FMantleEntity>& Entities);
+	void AcquireEntityAssets(int64 Holder, const TArray<FMantleEntity>& Entities, bool bLater = false);
+
+	/** A holder that asked with bLater comes forward to its own download line (MantleAssetTiers::TierOfHolder), with everything its records name. */
+	void HastenHolder(int64 Holder);
+
+	/** Whether any file of a sooner line than Last is not on disk yet, or may still name one. A file that has failed, or is put off after failing, does not count. */
+	bool HasFilesStillComing() const;
 
 	/** What a holder's assets have come to: ids that are not built yet (and not failed), and ids that failed (the reasons are logged by the set once). Settled when nothing is pending. */
 	struct FHolderAssets

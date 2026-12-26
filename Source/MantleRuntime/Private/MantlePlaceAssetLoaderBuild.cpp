@@ -280,6 +280,16 @@ bool FMantlePlaceAssets::NaniteReadReady(FBuild& Build)
 	return false;
 }
 
+FMantleStaticMeshBuildParams MantlePlaceAssetsPrivate::MeshBuildParams(const uint8 Variant)
+{
+	FMantleStaticMeshBuildParams Params;
+	Params.bComplexCollision = (Variant & 1) != 0;
+	// A dedicated server never draws, and its collision is LOD0's.
+	Params.bBuildLowerLODs = !IsRunningDedicatedServer();
+	Params.Name = TEXT("MantlePlaceMesh");
+	return Params;
+}
+
 void FMantlePlaceAssets::BuildOne(FBuild& Build)
 {
 	FString Error;
@@ -288,12 +298,8 @@ void FMantlePlaceAssets::BuildOne(FBuild& Build)
 	case EAssetKind::Mesh:
 	{
 		const bool bCollision = (Build.Key.Variant & 1) != 0;
-		FMantleStaticMeshBuildParams Params;
-		Params.bComplexCollision = bCollision;
+		FMantleStaticMeshBuildParams Params = MantlePlaceAssetsPrivate::MeshBuildParams(Build.Key.Variant);
 		Params.bCookCollisionNow = !Settings.bAsyncCollisionCook;
-		// A dedicated server never draws, and its collision is LOD0's.
-		Params.bBuildLowerLODs = !IsRunningDedicatedServer();
-		Params.Name = TEXT("MantlePlaceMesh");
 		// #149: the mesh's Lumen data, when its side file arrived and is this engine's and this mesh's; else none.
 		FMantleMeshLumenData Lumen;
 		FString LumenDetail;
@@ -391,6 +397,8 @@ void FMantlePlaceAssets::BuildOne(FBuild& Build)
 			const TWeakPtr<FMantlePlaceAssets> Weak = AsShared();
 			const FBuildKey Key = Build.Key;
 			// May finish at once (inside this call) when there is nothing to cook; Build is not touched after it.
+			// The engine copies the triangles for the cook here, on the game thread.
+			TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_CookStart");
 			Body->CreatePhysicsMeshesAsync(FOnAsyncPhysicsCookFinished::CreateLambda([Weak, Key](const bool bSucceeded)
 			{
 				if (const TSharedPtr<FMantlePlaceAssets> Pinned = Weak.Pin())
@@ -425,6 +433,7 @@ void FMantlePlaceAssets::BuildOne(FBuild& Build)
 		const TWeakPtr<FMantlePlaceAssets> Weak = AsShared();
 		const FBuildKey Key = Build.Key;
 		// Always off the game thread: outside the editor the other cook needs the body in a game world. May finish at once; Build is not touched after it.
+		TRACE_CPUPROFILER_EVENT_SCOPE_STR("MantleStaticMesh_CookStart");
 		Source->Body->CreatePhysicsMeshesAsync(FOnAsyncPhysicsCookFinished::CreateLambda([Weak, Key](const bool bSucceeded)
 		{
 			if (const TSharedPtr<FMantlePlaceAssets> Pinned = Weak.Pin())

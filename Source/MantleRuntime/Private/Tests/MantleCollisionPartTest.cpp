@@ -394,21 +394,21 @@ namespace MantleCollisionPartTestPrivate
 
 		double CookStart = 0.0;
 		double CookFinish = 0.0;
-		// As the loader builds it: the mesh descriptions on a worker (not timed), the rest on the game thread.
-		FMantlePreparedStaticMesh Descriptions;
-		FMantleRuntimeStaticMeshBuilder::Prepare(Data, true, Descriptions, &Error);
+		// As the loader builds it: the drawing data on a worker (not timed), the rest on the game thread.
 		FMantleStaticMeshBuildParams Params;
 		Params.bComplexCollision = true;
 		Params.bCookCollisionNow = false;
+		FMantlePreparedStaticMesh Ready;
+		FMantleRuntimeStaticMeshBuilder::Prepare(Data, Params, Ready, &Error);
 		double Start = FPlatformTime::Seconds();
-		const TStrongObjectPtr<UStaticMesh> Solid(FMantleRuntimeStaticMeshBuilder::BuildPrepared(Data, MoveTemp(Descriptions), Params, &Error));
+		const TStrongObjectPtr<UStaticMesh> Solid(FMantleRuntimeStaticMeshBuilder::BuildPrepared(Data, MoveTemp(Ready), Params, &Error));
 		const double FullBuild = FPlatformTime::Seconds() - Start;
 		if (!Solid || !Cook(*Solid->GetBodySetup(), &CookStart, &CookFinish))
 		{
 			Test.AddInfo(FString::Printf(TEXT("MANTLE_COLLISION_PART_COST the full build failed: %s"), *Error));
 			return;
 		}
-		Test.AddInfo(FString::Printf(TEXT("MANTLE_COLLISION_PART_COST today's second build, game thread: build %.2f ms (without the mesh descriptions), cook start %.2f ms, cook finish %.2f ms"),
+		Test.AddInfo(FString::Printf(TEXT("MANTLE_COLLISION_PART_COST today's second build, game thread: build %.2f ms (without the preparing), cook start %.2f ms, cook finish %.2f ms"),
 			Ms(FullBuild), Ms(CookStart), Ms(CookFinish)));
 
 		const TStrongObjectPtr<UStaticMesh> Picture(BuildMesh(Data, false, Error));
@@ -591,7 +591,7 @@ bool FMantleCollisionPartSameErrorsTest::RunTest(const FString& Parameters)
 		FMantlePreparedStaticMesh Prepared;
 		FMantlePreparedCollision Collision;
 		const FString What = Case.Key;
-		TestFalse(*(What + TEXT(": Prepare refuses")), FMantleRuntimeStaticMeshBuilder::Prepare(Case.Value, false, Prepared, &BuildError));
+		TestFalse(*(What + TEXT(": Prepare refuses")), FMantleRuntimeStaticMeshBuilder::Prepare(Case.Value, FMantleStaticMeshBuildParams(), Prepared, &BuildError));
 		TestFalse(*(What + TEXT(": PrepareCollision refuses")), FMantleRuntimeStaticMeshBuilder::PrepareCollision(Case.Value, Collision, &CollisionError));
 		TestFalse(*(What + TEXT(": with a reason")), CollisionError.IsEmpty());
 		TestEqual(*(What + TEXT(": the same reason")), CollisionError, BuildError);

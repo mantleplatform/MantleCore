@@ -79,6 +79,22 @@ struct MANTLERUNTIME_API FMantleCellStreamSettings
 	double JoinHoldRadiusCm = 60000.0;
 
 	/**
+	 * Set on a client joining a server: whether its character is here. Until it is, the view is a guess (RP City: 540 m out) and the join asks for no cell, since what it
+	 * asked for there would stay in the download line in front of what it needs. Unset: the view is the spot.
+	 */
+	TFunction<bool()> JoinSpotKnown;
+
+	/** How long the join waits for that, then goes on round the guess. The longest measured first visit took 39 s from the start of the join. */
+	double JoinSpotWaitSeconds = 60.0;
+
+	/**
+	 * The join waits this far for squares of JoinFarSquareSizeCm or more (the 1 km ones): they hold the skyline, so the far view is full when the screen comes down, and
+	 * add little (33 MB at a 200 m join in RP City).
+	 */
+	double JoinFarSquareRadiusCm = 60000.0;
+	double JoinFarSquareSizeCm = 100000.0;
+
+	/**
 	 * A hold lets go on its own once nothing has moved for this long: no cell file read, no piece or cell built, no byte of the place's assets arrived (a cell that
 	 * cannot be fetched must not hold a player for good). While files keep arriving it keeps holding, however long a first visit's download takes.
 	 */
