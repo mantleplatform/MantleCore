@@ -300,7 +300,8 @@ bool FMantleMeshBoundsMapTest::RunTest(const FString& Parameters)
 	UStaticMesh* Wall = MakeBox(FVector3f(400, 20, 300), /*bFastBuild*/ true);
 	Level.Spawn(Floor, TEXT("Floor"), FVector::ZeroVector);
 	AStaticMeshActor* One = Level.Spawn(Wall, TEXT("Wall"), FVector(3900, 0, 20));
-	AStaticMeshActor* Many = Level.Spawn(nullptr, TEXT("Walls"), FVector(0, 0, 20));
+	// With a mesh of its own: a mesh actor without one is not published, and what hangs on it with it.
+	AStaticMeshActor* Many = Level.Spawn(Floor, TEXT("Walls"), FVector(0, 0, 20));
 	if (!TestNotNull(TEXT("the wall"), One) || !TestNotNull(TEXT("the walls"), Many))
 	{
 		return false;
@@ -315,7 +316,8 @@ bool FMantleMeshBoundsMapTest::RunTest(const FString& Parameters)
 	Instances->UpdateBounds();
 
 	const FBox Want = FMantleMinimap::Area(Level.World);
-	TestTrue(TEXT("the area reaches the wall and the far instance"), Want.Max.X >= 4299.0 && Want.Max.Y >= 5019.0);
+	TestEqual(TEXT("the area reaches the wall"), Want.Max.X, 4300.0, 1.0);
+	TestEqual(TEXT("and the far instance"), Want.Max.Y, 5020.0, 1.0);
 
 	// 1 km of nothing: under the size the map already leaves out (5 km), so it used to stretch the map.
 	for (const FBoxSphereBounds& Bad : { Sized(FVector::ZeroVector, FVector(100000.0), 173205.0), Sized(FVector::ZeroVector, FVector::ZeroVector, 0.0) })
