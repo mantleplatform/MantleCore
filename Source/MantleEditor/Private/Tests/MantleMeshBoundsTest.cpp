@@ -17,6 +17,7 @@
 #include "Misc/AutomationTest.h"
 #include "StaticMeshAttributes.h"
 #include "StaticMeshCompiler.h"
+#include "StaticMeshResources.h"
 #include "UObject/Package.h"
 
 #include <limits>
@@ -30,8 +31,11 @@
 // Named, not anonymous: MantleEditor builds as a unity build.
 namespace MantleMeshBoundsTestPrivate
 {
-	/** A closed box of Size cm with its low corner at the origin, made with the fast build option on or off. */
-	UStaticMesh* MakeBox(const FVector3f& Size, const bool bFastBuild)
+	/**
+	 * A closed box of Size cm with its low corner at the origin, made with the fast build option on or off. bLoosePoint leaves a point
+	 * 9 m above it that no triangle uses, as deleting triangles does; a fast build keeps it.
+	 */
+	UStaticMesh* MakeBox(const FVector3f& Size, const bool bFastBuild, const bool bLoosePoint = false)
 	{
 		FMeshDescription Description;
 		FStaticMeshAttributes Attributes(Description);
@@ -66,6 +70,12 @@ namespace MantleMeshBoundsTestPrivate
 		Quad(2, 3, 7, 6, FVector3f(0, 1, 0));
 		Quad(0, 2, 6, 4, FVector3f(-1, 0, 0));
 		Quad(1, 5, 7, 3, FVector3f(1, 0, 0));
+		if (bLoosePoint)
+		{
+			const FVertexID Loose = Description.CreateVertex();
+			Attributes.GetVertexPositions()[Loose] = FVector3f(0.f, 0.f, Size.Z + 900.f);
+			Description.CreateVertexInstance(Loose);
+		}
 
 		UPackage* Transient = GetTransientPackage();
 		UStaticMesh* Mesh = NewObject<UStaticMesh>(Transient, MakeUniqueObjectName(Transient, UStaticMesh::StaticClass(), TEXT("BoundsBox")), RF_Transient);
@@ -250,6 +260,20 @@ bool FMantleMeshBoundsGoodSizeTest::RunTest(const FString& Parameters)
 		TestEqual(FString::Printf(TEXT("%s: worked out with the extension"), Wrong.Name),
 			FMantleDrawDistance::ReadComponent(ComponentOf(Fast)).SphereRadius, WithExtension.SphereRadius, 0.1);
 	}
+
+	// A point no triangle uses is not part of the size: the right one is kept, and a wrong one is worked out without it.
+	UStaticMesh* Loose = MakeBox(FVector3f(400, 20, 300), /*bFastBuild*/ true, /*bLoosePoint*/ true);
+	TestEqual(TEXT("the fast build keeps the loose point"), Loose->GetRenderData()->LODResources[0].VertexBuffers.PositionVertexBuffer.GetNumVertices(), 37u);
+	const FBoxSphereBounds Drawn = Sized(Extent, Extent, Extent.Size());
+	Loose->SetExtendedBounds(Drawn);
+	TestTrue(TEXT("a right size is kept beside a loose point"), FMantleDrawDistance::ReadComponent(ComponentOf(Loose)).SphereRadius == Drawn.SphereRadius);
+	for (const FWrongSize& Wrong : WrongSizes())
+	{
+		Loose->SetExtendedBounds(Wrong.Bounds);
+		TestEqual(FString::Printf(TEXT("%s: worked out without the loose point"), Wrong.Name),
+			FMantleDrawDistance::ReadComponent(ComponentOf(Loose)).SphereRadius, Drawn.SphereRadius, 0.1);
+	}
+	Loose->MarkAsGarbage();
 
 	// Small clutter stays small clutter: the 60 m band is not lost by looking at the points.
 	UStaticMesh* Can = MakeBox(FVector3f(8, 8, 12), /*bFastBuild*/ true);

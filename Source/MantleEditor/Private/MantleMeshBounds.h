@@ -9,7 +9,8 @@ class UWorld;
 struct FMantleValidationIssue;
 
 /**
- * A mesh's size as publishing uses it: the one saved in the mesh, or the size of its points when the saved one is wrong.
+ * A mesh's size as publishing uses it: the one saved in the mesh, or the size of its points when the saved one is wrong. Its points
+ * are those its LOD 0 triangles use; a point no triangle uses is never seen and never counts.
  *
  * A mesh made with Unreal's fast build option (the default of BuildFromStaticMeshDescriptions in Blueprint and Python) keeps the option
  * in its file (UStaticMesh::bDoFastBuild). When the engine builds such a mesh again it takes a path that never sets the render data's

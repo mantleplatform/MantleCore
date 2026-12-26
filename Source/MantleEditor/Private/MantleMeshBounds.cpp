@@ -15,7 +15,10 @@
 // Named, not anonymous: MantleEditor builds as a unity build.
 namespace MantleMeshBoundsPrivate
 {
-	/** The size of Mesh's LOD 0 points with its bounds extension, as UStaticMesh::CalculateExtendedBounds makes it. False without points. */
+	/**
+	 * The size of what Mesh's LOD 0 draws with its bounds extension, as UStaticMesh::CalculateExtendedBounds makes it. False without triangles.
+	 * Only the points a triangle uses: a fast build keeps the ones that are left over when triangles were deleted, and they can lie meters off.
+	 */
 	bool MeasurePoints(const UStaticMesh* Mesh, FBoxSphereBounds& Out)
 	{
 		const FStaticMeshRenderData* RenderData = Mesh->GetRenderData();
@@ -24,15 +27,19 @@ namespace MantleMeshBoundsPrivate
 			return false;
 		}
 		const FPositionVertexBuffer& Positions = RenderData->LODResources[0].VertexBuffers.PositionVertexBuffer;
-		const uint32 Count = Positions.GetNumVertices();
-		if (Count == 0 || !Positions.GetVertexData())
+		const FIndexArrayView Indices = RenderData->LODResources[0].IndexBuffer.GetArrayView();
+		if (Positions.GetNumVertices() == 0 || !Positions.GetVertexData() || Indices.Num() == 0)
 		{
 			return false;
 		}
 		FBox Box(ForceInit);
-		for (uint32 Vertex = 0; Vertex < Count; ++Vertex)
+		for (int32 Index = 0; Index < Indices.Num(); ++Index)
 		{
-			Box += FVector(Positions.VertexPosition(Vertex));
+			if (Indices[Index] >= Positions.GetNumVertices())
+			{
+				return false;
+			}
+			Box += FVector(Positions.VertexPosition(Indices[Index]));
 		}
 		const FVector& Negative = Mesh->GetNegativeBoundsExtension();
 		const FVector& Positive = Mesh->GetPositiveBoundsExtension();
@@ -44,9 +51,9 @@ namespace MantleMeshBoundsPrivate
 		}
 		Out = FBoxSphereBounds(Box);
 		double RadiusSquared = 0.0;
-		for (uint32 Vertex = 0; Vertex < Count; ++Vertex)
+		for (int32 Index = 0; Index < Indices.Num(); ++Index)
 		{
-			RadiusSquared = FMath::Max(RadiusSquared, FVector::DistSquared(FVector(Positions.VertexPosition(Vertex)), Out.Origin));
+			RadiusSquared = FMath::Max(RadiusSquared, FVector::DistSquared(FVector(Positions.VertexPosition(Indices[Index])), Out.Origin));
 		}
 		Out.SphereRadius = FMath::Sqrt(RadiusSquared);
 		return true;
