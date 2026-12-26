@@ -1560,6 +1560,94 @@ bool FMantleCellStreamerJoinAsksPastItsRadiusLastTest::RunTest(const FString& Pa
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleCellStreamerJoinAsksNothingBeforeItsCharacterTest,
+	"Mantle.Runtime.CellStream.Streamer.JoinAsksNothingBeforeItsCharacter",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleCellStreamerJoinAsksNothingBeforeItsCharacterTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCellStreamerTestPrivate;
+	// A joined client starts with a guess for its view (RP City: 540 m from where its character arrives, seconds later). What it asks for there stays in the download line in
+	// front of what it needs, so it asks for no cell until it knows the spot. Cells 0 to 2 are wanted from the guess only.
+	FFixture Fixture;
+	if (!TestNotNull(TEXT("a world"), Fixture.World))
+	{
+		return false;
+	}
+	Fixture.bJoinDoneOnFirstRelease = false;
+	Fixture.CellAssets = MakeShared<FFakeCellAssets>();
+	bool bCharacter = false;
+	FMantleCellStreamSettings Settings = SteadySettings();
+	Settings.JoinSpotKnown = [&bCharacter]() { return bCharacter; };
+	Fixture.StartStreamer(Settings);
+	for (int32 Tick = 0; Tick < 200; ++Tick)
+	{
+		Fixture.Tick();
+	}
+	TestEqual(TEXT("nothing is asked for before the character is here"), Fixture.CellAssets->Acquired.Num(), 0);
+	TestTrue(TEXT("and the join holds"), Fixture.Streamer->IsHolding());
+
+	bCharacter = true;
+	Fixture.View = FVector(54000.0, 100.0, 100.0);
+	Fixture.Tick();
+	if (!TestTrue(TEXT("the join settles at the character"), Fixture.Settle()))
+	{
+		return false;
+	}
+	TestTrue(TEXT("its cells stand"), Fixture.Built(8));
+	TestFalse(TEXT("nothing that only the guess needed was asked for"),
+		Fixture.CellAssets->Acquired.Contains(0) || Fixture.CellAssets->Acquired.Contains(1) || Fixture.CellAssets->Acquired.Contains(2));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleCellStreamerJoinSpotWaitHasALimitTest,
+	"Mantle.Runtime.CellStream.Streamer.JoinSpotWaitHasALimit",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleCellStreamerJoinSpotWaitHasALimitTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCellStreamerTestPrivate;
+	// A character that takes longer than the limit: the join goes on as before, round the guess, so a slow server never leaves the screen stuck. If the character then arrives far
+	// away, what was asked for at the guess and is not built is given back.
+	FFixture Fixture;
+	if (!TestNotNull(TEXT("a world"), Fixture.World))
+	{
+		return false;
+	}
+	Fixture.bJoinDoneOnFirstRelease = false;
+	Fixture.CellAssets = MakeShared<FFakeCellAssets>();
+	Fixture.CellAssets->SlowCells = { 0, 1, 2 };
+	bool bCharacter = false;
+	FMantleCellStreamSettings Settings = SteadySettings();
+	Settings.JoinSpotKnown = [&bCharacter]() { return bCharacter; };
+	Settings.JoinSpotWaitSeconds = 0.0;
+	AddExpectedMessage(TEXT("MANTLE_CELLS_JOIN_SPOT the character has not arrived"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
+	Fixture.StartStreamer(Settings);
+	for (int32 Tick = 0; Tick < 2000 && !Fixture.CellAssets->Acquired.Contains(2); ++Tick)
+	{
+		Fixture.Tick();
+	}
+	TestTrue(TEXT("past the limit the guess's cells are asked for"), Fixture.CellAssets->Acquired.Contains(0) && Fixture.CellAssets->Acquired.Contains(2));
+
+	bCharacter = true;
+	Fixture.View = FVector(54000.0, 100.0, 100.0);
+	for (int32 Tick = 0; Tick < 100; ++Tick)
+	{
+		Fixture.Tick();
+	}
+	TestTrue(TEXT("the character far off: the guess's cells are given back"),
+		Fixture.CellAssets->Released.Contains(0) && Fixture.CellAssets->Released.Contains(1) && Fixture.CellAssets->Released.Contains(2));
+	Fixture.CellAssets->SlowCells.Reset();
+	if (!TestTrue(TEXT("the join settles at the character"), Fixture.Settle()))
+	{
+		return false;
+	}
+	TestTrue(TEXT("its cells stand"), Fixture.Built(8));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FMantleCellStreamerHoldWaitsWhileDownloadsMoveTest,
 	"Mantle.Runtime.CellStream.Streamer.HoldWaitsWhileDownloadsMove",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
