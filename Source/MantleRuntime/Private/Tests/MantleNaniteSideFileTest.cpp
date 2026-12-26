@@ -454,9 +454,27 @@ namespace MantleNaniteSideFileTestPrivate
 		TMap<FString, int32> Fetched;
 		/** Every url in the order it was asked for. */
 		TArray<FString> Order;
+		/** Urls whose fetch waits for Release, and the fetches waiting. */
+		TSet<FString> Holding;
+		TMap<FString, TFunction<void()>> Held;
+
+		void Release(const FString& Url)
+		{
+			Holding.Remove(Url);
+			TFunction<void()> Go;
+			if (Held.RemoveAndCopyValue(Url, Go))
+			{
+				Go();
+			}
+		}
 
 		virtual void Fetch(const FString& Url, const TSharedRef<FArchive>& Sink, TFunction<void(const FMantleAssetFetchResult&)> OnDone) override
 		{
+			if (Holding.Contains(Url))
+			{
+				Held.Add(Url, [this, Url, Sink, OnDone]() { Fetch(Url, Sink, OnDone); });
+				return;
+			}
 			FMantleAssetFetchResult Result;
 			Result.bConnected = true;
 			Result.StatusCode = 404;
@@ -5577,6 +5595,90 @@ bool FMantleStreamedAssetsBuildTimeIsTheLargestTest::RunTest(const FString& Para
 	TestEqual(TEXT("a stopped streamer no longer counts"), Assets.GetStreamBuildSlice(), 0.0005);
 	Assets.SetStreamBuildSlice(2, -1.0);
 	TestTrue(TEXT("none left"), Assets.GetStreamBuildSlice() < 0.0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleStreamedAssetsStillComingTest,
+	"Mantle.Runtime.Place.StreamedAssets.StillComing",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleStreamedAssetsStillComingTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleTextureDetailTestPrivate;
+	// What a first visit asks before it starts the squares past its distance: a material names its textures only once it is read, so a material still downloading counts, and
+	// so does its texture after it. A file that has failed does not: it must not hold the next squares back for good.
+	const TSharedRef<FServingResolver> Server = MakeShared<FServingResolver>();
+	FServedAsset Mesh;
+	Mesh.Kind = TEXT("mesh");
+	Mesh.Bytes = MantleTestMesh::PackBox(50.0f);
+	Server->Assets.Add(DetailMesh, Mesh);
+	FServedAsset Material;
+	Material.Kind = TEXT("material");
+	const FTCHARToUTF8 Document(*FString::Printf(TEXT("{\"schemaVersion\":1,\"alphaMode\":\"opaque\",\"doubleSided\":false,\"textures\":{\"baseColor\":\"%s\"}}"), DetailTexture));
+	Material.Bytes.Append(reinterpret_cast<const uint8*>(Document.Get()), Document.Length());
+	Server->Assets.Add(DetailMaterial, Material);
+	FServedAsset Texture;
+	Texture.Kind = TEXT("texture");
+	Texture.Bytes = MakeMtx3(256, static_cast<uint8>(FPlatformTime::Cycles() % 251));
+	Server->Assets.Add(DetailTexture, Texture);
+
+	FMantleAssetStoreSettings StoreSettings;
+	StoreSettings.RootDir = FPaths::AutomationTransientDir() / TEXT("StillComing") / FGuid::NewGuid().ToString();
+	StoreSettings.MaxAttempts = 1;
+	const TSharedRef<FServingFetcher> Fetcher = MakeShared<FServingFetcher>();
+	Fetcher->Source = Server;
+	const FString MaterialUrl = FString(TEXT("test://")) + DetailMaterial;
+	const FString TextureUrl = FString(TEXT("test://")) + DetailTexture;
+	Fetcher->Holding = { MaterialUrl, TextureUrl };
+	FMantlePlaceAssetSettings Settings;
+	Settings.bAutoPump = false;
+	Settings.bRenderAssets = true;
+	Settings.bLoadNanite = false;
+	Settings.bAsyncCollisionCook = false;
+	Settings.Resolver = Server;
+	const TSharedRef<FMantleAssetStore> Store = FMantleAssetStore::Create(StoreSettings, Fetcher);
+	Settings.Store = Store;
+	const TSharedRef<FMantlePlaceAssets> Assets = FMantlePlaceAssets::PrepareStreaming(MakeDetailPlace(), Settings, FMantlePlaceAssetsDone());
+	auto PumpUntil = [&Store, &Assets](TFunctionRef<bool()> Done)
+	{
+		const double Deadline = FPlatformTime::Seconds() + 30.0;
+		while (!Done())
+		{
+			if (FPlatformTime::Seconds() > Deadline)
+			{
+				return false;
+			}
+			Store->Pump();
+			Assets->Pump();
+			FTaskGraphInterface::Get().ProcessThreadUntilIdle(ENamedThreads::GameThread);
+			FPlatformProcess::Sleep(0.001f);
+		}
+		return true;
+	};
+	if (!TestTrue(TEXT("the root completes"), PumpUntil([&Assets]() { return Assets->IsComplete(); })))
+	{
+		return false;
+	}
+
+	TArray<FMantleEntity> Cell;
+	Cell.Add(DetailEntity());
+	Assets->AcquireEntityAssets(80, Cell);
+	if (!TestTrue(TEXT("the material is asked for"), PumpUntil([&Fetcher, &MaterialUrl]() { return Fetcher->Held.Contains(MaterialUrl); })))
+	{
+		return false;
+	}
+	TestTrue(TEXT("a material still downloading: more is coming"), Assets->HasFilesStillComing());
+	Fetcher->Release(MaterialUrl);
+	if (!TestTrue(TEXT("read, it names its texture"), PumpUntil([&Fetcher, &TextureUrl]() { return Fetcher->Held.Contains(TextureUrl); })))
+	{
+		return false;
+	}
+	TestTrue(TEXT("the texture still downloading: more is coming"), Assets->HasFilesStillComing());
+	// The server is in trouble and stays so: the download fails and is put off.
+	Server->Assets[DetailTexture].BusyFirst = 1000;
+	Fetcher->Release(TextureUrl);
+	TestTrue(TEXT("a file that keeps failing is not waited for"), PumpUntil([&Assets]() { return !Assets->HasFilesStillComing(); }));
 	return true;
 }
 

@@ -469,8 +469,8 @@ public:
 	/** A holder that asked with bLater comes forward to its own download line (MantleAssetTiers::TierOfHolder), with everything its records name. */
 	void HastenHolder(int64 Holder);
 
-	/** Whether any file of a sooner line than Last still waits to start. */
-	bool HasUnstartedDownloads() const;
+	/** Whether any file of a sooner line than Last is not on disk yet, or may still name one. A file that has failed, or is put off after failing, does not count. */
+	bool HasFilesStillComing() const;
 
 	/** What a holder's assets have come to: ids that are not built yet (and not failed), and ids that failed (the reasons are logged by the set once). Settled when nothing is pending. */
 	struct FHolderAssets

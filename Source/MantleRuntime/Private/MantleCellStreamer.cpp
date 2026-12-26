@@ -1541,7 +1541,7 @@ bool FMantleCellStreamer::MayAskPastJoin(const TArray<int32>& Candidates) const
 			return false;
 		}
 	}
-	return !CellAssets.IsValid() || !CellAssets->HasUnstartedDownloads();
+	return !CellAssets.IsValid() || !CellAssets->HasFilesStillComing();
 }
 
 void FMantleCellStreamer::HastenNeededLater()

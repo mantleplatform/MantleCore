@@ -88,7 +88,7 @@ void FMantlePlaceAssets::HastenHolder(const int64 Holder)
 	}
 }
 
-bool FMantlePlaceAssets::HasUnstartedDownloads() const
+bool FMantlePlaceAssets::HasFilesStillComing() const
 {
 	const double Now = FPlatformTime::Seconds();
 	for (const auto& Pair : Builds)
