@@ -1629,6 +1629,8 @@ bool FMantleCellStreamerJoinSpotWaitHasALimitTest::RunTest(const FString& Parame
 	FMantleCellStreamSettings Settings = SteadySettings();
 	Settings.JoinSpotKnown = [&bCharacter]() { return bCharacter; };
 	Settings.JoinSpotWaitSeconds = 0.0;
+	// A short join, so the guess's cells (540 m from the character) are none of the join's own.
+	Settings.JoinHoldRadiusCm = 20000.0;
 	AddExpectedMessage(TEXT("MANTLE_CELLS_JOIN_SPOT the character has not arrived"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
 	Fixture.StartStreamer(Settings);
 	for (int32 Tick = 0; Tick < 2000 && !Fixture.CellAssets->Acquired.Contains(2); ++Tick)
