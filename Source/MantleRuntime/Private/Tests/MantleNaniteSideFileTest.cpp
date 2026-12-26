@@ -3668,6 +3668,92 @@ bool FMantleTextureDetailByDistanceTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleTextureCompanionIsTheFullFileTest,
+	"Mantle.Runtime.Place.StreamedAssets.TextureCompanionIsTheFullFile",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleTextureCompanionIsTheFullFileTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleTextureDetailTestPrivate;
+	// An answer that names the full file as its own low companion: both would be one build, and letting the full one go would take the low one with it, so a material built
+	// after that waited for ever (a test file server's list, 2026-12-26). It counts as no companion: the low one is cut from the full file, a build of its own.
+	const TSharedRef<FServingResolver> Server = MakeShared<FServingResolver>();
+	FServedAsset Mesh;
+	Mesh.Kind = TEXT("mesh");
+	Mesh.Bytes = MantleTestMesh::PackBox(50.0f);
+	Server->Assets.Add(DetailMesh, Mesh);
+	FServedAsset Material;
+	Material.Kind = TEXT("material");
+	const FTCHARToUTF8 Document(*FString::Printf(TEXT("{\"schemaVersion\":1,\"alphaMode\":\"opaque\",\"doubleSided\":false,\"textures\":{\"baseColor\":\"%s\"}}"), DetailTexture));
+	Material.Bytes.Append(reinterpret_cast<const uint8*>(Document.Get()), Document.Length());
+	Server->Assets.Add(DetailMaterial, Material);
+	FServedAsset Texture;
+	Texture.Kind = TEXT("texture");
+	Texture.Bytes = MakeMtx3(1024, 77);
+	Texture.LowBytes = Texture.Bytes;
+	Server->Assets.Add(DetailTexture, Texture);
+
+	FMantleAssetStoreSettings StoreSettings;
+	StoreSettings.RootDir = FPaths::AutomationTransientDir() / TEXT("TextureCompanion") / FGuid::NewGuid().ToString();
+	StoreSettings.MaxAttempts = 1;
+	const TSharedRef<FServingFetcher> Fetcher = MakeShared<FServingFetcher>();
+	Fetcher->Source = Server;
+	FMantlePlaceAssetSettings Settings;
+	Settings.bAutoPump = false;
+	Settings.bRenderAssets = true;
+	Settings.bLoadNanite = false;
+	Settings.bAsyncCollisionCook = false;
+	Settings.Resolver = Server;
+	const TSharedRef<FMantleAssetStore> Store = FMantleAssetStore::Create(StoreSettings, Fetcher);
+	Settings.Store = Store;
+	const TSharedRef<FMantlePlaceAssets> Assets = FMantlePlaceAssets::PrepareStreaming(MakeDetailPlace(), Settings, FMantlePlaceAssetsDone());
+	auto PumpUntil = [&Store, &Assets](TFunctionRef<bool()> Done, const double Seconds)
+	{
+		const double Deadline = FPlatformTime::Seconds() + Seconds;
+		while (!Done())
+		{
+			if (FPlatformTime::Seconds() > Deadline)
+			{
+				return false;
+			}
+			Store->Pump();
+			Assets->Pump();
+			FTaskGraphInterface::Get().ProcessThreadUntilIdle(ENamedThreads::GameThread);
+			FPlatformProcess::Sleep(0.001f);
+		}
+		return true;
+	};
+	if (!TestTrue(TEXT("the root completes"), PumpUntil([&Assets]() { return Assets->IsComplete(); }, 30.0)))
+	{
+		return false;
+	}
+	TArray<FMantleEntity> Cell;
+	Cell.Add(DetailEntity());
+	Assets->AcquireEntityAssets(82, Cell);
+	if (!TestTrue(TEXT("the cell's assets settle"), PumpUntil([&Assets]() { return Assets->GetHolderAssets(82).IsSettled(); }, 30.0)))
+	{
+		return false;
+	}
+	TestEqual(TEXT("far, the material draws a 512 cut, not the full file"), BaseColorWidth(), 512);
+
+	Assets->SetTextureView(FVector(100.0, 0.0, 0.0));
+	TestTrue(TEXT("near, the full texture is built and shown"), PumpUntil([&Assets]() { return Assets->GetStreamedCounts().FullTexturesShown == 1; }, 30.0));
+	TestEqual(TEXT("the material draws the 1024 full texture"), BaseColorWidth(), 1024);
+
+	Assets->SetTextureView(FVector(30000.0, 0.0, 0.0));
+	TestTrue(TEXT("far again, the full one is let go"), PumpUntil([&Assets]()
+	{
+		const FMantlePlaceAssets::FStreamedCounts Counts = Assets->GetStreamedCounts();
+		return Counts.FullTexturesShown == 0 && Counts.FullTexturesWanted == 0;
+	}, 30.0));
+	TestEqual(TEXT("and the 512 cut is still there"), BaseColorWidth(), 512);
+
+	Assets->ReleaseEntityAssets(82);
+	TestTrue(TEXT("the release drops the texture"), PumpUntil([&Assets]() { return Assets->GetStreamedCounts().Textures == 0; }, 30.0));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FMantleTextureFullShownWhenReadyTest,
 	"Mantle.Runtime.Place.StreamedAssets.FullTextureShownWhenReady",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)

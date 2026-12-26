@@ -131,7 +131,8 @@ struct FMantleUploadedAsset
 	FString LowCookedHash;
 	int64 LowCookedBytes = 0;
 
-	bool HasLowTexture() const { return !LowUrl.IsEmpty() && !LowCookedHash.IsEmpty() && LowCookedBytes > 0; }
+	/** A companion that is the full file itself is none: both would be one build, and letting the full one go would take the low one with it. */
+	bool HasLowTexture() const { return !LowUrl.IsEmpty() && !LowCookedHash.IsEmpty() && LowCookedBytes > 0 && LowCookedHash != CookedHash; }
 
 	bool IsApproved() const { return Status == TEXT("approved"); }
 	bool IsRejected() const { return Status == TEXT("rejected"); }

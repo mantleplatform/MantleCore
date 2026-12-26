@@ -4,6 +4,7 @@
 #include "MantleCellStreamer.h"
 #include "MantleStreamBudget.h"
 #include "MantlePhysicsProp.h"
+#include "MantlePlaceAssets.h"
 #include "MantlePlaceCells.h"
 #include "MantlePlaceParser.h"
 
@@ -285,6 +286,10 @@ namespace MantleCellStreamerTestPrivate
 		/** #189: how near full texture detail reaches, as the live budget last said (FMantlePlaceAssets::SetTextureDetailReach). */
 		virtual void SetTextureDetailReach(double NearCm) override { TextureReach = NearCm; }
 		double TextureReach = 15000.0;
+
+		/** The Nanite root pages the cells' meshes have attached, as the live budget reads them. */
+		virtual int64 GetNaniteRootPagesAttached() const override { return NanitePages; }
+		int64 NanitePages = 0;
 	};
 
 	/** A world, the fake service, and a streamer over them, ticked by hand. */
@@ -2861,6 +2866,63 @@ bool FMantleCellStreamerBudgetFollowsReadMemoryTest::RunTest(const FString& Para
 		Fixture.Tick();
 	}
 	TestTrue(TEXT("memory over its cap brings the ladder down"), Fixture.Streamer->GetStats().BudgetLowestLadder < 1.0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleCellStreamerFullNaniteBudgetKeepsTheViewTest,
+	"Mantle.Runtime.CellStream.Streamer.FullNaniteBudgetKeepsTheView",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleCellStreamerFullNaniteBudgetKeepsTheViewTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleCellStreamerTestPrivate;
+	// RP City (2026-12-26): its meshes fill the asset set's page budget, and ones built again from meshes still in memory are counted over it. That took the whole view to 0.50,
+	// and it never came back. Only the engine's own ceiling may shorten the view, and it must rise again once the count is back at the budget.
+	constexpr int64 GB = 1024ll * 1024 * 1024;
+	FFixture Fixture;
+	Fixture.CellAssets = MakeShared<FFakeCellAssets>();
+	Fixture.View = FVector(22000.0, 100.0, 100.0);
+	FMantleCellStreamSettings Settings = SteadySettings();
+	Settings.BudgetTuning.MinReachCm = 3000.0;
+	Settings.BudgetLimits = []()
+	{
+		FMantleBudgetLimits Limits;
+		Limits.NaniteRootPages = FMantleNaniteRootPages::BudgetPages;
+		Limits.ProcessMemoryBytes = 10 * GB;
+		return Limits;
+	};
+	Settings.BudgetMemoryBytes = []() { return 5 * GB; };
+	Settings.BudgetVideoMemory = [](int64& OutUsedBytes, int64& OutBudgetBytes)
+	{
+		OutUsedBytes = 4 * GB;
+		OutBudgetBytes = 16 * GB;
+	};
+	Fixture.CellAssets->NanitePages = 37706;
+	Fixture.StartStreamer(Settings);
+	if (!TestTrue(TEXT("the join settles"), Fixture.Settle()))
+	{
+		return false;
+	}
+	for (int32 Tick = 0; Tick < 600; ++Tick)
+	{
+		Fixture.Tick();
+	}
+	TestTrue(TEXT("over the asset set's budget the view stays whole"), FMath::IsNearlyEqual(Fixture.Streamer->GetStats().BudgetLowestLadder, 1.0, 1.0e-6));
+
+	Fixture.CellAssets->NanitePages = FMantleNaniteRootPages::EngineCeilingPages + 1000;
+	for (int32 Tick = 0; Tick < 600; ++Tick)
+	{
+		Fixture.Tick();
+	}
+	TestTrue(TEXT("past the engine's ceiling the view is shortened"), Fixture.Streamer->GetStats().BudgetLowestLadder < 1.0);
+
+	Fixture.CellAssets->NanitePages = FMantleNaniteRootPages::BudgetPages;
+	for (int32 Tick = 0; Tick < 6000 && Fixture.Streamer->GetStats().BudgetLadder < 1.0; ++Tick)
+	{
+		Fixture.Tick();
+	}
+	TestTrue(TEXT("and with the budget only full it comes back whole"), FMath::IsNearlyEqual(Fixture.Streamer->GetStats().BudgetLadder, 1.0, 1.0e-6));
 	return true;
 }
 

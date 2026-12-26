@@ -164,8 +164,8 @@ public:
 	/**
 	 * The highest of used / limit over the counts only, the textures' bytes included (a limit of 0 or less, or none, is not checked); 0 when nothing is limited. The counts that
 	 * stand in for memory press only while that memory is not read: solid things and far instances (RAM) while IsMemoryRead is false, instances (RAM and video) while either
-	 * reading is missing. Nanite root pages always count, but once the card is read only against the asset set's own ceiling (FMantleNaniteRootPages::BudgetPages,
-	 * past which a mesh draws plain) rather than the per-setting limit. The textures' bytes always count.
+	 * reading is missing. Nanite root pages always count, but once the card is read only against the engine's ceiling for them
+	 * (FMantleNaniteRootPages::EngineCeilingPages) rather than the per-setting limit: the asset set's own budget is full in a big place, and that alone must not shorten the view. The textures' bytes always count.
 	 */
 	static double CountPressure(const FMantleBudgetLimits& Limits, const FMantleBudgetUse& Use);
 
