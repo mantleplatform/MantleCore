@@ -781,7 +781,7 @@ double UMantleEnvironmentSubsystem::GetWeatherSeconds() const
 
 void UMantleEnvironmentSubsystem::SetWeatherSeed(int32 Seed)
 {
-	if (Seed == 0 || (Weather.IsSet() && Weather->GetSeed() == Seed))
+	if (Seed == 0 || bNoWeather || (Weather.IsSet() && Weather->GetSeed() == Seed))
 	{
 		return;
 	}
