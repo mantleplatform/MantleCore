@@ -46,6 +46,12 @@ public:
 	static void Apply(UWorld* World, const FMantlePlace& Place, FMantleBuildResult& Result);
 
 	/**
+	 * Whether this machine's renderer draws the full sky: the atmosphere, volumetric clouds, a captured sky light and real light
+	 * units with exposure. Unreal's reduced renderer (feature level ES3.1) does not, and Apply gives it a plain sky instead.
+	 */
+	static bool DrawsFullSky();
+
+	/**
 	 * Sets the fog's density, height falloff, inscattering color, start distance and directional inscattering color from
 	 * the keys the place sets (settings.environment.fog); a key left unset keeps the fog's own value. Apply does it to
 	 * the fog it spawns before the sky is bound, so the weather scales from these values. Does nothing for a null fog.

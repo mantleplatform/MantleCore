@@ -1207,6 +1207,11 @@ void UMantleEnvironmentSubsystem::UpdatePostProcess()
 	{
 		return;
 	}
+	// The plain sky is lit in plain units, which the game's exposure would darken.
+	if (!FMantleEnvironment::DrawsFullSky())
+	{
+		return;
+	}
 
 	// This player's own look over the replicated one, field by field, in one volume.
 	const FMantleEnvironmentOverride Look = GetPostProcessLook();
