@@ -99,6 +99,17 @@ struct MANTLERUNTIME_API FMantleConnection
 	/** The header name the API reads the reported display name from. */
 	static const TCHAR* DisplayNameHeader;
 
+	/**
+	 * Set by a game that asks "New here?" itself: requests made with its sign-in token then carry CanAskHeader, and the
+	 * API answers "no_account" instead of making an account for a sign-in that has none.
+	 */
+	static void SetAsksBeforeNewAccount(bool bAsks);
+
+	/** Whether a request made with Token carries CanAskHeader: only the in-memory sign-in token, and only once asked for. */
+	static bool AsksBeforeNewAccount(const FString& Token);
+
+	static const TCHAR* CanAskHeader;
+
 	/** The encoded X-Mantle-Display-Name value for the current display name, or empty. */
 	static FString ResolveDisplayNameHeader();
 

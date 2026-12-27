@@ -204,6 +204,12 @@ public:
 	 */
 	void SetWeatherSeed(int32 Seed);
 
+	/**
+	 * For a world that is no place (the main menu's): it has no weather, so SetWeatherSeed does nothing here. Said before
+	 * the world begins play, which is when the seed is set.
+	 */
+	void SetNoWeather() { bNoWeather = true; }
+
 	/** True once a seed has been set. */
 	bool HasWeatherSeed() const { return Weather.IsSet(); }
 
@@ -567,6 +573,8 @@ private:
 	TOptional<double> PlaceBloomThreshold;
 	/** SetInterior's flag. */
 	bool bInterior = false;
+	/** SetNoWeather's flag. */
+	bool bNoWeather = false;
 	/** The exposure floor the volume last got (EV100); the tick rewrites the volume when the sun moves it by a tenth. */
 	float AppliedExposureFloor = TNumericLimits<float>::Lowest();
 

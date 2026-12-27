@@ -135,6 +135,10 @@ namespace
 		{
 			Request->SetHeader(FMantleConnection::DisplayNameHeader, DisplayName);
 		}
+		if (FMantleConnection::AsksBeforeNewAccount(Token))
+		{
+			Request->SetHeader(FMantleConnection::CanAskHeader, TEXT("1"));
+		}
 
 		if (!Body.IsEmpty())
 		{
@@ -257,7 +261,11 @@ namespace
 					*Verb, *Path, Result.StatusCode, *Result.Body.Left(400));
 			}
 
-			if (Result.StatusCode == 401)
+			// The same when the account this sign-in opened is gone: the sign-in was removed somewhere else. GET /me is the
+			// check that asks, and reads that answer itself.
+			const bool bAccountGone = Result.Code.Equals(TEXT("no_account"), ESearchCase::CaseSensitive)
+				&& !(Verb == TEXT("GET") && Path == TEXT("/me"));
+			if (Result.StatusCode == 401 || bAccountGone)
 			{
 				// The token itself was refused, not this particular call. Whoever owns
 				// sign-in decides what to do about that; every caller reporting "sign in
