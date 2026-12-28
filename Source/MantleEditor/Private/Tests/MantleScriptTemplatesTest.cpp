@@ -85,6 +85,7 @@ bool FMantleScriptTemplatesGraphsTest::RunTest(const FString& Parameters)
 		{
 			Result = FMantleGraphCompiler::Compile(Graph);
 			TestTrue(FString::Printf(TEXT("%s compiles (%s)"), *Name, *Result.Error), Result.bSuccess);
+			TestFalse(FString::Printf(TEXT("%s logs no empty message"), *Name), Result.Luau.Contains(TEXT("(tostring(\"\"))")));
 		}
 		return Result.Luau;
 	};
@@ -96,7 +97,6 @@ bool FMantleScriptTemplatesGraphsTest::RunTest(const FString& Parameters)
 	Compile(EMantleScriptTemplateKind::RoundTimer, EMantleSide::Client);
 
 	const FString Door = Compile(EMantleScriptTemplateKind::Door, EMantleSide::Server);
-	AddInfo(Door);
 	TestTrue(TEXT("the Door looks for the tag"), Door.Contains(TEXT("World:FindByTag(\"door\")")));
 	TestFalse(TEXT("not for a name"), Door.Contains(TEXT("FindFirst")));
 	TestTrue(TEXT("and says when there is none"), Door.Contains(TEXT("No entity tagged 'door'")));

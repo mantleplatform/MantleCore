@@ -685,7 +685,8 @@ namespace
 		UMantleScriptGraphNode& Tp = FGB::AddMemberNode(G, TEXT("call"), TEXT("Player.Teleport"), FVector2D(600, 0));
 		FGB::Wire(Touch, TEXT("player"), Tp, TEXT("target"));
 		FGB::SetVectorDefault(Tp, TEXT("position"), FVector(0, 0, 150));
-		UMantleScriptGraphNode& Log = FGB::AddNode(G, TEXT("print"), FVector2D(900, 0), [](UMantleScriptGraphNode& N) { N.TextValue = TEXT("a player hit a killbrick"); });
+		UMantleScriptGraphNode& Log = FGB::AddNode(G, TEXT("print"), FVector2D(900, 0));
+		FGB::SetDefault(Log, TEXT("text"), TEXT("a player hit a killbrick"));
 
 		FGB::Wire(Tagged, TEXT("next"), Touch, TEXT("In"));
 		FGB::Wire(Touch, TEXT("next"), Tp, TEXT("In"));
@@ -793,7 +794,7 @@ namespace
         // and its "done" runs only when there is none.
         B.Add(TEXT("find"), TEXT("call"), TEXT("World.FindByTag")); B.Set(TEXT("find"), TEXT("tag"), TEXT("door"));
         B.Add(TEXT("door"), TEXT("foreach")); B.Wire(TEXT("find"), TEXT("value"), TEXT("door"), TEXT("array"));
-        B.Add(TEXT("noDoor"), TEXT("warn"), TEXT("No entity tagged 'door'"));
+        B.Add(TEXT("noDoor"), TEXT("warn")); B.Set(TEXT("noDoor"), TEXT("text"), TEXT("No entity tagged 'door'"));
         B.Add(TEXT("position"), TEXT("get"), TEXT("Entity.Position")); B.Wire(TEXT("door"), TEXT("value"), TEXT("position"), TEXT("target"));
         B.Add(TEXT("capture"), TEXT("setvar"), TEXT("DoorClosedPos")); B.Wire(TEXT("position"), TEXT("value"), TEXT("capture"), TEXT("value"));
         B.Add(TEXT("closed"), TEXT("getvar"), TEXT("DoorClosedPos")); B.Add(TEXT("isOpen"), TEXT("getvar"), TEXT("IsOpen")); B.Add(TEXT("near"), TEXT("getvar"), TEXT("Near"));
@@ -894,7 +895,8 @@ namespace
 	void BuildRoundTimerHudGraph(UMantleScriptEdGraph& G)
 	{
 		UMantleScriptGraphNode& Begin = FGB::AddNode(G, TEXT("start"), FVector2D(0, 0));
-		UMantleScriptGraphNode& Ready = FGB::AddNode(G, TEXT("print"), FVector2D(300, 0), [](UMantleScriptGraphNode& N) { N.TextValue = TEXT("HUD ready"); });
+		UMantleScriptGraphNode& Ready = FGB::AddNode(G, TEXT("print"), FVector2D(300, 0));
+		FGB::SetDefault(Ready, TEXT("text"), TEXT("HUD ready"));
 		UMantleScriptGraphNode& AnnounceRemote = FGB::AddMemberNode(G, TEXT("call"), TEXT("Net.Remote"), FVector2D(600, 0));
 		FGB::SetDefault(AnnounceRemote, TEXT("name"), TEXT("Announce"));
 		UMantleScriptGraphNode& OnAnnounce = FGB::AddMemberNode(G, TEXT("event"), TEXT("Remote.OnClientEvent"), FVector2D(900, 0),
