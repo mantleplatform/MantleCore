@@ -242,7 +242,7 @@ namespace
 		{
 		case EMantleScriptEditorLanguage::Luau:
 			return TEXT(
-				"-- Tag an actor \"coin\" in Details > Actor > Tags. Touching it scores a point and it respawns.\n"
+				"-- Tag an actor \"coin\" in Details > Actor > Tags and set its Mobility to Movable. Touching it scores a point and it respawns.\n"
 				"World:OnTagged(\"coin\", function(coin)\n"
 				"\tlocal home = coin.Position\n"
 				"\ttask.spawn(function()\n"
@@ -264,7 +264,7 @@ namespace
 				"end)\n");
 		case EMantleScriptEditorLanguage::TypeScript:
 			return TEXT(
-				"// Tag an actor \"coin\" in Details > Actor > Tags. Touching it scores a point and it respawns.\n"
+				"// Tag an actor \"coin\" in Details > Actor > Tags and set its Mobility to Movable. Touching it scores a point and it respawns.\n"
 				"World.onTagged(\"coin\", (coin: Entity) => {\n"
 				"\tconst home = coin.position;\n"
 				"\ttask.spawn(async () => {\n"
@@ -286,7 +286,7 @@ namespace
 				"});\n");
 		case EMantleScriptEditorLanguage::JavaScript:
 			return TEXT(
-				"// Tag an actor \"coin\" in Details > Actor > Tags. Touching it scores a point and it respawns.\n"
+				"// Tag an actor \"coin\" in Details > Actor > Tags and set its Mobility to Movable. Touching it scores a point and it respawns.\n"
 				"World.onTagged(\"coin\", (coin) => {\n"
 				"\tconst home = coin.position;\n"
 				"\ttask.spawn(async () => {\n"
@@ -308,7 +308,7 @@ namespace
 				"});\n");
 		case EMantleScriptEditorLanguage::Python:
 			return TEXT(
-				"# Tag an actor \"coin\" in Details > Actor > Tags. Touching it scores a point and it respawns.\n"
+				"# Tag an actor \"coin\" in Details > Actor > Tags and set its Mobility to Movable. Touching it scores a point and it respawns.\n"
 				"def setup(coin):\n"
 				"    home = coin.position\n"
 				"\n"
@@ -341,7 +341,7 @@ namespace
 		{
 		case EMantleScriptEditorLanguage::Luau:
 			return TEXT(
-				"-- Tag an actor \"door\" in Details > Actor > Tags. It slides open while a player is near.\n"
+				"-- Tag an actor \"door\" in Details > Actor > Tags and set its Mobility to Movable. It slides open while a player is near.\n"
 				"local DOOR_RANGE = 450\n"
 				"local door = World:FindByTag(\"door\")[1]\n"
 				"if not door then\n"
@@ -372,21 +372,21 @@ namespace
 				"end)\n");
 		case EMantleScriptEditorLanguage::TypeScript:
 			return TEXT(
-				"// Tag an actor \"door\" in Details > Actor > Tags. It slides open while a player is near.\n"
+				"// Tag an actor \"door\" in Details > Actor > Tags and set its Mobility to Movable. It slides open while a player is near.\n"
 				"const DOOR_RANGE = 450;\n"
 				"const door = World.findByTag(\"door\")[0];\n"
 				"if (!door) {\n"
 				"\tconsole.warn(\"No entity tagged 'door'\");\n"
 				"} else {\n"
 				"\tconst closed = door.position;\n"
-				"\tconst open = closed.subtract(new Vector3(0, 0, 390));\n"
+				"\tconst open = closed.sub(new Vector3(0, 0, 390));\n"
 				"\tlet isOpen = false;\n"
 				"\n"
 				"\ttask.spawn(async () => {\n"
 				"\t\twhile (true) {\n"
 				"\t\t\tlet someoneNear = false;\n"
 				"\t\t\tfor (const player of Players.getPlayers()) {\n"
-				"\t\t\t\tif (player.position && player.position.subtract(closed).magnitude < DOOR_RANGE) {\n"
+				"\t\t\t\tif (player.position && player.position.sub(closed).magnitude < DOOR_RANGE) {\n"
 				"\t\t\t\t\tsomeoneNear = true;\n"
 				"\t\t\t\t}\n"
 				"\t\t\t}\n"
@@ -401,21 +401,21 @@ namespace
 				"}\n");
 		case EMantleScriptEditorLanguage::JavaScript:
 			return TEXT(
-				"// Tag an actor \"door\" in Details > Actor > Tags. It slides open while a player is near.\n"
+				"// Tag an actor \"door\" in Details > Actor > Tags and set its Mobility to Movable. It slides open while a player is near.\n"
 				"const DOOR_RANGE = 450;\n"
 				"const door = World.findByTag(\"door\")[0];\n"
 				"if (!door) {\n"
 				"\tconsole.warn(\"No entity tagged 'door'\");\n"
 				"} else {\n"
 				"\tconst closed = door.position;\n"
-				"\tconst open = closed.subtract(new Vector3(0, 0, 390));\n"
+				"\tconst open = closed.sub(new Vector3(0, 0, 390));\n"
 				"\tlet isOpen = false;\n"
 				"\n"
 				"\ttask.spawn(async () => {\n"
 				"\t\twhile (true) {\n"
 				"\t\t\tlet someoneNear = false;\n"
 				"\t\t\tfor (const player of Players.getPlayers()) {\n"
-				"\t\t\t\tif (player.position && player.position.subtract(closed).magnitude < DOOR_RANGE) {\n"
+				"\t\t\t\tif (player.position && player.position.sub(closed).magnitude < DOOR_RANGE) {\n"
 				"\t\t\t\t\tsomeoneNear = true;\n"
 				"\t\t\t\t}\n"
 				"\t\t\t}\n"
@@ -430,7 +430,7 @@ namespace
 				"}\n");
 		case EMantleScriptEditorLanguage::Python:
 			return TEXT(
-				"# Tag an actor \"door\" in Details > Actor > Tags. It slides open while a player is near.\n"
+				"# Tag an actor \"door\" in Details > Actor > Tags and set its Mobility to Movable. It slides open while a player is near.\n"
 				"DOOR_RANGE = 450\n"
 				"\n"
 				"def run():\n"
@@ -789,8 +789,12 @@ namespace
         G.Variables.Add(FMantleEdGraphVariable{TEXT("Near"), TEXT("boolean")});
         FRecipeGraph B(G);
         B.Add(TEXT("begin"), TEXT("start"));
-        B.Add(TEXT("find"), TEXT("call"), TEXT("World.FindFirst")); B.Set(TEXT("find"), TEXT("name"), TEXT("door"));
-        B.Add(TEXT("position"), TEXT("get"), TEXT("Entity.Position")); B.Wire(TEXT("find"), TEXT("value"), TEXT("position"), TEXT("target"));
+        // The first actor tagged "door", as the text templates do: the poll below never ends, so the loop stops at the first one
+        // and its "done" runs only when there is none.
+        B.Add(TEXT("find"), TEXT("call"), TEXT("World.FindByTag")); B.Set(TEXT("find"), TEXT("tag"), TEXT("door"));
+        B.Add(TEXT("door"), TEXT("foreach")); B.Wire(TEXT("find"), TEXT("value"), TEXT("door"), TEXT("array"));
+        B.Add(TEXT("noDoor"), TEXT("warn"), TEXT("No entity tagged 'door'"));
+        B.Add(TEXT("position"), TEXT("get"), TEXT("Entity.Position")); B.Wire(TEXT("door"), TEXT("value"), TEXT("position"), TEXT("target"));
         B.Add(TEXT("capture"), TEXT("setvar"), TEXT("DoorClosedPos")); B.Wire(TEXT("position"), TEXT("value"), TEXT("capture"), TEXT("value"));
         B.Add(TEXT("closed"), TEXT("getvar"), TEXT("DoorClosedPos")); B.Add(TEXT("isOpen"), TEXT("getvar"), TEXT("IsOpen")); B.Add(TEXT("near"), TEXT("getvar"), TEXT("Near"));
         B.Add(TEXT("poll"), TEXT("while")); B.Set(TEXT("poll"), TEXT("condition"), TEXT("true"));
@@ -825,12 +829,12 @@ namespace
         B.Add(TEXT("closedGoal"), TEXT("positiongoal")); B.Wire(TEXT("closed"), TEXT("value"), TEXT("closedGoal"), TEXT("position"));
         for (const TCHAR* Id : {TEXT("open"), TEXT("close")})
         {
-            B.Add(Id, TEXT("call"), TEXT("Entity.Tween")); B.Wire(TEXT("find"), TEXT("value"), Id, TEXT("target"));
+            B.Add(Id, TEXT("call"), TEXT("Entity.Tween")); B.Wire(TEXT("door"), TEXT("value"), Id, TEXT("target"));
             B.Wire(FCString::Strcmp(Id, TEXT("open")) == 0 ? TEXT("openGoal") : TEXT("closedGoal"), TEXT("value"), Id, TEXT("goal"));
             B.Set(Id, TEXT("seconds"), TEXT("0.6")); B.Set(Id, TEXT("style"), TEXT("Linear")); B.Set(Id, TEXT("direction"), TEXT("InOut"));
         }
         B.Add(TEXT("tick"), TEXT("delay")); B.Set(TEXT("tick"), TEXT("seconds"), TEXT("0.2"));
-        B.Exec(TEXT("begin"), TEXT("find")); B.Exec(TEXT("find"), TEXT("capture")); B.Exec(TEXT("capture"), TEXT("poll"));
+        B.Exec(TEXT("begin"), TEXT("find")); B.Exec(TEXT("find"), TEXT("door")); B.Exec(TEXT("door"), TEXT("capture"), TEXT("body")); B.Exec(TEXT("door"), TEXT("noDoor"), TEXT("done")); B.Exec(TEXT("capture"), TEXT("poll"));
         B.Exec(TEXT("poll"), TEXT("clearNear"), TEXT("body")); B.Exec(TEXT("clearNear"), TEXT("players")); B.Exec(TEXT("players"), TEXT("each"));
         B.Exec(TEXT("each"), TEXT("positionGuard"), TEXT("body")); B.Exec(TEXT("positionGuard"), TEXT("rangeGuard"), TEXT("true")); B.Exec(TEXT("rangeGuard"), TEXT("markNear"), TEXT("true"));
         B.Exec(TEXT("each"), TEXT("afterScan"), TEXT("done")); B.Exec(TEXT("afterScan"), TEXT("changeGuard"), TEXT("0")); B.Exec(TEXT("afterScan"), TEXT("tick"), TEXT("1"));
