@@ -178,6 +178,19 @@ double FMantleWeatherLook::SkyLightFill(EMantleSkyLightState State, double SunEl
 	}
 }
 
+double FMantleWeatherLook::SkyLightFillFor(bool bFlatSky, EMantleSkyLightState State, double SunElevationDegrees, float RoofShare)
+{
+	using namespace MantleEnvironmentDefaults;
+	const double Fill = SkyLightFill(State, SunElevationDegrees);
+	if (!bFlatSky)
+	{
+		return Fill;
+	}
+	const double Elevation = FMath::IsNaN(SunElevationDegrees) ? 90.0 : SunElevationDegrees;
+	return FMath::Lerp(WeatherLookTable(SkyLightFillElevation, SkyLightFillScaleFlat, Elevation), Fill,
+		static_cast<double>(FMath::Clamp(RoofShare, 0.0f, 1.0f)));
+}
+
 EMantleSkyLightState FMantleWeatherLook::SkyLightStateFor(bool bLumenOn, bool bDistanceFieldShadingOn, bool bLumenLightGather, bool bRayTraced)
 {
 	return bLumenOn ? (bRayTraced ? EMantleSkyLightState::LumenRT : (bLumenLightGather ? EMantleSkyLightState::LumenLight : EMantleSkyLightState::Lumen))

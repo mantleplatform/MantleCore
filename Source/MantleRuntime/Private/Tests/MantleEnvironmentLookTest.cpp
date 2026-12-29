@@ -6,6 +6,7 @@
 #include "MantlePlaceBuilder.h"
 #include "MantlePlaceParser.h"
 
+#include "Components/DirectionalLightComponent.h"
 #include "Components/LightComponent.h"
 #include "Engine/DirectionalLight.h"
 #include "Engine/ExponentialHeightFog.h"
@@ -170,6 +171,51 @@ bool FMantleEnvironmentExposureParserRefusesTest::RunTest(const FString& Paramet
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleEnvironmentDeviceCameraTest,
+	"Mantle.Runtime.Environment.DeviceCamera",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleEnvironmentDeviceCameraTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleEnvironmentDefaults;
+
+	// The camera meters the picture; only where the flat sky is drawn and the settings do not ask for that is it fixed.
+	TestFalse(TEXT("the PC meters"), FMantleEnvironment::WantsFixedCamera(false, false));
+	TestFalse(TEXT("a flat sky that asks for it meters"), FMantleEnvironment::WantsFixedCamera(true, true));
+	TestTrue(TEXT("one that does not is fixed"), FMantleEnvironment::WantsFixedCamera(true, false));
+	TestFalse(TEXT("this PC meters"), FMantleEnvironment::HasFixedCamera());
+
+	TestFalse(TEXT("this PC does not meter the finished picture"), FMantleEnvironment::MetersFinishedPicture());
+
+	// The sky light in a closed room: down as far as the fixed camera opens, or a few stops where the camera meters.
+	TestEqual(TEXT("fixed: as far as the camera opens"), FlatSkyLightStopsFor(true, 60.0, 1.0f), FlatRoofStopsFor(60.0, 1.0f));
+	TestEqual(TEXT("metered: a closed room by day"), FlatSkyLightStopsFor(false, 60.0, 1.0f), MeteredRoofStops);
+	TestEqual(TEXT("metered: half way is half"), FlatSkyLightStopsFor(false, 60.0, 0.5f), MeteredRoofStops * 0.5f);
+	TestEqual(TEXT("metered: nothing in the open"), FlatSkyLightStopsFor(false, 60.0, 0.0f), 0.0f);
+	TestEqual(TEXT("metered: nothing by night"), FlatSkyLightStopsFor(false, -60.0, 1.0f), 0.0f);
+	// The sky light's color in a closed room: less blue by day, as bright, and untouched in the open and by night.
+	const FLinearColor Bounce(1164.0f, 1857.0f, 2985.0f);
+	const FLinearColor Tint = RoofSkyTintFor(Bounce, 48.6, 1.0f);
+	TestTrue(TEXT("a room's daylight loses blue"), FMath::IsNearlyEqual(Tint.B / Tint.R, 0.57f, 0.01f));
+	TestTrue(TEXT("and stays as bright"), FMath::IsNearlyEqual(Tint.R * 0.2126f + Tint.G * 1.48f * 0.7152f + Tint.B * 2.206f * 0.0722f,
+		0.2126f + 1.48f * 0.7152f + 2.206f * 0.0722f, 0.02f));
+	const FLinearColor Half = RoofSkyTintFor(Bounce, 48.6, 0.5f);
+	TestTrue(TEXT("half way under a roof is part of it"), Half.B / Half.R > Tint.B / Tint.R && Half.B < Half.R);
+	TestEqual(TEXT("nothing in the open"), RoofSkyTintFor(Bounce, 48.6, 0.0f), FLinearColor::White);
+	TestEqual(TEXT("nothing by night"), RoofSkyTintFor(Bounce, -60.0, 1.0f), FLinearColor::White);
+	TestEqual(TEXT("nothing before there is a sky"), RoofSkyTintFor(FLinearColor::Black, 48.6, 1.0f), FLinearColor::White);
+	TestEqual(TEXT("softer highlights in a closed room"), RoofHighlightContrastFor(48.6, 1.0f), RoofHighlightContrast);
+	TestEqual(TEXT("the open's own"), RoofHighlightContrastFor(48.6, 0.0f), 1.0f);
+	TestEqual(TEXT("the night's own"), RoofHighlightContrastFor(-60.0, 1.0f), 1.0f);
+	TestTrue(TEXT("nothing to take out of a grey sky"), RoofSkyTintFor(FLinearColor(5.0f, 5.0f, 5.0f), 48.6, 1.0f).Equals(FLinearColor::White, 1.0e-4f));
+	// Where a camera that meters starts under a roof: open by just what the sky light comes down.
+	TestEqual(TEXT("a camera that meters the finished picture starts from the sky light's step"), FlatCameraStopsFor(false, 60.0, 1.0f, true),
+		FlatExposureStopsFor(60.0) + MeteredRoofStops);
+	TestEqual(TEXT("and from the hour's in the open"), FlatCameraStopsFor(false, 60.0, 0.0f, true), FlatExposureStopsFor(60.0));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FMantleEnvironmentExposureSettingsTest,
 	"Mantle.Runtime.Environment.PlaceExposure",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
@@ -188,8 +234,8 @@ bool FMantleEnvironmentExposureSettingsTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("up to the pack's 20"), Settings.bOverride_AutoExposureMaxBrightness && Settings.AutoExposureMaxBrightness == MaxExposure);
 		TestTrue(TEXT("the physical curve"), Settings.bOverride_AutoExposureBiasCurve
 			&& Settings.AutoExposureBiasCurve == UMantleEnvironmentSubsystem::GetPhysicalExposureCurve());
-		TestTrue(TEXT("twice the engine's speed into the dark"), Settings.bOverride_AutoExposureSpeedUp && Settings.AutoExposureSpeedUp == ExposureSpeedUp);
-		TestTrue(TEXT("and into the light"), Settings.bOverride_AutoExposureSpeedDown && Settings.AutoExposureSpeedDown == ExposureSpeedDown);
+		TestTrue(TEXT("twice the engine's speed into the light"), Settings.bOverride_AutoExposureSpeedUp && Settings.AutoExposureSpeedUp == ExposureSpeedUp);
+		TestTrue(TEXT("and into the dark"), Settings.bOverride_AutoExposureSpeedDown && Settings.AutoExposureSpeedDown == ExposureSpeedDown);
 	}
 	// The place's bias applies, a script's replaces it; the place's old mode and range keys do not.
 	{
@@ -205,6 +251,7 @@ bool FMantleEnvironmentExposureSettingsTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("nor its maximum"), Settings.AutoExposureMaxBrightness, MaxExposure);
 		UMantleEnvironmentSubsystem::ApplyExposureSettings(Settings, 3.0f, Place, DayExposureFloor);
 		TestEqual(TEXT("a script's bias replaces the place's"), Settings.AutoExposureBias, 3.0f);
+		TestFalse(TEXT("no tint on the picture"), Settings.bOverride_SceneColorTint);
 	}
 	// A floor above the top cannot empty the range.
 	{
@@ -221,6 +268,75 @@ bool FMantleEnvironmentExposureSettingsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("between at dusk"), Dusk < NightExposureFloor && Dusk > DayExposureFloor);
 	TestTrue(TEXT("inside Lumen's cached range at night (exposure about floor + 1.1 >= -3 with CachedLightingPreExposure 9)"),
 		NightExposureFloor + 1.1f >= -3.0f);
+
+	// The PC draws the full sky, never the flat one.
+	TestTrue(TEXT("the full sky here"), FMantleEnvironment::DrawsFullSky());
+	TestFalse(TEXT("not the flat one"), FMantleEnvironment::DrawsFlatSky());
+
+	// The fixed camera: a tint on the picture, the same bias rule, and a manual exposure that takes nothing from the physical camera.
+	{
+		FMantleExposureSettings Place;
+		Place.Bias = -1.0;
+		// Unreal stores the picture at the tint, held up to MinStoredTint, times the manual exposure.
+		auto Stored = [](const FPostProcessSettings& Of) { return FMath::Max(Of.SceneColorTint.R, MinStoredTint) * FMath::Exp2(Of.AutoExposureBias); };
+		auto Shows = [&Stored](const FPostProcessSettings& Of, float Stops)
+		{
+			return Of.bOverride_SceneColorTint && Of.bOverride_AutoExposureBias && Of.SceneColorTint.R == Of.SceneColorTint.G
+				&& Of.SceneColorTint.R == Of.SceneColorTint.B && FMath::IsNearlyEqual(FMath::Log2(Of.SceneColorTint.R), Stops, 1.0e-4f)
+				&& FMath::IsNearlyEqual(FMath::Log2(Stored(Of)), Stops, 1.0e-3f);
+		};
+		FPostProcessSettings Settings;
+		UMantleEnvironmentSubsystem::ApplyFlatExposureSettings(Settings, 0.0f, TOptional<FMantleExposureSettings>(), -14.0f);
+		TestTrue(TEXT("flat: manual"), Settings.bOverride_AutoExposureMethod && Settings.AutoExposureMethod == EAutoExposureMethod::AEM_Manual);
+		TestTrue(TEXT("flat: no physical camera"), Settings.bOverride_AutoExposureApplyPhysicalCameraExposure && !Settings.AutoExposureApplyPhysicalCameraExposure);
+		TestTrue(TEXT("flat: its stops, below what Unreal stores by the tint alone"), Shows(Settings, -14.0f));
+		UMantleEnvironmentSubsystem::ApplyFlatExposureSettings(Settings, 0.0f, Place, -14.0f);
+		TestTrue(TEXT("flat: the place's bias"), Shows(Settings, -15.0f));
+		UMantleEnvironmentSubsystem::ApplyFlatExposureSettings(Settings, 3.0f, Place, -14.0f);
+		TestTrue(TEXT("flat: a script's replaces it"), Shows(Settings, -11.0f));
+		UMantleEnvironmentSubsystem::ApplyFlatExposureSettings(Settings, 0.0f, TOptional<FMantleExposureSettings>(), 0.56f);
+		TestTrue(TEXT("flat: the night's"), Shows(Settings, 0.56f));
+		TestFalse(TEXT("flat: a script's tint is left alone"), Settings.bOverride_ColorGain);
+	}
+	TestEqual(TEXT("flat: held through the night"), FlatExposureStopsFor(-60.0), static_cast<float>(FlatExposureStops[0]));
+	TestEqual(TEXT("flat: and through the day"), FlatExposureStopsFor(60.0), static_cast<float>(FlatExposureStops[UE_ARRAY_COUNT(FlatExposureStops) - 1]));
+	// Under a roof by day the camera opens as far as the night's; in the open, and by night, not at all.
+	TestEqual(TEXT("roof: nothing in the open"), FlatRoofStopsFor(60.0, 0.0f), 0.0f);
+	TestTrue(TEXT("roof: a closed room by day is the night's"),
+		FMath::IsNearlyEqual(FlatExposureStopsFor(60.0) + FlatRoofStopsFor(60.0, 1.0f), static_cast<float>(FlatExposureStops[0]), 1.0e-4f));
+	TestTrue(TEXT("roof: half way is half the stops"), FMath::IsNearlyEqual(FlatRoofStopsFor(60.0, 0.5f), 7.63f, 1.0e-4f));
+	TestEqual(TEXT("roof: nothing by night"), FlatRoofStopsFor(-60.0, 1.0f), 0.0f);
+	// An interior place is at the night's already: a roof, or the hour, adds nothing to it.
+	for (const double Elevation : { -60.0, 0.0, 60.0 })
+	{
+		TestEqual(TEXT("interior: the night's in the open"), FlatCameraStopsFor(true, Elevation, 0.0f), static_cast<float>(FlatExposureStops[0]));
+		TestEqual(TEXT("interior: and closed in"), FlatCameraStopsFor(true, Elevation, 1.0f), static_cast<float>(FlatExposureStops[0]));
+	}
+	TestTrue(TEXT("outdoors: the roof adds its stops"),
+		FMath::IsNearlyEqual(FlatCameraStopsFor(false, 60.0, 0.5f), FlatExposureStopsFor(60.0) + FlatRoofStopsFor(60.0, 0.5f), 1.0e-4f));
+	// The sun's shadow layers: the PC's keep the engine's, the flat sky's near one is closer in. How far shadows reach is the same.
+	{
+		const UDirectionalLightComponent* Engine = GetDefault<UDirectionalLightComponent>();
+		UDirectionalLightComponent* Sun = NewObject<UDirectionalLightComponent>();
+		UMantleEnvironmentSubsystem::ApplyFlatSunShadows(*Sun, false);
+		TestEqual(TEXT("shadows: the PC's layers are the engine's"), Sun->CascadeDistributionExponent, Engine->CascadeDistributionExponent);
+		UMantleEnvironmentSubsystem::ApplyFlatSunShadows(*Sun, true);
+		TestEqual(TEXT("shadows: the flat sky's layers are its own"), Sun->CascadeDistributionExponent, FlatSunShadowLayerRatio);
+		TestEqual(TEXT("shadows: and reach as far"), Sun->DynamicShadowDistanceMovableLight, Engine->DynamicShadowDistanceMovableLight);
+		// The engine gives the near one of two layers 1 part and the far one the ratio's.
+		const float NearLayerMeters = Sun->DynamicShadowDistanceMovableLight / 100.0f / (1.0f + Sun->CascadeDistributionExponent);
+		TestTrue(TEXT("shadows: the near one of two covers about 36 m"), FMath::IsNearlyEqual(NearLayerMeters, 36.4f, 0.5f));
+	}
+	// The sunlit ground's glow: the flat sky's by day in the open; none on the PC, under a roof, or once the sun has set.
+	TestTrue(TEXT("glow: a fifth of the sun on level ground, spread evenly"),
+		FMath::IsNearlyEqual(FlatGroundGlowFor(true, 100000.0f, 90.0, 0.0f), 6366.2f, 0.1f));
+	TestTrue(TEXT("glow: half with the sun 30 degrees up"), FMath::IsNearlyEqual(FlatGroundGlowFor(true, 100000.0f, 30.0, 0.0f), 3183.1f, 0.1f));
+	TestTrue(TEXT("glow: half way under a roof is half"), FMath::IsNearlyEqual(FlatGroundGlowFor(true, 100000.0f, 90.0, 0.5f), 3183.1f, 0.1f));
+	TestEqual(TEXT("glow: none in a closed room"), FlatGroundGlowFor(true, 100000.0f, 60.0, 1.0f), 0.0f);
+	TestEqual(TEXT("glow: none at sunset"), FlatGroundGlowFor(true, 100000.0f, 0.0, 0.0f), 0.0f);
+	TestEqual(TEXT("glow: none at midnight"), FlatGroundGlowFor(true, 100000.0f, -60.0, 0.0f), 0.0f);
+	TestEqual(TEXT("glow: none on the PC"), FlatGroundGlowFor(false, 100000.0f, 60.0, 0.0f), 0.0f);
+	TestTrue(TEXT("flat: linear between points"), FMath::IsNearlyEqual(FlatExposureStopsFor(1.5), -11.8f, 1.0e-4f));
 
 	// The physical curve is the pack's 41 points: -1.73 in the dark, +1 in daylight.
 	const UCurveFloat* Curve = UMantleEnvironmentSubsystem::GetPhysicalExposureCurve();
@@ -288,7 +404,8 @@ bool FMantleEnvironmentInteriorTest::RunTest(const FString& Parameters)
 	}
 
 	// An interior place gets no default sun, sky light, atmosphere, clouds or fog; an outdoor one gets all of them.
-	auto CountEnvironmentActors = [this](const FMantlePlace& Place, int32& OutSuns, int32& OutOthers)
+	int32 Clouds = 0;
+	auto CountEnvironmentActors = [this, &Clouds](const FMantlePlace& Place, int32& OutSuns, int32& OutOthers)
 	{
 		UWorld* World = UWorld::CreateWorld(EWorldType::Game, /*bInformEngineOfWorld*/ false, TEXT("MantleEnvironmentInteriorTestWorld"));
 		if (!TestNotNull(TEXT("a world"), World))
@@ -324,6 +441,7 @@ bool FMantleEnvironmentInteriorTest::RunTest(const FString& Parameters)
 		}
 		OutSuns = 0;
 		OutOthers = 0;
+		Clouds = 0;
 		for (TActorIterator<AActor> It(World); It; ++It)
 		{
 			if (It->IsA<ADirectionalLight>())
@@ -333,6 +451,7 @@ bool FMantleEnvironmentInteriorTest::RunTest(const FString& Parameters)
 			else if (It->IsA<ASkyLight>() || It->IsA<ASkyAtmosphere>() || It->IsA<AVolumetricCloud>() || It->IsA<AExponentialHeightFog>())
 			{
 				++OutOthers;
+				Clouds += It->IsA<AVolumetricCloud>() ? 1 : 0;
 			}
 		}
 		World->DestroyWorld(/*bInformEngineOfWorld*/ false);
@@ -348,6 +467,7 @@ bool FMantleEnvironmentInteriorTest::RunTest(const FString& Parameters)
 	CountEnvironmentActors(Outdoor, Suns, Others);
 	TestEqual(TEXT("an outdoor place with no sun of its own gets the default one"), Suns, 1);
 	TestTrue(TEXT("and the rest of the sky"), Others > 0);
+	TestEqual(TEXT("with the PC's 3D clouds"), Clouds, 1);
 	return true;
 }
 

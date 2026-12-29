@@ -155,6 +155,13 @@ struct MANTLERUNTIME_API FMantleWeatherLook
 	static double SkyLightFill(EMantleSkyLightState State, double SunElevationDegrees);
 
 	/**
+	 * The multiple a client applies: SkyLightFill, but on the flat sky the day's own table
+	 * (MantleEnvironmentDefaults::SkyLightFillScaleFlat), going back to SkyLightFill's as a roof closes in (RoofShare 1). A closed
+	 * room there is brightened by the camera alone.
+	 */
+	static double SkyLightFillFor(bool bFlatSky, EMantleSkyLightState State, double SunElevationDegrees, float RoofShare);
+
+	/**
 	 * The state for these answers: with Lumen on, ray tracing first (bRayTraced: LumenRT, whatever the gather), then the lighter gather
 	 * (LumenLight), else Lumen; with it off, distance-field shading, else none.
 	 */
