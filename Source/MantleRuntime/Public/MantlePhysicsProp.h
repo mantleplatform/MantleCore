@@ -3,6 +3,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/NetSerialization.h"
 #include "Engine/StaticMeshActor.h"
 #include "MantleCollisionGate.h"
 #include "MantlePlaceTypes.h"
@@ -157,10 +158,28 @@ private:
 
 class AMantlePhysicsProp;
 
+/** Where a hand holds a prop (script API 1.121, Entity:SetHoldGrip). Not set: where the hand took it. */
+USTRUCT()
+struct FMantleHoldGrip
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	bool bSet = false;
+
+	/** The palm's place on the prop: cm along the prop's own axes, before its scale. */
+	UPROPERTY()
+	FVector_NetQuantize10 Position = FVector::ZeroVector;
+
+	/** The hand's turn against the prop: X is the way the fist points, Z the way its thumb is up. */
+	UPROPERTY()
+	FRotator Rotation = FRotator::ZeroRotator;
+};
+
 /**
  * What a client's script reads of a physics entity whose prop is not here (stage 6 of large places: the server sends a player only the props near their views, and a prop that goes
  * out of range is replaced by a plain placeholder). On the placeholder a prop left behind: the facts of the prop as it was last seen here. A script that asks about a far prop
- * (Mass, Anchored, Grabbable, PhysicsMaterial) is answered from it; a placeholder that never had a prop (not in range yet) has none, and the place's own values answer.
+ * (Mass, Anchored, Grabbable, Holdable, PhysicsMaterial) is answered from it; a placeholder that never had a prop (not in range yet) has none, and the place's own values answer.
  */
 UCLASS(NotBlueprintable, Transient)
 class MANTLERUNTIME_API UMantleFarPropFacts : public UActorComponent
@@ -172,6 +191,7 @@ public:
 	/** The server's body was held still (not simulating) when the prop was last here. */
 	bool bAnchored = true;
 	bool bGrabbable = true;
+	bool bHoldable = false;
 	EMantlePhysicsMaterial Material = EMantlePhysicsMaterial::Default;
 };
 
@@ -203,6 +223,9 @@ using FMantlePhysicsPropPlaceholderHook = void (*)(AActor& Placeholder, const FS
 
 /** Server: a physics prop fell out of the world (the kill floor): the script world destroys its entity so every client's stand-in goes too. */
 DECLARE_MULTICAST_DELEGATE_OneParam(FMantlePhysicsPropFellDelegate, AMantlePhysicsProp* /*Prop*/);
+
+/** Any machine: a physics prop's IsHoldable changed; see AMantlePhysicsProp::OnAnyHoldableChanged. */
+DECLARE_MULTICAST_DELEGATE_OneParam(FMantlePhysicsPropHoldableDelegate, AMantlePhysicsProp* /*Prop*/);
 
 /** Server: a physics prop hit something while its hit events are on (the script host's Entity.Collided). */
 DECLARE_MULTICAST_DELEGATE_TwoParams(FMantlePhysicsPropHitDelegate, AMantlePhysicsProp* /*Prop*/, AActor* /*Other*/);
@@ -345,6 +368,18 @@ public:
 		bGrabbable = bInGrabbable;
 		ForceNetUpdate();
 	}
+	/** Script API 1.121 (Entity.Holdable): players may pick the prop up and hold it in their hand. Server; off unless a script turns it on. Apart from IsGrabbable, which is the tools'. */
+	bool IsHoldable() const { return bHoldable; }
+	void SetHoldable(bool bInHoldable);
+	const FMantleHoldGrip& GetHoldGrip() const { return HoldGrip; }
+	/** Server: heard at the next take. A prop in a hand stays as it is held. */
+	void SetHoldGrip(const FMantleHoldGrip& Grip)
+	{
+		HoldGrip = Grip;
+		ForceNetUpdate();
+	}
+	/** Any machine: a prop became holdable, or is no longer (a client: the server said so, at the latest when the prop came). */
+	static FMantlePhysicsPropHoldableDelegate OnAnyHoldableChanged;
 	/** kg*cm/s, world axes. Wakes the body; does nothing while anchored. */
 	void ApplyImpulse(const FVector& Impulse);
 	/** kg*cm^2/s, in degrees about the world axes. Wakes the body; does nothing while anchored. */
@@ -394,6 +429,9 @@ protected:
 	/** Client: the server's preset arrived (at spawn, or a script changed it). */
 	UFUNCTION()
 	void OnRep_PhysicsMaterial();
+
+	UFUNCTION()
+	void OnRep_Holdable();
 
 private:
 	/** Every prop with authority that has begun play and not ended, for ForEachServerProp. */
@@ -450,6 +488,14 @@ public:
 	/** Asks the gate once and applies what it says (the tick does, every frame). Public for tests. */
 	void UpdateCollisionGate();
 	bool IsCollisionGateClosed() const { return CollisionGate.IsClosed(); }
+	/**
+	 * Client: a hand has this copy, as this machine draws it: it is not simulated, whoever carries it moves it, and the server's movement waits. Ended, it takes the
+	 * server's place and state again, as after the collision gate.
+	 */
+	void SetCarried(bool bInCarried);
+	bool IsCarried() const { return bCarried; }
+	/** Client: the hand that carried it threw it: it flies on by itself, and the server's movement still waits, until SetCarried(false). */
+	void ThrowCarried(const FVector& Velocity);
 	/** For tests: the prop is a client's adopted copy (what AdoptPlaceholder sets). */
 	void MarkAdoptedForTest() { bAdopted = true; }
 	/** For tests: what a client's copy arrives with (the entity id, the settings, the surface preset), and nothing else. */
@@ -461,9 +507,15 @@ public:
 	}
 private:
 	void FollowServerPose();
+	bool bCarried = false;
 	bool bHitEventsEnabled = false;
 	/** IsGrabbable. Replicated, so a client's scripts (a pick up prompt) read what the server set, late joiners too. */
 	UPROPERTY(Replicated)
 	bool bGrabbable = true;
+	/** IsHoldable. Replicated, so a client can offer to pick the prop up. */
+	UPROPERTY(ReplicatedUsing = OnRep_Holdable)
+	bool bHoldable = false;
+	UPROPERTY(Replicated)
+	FMantleHoldGrip HoldGrip;
 	FDelegateHandle PlaceRetainedHandle;
 };

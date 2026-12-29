@@ -386,13 +386,21 @@ public:
 	static void ApplyLocalExposureSettings(FPostProcessSettings& Settings, bool bLocalExposureOff);
 
 	/**
+	 * Writes the highlight part of a post-process volume's color grading (UpdatePostProcess's, split out so it can be tested): what is over
+	 * MantleEnvironmentDefaults::RoofHighlightKnee gets HighlightContrast (RoofHighlightContrastFor); 1 overrides nothing. LookContrast is
+	 * the script's contrast, which multiplies with it.
+	 */
+	static void ApplyRoofHighlightSettings(FPostProcessSettings& Settings, float HighlightContrast, float LookContrast);
+
+	/**
 	 * What this machine's renderer does with the sky light, from its console variables (a settings change moves them mid-game).
 	 * Five states: with Lumen on (r.DynamicGlobalIlluminationMethod is 1 and r.Lumen.DiffuseIndirect.Allow is not 0), LumenRT when ray
 	 * tracing is on (r.RayTracing.Enable and r.Lumen.HardwareRayTracing), whatever the gather; else LumenLight when
 	 * r.Lumen.FinalGatherMethod is 0 (the lighter gather); else Lumen (no ray tracing, full gather). With Lumen off, DistanceField
 	 * when r.DistanceFieldAO is on and r.AOQuality is above 0; else Unshaded. A variable that is missing counts as on (the Lumen
 	 * family), except r.RayTracing.Enable, which the engine always defines (default 1): a dedicated server, or any process where the
-	 * graphics settings never ran, reads LumenRT (x4), the table every place had before the states.
+	 * graphics settings never ran, reads LumenRT (x4), the table every place had before the states. The reduced renderer has
+	 * neither Lumen nor distance fields, whatever the variables say: Unshaded.
 	 */
 	static EMantleSkyLightState GetSkyLightState();
 
@@ -417,6 +425,18 @@ public:
 		float MinEv100);
 
 	/**
+	 * The same for a camera that does not meter the picture (FMantleEnvironment::HasFixedCamera): Stops
+	 * (MantleEnvironmentDefaults::FlatExposureStopsFor the sun) plus the same bias, as a tint on the whole picture. A renderer
+	 * may end the picture in one step (MobileCustomResolve_MainPS), which takes the tint and no exposure. A
+	 * script's own ColorTint is the color gain, so it works on top.
+	 */
+	static void ApplyFlatExposureSettings(FPostProcessSettings& Settings, float ScriptBias, const TOptional<FMantleExposureSettings>& Exposure,
+		float Stops);
+
+	/** Sets the flat sky's shadow layers on the sun (MantleEnvironmentDefaults::FlatSunShadowLayerRatio); leaves the PC's sun as it is. */
+	static void ApplyFlatSunShadows(UDirectionalLightComponent& Sun, bool bFlatSky);
+
+	/**
 	 * Clients: the weather's tint for the fog: its own color moves Amount (0-1) of the way to Tint, as Ultra
 	 * Dynamic Sky's fog turns to its dust color in dust. A script's Environment.FogColor still replaces it. The game
 	 * client sets it; nothing else does, so the fog keeps its own color in the editor and on servers.
@@ -430,6 +450,22 @@ public:
 	 * servers.
 	 */
 	void SetGroundBounce(const FLinearColor& Color);
+
+	/**
+	 * The flat sky (FMantleEnvironment::DrawsFlatSky): how closed in the player's camera is, 0 in the open to 1 in a closed room
+	 * (MantleEnvironmentDefaults::FlatSkyLightStopsFor). The game client sets it every tick there; on the PC nothing does or reads it.
+	 */
+	void SetRoofShare(float Share) { RoofShare = FMath::Clamp(Share, 0.0f, 1.0f); }
+
+	/**
+	 * Where the finished picture is metered (FMantleEnvironment::MetersFinishedPicture): the brightness its finished picture asks for, in stops, the bias
+	 * included. The game client sets it once a frame, from the first reading on; until then the hour's brightness stands.
+	 */
+	void SetMeteredStops(float Stops) { MeteredStops = Stops; }
+
+	/** What that metering needs of the camera's settings: the floor (EV100) now, and the bias (stops): a script's, else the place's. */
+	float GetExposureFloor() const { return CurrentExposureFloor(); }
+	float GetExposureBias() const;
 
 	/**
 	 * Clients: the LUT texture of a ColorGrading preset, loaded by path
@@ -538,6 +574,8 @@ private:
 	FLinearColor CloudLightningAnimBase = FLinearColor::Black;
 	float BaseFogDensity = 0.0f;
 	float BaseSkyLightIntensity = 0.0f;
+	/** The sky light's own color, which the neutral light under a roof (RoofSkyTintFor) multiplies, never replaces. */
+	FLinearColor BaseSkyLightColor = FLinearColor::White;
 	/** The place's own sky light scale (already in BaseSkyLightIntensity), which scales the ground bounce too. */
 	float BaseSkyLightScale = 1.0f;
 	bool bWeatherSkyApplied = false;
@@ -577,6 +615,8 @@ private:
 	bool bNoWeather = false;
 	/** The exposure floor the volume last got (EV100); the tick rewrites the volume when the sun moves it by a tenth. */
 	float AppliedExposureFloor = TNumericLimits<float>::Lowest();
+	/** The fixed camera's stops the volume last got; the tick rewrites it when they move by FlatExposureStep. */
+	float AppliedFlatExposure = TNumericLimits<float>::Lowest();
 
 	/** Clients: the clock's hour last tick (below 0 before the first), and until when (platform seconds) Lumen relights fully. */
 	double LastTickHour = -1.0;
@@ -588,6 +628,21 @@ private:
 	void StopClockJumpRelight();
 	/** The auto exposure's floor (EV100) now: by the sun's height outdoors, the fixed night floor in an interior. */
 	float CurrentExposureFloor() const;
+	/**
+	 * The fixed camera (stops, before the bias) now: by the sun's height and the roof outdoors, the night's in an interior, as the floor
+	 * above is; or what SetMeteredStops last gave.
+	 */
+	float CurrentFlatExposure() const;
+	TOptional<float> MeteredStops;
+
+	/** SetRoofShare's share; the stops it lowers the sky light by now (0 but on the flat sky); and what it was last lowered by. */
+	float RoofShare = 0.0f;
+	float CurrentRoofStops() const;
+
+	/** RoofHighlightContrastFor now (1 but on the flat sky outdoors), and what the volume last got. */
+	float CurrentRoofHighlightContrast() const;
+	float AppliedRoofHighlightContrast = 1.0f;
+	float AppliedRoofStops = 0.0f;
 
 	/** SetWeatherFogTint's color and share. */
 	FLinearColor WeatherFogTint = FLinearColor::Black;

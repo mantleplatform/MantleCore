@@ -296,6 +296,7 @@ void AMantlePhysicsProp::InitAsCopyOf(const AMantlePhysicsProp& Source, const FS
 	MantlePhysicsMaterialPrivate::CopyLook(*From, *To);
 	SetActorHiddenInGame(Source.IsHidden());
 	bGrabbable = Source.bGrabbable;
+	HoldGrip = Source.HoldGrip;
 
 	// As Source is now: simulating, or anchored (a Source still waiting for its ground or its mesh is going to simulate).
 	FMantlePhysicsProps Copy = Source.Physics;
@@ -308,6 +309,8 @@ void AMantlePhysicsProp::InitAsCopyOf(const AMantlePhysicsProp& Source, const FS
 	{
 		InitWithoutMesh(InEntityId, Copy);
 	}
+	// Last: who hears of it asks for the entity id.
+	SetHoldable(Source.bHoldable);
 }
 
 void AMantlePhysicsProp::MeshArrived()
@@ -459,6 +462,11 @@ bool AMantlePhysicsProp::AdoptPlaceholder(AActor* Placeholder)
 
 void AMantlePhysicsProp::TakeServerPhysicsState(UStaticMeshComponent& Component)
 {
+	if (bCarried)
+	{
+		Component.SetSimulatePhysics(false);
+		return;
+	}
 	Component.SetSimulatePhysics(GetReplicatedMovement().bRepPhysics);
 	if (GetReplicatedMovement().bRepPhysics)
 	{
@@ -521,6 +529,7 @@ AStaticMeshActor* AMantlePhysicsProp::RestorePlaceholder()
 	Facts->MassKg = GetMassKg();
 	Facts->bAnchored = !GetReplicatedMovement().bRepPhysics;
 	Facts->bGrabbable = bGrabbable;
+	Facts->bHoldable = bHoldable;
 	Facts->Material = Physics.Material;
 	Placeholder->AddInstanceComponent(Facts);
 	Facts->RegisterComponent();
@@ -736,6 +745,22 @@ void AMantlePhysicsProp::OnRep_PhysicsMaterial()
 	ApplyPhysicsMaterial(GetStaticMeshComponent(), Physics.Material);
 }
 
+void AMantlePhysicsProp::SetHoldable(const bool bInHoldable)
+{
+	if (bHoldable == bInHoldable)
+	{
+		return;
+	}
+	bHoldable = bInHoldable;
+	ForceNetUpdate();
+	OnAnyHoldableChanged.Broadcast(this);
+}
+
+void AMantlePhysicsProp::OnRep_Holdable()
+{
+	OnAnyHoldableChanged.Broadcast(this);
+}
+
 void AMantlePhysicsProp::SetHitEventsEnabled(bool bEnabled)
 {
 	bHitEventsEnabled = bEnabled;
@@ -751,6 +776,8 @@ void AMantlePhysicsProp::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 	DOREPLIFETIME_CONDITION(AMantlePhysicsProp, EntityId, COND_InitialOnly);
 	DOREPLIFETIME(AMantlePhysicsProp, PhysicsMaterial);
 	DOREPLIFETIME(AMantlePhysicsProp, bGrabbable);
+	DOREPLIFETIME(AMantlePhysicsProp, bHoldable);
+	DOREPLIFETIME(AMantlePhysicsProp, HoldGrip);
 	// Sent with the entity id, in the same first state, so a copy has its settings when it adopts (OnRep_EntityId runs once the whole state is in).
 	DOREPLIFETIME_CONDITION(AMantlePhysicsProp, ReplicatedSettings, COND_InitialOnly);
 }
@@ -758,6 +785,7 @@ void AMantlePhysicsProp::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 FMantlePhysicsPropPlaceResolver AMantlePhysicsProp::PlaceForWorld = nullptr;
 FMantlePhysicsPropPlaceholderHook AMantlePhysicsProp::PlaceholderRestored = nullptr;
 FMantlePhysicsPropFellDelegate AMantlePhysicsProp::OnAnyFellOutOfWorld;
+FMantlePhysicsPropHoldableDelegate AMantlePhysicsProp::OnAnyHoldableChanged;
 
 void AMantlePhysicsProp::FellOutOfWorld(const UDamageType& DamageType)
 {
@@ -799,7 +827,7 @@ void AMantlePhysicsProp::FollowServerPose()
 void AMantlePhysicsProp::UpdateCollisionGate()
 {
 	UStaticMeshComponent* Component = GetStaticMeshComponent();
-	if (!bAdopted || HasAuthority() || !Component)
+	if (!bAdopted || HasAuthority() || !Component || bCarried)
 	{
 		return;
 	}
@@ -819,8 +847,44 @@ void AMantlePhysicsProp::UpdateCollisionGate()
 	TakeServerPhysicsState(*Component);
 }
 
+void AMantlePhysicsProp::SetCarried(const bool bInCarried)
+{
+	UStaticMeshComponent* Component = GetStaticMeshComponent();
+	if (HasAuthority() || !Component || (bCarried == bInCarried && !(bCarried && Component->IsSimulatingPhysics())))
+	{
+		return;
+	}
+	bCarried = bInCarried;
+	if (bCarried || CollisionGate.IsClosed())
+	{
+		Component->SetSimulatePhysics(false);
+		if (!bCarried)
+		{
+			FollowServerPose();
+		}
+	}
+	else if (bAdopted)
+	{
+		TakeServerPhysicsState(*Component);
+	}
+}
+
+void AMantlePhysicsProp::ThrowCarried(const FVector& Velocity)
+{
+	UStaticMeshComponent* Component = GetStaticMeshComponent();
+	if (bCarried && Component && bAdopted && !CollisionGate.IsClosed() && GetReplicatedMovement().bRepPhysics)
+	{
+		Component->SetSimulatePhysics(true);
+		Component->SetPhysicsLinearVelocity(Velocity);
+	}
+}
+
 void AMantlePhysicsProp::OnRep_ReplicatedMovement()
 {
+	if (bCarried)
+	{
+		return; // The newest is kept for when the hand lets go
+	}
 	Super::OnRep_ReplicatedMovement();
 	if (CollisionGate.IsClosed())
 	{

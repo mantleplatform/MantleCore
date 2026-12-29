@@ -21,6 +21,7 @@
 #include "Engine/World.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/ConfigCacheIni.h"
 
 namespace
 {
@@ -106,7 +107,7 @@ namespace
 	}
 
 	/**
-	 * The sky for a renderer that cannot draw the full one (DrawsFullSky): one sun, one flat sky light and a painted sky, in plain light
+	 * The sky for a renderer that can draw neither the full one nor the flat one (DrawsFlatSky): one sun, one flat sky light and a painted sky, in plain light
 	 * units. Nothing is bound to the environment subsystem, so the day cycle and the weather leave them alone.
 	 */
 	void ApplyPlainSky(UWorld* World, const FMantlePlace& Place, FMantleBuildResult& Result)
@@ -266,6 +267,45 @@ bool FMantleEnvironment::DrawsFullSky()
 	return GMaxRHIFeatureLevel >= ERHIFeatureLevel::SM5;
 }
 
+bool FMantleEnvironment::DrawsFlatSky()
+{
+	if (DrawsFullSky())
+	{
+		return false;
+	}
+	// Asked every frame, so the material is looked for once: a build either cooked it or did not.
+	static const bool bCooked = []()
+	{
+		const bool bFound = LoadObject<UMaterialInterface>(nullptr, FlatSkyMaterialPath, nullptr, LOAD_Quiet | LOAD_NoWarn) != nullptr;
+		UE_CLOG(!bFound, LogMantle, Warning, TEXT("MANTLE_ENV_FLAT_SKY missing %s: this build draws the plain sky."), FlatSkyMaterialPath);
+		return bFound;
+	}();
+	return bCooked;
+}
+
+bool FMantleEnvironment::HasFixedCamera()
+{
+	// Asked every frame, and the device's settings never change while it runs.
+	static const bool bAutoExposure = []()
+	{
+		bool bValue = false;
+		GConfig->GetBool(TEXT("Mantle.Device"), TEXT("bAutoExposure"), bValue, GEngineIni);
+		return bValue;
+	}();
+	return WantsFixedCamera(DrawsFlatSky(), bAutoExposure);
+}
+
+bool FMantleEnvironment::MetersFinishedPicture()
+{
+	static const bool bAsked = []()
+	{
+		bool bValue = false;
+		GConfig->GetBool(TEXT("Mantle.Device"), TEXT("bMeterFinishedPicture"), bValue, GEngineIni);
+		return bValue;
+	}();
+	return bAsked && HasFixedCamera();
+}
+
 void FMantleEnvironment::Apply(UWorld* World, const FMantlePlace& Place, FMantleBuildResult& Result)
 {
 	if (!World)
@@ -309,7 +349,8 @@ void FMantleEnvironment::Apply(UWorld* World, const FMantlePlace& Place, FMantle
 		return;
 	}
 
-	if (!DrawsFullSky())
+	const bool bFullSky = DrawsFullSky();
+	if (!bFullSky && !DrawsFlatSky())
 	{
 		ApplyPlainSky(World, Place, Result);
 		return;
@@ -331,7 +372,8 @@ void FMantleEnvironment::Apply(UWorld* World, const FMantlePlace& Place, FMantle
 		Binding.SkyLight = SkyLight;
 	}
 
-	if (AVolumetricCloud* Cloud = SpawnEnvironmentActor<AVolumetricCloud>(World, TEXT("MantleDefaultVolumetricCloud")))
+	// The flat sky's clouds are on the sky sphere (UMantleSkySubsystem).
+	if (AVolumetricCloud* Cloud = bFullSky ? SpawnEnvironmentActor<AVolumetricCloud>(World, TEXT("MantleDefaultVolumetricCloud")) : nullptr)
 	{
 		// Without this the component falls back to an engine material that is never cooked.
 		UVolumetricCloudComponent* CloudComponent = Cloud->FindComponentByClass<UVolumetricCloudComponent>();

@@ -99,6 +99,35 @@ namespace MantlePhysicsPropRestoreTestPrivate
 
 using namespace MantlePhysicsPropRestoreTestPrivate;
 
+// A client's copy that a hand carries goes where the hand puts it, and nothing the server says moves it until the hand lets go.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantlePhysicsPropCarriedTest,
+	"Mantle.Runtime.PhysicsProp.CarriedByAHand",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantlePhysicsPropCarriedTest::RunTest(const FString&)
+{
+	UWorld* World = MakeWorld();
+	if (!TestNotNull(TEXT("a world"), World)) { return false; }
+	for (const bool bServerSimulates : { true, false })
+	{
+		AMantlePhysicsProp* Prop = SpawnClientProp(World, FVector(0, 0, 500), bServerSimulates);
+		if (!TestNotNull(TEXT("a client's prop"), Prop)) { break; }
+		Prop->SetCarried(true);
+		TestTrue(TEXT("carried, it is not simulated"), Prop->IsCarried() && !Prop->IsSimulating());
+		Prop->SetActorLocation(FVector(0, 0, 700));
+		Prop->GetReplicatedMovement_Mutable().Location = FVector(100, 0, 500);
+		Prop->OnRep_ReplicatedMovement();
+		Prop->UpdateCollisionGate();
+		TestTrue(TEXT("the server's movement waits"), Prop->GetActorLocation().Equals(FVector(0, 0, 700), 0.01) && !Prop->IsSimulating());
+		Prop->SetCarried(false);
+		TestEqual(TEXT("let go, it is simulated as the server's is"), Prop->IsSimulating(), bServerSimulates);
+		Prop->Destroy();
+	}
+	DestroyWorld(World);
+	return true;
+}
+
 // Script API: Anchored set on a prop whose mesh is still downloading holds once the mesh is here (and so does un-anchored on a prop that was not going to simulate).
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FMantlePhysicsPropAnchoredWhileWaitingTest,
@@ -147,6 +176,7 @@ bool FMantlePhysicsPropRestoreTest::RunTest(const FString&)
 	const FVector Pose(4000.0, -300.0, 120.0);
 	AMantlePhysicsProp* Prop = SpawnClientProp(World, Pose, /*bServerSimulates*/ true);
 	if (!TestNotNull(TEXT("the prop"), Prop)) { DestroyWorld(World); return false; }
+	Prop->SetHoldable(true);
 	Prop->SetActorHiddenInGame(true);
 	Prop->SetActorScale3D(FVector(2.0, 2.0, 2.0));
 	AStaticMeshActor* Child = World->SpawnActor<AStaticMeshActor>(Pose + FVector(0, 0, 100), FRotator::ZeroRotator);
@@ -174,6 +204,7 @@ bool FMantlePhysicsPropRestoreTest::RunTest(const FString&)
 			TestEqual(TEXT("its surface"), static_cast<int32>(Facts->Material), static_cast<int32>(EMantlePhysicsMaterial::Rubber));
 			TestFalse(TEXT("the server's body simulated: not anchored"), Facts->bAnchored);
 			TestTrue(TEXT("grabbable"), Facts->bGrabbable);
+			TestTrue(TEXT("and holdable, as the server had said"), Facts->bHoldable);
 		}
 	}
 
@@ -369,6 +400,12 @@ bool FMantlePhysicsPropGrabbableReplicatesTest::RunTest(const FString& Parameter
 {
 	const FProperty* Property = FindFProperty<FProperty>(AMantlePhysicsProp::StaticClass(), TEXT("bGrabbable"));
 	TestTrue(TEXT("a client is told whether a prop can be grabbed"), Property && Property->HasAnyPropertyFlags(CPF_Net));
+	for (const TCHAR* Name : { TEXT("bHoldable"), TEXT("HoldGrip") })
+	{
+		const FProperty* Hold = FindFProperty<FProperty>(AMantlePhysicsProp::StaticClass(), Name);
+		TestTrue(FString::Printf(TEXT("and %s, for holding it by hand"), Name), Hold && Hold->HasAnyPropertyFlags(CPF_Net));
+	}
+	TestFalse(TEXT("no prop is holdable by itself"), GetDefault<AMantlePhysicsProp>()->IsHoldable());
 	return true;
 }
 
