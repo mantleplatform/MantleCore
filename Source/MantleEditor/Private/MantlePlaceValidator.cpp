@@ -10,6 +10,7 @@
 #include "MantleCrowdSpawner.h"
 #include "MantleEffect.h"
 #include "MantleEnvironmentExport.h"
+#include "MantleMeshBounds.h"
 #include "MantlePhysicsProp.h"
 #include "MantlePlaceAssets.h"
 #include "MantlePlaceExporter.h"
@@ -2496,6 +2497,9 @@ FMantleValidationResult FMantlePlaceValidator::Validate(UWorld* World)
 	// Meshes and materials from the creator's project (a Fab pack): limits as errors, and every
 	// loss flattening a material brings as a warning, each asset once however many actors use it.
 	FMantlePlaceAssets::CheckLevel(World, Result.Issues);
+
+	// Meshes with a wrong size saved in them, which publish with their points' size instead.
+	FMantleMeshBounds::CheckLevel(World, Result.Issues);
 
 	// Support list row W4: a process without a renderer (a headless editor) can't bake a material's textures, so every material this
 	// level uploads would publish without them. Said once, first in the list, rather than once per material while publishing.

@@ -172,6 +172,13 @@ public:
 		FString& OutReason, FMantleNaniteFit& OutFit, bool* OutRetryable = nullptr, int64 MaxPackedBytes = FMantleMeshNaniteFile::MaxUploadBytes,
 		int64 MaxRawBytes = FMantleMeshNaniteFile::MaxRawBytes());
 
+	/**
+	 * MinLightmapResolution of the copy of a mesh made with Unreal's fast build option. It is part of the engine's cache key, and only
+	 * making lightmap UVs reads it, which the copy does not. No mesh has a negative one, so a fast build can never be stored under the
+	 * copy's key: without it the copy could load one, which has no Nanite data. Always the same number, so the copy still caches.
+	 */
+	static constexpr int32 FastBuildCopyMark = -58;
+
 	/** The share of a mesh's triangles BakeToFit never goes below. */
 	static constexpr float MinKeepPercentTriangles = 0.02f;
 
