@@ -237,7 +237,7 @@ namespace MantleEnvironmentDefaults
 	 * FMantleWeatherLook::SkyLightFillFor. Nothing shades the sky light there either, but nothing lifts the shade for them as the
 	 * PC's bounce light and local exposure do, so by day it is raised, not halved. The night is Unshaded's. The day's value, the ground
 	 * glow below and the camera's day value (FlatExposureStops) were worked out together from one picture of it and one of the full sky's, of the
-	 * same spot with the sun 48.6 degrees up; to be judged by picture.
+	 * same spot with the sun 48.6 degrees up.
 	 */
 	inline constexpr double SkyLightFillScaleFlat[] = { 1.5, 1.35, 1.25 };
 
@@ -381,7 +381,7 @@ namespace MantleEnvironmentDefaults
 	/**
 	 * The fixed camera (FMantleEnvironment::HasFixedCamera): how much it brightens the
 	 * picture, in stops (the picture is the scene's light x 2^stops), by the sun's elevation. It stands in for the auto
-	 * exposure above. Starting values, to be judged against the PC picture by picture:
+	 * exposure above:
 	 *   night   what the auto exposure gives held at NightExposureFloor, with its curve's -1.68 in the dark.
 	 *   6 up    2^1 / LightUnitScale: the fixed camera Mantle had before real-world light, on light LightUnitScale times stronger.
 	 *   day     0.7 stops less, which brings its sky and sunlit ground to the PC's (SkyLightFillScaleFlat).
