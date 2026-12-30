@@ -5,7 +5,9 @@
 #include "Animation/AnimInstance.h"
 #include "MantleSlotClipAnimInstance.generated.h"
 
+struct FCompactPose;
 struct FMantleAnimClip;
+class USkeletalMeshComponent;
 
 /** One clip playing: which, when it started on the server clock, how fast, whether it loops. */
 struct MANTLERUNTIME_API FMantleSlotClipPlay
@@ -23,6 +25,9 @@ struct MANTLERUNTIME_API FMantleSlotClipPlay
 
 	/** loop_start: where a loop wraps back to (seconds); negative: the start. */
 	float LoopStart = -1.0f;
+
+	/** The hands do nothing in it: they are at rest (IMantleClipHands) rather than as the clip has them. Never set for a creator's own clip. */
+	bool bRestHands = false;
 
 	/** Seconds into the clip at ServerSeconds: looped (past LoopStart once the first pass is done) or clamped to the last frame. */
 	float TimeAt(double ServerSeconds) const;
@@ -70,6 +75,17 @@ struct FMantleSlotBlend
 /** A footstep marker (footstep_l or footstep_r) the base clip crossed. */
 DECLARE_MULTICAST_DELEGATE_OneParam(FMantleFootstepSignature, FName /*Marker*/);
 
+/** The hands of a body whose clip leaves them at rest. The game module has the pose (FMantleClipRestingHands), this one only knows when. */
+class IMantleClipHands
+{
+public:
+	virtual ~IMantleClipHands() = default;
+	/** Game thread, while nothing evaluates Body. */
+	virtual void Update(const USkeletalMeshComponent& Body, bool bAtRest, double Seconds) = 0;
+	/** Worker thread, on the finished pose. */
+	virtual void Apply(FCompactPose& Pose) const = 0;
+};
+
 /**
  * The one clip player for every Custom body and every NPC body (#326, Joshua December 1): it plays MAN1 clips straight
  * on a skeletal mesh, samples with FMantleAnimClip::SampleTrack like UMantleClipAnimInstance and the driver's AnimNode_MantleClip,
@@ -107,6 +123,10 @@ public:
 	const FQuat& GetJawDelta() const { return JawDelta; }
 	FName GetHeadBone() const { return HeadBone; }
 	const FQuat& GetHeadDelta() const { return HeadDelta; }
+
+	/** Who poses the hands of a clip that leaves them at rest (FMantleSlotClipPlay::bRestHands). None: every clip has its own hands. */
+	void SetHands(TSharedPtr<IMantleClipHands> InHands) { Hands = MoveTemp(InHands); }
+	const TSharedPtr<IMantleClipHands>& GetHands() const { return Hands; }
 
 	const FMantleSlotClipPlay& GetBase() const { return Base; }
 	const FMantleSlotClipPlay& GetOverlay() const { return Overlay; }
@@ -165,6 +185,8 @@ private:
 	FQuat JawDelta = FQuat::Identity;
 	FName HeadBone;
 	FQuat HeadDelta = FQuat::Identity;
+
+	TSharedPtr<IMantleClipHands> Hands;
 
 	TFunction<double()> TimeSource;
 	float LastBaseTime = -1.0f;
