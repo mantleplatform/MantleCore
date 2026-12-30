@@ -238,6 +238,8 @@ struct MANTLERUNTIME_API FMantleCellTickReport
 	int32 CellsTaken = 0;
 	int32 CellEntitiesTaken = 0;
 	int32 CellsFailed = 0;
+	/** TakeFinished, frame marks only: each cell that asked for assets, with its entities and how many assets it started. */
+	FString TakenAsks;
 	/** TakeAssets and TakeFarAssets: cells (far sets) waiting for their assets as the phase began, and the ones that went on. */
 	int32 AssetCellsWaiting = 0;
 	int32 AssetCellsDone = 0;
@@ -325,6 +327,23 @@ struct MANTLERUNTIME_API FMantleCellActorCount
 	FString ToLogText() const;
 };
 
+/** Ground markers: what is known of one solid square that is not standing yet. */
+struct MANTLERUNTIME_API FMantleGroundWatch
+{
+	/** When it was first inside the gate's reach, or negative. */
+	double TouchedAt = -1.0;
+	/** The player was put there (a hold), rather than travelling there. */
+	bool bPlaced = false;
+	bool bSaidNo = false;
+	/** A closed gate named it: it is told when it stands, with or without -MantleFrameMarksAll. */
+	bool bNamed = false;
+
+	/** The reach touches it. */
+	void Touch(double Now, bool bHolding);
+	/** The reach moved off it before it stood: true when that has not been said yet. A later visit counts from its own start. */
+	bool Leave();
+};
+
 /**
  * Builds a place's scenery cells around the player as they move and takes them down behind them (stage 2 of large places).
  *
@@ -408,6 +427,14 @@ public:
 
 	void SetHoldChangedCallback(FHoldChanged InCallback) { HoldChanged = MoveTemp(InCallback); }
 
+	/** The squares near a driving player (FMantleCellStreamPlan::NearPartOf): a player's collision streamer only, and only cells with solid things that can be read. */
+	bool HasNearSquares() const { return Settings.Entities == EMantleCellEntities::CollisionOnly && !Settings.bKeepEveryCell; }
+	/** Ground markers: how far the player's own body reaches from the view (cm), as the gate counts it. Without it, 0. */
+	void SetBodyRadiusProvider(TFunction<double()> InProvider) { BodyRadiusProvider = MoveTemp(InProvider); }
+
+	/** Ground markers: the gate closed on the player's own body; one MANTLE_GROUND_WAIT line says which squares of Query are not standing and why. */
+	void LogGroundWait(const FMantleCellAreaQuery& Query, const FString& Body, double SpeedCmPerSecond);
+
 	/** Who says whether an entity was changed here (see FEntityChanged). Without it no entity is. */
 	void SetEntityChangedQuery(FEntityChanged InQuery) { EntityChanged = MoveTemp(InQuery); }
 	void SetEntityChangeSerialQuery(FEntityChangeSerial InQuery) { EntityChangeSerial = MoveTemp(InQuery); }
@@ -433,7 +460,7 @@ public:
 	 * The join has gone on (the owner's Done ran). Until then every hold, the join's own and a teleport's (the server's character arriving somewhere other than the
 	 * spot the join started at), waits for JoinHoldRadiusCm (600 m round the spot); from then on a hold waits for HoldRadiusCm.
 	 */
-	void NoteJoinDone() { bJoinPending = false; }
+	void NoteJoinDone();
 	bool IsJoinPending() const { return bJoinPending; }
 
 	/** How far from the view the hold waits for cells now: JoinHoldRadiusCm while the join is pending, else HoldRadiusCm. */
@@ -553,6 +580,8 @@ private:
 		ECellState State = ECellState::Loading;
 		/** Where it stands in the build order, as of the last plan. */
 		FMantleCellStreamPlan::FRank Rank;
+		/** Past the join's radius, asked for while the loading screen was up: its assets are asked for behind everything else. */
+		bool bLater = false;
 		bool bSolid = false;
 		/** Ready: how many of Content's entities, from the front, are solid (they are built first): the cell's solid part stands once Cursor has passed them. */
 		int32 SolidPieces = 0;
@@ -644,6 +673,30 @@ private:
 	/** The fastest of the views, cm a second: what the budget follows. */
 	double FastestViewSpeed() const;
 	void Refresh();
+
+	// ---- Ground markers (MantleCellStreamerGround.cpp): log lines only, nothing they keep changes what is streamed ----
+	/** The collision streamer of a process that draws. */
+	bool MarksGround() const;
+	double GroundReachCm() const;
+	static bool SquareStands(const FCell& Cell);
+	void NoteGroundReach(const TArray<int32>& Candidates);
+	void CheckGround();
+	/** Cell is null for a square never asked for. bLeft: the reach moved off it before it stood. */
+	void LogGroundReady(int32 CellIndex, const FCell* Cell, const FMantleGroundWatch& Watch, bool bStands, bool bLeft) const;
+	/** A picture square's assets arrived. */
+	void NotePictureReady(int32 CellIndex, double WaitedSeconds);
+	TFunction<double()> BodyRadiusProvider;
+	/** The body radius the near squares use: read once a Refresh, the provider looking the player up each time. */
+	double NearBodyRadiusCm = 0.0;
+	/** What SendNearCells sent last. A cell let go leaves them, so asking for it again is told again. */
+	TArray<int32> SentNearFront;
+	TArray<int32> SentNearNext;
+	TMap<int32, FMantleGroundWatch> Ground;
+	int64 PicturesReady = 0;
+	int64 PicturesLate = 0;
+	double PictureWaitSeconds = 0.0;
+	double LongestPictureWaitSeconds = 0.0;
+
 	void TakeFinishedCells();
 	/** Cells waiting for their assets: those whose assets are in (or failed, or took too long) go on to the builder. */
 	void TakeAssetCells();
@@ -651,6 +704,11 @@ private:
 	void LeaveOutMissing(int32 CellIndex, FCell& Cell, const TArray<FString>& Missing);
 	/** Gives the cell's assets back. */
 	void ReleaseAssets(int32 CellIndex);
+	FMantleCellStreamPlan::ENearPart NearPartOf(int32 CellIndex) const;
+	/** Ahead of the car or around it: wanted outside its draw distance too, and never let go. */
+	bool IsHeldNear(int32 CellIndex) const;
+	/** Tells the cell assets which squares' models go first, when that differs from what they were told. */
+	void SendNearCells();
 	void RunWork(double BudgetSeconds);
 	bool RemoveSome(double Deadline);
 	bool BuildOne();
@@ -710,6 +768,8 @@ private:
 	/** Notes progress for the holds and the asset waits: this streamer's own work every tick, the place's downloads (CellAssets->GetProgressMark) every ProgressSampleSeconds while something waits on them. */
 	void SampleProgress(double DeltaSeconds);
 	void CheckHold();
+	/** Why a hold is not moving, in the log: the pending cells and the files they wait for. */
+	void LogStall(double QuietSeconds) const;
 	void SetHolding(bool bNow, const TCHAR* Reason);
 
 	const FMantleCellInfo& InfoOf(int32 CellIndex) const { return Loader->GetIndex().Cells[CellIndex]; }
@@ -796,10 +856,39 @@ private:
 	bool bKeepAllSettled = false;
 
 	bool bHolding = false;
+	/** How far round the spot the join waits for this cell. The one place the join's list is chosen (stand-ins for far squares would be added to it here). */
+	double JoinReachFor(const FMantleCellInfo& Info) const;
+
+	/** Whether the join waits for this cell, seen from the view. */
+	bool IsJoinCell(const FMantleCellInfo& Info) const;
+
+	/** While the join holds: whether the squares past its radius may be asked for yet (every one of its own is asked for and nothing of them waits to start). */
+	bool MayAskPastJoin(const TArray<int32>& Candidates) const;
+
+	/** Whether the join still waits to learn where the player arrives (FMantleCellStreamSettings::JoinSpotKnown); the hold does not give up meanwhile. Every tick. */
+	void UpdateJoinSpotWait();
+
+	/** The character arrived far from the guess after the wait ran out: what the guess asked for and the join does not need is given back. */
+	void DropStrayJoinCells();
+
+	/** A square asked for "later" that is now one of the join's own, or ground near the player, comes forward. */
+	void HastenNeededLater();
+
+	/** The squares past the join's radius, for the log line when the join ends: asked for, given up before they were read, and brought forward. */
+	int32 LaterAsked = 0;
+	int32 LaterDropped = 0;
+	int32 LaterHastened = 0;
+
 	/** The join has not gone on yet (see NoteJoinDone): holds wait for JoinHoldRadiusCm. */
 	bool bJoinPending = true;
 	/** A hold gave up (nothing arriving) while the join was pending: NeedsJoinHold does not ask for another. */
 	bool bJoinHoldGaveUp = false;
+	bool bWaitingForJoinSpot = false;
+	bool bJoinSpotWaitOver = false;
+	bool bDropStrayJoinCells = false;
+	/** The squares past the join's radius have been started (MayAskPastJoin said so once): they are not given up if a file of the join's turns up after. */
+	bool bPastJoinOpen = false;
+	double JoinSpotWaitStartSeconds = 0.0;
 	/** The own-ground hold timed out with its cells still not standing: no new one starts until they do (a cell stuck on its assets must not freeze the player again every minute). */
 	bool bOwnGroundGaveUp = false;
 	/** The solid instances already counted into a frame's work (MANTLE_FRAME_SLOW). */
@@ -810,6 +899,8 @@ private:
 	int64 LastOwnProgressMark = -1;
 	int64 LastAssetProgressMark = 0;
 	bool bAssetProgressMarkKnown = false;
+	/** This quiet spell of a hold has been logged (LogStall). */
+	bool bStallLogged = false;
 	double SecondsSinceAssetSample = 0.0;
 	/** Cells handed to QueueRemoval since the start (GetTakeDownSerial). */
 	uint64 TakeDownSerial = 0;

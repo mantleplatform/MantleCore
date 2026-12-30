@@ -1,6 +1,8 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleCellStreamPlan.h"
 
+#include "MantleCollisionGate.h"
+
 void FMantleCellStreamPlan::PathOf(const FMantleCellView& View, const FMantleCellStreamSettings& Settings, FPath& OutPath)
 {
 	OutPath.Reset();
@@ -77,8 +79,53 @@ FMantleCellStreamPlan::FRank FMantleCellStreamPlan::RankOf(const FMantleCellInfo
 	return Rank;
 }
 
+double FMantleCellStreamPlan::NearRadiusCm(const FMantleCellView& View, const double BodyRadiusCm)
+{
+	return FMantleCollisionGate::RadiusCm(BodyRadiusCm, View.Velocity.Size()) + NearExtraCm;
+}
+
+double FMantleCellStreamPlan::NearTurnCm(const FMantleCellView& View, const double BodyRadiusCm)
+{
+	return FMath::Clamp(NearRadiusCm(View, BodyRadiusCm) + TurnSeconds * View.Velocity.Size(), MinTurnCm, MaxTurnCm);
+}
+
+FMantleCellStreamPlan::ENearPart FMantleCellStreamPlan::NearPartOf(const FMantleCellInfo& Cell, const FMantleCellView& View, const double BodyRadiusCm,
+	const FMantleCellStreamSettings& Settings)
+{
+	const double Speed = View.Velocity.Size();
+	const FBox Grown = Cell.Bounds.ExpandBy(NearRadiusCm(View, BodyRadiusCm));
+	// The line itself, not the four path points (133 m apart at 100 m/s), and at any speed.
+	const auto LineTouches = [&Grown, &View, Speed, &Settings](const double Seconds)
+	{
+		if (Grown.IsInsideOrOn(View.Location))
+		{
+			return true;
+		}
+		const double Length = FMath::Min(Speed * Seconds, Settings.MaxLookAheadCm);
+		if (Length <= UE_DOUBLE_KINDA_SMALL_NUMBER || Speed <= UE_DOUBLE_SMALL_NUMBER)
+		{
+			return false;
+		}
+		const FVector End = View.Location + View.Velocity / Speed * Length;
+		return FMath::LineBoxIntersection(Grown, View.Location, End, End - View.Location);
+	};
+	if (LineTouches(Settings.LookAheadSeconds))
+	{
+		return ENearPart::Front;
+	}
+	if (DistanceToCell(Cell, View.Location) <= NearTurnCm(View, BodyRadiusCm))
+	{
+		return ENearPart::Ball;
+	}
+	return LineTouches(SoonSeconds) ? ENearPart::Soon : ENearPart::None;
+}
+
 bool FMantleCellStreamPlan::BuildsBefore(const FRank& A, const FRank& B)
 {
+	if (A.Near != B.Near)
+	{
+		return A.Near < B.Near;
+	}
 	if (A.Key != B.Key)
 	{
 		return A.Key < B.Key;

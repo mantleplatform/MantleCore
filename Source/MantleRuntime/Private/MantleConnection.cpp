@@ -55,12 +55,14 @@ const TCHAR* FMantleConnection::DefaultBaseUrl = MANTLE_HOSTED_API_URL;
 #undef MANTLE_HOSTED_API_URL
 
 const TCHAR* FMantleConnection::DisplayNameHeader = TEXT("X-Mantle-Display-Name");
+const TCHAR* FMantleConnection::CanAskHeader = TEXT("X-Mantle-Can-Ask");
 
 namespace
 {
 	FCriticalSection AuthTokenMutex;
 	FString RuntimeAuthToken;
 	FString RuntimeDisplayName;
+	bool bRuntimeAsks = false;
 
 	/** Trailing slashes make "/places" become "//places", which some routers treat as a different path. */
 	FString Tidy(const FString& Url)
@@ -180,6 +182,18 @@ void FMantleConnection::ClearRuntimeAuthToken()
 {
 	FScopeLock Lock(&AuthTokenMutex);
 	RuntimeAuthToken.Reset();
+}
+
+void FMantleConnection::SetAsksBeforeNewAccount(const bool bAsks)
+{
+	FScopeLock Lock(&AuthTokenMutex);
+	bRuntimeAsks = bAsks;
+}
+
+bool FMantleConnection::AsksBeforeNewAccount(const FString& Token)
+{
+	FScopeLock Lock(&AuthTokenMutex);
+	return bRuntimeAsks && !Token.IsEmpty() && Token == RuntimeAuthToken;
 }
 
 void FMantleConnection::SetRuntimeDisplayName(const FString& DisplayName)

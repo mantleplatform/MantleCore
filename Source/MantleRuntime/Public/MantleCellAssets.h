@@ -34,10 +34,31 @@ public:
 		return Pending.IsEmpty();
 	}
 
+	/** As Acquire, but behind everything else in the download: a square past the join's radius, asked for while the loading screen is still up. */
+	virtual void AcquireLater(int32 CellIndex, const TArray<FMantleEntity>& Entities) { Acquire(CellIndex, Entities); }
+
+	/** A cell asked for with AcquireLater comes forward to where Acquire would have put it: the join has gone on. */
+	virtual void Hasten(int32 CellIndex) {}
+
+	/** Whether a file that is not behind everything else (AcquireLater, far sets) is still to come (FMantlePlaceAssets::HasFilesStillComing). */
+	virtual bool HasFilesStillComing() const { return false; }
+
+	/** A hold that has stopped moving: says in the log what the waiting cells' assets are doing. Nothing where nothing counts them (tests). */
+	virtual void LogStall(TConstArrayView<int32> CellIndexes, TConstArrayView<FString> CellNames, int32 MaxLines) {}
+
+	/** Assets ever started for cells (the slow tick's line says how many each taken cell added). Zero where nothing counts them (tests). */
+	virtual int64 GetAssetsAsked() const { return 0; }
+
 	/** The cell no longer needs them: an asset no other cell wants is let go. */
 	virtual void Release(int32 CellIndex) = 0;
 
-	/** How long the assets may spend building this tick (seconds): the streamer shares its budget with them. */
+	/** The cells whose models go first: what the player's gate can ask about next, then the ones around. Nothing by default. */
+	virtual void SetNearCells(TConstArrayView<int32> Front, TConstArrayView<int32> Next) {}
+
+	/** Ground markers: what the cell's assets are doing. */
+	virtual FMantleGroundAssets DescribeGround(int32 CellIndex) const { return FMantleGroundAssets(); }
+
+	/** How long the assets may spend building this tick (seconds): the streamer shares its budget with them. Negative: it stopped and no longer says. */
 	virtual void SetBuildSlice(double Seconds) { (void)Seconds; }
 
 	/** #189: where the view is, for how much texture detail the cells' materials get (FMantlePlaceAssets::SetTextureView). Every tick. */
@@ -72,6 +93,12 @@ public:
 
 	virtual void Acquire(int32 CellIndex, const TArray<FMantleEntity>& Entities) override { Set->AcquireEntityAssets(HolderOf(CellIndex), Entities); }
 
+	virtual void AcquireLater(int32 CellIndex, const TArray<FMantleEntity>& Entities) override { Set->AcquireEntityAssets(HolderOf(CellIndex), Entities, /*bLater*/ true); }
+
+	virtual void Hasten(int32 CellIndex) override { Set->HastenHolder(HolderOf(CellIndex)); }
+
+	virtual bool HasFilesStillComing() const override { return Set->HasFilesStillComing(); }
+
 	virtual void GetState(int32 CellIndex, TArray<FString>& OutPending, TArray<FString>& OutFailed) override
 	{
 		const FMantlePlaceAssets::FHolderAssets Assets = Set->GetHolderAssets(HolderOf(CellIndex));
@@ -81,9 +108,38 @@ public:
 
 	virtual bool IsSettled(int32 CellIndex) override { return Set->IsHolderSettled(HolderOf(CellIndex)); }
 
+	virtual void LogStall(TConstArrayView<int32> CellIndexes, TConstArrayView<FString> CellNames, int32 MaxLines) override
+	{
+		TArray<TPair<int64, FString>> Holders;
+		for (int32 At = 0; At < CellIndexes.Num() && At < CellNames.Num(); ++At)
+		{
+			Holders.Emplace(HolderOf(CellIndexes[At]), CellNames[At]);
+		}
+		Set->LogStall(Holders, MaxLines);
+	}
+
+	virtual int64 GetAssetsAsked() const override { return Set->GetAssetsAsked(); }
+
 	virtual void Release(int32 CellIndex) override { Set->ReleaseEntityAssets(HolderOf(CellIndex)); }
 
-	virtual void SetBuildSlice(double Seconds) override { Set->SetStreamBuildSlice(Seconds); }
+	virtual void SetNearCells(TConstArrayView<int32> Front, TConstArrayView<int32> Next) override
+	{
+		TArray<int64> FrontHolders;
+		TArray<int64> NextHolders;
+		for (const int32 CellIndex : Front)
+		{
+			FrontHolders.Add(HolderOf(CellIndex));
+		}
+		for (const int32 CellIndex : Next)
+		{
+			NextHolders.Add(HolderOf(CellIndex));
+		}
+		Set->SetNearHolders(FrontHolders, NextHolders);
+	}
+
+	virtual void SetBuildSlice(double Seconds) override { Set->SetStreamBuildSlice(Slot, Seconds); }
+
+	virtual FMantleGroundAssets DescribeGround(int32 CellIndex) const override { return Set->DescribeGround(HolderOf(CellIndex)); }
 
 	virtual void SetView(const FVector& Location) override { Set->SetTextureView(Location); }
 

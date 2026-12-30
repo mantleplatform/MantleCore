@@ -33,6 +33,9 @@ struct MANTLERUNTIME_API FMantleCellLoaderSettings
 	/** Store requests outstanding at once (the store itself caps concurrent downloads). */
 	int32 MaxOutstandingFetches = 16;
 
+	/** Its files go in front of the store's download line (FMantleAssetStore::Raise): the joined player's own ground. */
+	bool bRaiseFiles = false;
+
 	/** Cell files read (unpacked and parsed) on background tasks at once. A cell file is at most 8 MiB of JSON, so each can briefly hold a few hundred MB. */
 	int32 MaxConcurrentDecodes = 2;
 

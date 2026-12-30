@@ -232,6 +232,41 @@ namespace MantleEnvironmentDefaults
 	inline constexpr double SkyLightFillScaleDistanceField[] = { 2.0, 1.5, 1.0 };
 	inline constexpr double SkyLightFillScaleUnshaded[] = { 1.5, 1.0, 0.5 };
 
+	/**
+	 * The same table for the flat sky (FMantleEnvironment::DrawsFlatSky), read through
+	 * FMantleWeatherLook::SkyLightFillFor. Nothing shades the sky light there either, but nothing lifts the shade for them as the
+	 * PC's bounce light and local exposure do, so by day it is raised, not halved. The night is Unshaded's. The day's value, the ground
+	 * glow below and the camera's day value (FlatExposureStops) were worked out together from one picture of it and one of the full sky's, of the
+	 * same spot with the sun 48.6 degrees up; to be judged by picture.
+	 */
+	inline constexpr double SkyLightFillScaleFlat[] = { 1.5, 1.35, 1.25 };
+
+	/** The share of the sun's light an average sunlit ground gives back, which lights the flat sky's shade from below. */
+	constexpr double FlatGroundReflectance = 0.2;
+
+	/**
+	 * The flat sky: what the sunlit ground adds to the sky light's lower half (nits, each color), for the light the PC bounces off
+	 * the ground: the sun's (SunLux) on level ground, given back evenly. None once the sun has set, and none under a roof
+	 * (RoofShare 1), whose ground is not sunlit. Always none on the PC.
+	 */
+	inline float FlatGroundGlowFor(bool bFlatSky, float SunLux, double SunElevationDegrees, float RoofShare)
+	{
+		if (!bFlatSky || SunElevationDegrees <= 0.0)
+		{
+			return 0.0f;
+		}
+		return static_cast<float>(FlatGroundReflectance * FMath::Max(SunLux, 0.0f) * FMath::Sin(FMath::DegreesToRadians(SunElevationDegrees)) / UE_DOUBLE_PI)
+			* (1.0f - FMath::Clamp(RoofShare, 0.0f, 1.0f));
+	}
+
+	/**
+	 * The flat sky's sun: how much further each of its shadow layers reaches than the one before (the engine's 3 elsewhere). The
+	 * sun's shadows reach 400 m; in the two layers it starts with, the near one covers 36 m instead of 100, so its
+	 * dots are about a third as wide. That and the project's shadow offsets for it, which are counted in dots, keep
+	 * the sun out of a closed room with 20 cm walls: at 50 m a thin bright line was left where they join.
+	 */
+	constexpr float FlatSunShadowLayerRatio = 10.0f;
+
 	/** The default sun's intensity when a place has none of its own, in Mantle units (x LightUnitScale = 114,688 lux). */
 	constexpr float DefaultSunIntensity = 3.5f;
 
@@ -332,7 +367,7 @@ namespace MantleEnvironmentDefaults
 	constexpr double ClockJumpHours = 0.25;
 	constexpr double ClockJumpRelightSeconds = 1.0;
 
-	/** How fast the camera adapts, in stops a second: twice the engine's and the pack's 3 (into the dark) and 1 (into the light). */
+	/** How fast the camera adapts, in stops a second: twice the engine's and the pack's 3 (Up: into the light) and 1 (Down: into the dark). */
 	constexpr float ExposureSpeedUp = 6.0f;
 	constexpr float ExposureSpeedDown = 2.0f;
 
@@ -342,6 +377,135 @@ namespace MantleEnvironmentDefaults
 		const double Day = FMath::SmoothStep(ExposureFloorNightBelowDegrees, ExposureFloorDayAboveDegrees, SunElevationDegrees);
 		return FMath::Lerp(NightExposureFloor, DayExposureFloor, static_cast<float>(Day));
 	}
+
+	/**
+	 * The fixed camera (FMantleEnvironment::HasFixedCamera): how much it brightens the
+	 * picture, in stops (the picture is the scene's light x 2^stops), by the sun's elevation. It stands in for the auto
+	 * exposure above. Starting values, to be judged against the PC picture by picture:
+	 *   night   what the auto exposure gives held at NightExposureFloor, with its curve's -1.68 in the dark.
+	 *   6 up    2^1 / LightUnitScale: the fixed camera Mantle had before real-world light, on light LightUnitScale times stronger.
+	 *   day     0.7 stops less, which brings its sky and sunlit ground to the PC's (SkyLightFillScaleFlat).
+	 *   between that fixed camera's twilight lift (2.5 stops at the horizon, 3 at 4 degrees down) over PhysicalSkyScale there.
+	 */
+	inline constexpr double FlatExposureElevation[] = { -6.0, -4.0, -1.67, 0.0, 3.0, 6.0, 12.0 };
+	inline constexpr double FlatExposureStops[] = { 0.56, -2.3, -8.1, -10.6, -13.0, -14.0, -14.7 };
+
+	/**
+	 * The fixed camera is a tint on the whole picture (UMantleEnvironmentSubsystem::ApplyFlatExposureSettings). Unreal stores the
+	 * picture scaled by that tint, but by no less than this, whatever the tint (FViewInfo::UpdatePreExposure).
+	 */
+	constexpr float MinStoredTint = 1.0e-4f;
+
+	/** The volume is rewritten when the flat sky's camera has moved this far (stops): too little to see, as nothing eases it. */
+	constexpr float FlatExposureStep = 0.02f;
+
+	/** The flat sky's stops at a sun elevation, linear between the points and held past either end. */
+	inline float FlatExposureStopsFor(double SunElevationDegrees)
+	{
+		constexpr int32 Count = UE_ARRAY_COUNT(FlatExposureElevation);
+		static_assert(Count == UE_ARRAY_COUNT(FlatExposureStops), "one value a point");
+		if (SunElevationDegrees <= FlatExposureElevation[0]) { return static_cast<float>(FlatExposureStops[0]); }
+		for (int32 Index = 1; Index < Count; ++Index)
+		{
+			if (SunElevationDegrees <= FlatExposureElevation[Index])
+			{
+				const double A = FlatExposureElevation[Index - 1];
+				return static_cast<float>(FlatExposureStops[Index - 1] + (FlatExposureStops[Index] - FlatExposureStops[Index - 1])
+					* (SunElevationDegrees - A) / (FlatExposureElevation[Index] - A));
+			}
+		}
+		return static_cast<float>(FlatExposureStops[Count - 1]);
+	}
+
+	/**
+	 * How many stops the flat sky's camera opens under a roof: RoofShare (0 in the open, 1 in a closed room) of the way to the
+	 * night's. The sky light, which nothing shades on those renderers, comes down by the same stops, so the daylight in a room
+	 * looks as it did and its lamps come up. Nothing by night, when the camera is open already.
+	 */
+	inline float FlatRoofStopsFor(double SunElevationDegrees, float RoofShare)
+	{
+		return FMath::Max(static_cast<float>(FlatExposureStops[0]) - FlatExposureStopsFor(SunElevationDegrees), 0.0f)
+			* FMath::Clamp(RoofShare, 0.0f, 1.0f);
+	}
+
+	/**
+	 * Where the flat sky's camera meters the picture: how many stops the sky light comes down in a closed room by day. The
+	 * camera adapts to what is left, so this only sets how far a room is below the sunlit outdoors, as walls and a roof do on the PC.
+	 * A starting value, worked out and not measured: a wall lit through one open door on the PC comes to about 60 nits, against
+	 * about 700 from the sky light that passes through a roof there.
+	 */
+	constexpr float MeteredRoofStops = 3.5f;
+
+	/**
+	 * How many stops the sky light comes down under a roof on the flat sky: with the fixed camera, as far as that camera opens; with a
+	 * metering one, MeteredRoofStops, fading out at dusk as the fixed camera's do.
+	 */
+	inline float FlatSkyLightStopsFor(bool bFixedCamera, double SunElevationDegrees, float RoofShare)
+	{
+		return bFixedCamera ? FlatRoofStopsFor(SunElevationDegrees, RoofShare)
+			: FMath::Min(FlatRoofStopsFor(SunElevationDegrees, 1.0f), MeteredRoofStops) * FMath::Clamp(RoofShare, 0.0f, 1.0f);
+	}
+
+	/**
+	 * How far the flat sky's sky light goes from blue to neutral in a closed room, as a power of its lower half's color (SetGroundBounce).
+	 * The sky light passes through roofs there, so a room is lit by the blue sky alone; on the PC most of a room's daylight is the sun
+	 * bounced off the ground outside. Worked out from one picture of tan walls there: light with 2.2 times more blue than red comes to 1.2.
+	 */
+	constexpr float RoofSkyNeutral = 0.6f;
+
+	/** What the sky light on a wall is of its lower half's color, as a power: the upper half and the film curve make it less blue. The same picture. */
+	constexpr float RoofSkyWallColor = 0.84f;
+
+	/**
+	 * The color the flat sky's sky light is multiplied by under a roof by day, no brighter or darker over all (a channel can be over 1):
+	 * white in the open, and white again by night, fading as MeteredRoofStops does. GroundBounce is the color SetGroundBounce was given, so
+	 * a grey or a sunset sky, which has little blue to take out, is changed little.
+	 */
+	inline FLinearColor RoofSkyTintFor(const FLinearColor& GroundBounce, double SunElevationDegrees, float RoofShare)
+	{
+		const float Share = FlatSkyLightStopsFor(false, SunElevationDegrees, RoofShare) / MeteredRoofStops;
+		const float Smallest = FMath::Min3(GroundBounce.R, GroundBounce.G, GroundBounce.B);
+		if (Share <= 0.0f || Smallest <= 0.0f)
+		{
+			return FLinearColor::White;
+		}
+		auto Power = [&GroundBounce, Smallest](float Exponent)
+		{
+			return FLinearColor(FMath::Pow(GroundBounce.R / Smallest, Exponent), FMath::Pow(GroundBounce.G / Smallest, Exponent),
+				FMath::Pow(GroundBounce.B / Smallest, Exponent), 1.0f);
+		};
+		const FLinearColor Light = Power(RoofSkyWallColor);
+		FLinearColor Tint = Power(-RoofSkyNeutral * Share);
+		Tint *= Light.GetLuminance() / (Light * Tint).GetLuminance();
+		Tint.A = 1.0f;
+		return Tint;
+	}
+
+	/**
+	 * Seen from a room by day on the flat sky, the sunlit outdoors is about 6 stops over middle grey, where a picture is all white. Under a
+	 * roof everything over RoofHighlightKnee (stops over middle grey) keeps only this much of its contrast, so 6 stops show as 3.5 and a
+	 * doorway has some detail; the room, below the knee, stays as it is. The PC's local exposure does this there. Worked out, not measured.
+	 */
+	constexpr float RoofHighlightContrast = 0.5f;
+	constexpr float RoofHighlightKnee = 1.0f;
+
+	/** The contrast of what is over the knee now: 1 (untouched) in the open and by night, fading as MeteredRoofStops does. */
+	inline float RoofHighlightContrastFor(double SunElevationDegrees, float RoofShare)
+	{
+		return FMath::Lerp(1.0f, RoofHighlightContrast, FlatSkyLightStopsFor(false, SunElevationDegrees, RoofShare) / MeteredRoofStops);
+	}
+
+	/**
+	 * The fixed camera in full: an interior place has the night's, whatever the hour or the roof; outdoors the sun's and the roof's.
+	 * bMeters: a camera that only starts here and then meters (FMantleEnvironment::MetersFinishedPicture) opens no further under a
+	 * roof than the sky light comes down there.
+	 */
+	inline float FlatCameraStopsFor(bool bInterior, double SunElevationDegrees, float RoofShare, bool bMeters = false)
+	{
+		return bInterior ? static_cast<float>(FlatExposureStops[0])
+			: FlatExposureStopsFor(SunElevationDegrees) + FlatSkyLightStopsFor(!bMeters, SunElevationDegrees, RoofShare);
+	}
+
 	inline constexpr float PhysicalCurveEV[] = { -9.163f, -8.594f, -8.025f, -7.456f, -6.887f, -6.317f, -5.748f, -5.179f, -4.61f, -4.041f, -3.472f, -2.903f, -2.334f, -1.765f, -1.196f, -0.627f, -0.058f, 0.511f, 1.08f, 1.65f, 2.219f, 2.788f, 3.357f, 3.926f, 4.495f, 5.064f, 5.633f, 6.202f, 6.771f, 7.34f, 7.909f, 8.478f, 9.047f, 9.617f, 10.186f, 10.755f, 11.324f, 11.893f, 12.462f, 13.031f, 13.6f };
 	inline constexpr float PhysicalCurveBias[] = { -1.7288f, -1.7285f, -1.7275f, -1.7255f, -1.7226f, -1.7185f, -1.713f, -1.706f, -1.6974f, -1.687f, -1.6746f, -1.6601f, -1.6433f, -1.6241f, -1.6023f, -1.5777f, -1.5502f, -1.5197f, -1.4859f, -1.4488f, -1.4081f, -1.3638f, -1.3156f, -1.2634f, -1.207f, -1.1463f, -1.0811f, -1.0114f, -0.9368f, -0.8572f, -0.7726f, -0.6827f, -0.5874f, -0.4866f, -0.38f, -0.2675f, -0.1489f, -0.0242f, 0.1507f, 0.4806f, 1.0f };
 

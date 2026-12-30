@@ -24,6 +24,41 @@ struct MANTLERUNTIME_API FMantleCellAssetNeed
 	bool operator==(const FMantleCellAssetNeed& Other) const { return Id == Other.Id && bMaterial == Other.bMaterial && bCollision == Other.bCollision; }
 };
 
+/** Ground markers: when a model's build reached each step, on the platform clock (0: not yet), and how many files began unpacking while it waited its turn. */
+struct FMantleGroundTimes
+{
+	/** When the record was first wanted, and when its resolve answer put the file in the download line. */
+	double Asked = 0.0;
+	double Resolved = 0.0;
+	double Fetch = 0.0;
+	double Fetched = 0.0;
+	double Unpack = 0.0;
+	double Unpacked = 0.0;
+	double Built = 0.0;
+	double Solid = 0.0;
+	int32 Ahead = 0;
+	int32 AheadTextures = 0;
+	int32 AheadNear = 0;
+};
+
+/** Ground markers: one model of a square. */
+struct FMantleGroundModel
+{
+	FString Id;
+	/** Made solid by a collision part, after it was built as a picture. */
+	bool bPart = false;
+	FMantleGroundTimes Times;
+};
+
+/** Ground markers: what a square's assets are doing. Last is the model that became solid last, or one that is not solid yet. */
+struct FMantleGroundAssets
+{
+	int32 Missing = 0;
+	int32 Total = 0;
+	bool bHasLast = false;
+	FMantleGroundModel Last;
+};
+
 /**
  * Who uses which uploaded mesh and material (stage 2 of large places: assets follow the cells).
  *

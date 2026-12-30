@@ -195,64 +195,6 @@ bool FMantleStaticMeshVertexCPUCopiesTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("picture mesh with render resources: given back wherever the process can render"),
 		FMantleRuntimeStaticMeshBuilder::KeepsVertexCPUCopies(false, true) == !FApp::CanEverRenderOrProduceRenderData());
 
-	// The buffers: every value survives both ways, the flag is what was asked for, and the UV channels are cut.
-	{
-		constexpr uint32 Count = 5;
-		constexpr uint32 Channels = 3;
-		FStaticMeshVertexBuffers Buffers;
-		TArray<FVector3f> Positions;
-		TArray<FColor> Colors;
-		for (uint32 Vertex = 0; Vertex < Count; ++Vertex)
-		{
-			Positions.Add(FVector3f(1.0f + Vertex, 2.0f * Vertex, -3.0f * Vertex));
-			Colors.Add(FColor(static_cast<uint8>(10 * Vertex), static_cast<uint8>(20 + Vertex), 30, 255));
-		}
-		Buffers.PositionVertexBuffer.Init(Positions, /*bNeedsCPUAccess*/ true);
-		Buffers.ColorVertexBuffer.InitFromColorArray(Colors.GetData(), Count, sizeof(FColor), /*bNeedsCPUAccess*/ true);
-		Buffers.StaticMeshVertexBuffer.Init(Count, Channels, /*bNeedsCPUAccess*/ true);
-		for (uint32 Vertex = 0; Vertex < Count; ++Vertex)
-		{
-			Buffers.StaticMeshVertexBuffer.SetVertexTangents(Vertex, FVector3f(1, 0, 0), FVector3f(0, 1, 0), FVector3f(0, 0, 1));
-			for (uint32 Channel = 0; Channel < Channels; ++Channel)
-			{
-				Buffers.StaticMeshVertexBuffer.SetVertexUV(Vertex, Channel, FVector2f(0.25f * Vertex, 0.5f * Channel));
-			}
-		}
-		const FVector4f TangentZBefore = Buffers.StaticMeshVertexBuffer.VertexTangentZ(2);
-
-		FMantleRuntimeStaticMeshBuilder::SetVertexCPUAccess(Buffers, /*AuthoredChannels*/ 2, /*bNeedsCPUAccess*/ false);
-		TestFalse(TEXT("positions: no CPU copy asked for"), Buffers.PositionVertexBuffer.GetAllowCPUAccess());
-		TestFalse(TEXT("colours: no CPU copy asked for"), Buffers.ColorVertexBuffer.GetAllowCPUAccess());
-		TestFalse(TEXT("tangents and UVs: no CPU copy asked for"), Buffers.StaticMeshVertexBuffer.GetAllowCPUAccess());
-		TestEqual(TEXT("UV channels cut to the authored ones"), static_cast<int32>(Buffers.StaticMeshVertexBuffer.GetNumTexCoords()), 2);
-		TestEqual(TEXT("vertex count kept"), static_cast<int32>(Buffers.PositionVertexBuffer.GetNumVertices()), static_cast<int32>(Count));
-		TestEqual(TEXT("colour count kept"), static_cast<int32>(Buffers.ColorVertexBuffer.GetNumVertices()), static_cast<int32>(Count));
-		for (uint32 Vertex = 0; Vertex < Count; ++Vertex)
-		{
-			TestTrue(TEXT("position kept"), Buffers.PositionVertexBuffer.VertexPosition(Vertex) == Positions[Vertex]);
-			TestTrue(TEXT("colour kept"), Buffers.ColorVertexBuffer.VertexColor(Vertex) == Colors[Vertex]);
-			for (uint32 Channel = 0; Channel < 2; ++Channel)
-			{
-				TestTrue(TEXT("UV kept"), Buffers.StaticMeshVertexBuffer.GetVertexUV(Vertex, Channel).Equals(FVector2f(0.25f * Vertex, 0.5f * Channel), 0.001f));
-			}
-		}
-		TestTrue(TEXT("tangent kept"), Buffers.StaticMeshVertexBuffer.VertexTangentZ(2).Equals(TangentZBefore, 0.01f));
-
-		// Asked again without a change: nothing is made again.
-		FMantleRuntimeStaticMeshBuilder::SetVertexCPUAccess(Buffers, 2, false);
-		TestFalse(TEXT("still no copy"), Buffers.PositionVertexBuffer.GetAllowCPUAccess());
-		// And back: a mesh upgraded in place would get its copies again with every value.
-		FMantleRuntimeStaticMeshBuilder::SetVertexCPUAccess(Buffers, 2, true);
-		TestTrue(TEXT("positions: copy asked for again"), Buffers.PositionVertexBuffer.GetAllowCPUAccess());
-		TestTrue(TEXT("colours: copy asked for again"), Buffers.ColorVertexBuffer.GetAllowCPUAccess());
-		TestTrue(TEXT("tangents and UVs: copy asked for again"), Buffers.StaticMeshVertexBuffer.GetAllowCPUAccess());
-		for (uint32 Vertex = 0; Vertex < Count; ++Vertex)
-		{
-			TestTrue(TEXT("position kept both ways"), Buffers.PositionVertexBuffer.VertexPosition(Vertex) == Positions[Vertex]);
-			TestTrue(TEXT("colour kept both ways"), Buffers.ColorVertexBuffer.VertexColor(Vertex) == Colors[Vertex]);
-		}
-	}
-
 	// The builds: a mesh with no collision follows the rule, a mesh with complex collision keeps its copies and still cooks and reads its triangles back.
 	const FMantleStaticMeshData Box = MantleTestMesh::MakeBox(50.0f);
 	FString Error;

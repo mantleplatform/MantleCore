@@ -163,20 +163,30 @@ bool FMantleStreamBudgetReadMemoryDecidesTest::RunTest(const FString& Parameters
 	Use.VideoUsedBytes = 11000 * MB;
 	Use.VideoBudgetBytes = 15000 * MB;
 	TestTrue(TEXT("card read"), FMantleStreamBudget::IsCardRead(Use));
-	TestTrue(TEXT("read memory and card: the Nanite pages are the highest count, against the asset set's own ceiling (0.65)"),
-		FMath::IsNearlyEqual(FMantleStreamBudget::CountPressure(Limits, Use), 23856.0 / static_cast<double>(FMantleNaniteRootPages::BudgetPages), 1.0e-9));
+	TestTrue(TEXT("read memory and card: the Nanite pages are the highest count, against the engine's ceiling (0.49)"),
+		FMath::IsNearlyEqual(FMantleStreamBudget::CountPressure(Limits, Use), 23856.0 / static_cast<double>(FMantleNaniteRootPages::EngineCeilingPages), 1.0e-9));
 
 	// The test join on High (2026-11-22): 24,134 pages against High's 24,075 took the ladder to 0 while the card was at 0.53. With the card read they press only against
-	// the ceiling where a mesh would draw plain; unread, the per-setting limit still stands.
+	// the engine's ceiling; unread, the per-setting limit still stands.
 	FMantleBudgetLimits High = FMantleStreamBudget::LimitsFor(2, 16050.0 / 16384.0);
 	High.ProcessMemoryBytes = 24384 * MB;
 	FMantleBudgetUse HighUse = Use;
 	HighUse.NaniteRootPages = 24134;
 	TestEqual(TEXT("High's Nanite limit on his card: 24,075"), High.NaniteRootPages, static_cast<int64>(24075));
-	TestTrue(TEXT("card read: 24,134 pages are 0.65 of the ceiling"), FMath::IsNearlyEqual(FMantleStreamBudget::CountPressure(High, HighUse), 24134.0 / static_cast<double>(FMantleNaniteRootPages::BudgetPages), 1.0e-9));
+	TestTrue(TEXT("card read: 24,134 pages are 0.49 of the ceiling"), FMath::IsNearlyEqual(FMantleStreamBudget::CountPressure(High, HighUse), 24134.0 / static_cast<double>(FMantleNaniteRootPages::EngineCeilingPages), 1.0e-9));
 	HighUse.VideoUsedBytes = 0;
 	HighUse.Instances = 0;
 	TestTrue(TEXT("card unread: High's own limit presses (1.0025)"), FMantleStreamBudget::CountPressure(High, HighUse) > 1.0);
+
+	// RP City (2026-12-26): the asset set's budget is full there, and meshes built again from ones still in memory took the count over it (37,706). Neither may shorten the
+	// view, and a full budget must read under 0.8, or a view once cut never rises again.
+	FMantleBudgetUse CityUse = Use;
+	CityUse.NaniteRootPages = 37706;
+	TestTrue(TEXT("37,706 pages, over the asset set's budget, do not press"), FMantleStreamBudget::CountPressure(Limits, CityUse) < 1.0);
+	CityUse.NaniteRootPages = FMantleNaniteRootPages::BudgetPages;
+	TestTrue(TEXT("a full budget leaves room for the ladder to rise"), FMantleStreamBudget::CountPressure(Limits, CityUse) < FMantleBudgetTuning().RaiseBelow);
+	CityUse.NaniteRootPages = FMantleNaniteRootPages::EngineCeilingPages + 1;
+	TestTrue(TEXT("past the engine's ceiling they press"), FMantleStreamBudget::CountPressure(Limits, CityUse) > 1.0);
 
 	// Memory over its limit still lowers the ladder, through MemoryPressure.
 	Use.ProcessMemoryBytes = 26000 * MB;

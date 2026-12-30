@@ -221,6 +221,12 @@ struct MANTLERUNTIME_API FMantleAssetStoreSettings
 	/** Pump from the core ticker every frame. Tests turn it off and pump by hand. */
 	bool bAutoPump = true;
 
+	/** Tests only: called on a worker just before a verified download is renamed into place, so a test can hold the rename there. */
+	TFunction<void(const FMantleContentHash&)> BeforeRenameForTests;
+
+	/** Tests only: called on a worker after eviction has dropped a file's entry, before it deletes the file. */
+	TFunction<void(const FMantleContentHash&)> BeforeEvictForTests;
+
 	static FMantleAssetStoreSettings FromConfig();
 };
 
@@ -271,6 +277,12 @@ public:
 	 * instead of a second request.
 	 */
 	uint64 Request(const FMantleStoredAssetRef& Ref, EMantleAssetLoad Load, FMantleAssetDone OnDone);
+
+	/**
+	 * Puts a file that is waiting to download in front of the ordinary ones, after those already put in front. It stays in front through its retries. Nothing
+	 * happens for a hash nobody asked for, and a download already running carries on.
+	 */
+	void Raise(const FMantleContentHash& Hash);
 
 	/** Stops OnDone from firing. A download nobody waits on any more still finishes if it has
 	    started (the bytes are likely wanted again); a queued one is dropped. */
@@ -374,6 +386,8 @@ private:
 		int64 ExpectedBytes = 0;
 		TArray<FWaiter> Waiters;
 		EJobState State = EJobState::Resolving;
+		/** Raise: it waits in front of the ordinary downloads. */
+		bool bFront = false;
 		int32 Attempts = 0;
 		int32 UrlIndex = 0;
 		int32 LastStatus = 0;
@@ -401,6 +415,8 @@ private:
 	void Scan();
 	void Resolve(TSharedRef<FJob> Job);
 	void EnqueueDownload(const TSharedRef<FJob>& Job);
+	/** Lock held: into the download line, at the end, or for a front job after the last front one. */
+	void QueueLocked(const TSharedRef<FJob>& Job);
 	void Finalize(const TSharedRef<FJob>& Job, const TSharedRef<FMantleAssetSink>& Sink,
 		const FMantleAssetFetchResult& Result);
 	void Deliver(const TSharedRef<FJob>& Job, bool bFromCache, int64 Size,
@@ -431,8 +447,17 @@ private:
 	const FMantleAssetStoreSettings Settings;
 	const TSharedRef<IMantleAssetFetcher> Fetcher;
 
-	/** Guards everything below it. File renames and deletes of stored files also happen under
-	    it, one file at a time, so a delete can never race a rename of the same hash. */
+	/** Puts From in place under To, replacing what is there. FileLock held, Lock not. */
+	bool RenameIntoPlace(const FMantleContentHash& Hash, const FString& To, const FString& From);
+
+	/**
+	 * The names of files in the store: every rename and delete of a stored file, and every new index entry, happens under it, so a
+	 * delete can never race a rename of the same hash. Workers only: a rename can take over a second on Windows, so the game
+	 * thread never takes it. Always taken before Lock, never while Lock is held.
+	 */
+	FCriticalSection FileLock;
+
+	/** Guards everything below it. Never held across a disk call: the game thread takes it every frame. */
 	mutable FCriticalSection Lock;
 	TMap<FMantleContentHash, FEntry> Index;
 	TMap<FMantleContentHash, TSharedRef<FJob>> Jobs;

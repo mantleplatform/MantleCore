@@ -223,9 +223,11 @@ double FMantleStreamBudget::CountPressure(const FMantleBudgetLimits& Limits, con
 		TakeWorst(Worst, Limits.SolidThings, Use.SolidThings);
 		TakeWorst(Worst, Limits.FarInstances, Use.FarInstances);
 	}
-	// The Nanite pages' per-setting limit stands in for the card too (32 KB each); once the card is read they press only against the asset set's own ceiling, past which a mesh
-	// would draw plain. The test join on High (2026-11-22): 24,134 pages against 24,075 took the ladder to 0 with the card at 0.53.
-	const int64 NaniteLimit = IsCardRead(Use) && IsLimited(Limits.NaniteRootPages) ? FMath::Max(Limits.NaniteRootPages, FMantleNaniteRootPages::BudgetPages) : Limits.NaniteRootPages;
+	// The Nanite pages' per-setting limit stands in for the card too (32 KB each); once the card is read they press only against the engine's own ceiling for them. The test
+	// join on High (2026-11-22): 24,134 pages against 24,075 took the ladder to 0 with the card at 0.53. Not against the asset set's budget: a big place fills that and stays there
+	// (a new mesh past it draws plain), and meshes built again from ones still in memory are counted over it. RP City (2026-12-26): 37,706 pages against 36,864 took the whole
+	// view to 0.50, and a full budget reads 1.0, so it never rose again.
+	const int64 NaniteLimit = IsCardRead(Use) && IsLimited(Limits.NaniteRootPages) ? FMath::Max(Limits.NaniteRootPages, FMantleNaniteRootPages::EngineCeilingPages) : Limits.NaniteRootPages;
 	TakeWorst(Worst, NaniteLimit, Use.NaniteRootPages);
 	// The textures' bytes act like a count: a build erased takes its share out at once, so it can lower the ladder at every look.
 	TakeWorst(Worst, Limits.TextureBytes, Use.TextureBytes);

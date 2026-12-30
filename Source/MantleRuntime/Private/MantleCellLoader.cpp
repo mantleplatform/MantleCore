@@ -457,6 +457,10 @@ void FMantleCellLoader::StartFetches()
 			{
 				Queue->Push([FileIndex, Serial, Fetched](FMantleCellLoader& Self) { Self.OnFetched(FileIndex, Serial, Fetched); });
 			}));
+		if (Settings.bRaiseFiles)
+		{
+			Store->Raise(File.Ref.Hash);
+		}
 	}
 }
 

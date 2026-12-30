@@ -2,7 +2,6 @@
 #include "MantlePlaceAssets.h"
 #include "MantleFrameMarks.h"
 
-#include "Algo/StableSort.h"
 #include "MantleMemoryTags.h"
 
 #include "Async/TaskGraphInterfaces.h"
@@ -91,6 +90,11 @@ FMantlePlaceAssetSettings FMantlePlaceAssetSettings::ForThisProcess()
 	Settings.bRenderAssets = !IsRunningDedicatedServer();
 	// Nanite files are for a process that draws and whose graphics run Nanite; any other never downloads one.
 	Settings.bLoadNanite = Settings.bRenderAssets && FMantleNaniteSideFile::CanRunNanite();
+	// A dedicated server keeps 4: several can share one machine, and nothing measured says one needs more.
+	if (!Settings.bRenderAssets)
+	{
+		Settings.MaxConcurrentDecodes = 4;
+	}
 	if (GConfig)
 	{
 		const TCHAR* Section = TEXT("Mantle.PlaceAssets");
@@ -100,6 +104,7 @@ FMantlePlaceAssetSettings FMantlePlaceAssetSettings::ForThisProcess()
 		if (GConfig->GetInt(Section, TEXT("MaxConcurrentResolves"), Int, GGameIni) && Int > 0) { Settings.MaxConcurrentResolves = Int; }
 		if (GConfig->GetInt(Section, TEXT("MaxOutstandingFetches"), Int, GGameIni) && Int > 0) { Settings.MaxOutstandingFetches = Int; }
 		if (GConfig->GetInt(Section, TEXT("MaxConcurrentDecodes"), Int, GGameIni) && Int > 0) { Settings.MaxConcurrentDecodes = Int; }
+		if (GConfig->GetInt(Section, TEXT("MaxConcurrentPartDecodes"), Int, GGameIni) && Int > 0) { Settings.MaxConcurrentPartDecodes = Int; }
 		if (GConfig->GetInt(Section, TEXT("MaxPendingBuildMB"), Int, GGameIni) && Int > 0) { Settings.MaxPendingBuildBytes = static_cast<int64>(Int) * 1024 * 1024; }
 		if (GConfig->GetInt(Section, TEXT("MaxTextureGpuMB"), Int, GGameIni) && Int > 0) { Settings.MaxTextureGpuBytes = static_cast<int64>(Int) * 1024 * 1024; }
 		if (GConfig->GetDouble(Section, TEXT("BuildSliceMs"), Double, GGameIni) && Double > 0.0) { Settings.BuildSliceMs = Double; }
@@ -325,6 +330,8 @@ const TCHAR* FMantlePlaceAssets::KindName(const EAssetKind Kind)
 	case EAssetKind::Lumen: return TEXT("lumen");
 	// A static mesh's Nanite file (MNZ2 holding MND1), stored as the plugin baked it.
 	case EAssetKind::Nanite: return TEXT("nanite");
+	// A mesh's collision part. Not "mesh ...": log readers count "built mesh" lines.
+	case EAssetKind::MeshCollision: return TEXT("collision");
 	// A VoxelWorld's blocks (MBW1); its tiles are uploaded textures, held to the API's "texture" like a weightmap.
 	case EAssetKind::VoxelWorld: return TEXT("voxelworld");
 	case EAssetKind::VoxelTile: return TEXT("voxeltile");
@@ -910,6 +917,7 @@ FMantlePlaceAssets::FRecord& FMantlePlaceAssets::EnsureRecord(const FString& Id,
 	Record.Kind = Kind;
 	Record.Role = Role;
 	Record.Tier = CreatingTier;
+	Record.AskedAt = FPlatformTime::Seconds();
 	// Made after the root's own assets settled: for a cell, or for what a cell's asset names (a material's texture, a mesh's side files).
 	Record.bStreamed = bStreaming && bCompleted;
 	return Record;
@@ -917,6 +925,18 @@ FMantlePlaceAssets::FRecord& FMantlePlaceAssets::EnsureRecord(const FString& Id,
 
 void FMantlePlaceAssets::FailRecord(FRecord& Record, const FString& Error)
 {
+	if (Record.bSolidPass)
+	{
+		// The collision part could not be had: the picture stays as it is, and only the solid need is told.
+		Record.bSolidPass = false;
+		Record.bResolving = false;
+		Record.bResolved = true;
+		Record.bSolidFailed = true;
+		Record.bWantSolid = false;
+		Record.SolidBuild.Reset();
+		UE_LOG(LogMantle, Error, TEXT("MANTLE_PLACE_ASSETS FAIL mesh %s: %s"), *Record.Id, *Error);
+		return;
+	}
 	Record.bFailed = true;
 	Record.bResolving = false;
 	Record.Error = Error;
@@ -964,11 +984,10 @@ const TCHAR* FMantlePlaceAssets::PumpStepName(const EPumpStep Step)
 	case EPumpStep::Completions: return TEXT("completions");
 	case EPumpStep::Queued: return TEXT("queued-parts");
 	case EPumpStep::Drops: return TEXT("drops");
-	case EPumpStep::RebuildStarts: return TEXT("rebuild-starts");
-	case EPumpStep::RebuildFinishes: return TEXT("rebuild-finishes");
+	case EPumpStep::SolidStarts: return TEXT("solid-starts");
+	case EPumpStep::SolidAttaches: return TEXT("solid-attaches");
 	case EPumpStep::TextureDetail: return TEXT("texture-detail");
 	case EPumpStep::Resolves: return TEXT("resolves");
-	case EPumpStep::FetchSort: return TEXT("fetch-sort");
 	case EPumpStep::Fetches: return TEXT("fetches");
 	case EPumpStep::Decodes: return TEXT("decodes");
 	case EPumpStep::Materials: return TEXT("materials");
@@ -1069,6 +1088,8 @@ void FMantlePlaceAssets::Pump()
 			NotePumpItem(EPumpStep::Queued, FPlatformTime::Seconds() - ItemStart, TEXT("material"), Material.Key);
 		}
 	}
+	// Before any part starts below: squares told since the last pump are marked first.
+	WalkNear();
 	Lap(EPumpStep::Queued);
 	// Times its own three parts (drops, rebuild starts, rebuild finishes).
 	ProcessStreamedRecords();
@@ -1112,8 +1133,8 @@ void FMantlePlaceAssets::Pump()
 		Frame.PumpSeconds += Took;
 		Frame.ModelBuilds += Items(EPumpStep::Builds);
 		Frame.RecordDrops += Items(EPumpStep::Drops);
-		Frame.RebuildStarts += Items(EPumpStep::RebuildStarts);
-		Frame.RebuildFinishes += Items(EPumpStep::RebuildFinishes);
+		Frame.SolidStarts += Items(EPumpStep::SolidStarts);
+		Frame.SolidAttaches += Items(EPumpStep::SolidAttaches);
 		Frame.Fetches += Items(EPumpStep::Fetches);
 		Frame.Decodes += Items(EPumpStep::Decodes);
 		Frame.Answers += Items(EPumpStep::Completions);
@@ -1335,7 +1356,7 @@ void FMantlePlaceAssets::LogProgress()
 	UE_LOG(LogMantle, Log, TEXT("MANTLE_PLACE_ASSETS progress %d of %d assets ready (%d failed), %.1f of %.1f MB; downloads active %d, queued %d; waiting for the game thread %.1f of %.1f MB, %d not started, %d started over it"),
 		Progress.ReadyCount, Progress.TotalCount, Progress.FailedCount,
 		MantlePlaceAssetsPrivate::Megabytes(Progress.DoneBytes), MantlePlaceAssetsPrivate::Megabytes(Progress.TotalBytes), ActiveDownloads, QueuedDownloads,
-		MantlePlaceAssetsPrivate::Megabytes(PendingBuildBytes), MantlePlaceAssetsPrivate::Megabytes(Settings.MaxPendingBuildBytes), FetchQueue.Num(), FetchesOverBudget);
+		MantlePlaceAssetsPrivate::Megabytes(PendingBuildBytes), MantlePlaceAssetsPrivate::Megabytes(Settings.MaxPendingBuildBytes), FetchLines[0].Num() + FetchLines[1].Num() + FetchLines[2].Num(), FetchesOverBudget);
 }
 
 // ---- Sounds -------------------------------------------------------------------------------------------

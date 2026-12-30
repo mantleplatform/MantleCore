@@ -192,8 +192,14 @@ void UMantleEnvironmentSubsystem::Tick(float DeltaTime)
 	// too, and whichever runs first after a change (a forced refresh from outside the tick, say) would otherwise use it up.
 	RefreshSkyLightState();
 	UpdateClockJumpRelight();
-	if (!bPostProcessSkyLightStateKnown || PostProcessSkyLightState != SkyLightState
-		|| FMath::Abs(CurrentExposureFloor() - AppliedExposureFloor) > 0.1f)
+	const bool bExposureMoved = FMantleEnvironment::HasFixedCamera()
+		? FMath::Abs(CurrentFlatExposure() - AppliedFlatExposure) > MantleEnvironmentDefaults::FlatExposureStep
+		: FMath::Abs(CurrentExposureFloor() - AppliedExposureFloor) > 0.1f;
+	// In small steps, and all the way back to 1.
+	const float RoofHighlights = CurrentRoofHighlightContrast();
+	const bool bHighlightsMoved = FMath::Abs(RoofHighlights - AppliedRoofHighlightContrast) > 0.01f
+		|| (RoofHighlights == 1.0f && AppliedRoofHighlightContrast != 1.0f);
+	if (!bPostProcessSkyLightStateKnown || PostProcessSkyLightState != SkyLightState || bExposureMoved || bHighlightsMoved)
 	{
 		UpdatePostProcess();
 	}
@@ -324,6 +330,7 @@ void UMantleEnvironmentSubsystem::BindSky(const FMantleSkyBinding& Binding)
 	const float SkyLightScale = FMath::Clamp(Binding.SkyLightIntensityScale, 0.0f, 1.0f);
 	BaseSkyLightIntensity = BoundSkyLight ? BoundSkyLight->Intensity * SkyLightScale : 0.0f;
 	BaseSkyLightScale = SkyLightScale;
+	BaseSkyLightColor = BoundSkyLight ? BoundSkyLight->GetLightColor() : FLinearColor::White;
 	bWeatherSkyApplied = false;
 	UpdateWeatherSky(/*bForce*/ true);
 	if (HasWeatherSky())
@@ -345,6 +352,7 @@ void UMantleEnvironmentSubsystem::BindSky(const FMantleSkyBinding& Binding)
 		// In lux: the place builder (or MantleEnvironment, for the default sun) put Mantle units in lux already.
 		DayIntensity = Light->Intensity;
 		DayColor = Light->LightColor;
+		ApplyFlatSunShadows(*Light, FMantleEnvironment::DrawsFlatSky());
 		if (bNoDirectSun)
 		{
 			// A sealed level's sun. The atmosphere and the clouds read the light's intensity and color (its
@@ -557,25 +565,42 @@ void UMantleEnvironmentSubsystem::UpdateWeatherSky(bool bForce)
 		// The fill by the sun's height, from the table for what this machine's renderer does with the sky light. The place's own
 		// sky light scale is already in BaseSkyLightIntensity, so it scales the fill too.
 		const double SunElevation = FMantleSkyClock::SunElevationDegrees(GetTimeOfDay());
-		const float Fill = static_cast<float>(FMantleWeatherLook::SkyLightFill(SkyLightState, SunElevation));
+		// The flat sky outdoors has its own day, and the sunlit ground's glow below; an interior place has neither.
+		const bool bFlatOutdoors = !bInterior && FMantleEnvironment::DrawsFlatSky();
+		const float Fill = static_cast<float>(FMantleWeatherLook::SkyLightFillFor(bFlatOutdoors, SkyLightState, SunElevation, RoofShare));
 		// By night the sky light is NightSkyLightBoost times stronger, so what the moon does not reach is dim but readable.
 		// Clouds do not dim it (they dim only the moon).
 		const float NightShare = static_cast<float>(FMath::SmoothStep(MantleEnvironmentDefaults::NightLightStartDegrees,
 			MantleEnvironmentDefaults::NightLightFullDegrees, -SunElevation));
+		// Under a roof on the flat sky, which it passes through, it comes down (0 stops, a scale of 1, everywhere else).
+		const float RoofStops = CurrentRoofStops();
+		const float RoofScale = RoofStops > 0.0f ? FMath::Exp2(-RoofStops) : 1.0f;
+		// And it turns from blue toward neutral there. A light's color holds no more than 1 a channel: the rest goes in the intensity.
+		float TintScale = 1.0f;
+		if (bFlatOutdoors)
+		{
+			const FLinearColor Tint = MantleEnvironmentDefaults::RoofSkyTintFor(GroundBounce, SunElevation, RoofShare);
+			TintScale = FMath::Max3(Tint.R, Tint.G, Tint.B);
+			// Writes nothing while the color is the same.
+			SkyLight->SetLightColor(BaseSkyLightColor * (Tint * (1.0f / TintScale)));
+		}
 		const float Intensity = BaseSkyLightIntensity * Look.SkyLightIntensityScale * Fill
-			* FMath::Lerp(1.0f, MantleEnvironmentDefaults::NightSkyLightBoost, NightShare);
-		if (WeatherSkyValueDue(Intensity, AppliedSkyLightIntensity, Epsilon * BaseSkyLightIntensity, bFirst, bSettled))
+			* FMath::Lerp(1.0f, MantleEnvironmentDefaults::NightSkyLightBoost, NightShare) * RoofScale * TintScale;
+		const bool bRoofMoved = FMath::Abs(RoofStops - AppliedRoofStops) > MantleEnvironmentDefaults::FlatExposureStep;
+		if (bRoofMoved || WeatherSkyValueDue(Intensity, AppliedSkyLightIntensity, Epsilon * BaseSkyLightIntensity * RoofScale, bFirst, bSettled))
 		{
 			SkyLight->SetIntensity(Intensity);
 			AppliedSkyLightIntensity = Intensity;
+			AppliedRoofStops = RoofStops;
 		}
 
 		// The ground bounce: the lower half of the sky light, scaled by the place's own sky light scale like the sky light is.
 		// By night it is at least NightBounceFloor (moonlit-ground blue), whatever the weather: a wall turned from the moon faces
 		// half this lower half, and the night's own sky is too dark to light it.
 		const FLinearColor NightFloor = MantleEnvironmentDefaults::NightBounceFloor * NightShare;
-		const FLinearColor Bounce = FLinearColor(FMath::Max(GroundBounce.R, NightFloor.R), FMath::Max(GroundBounce.G, NightFloor.G),
-			FMath::Max(GroundBounce.B, NightFloor.B), 1.0f) * BaseSkyLightScale;
+		const float Glow = bFlatOutdoors ? MantleEnvironmentDefaults::FlatGroundGlowFor(true, GetSunIntensity(), SunElevation, RoofShare) : 0.0f;
+		const FLinearColor Bounce = FLinearColor(FMath::Max(GroundBounce.R, NightFloor.R) + Glow, FMath::Max(GroundBounce.G, NightFloor.G) + Glow,
+			FMath::Max(GroundBounce.B, NightFloor.B) + Glow, 1.0f) * BaseSkyLightScale;
 		if (bFirst || !Bounce.Equals(AppliedGroundBounce, 1.0e-6f))
 		{
 			SkyLight->SetLowerHemisphereColor(Bounce);
@@ -781,7 +806,7 @@ double UMantleEnvironmentSubsystem::GetWeatherSeconds() const
 
 void UMantleEnvironmentSubsystem::SetWeatherSeed(int32 Seed)
 {
-	if (Seed == 0 || (Weather.IsSet() && Weather->GetSeed() == Seed))
+	if (Seed == 0 || bNoWeather || (Weather.IsSet() && Weather->GetSeed() == Seed))
 	{
 		return;
 	}
@@ -1207,12 +1232,20 @@ void UMantleEnvironmentSubsystem::UpdatePostProcess()
 	{
 		return;
 	}
+	// The plain sky is lit in plain units, which the game's exposure would darken.
+	const bool bFlatSky = FMantleEnvironment::DrawsFlatSky();
+	if (!bFlatSky && !FMantleEnvironment::DrawsFullSky())
+	{
+		return;
+	}
 
 	// This player's own look over the replicated one, field by field, in one volume.
 	const FMantleEnvironmentOverride Look = GetPostProcessLook();
 	RefreshSkyLightState();
 	// Where nothing shades the sky light (Low), local exposure stays off outdoors: it deepens shade that is not really there.
-	const bool bLocalExposureOff = FMantleWeatherLook::WantsLocalExposureOff(SkyLightState, bInterior);
+	// A flat sky that is metered keeps the project's own, as the PC's higher settings do.
+	const bool bFixedCamera = FMantleEnvironment::HasFixedCamera();
+	const bool bLocalExposureOff = FMantleWeatherLook::WantsLocalExposureOff(SkyLightState, bInterior) && (!bFlatSky || bFixedCamera);
 	PostProcessSkyLightState = SkyLightState;
 	bPostProcessSkyLightStateKnown = true;
 	// Every client has the volume: it carries the game's auto exposure (ApplyExposureSettings) as well as the look.
@@ -1238,20 +1271,31 @@ void UMantleEnvironmentSubsystem::UpdatePostProcess()
 
 	// The exposure always; of the look, only what a script moved off neutral is overridden.
 	FPostProcessSettings& Settings = Volume->Settings;
-	AppliedExposureFloor = CurrentExposureFloor();
-	ApplyExposureSettings(Settings, Look.ExposureBias, PlaceExposure, AppliedExposureFloor);
+	if (bFixedCamera)
+	{
+		AppliedFlatExposure = CurrentFlatExposure();
+		ApplyFlatExposureSettings(Settings, Look.ExposureBias, PlaceExposure, AppliedFlatExposure);
+	}
+	else
+	{
+		AppliedExposureFloor = CurrentExposureFloor();
+		ApplyExposureSettings(Settings, Look.ExposureBias, PlaceExposure, AppliedExposureFloor);
+	}
 	ApplyLocalExposureSettings(Settings, bLocalExposureOff);
 	Settings.bOverride_ColorSaturation = Look.Saturation != 1.0f;
 	Settings.ColorSaturation = FVector4(Look.Saturation, Look.Saturation, Look.Saturation, 1.0f);
 	Settings.bOverride_ColorContrast = Look.Contrast != 1.0f;
 	Settings.ColorContrast = FVector4(Look.Contrast, Look.Contrast, Look.Contrast, 1.0f);
+	AppliedRoofHighlightContrast = CurrentRoofHighlightContrast();
+	ApplyRoofHighlightSettings(Settings, AppliedRoofHighlightContrast, Look.Contrast);
 	Settings.bOverride_VignetteIntensity = Look.Vignette >= 0.0f;
 	Settings.VignetteIntensity = FMath::Max(Look.Vignette, 0.0f);
 	const FLinearColor Tint = FMantleEnvironmentOverride::LinearFromRgb(Look.ColorTint);
 	Settings.bOverride_ColorGain = Look.ColorTint != MantleEnvironmentOverrideValues::White;
 	Settings.ColorGain = FVector4(Tint.R, Tint.G, Tint.B, 1.0f);
 	// Bloom, and a preset's LUT. A missing LUT grades nothing (it was logged once).
-	Settings.bOverride_BloomIntensity = Look.Bloom >= 0.0f;
+	// The flat sky is drawn without bloom, and a script's look does not turn it on.
+	Settings.bOverride_BloomIntensity = !bFlatSky && Look.Bloom >= 0.0f;
 	Settings.BloomIntensity = FMath::Max(Look.Bloom, 0.0f);
 	ApplyBloomThresholdSettings(Settings, PlaceBloomThreshold);
 	UTexture* Lut = Look.ColorGrading != MantleEnvironmentOverrideValues::ColorGradingNone
@@ -1301,6 +1345,26 @@ void UMantleEnvironmentSubsystem::ApplyExposureSettings(FPostProcessSettings& Se
 	Settings.AutoExposureSpeedUp = MantleEnvironmentDefaults::ExposureSpeedUp;
 	Settings.bOverride_AutoExposureSpeedDown = true;
 	Settings.AutoExposureSpeedDown = MantleEnvironmentDefaults::ExposureSpeedDown;
+}
+
+void UMantleEnvironmentSubsystem::ApplyFlatExposureSettings(FPostProcessSettings& Settings, const float ScriptBias,
+	const TOptional<FMantleExposureSettings>& Exposure, const float Stops)
+{
+	const float PlaceBias = Exposure.IsSet() ? static_cast<float>(Exposure->Bias) : 0.0f;
+	const float AllStops = Stops + (ScriptBias != 0.0f ? ScriptBias : PlaceBias);
+	// A shader parameter in full floats, so a day's 2^-14.7 keeps all its steps.
+	const float Tint = FMath::Exp2(AllStops);
+	Settings.bOverride_SceneColorTint = true;
+	Settings.SceneColorTint = FLinearColor(Tint, Tint, Tint);
+	Settings.bOverride_AutoExposureMethod = true;
+	Settings.AutoExposureMethod = EAutoExposureMethod::AEM_Manual;
+	// Without this a manual exposure also takes the camera's aperture, shutter and film speed.
+	Settings.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
+	Settings.AutoExposureApplyPhysicalCameraExposure = false;
+	Settings.bOverride_AutoExposureBias = true;
+	// The exposure is only how the picture is stored on the way (MinStoredTint). It makes up what the tint may not, so that what is
+	// stored is always as bright as what is shown, and a material that undoes the exposure (M_WorldItemCard) undoes all of it.
+	Settings.AutoExposureBias = FMath::Min(AllStops - FMath::Log2(MantleEnvironmentDefaults::MinStoredTint), 0.0f);
 }
 
 void UMantleEnvironmentSubsystem::SetPlaceExposure(const TOptional<FMantleExposureSettings>& Exposure)
@@ -1359,6 +1423,36 @@ float UMantleEnvironmentSubsystem::CurrentExposureFloor() const
 		: MantleEnvironmentDefaults::ExposureFloorFor(FMantleSkyClock::SunElevationDegrees(GetTimeOfDay()));
 }
 
+float UMantleEnvironmentSubsystem::CurrentFlatExposure() const
+{
+	if (MeteredStops.IsSet())
+	{
+		// ApplyFlatExposureSettings adds the bias, which the metered stops hold already: a new one is eased in, as on the PC.
+		return *MeteredStops - GetExposureBias();
+	}
+	return MantleEnvironmentDefaults::FlatCameraStopsFor(bInterior, FMantleSkyClock::SunElevationDegrees(GetTimeOfDay()), RoofShare,
+		FMantleEnvironment::MetersFinishedPicture());
+}
+
+float UMantleEnvironmentSubsystem::GetExposureBias() const
+{
+	const float ScriptBias = GetPostProcessLook().ExposureBias;
+	return ScriptBias != 0.0f ? ScriptBias : PlaceExposure.IsSet() ? static_cast<float>(PlaceExposure->Bias) : 0.0f;
+}
+
+float UMantleEnvironmentSubsystem::CurrentRoofStops() const
+{
+	return !bInterior && FMantleEnvironment::DrawsFlatSky()
+		? MantleEnvironmentDefaults::FlatSkyLightStopsFor(FMantleEnvironment::HasFixedCamera() && !FMantleEnvironment::MetersFinishedPicture(),
+			FMantleSkyClock::SunElevationDegrees(GetTimeOfDay()), RoofShare) : 0.0f;
+}
+
+float UMantleEnvironmentSubsystem::CurrentRoofHighlightContrast() const
+{
+	return !bInterior && FMantleEnvironment::DrawsFlatSky()
+		? MantleEnvironmentDefaults::RoofHighlightContrastFor(FMantleSkyClock::SunElevationDegrees(GetTimeOfDay()), RoofShare) : 1.0f;
+}
+
 void UMantleEnvironmentSubsystem::StopClockJumpRelight()
 {
 	LastTickHour = -1.0;
@@ -1378,6 +1472,14 @@ void UMantleEnvironmentSubsystem::StopClockJumpRelight()
 	}
 }
 
+void UMantleEnvironmentSubsystem::ApplyFlatSunShadows(UDirectionalLightComponent& Sun, bool bFlatSky)
+{
+	if (bFlatSky)
+	{
+		Sun.SetCascadeDistributionExponent(MantleEnvironmentDefaults::FlatSunShadowLayerRatio);
+	}
+}
+
 void UMantleEnvironmentSubsystem::ApplyLocalExposureSettings(FPostProcessSettings& Settings, const bool bLocalExposureOff)
 {
 	// Both contrast scales at 1 is no local exposure; unset keeps the project's own (r.DefaultFeature.LocalExposure.*).
@@ -1390,8 +1492,33 @@ void UMantleEnvironmentSubsystem::ApplyLocalExposureSettings(FPostProcessSetting
 	}
 }
 
+void UMantleEnvironmentSubsystem::ApplyRoofHighlightSettings(FPostProcessSettings& Settings, const float HighlightContrast, const float LookContrast)
+{
+	const bool bOn = HighlightContrast < 1.0f;
+	Settings.bOverride_ColorContrastHighlights = bOn;
+	Settings.bOverride_ColorGainHighlights = bOn;
+	Settings.bOverride_ColorCorrectionHighlightsMin = bOn;
+	Settings.bOverride_ColorCorrectionHighlightsMax = bOn;
+	if (!bOn)
+	{
+		return;
+	}
+	// Unreal's contrast turns about middle grey (0.18); the gain lifts the highlights to meet the rest of the picture at the knee.
+	constexpr float Knee = MantleEnvironmentDefaults::RoofHighlightKnee;
+	const float Gain = FMath::Exp2(Knee * LookContrast * (1.0f - HighlightContrast));
+	Settings.ColorContrastHighlights = FVector4(HighlightContrast, HighlightContrast, HighlightContrast, 1.0f);
+	Settings.ColorGainHighlights = FVector4(Gain, Gain, Gain, 1.0f);
+	// From one to the other within half a stop either side of the knee.
+	Settings.ColorCorrectionHighlightsMin = 0.18f * FMath::Exp2(Knee - 0.5f);
+	Settings.ColorCorrectionHighlightsMax = 0.18f * FMath::Exp2(Knee + 0.5f);
+}
+
 EMantleSkyLightState UMantleEnvironmentSubsystem::GetSkyLightState()
 {
+	if (!FMantleEnvironment::DrawsFullSky())
+	{
+		return EMantleSkyLightState::Unshaded;
+	}
 	// Looked up once (the engine's own variables live for the whole process); read every tick.
 	static const IConsoleVariable* const GiMethod = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DynamicGlobalIlluminationMethod"));
 	static const IConsoleVariable* const LumenDiffuse = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Lumen.DiffuseIndirect.Allow"));
@@ -1427,7 +1554,8 @@ void UMantleEnvironmentSubsystem::RefreshSkyLightState()
 		: (State == EMantleSkyLightState::LumenLight ? TEXT("lumen_light")
 		: (State == EMantleSkyLightState::DistanceField ? TEXT("distance_field") : TEXT("unshaded"))));
 	UE_LOG(LogMantle, Log, TEXT("MANTLE_SKY_LIGHT_STATE state=%s fill_at_dusk=%.3f fill_by_day=%.3f local_exposure=%s interior=%d"), Name,
-		FMantleWeatherLook::SkyLightFill(State, 2.0), FMantleWeatherLook::SkyLightFill(State, 90.0),
+		FMantleWeatherLook::SkyLightFillFor(!bInterior && FMantleEnvironment::DrawsFlatSky(), State, 2.0, 0.0f),
+		FMantleWeatherLook::SkyLightFillFor(!bInterior && FMantleEnvironment::DrawsFlatSky(), State, 90.0, 0.0f),
 		FMantleWeatherLook::WantsLocalExposureOff(State, bInterior) ? TEXT("off") : TEXT("on"), bInterior ? 1 : 0);
 }
 

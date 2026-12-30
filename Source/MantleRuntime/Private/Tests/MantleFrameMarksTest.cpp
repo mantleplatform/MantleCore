@@ -29,4 +29,33 @@ bool FMantleFrameMarksLimitTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleGroundLinesTest,
+	"Mantle.Runtime.FrameMarks.GroundLines",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMantleGroundLinesTest::RunTest(const FString& Parameters)
+{
+	FMantleGroundLineLimit Limit;
+	int32 HeldBack = -1;
+	int32 Written = 0;
+	for (int32 Line = 0; Line < FMantleLogLimit::PerMinute + 5; ++Line)
+	{
+		Written += Limit.Take(EMantleGroundLine::Wait, 100.0 + Line, false, true, HeldBack) ? 1 : 0;
+	}
+	TestEqual(TEXT("twenty of one kind a minute"), Written, FMantleLogLimit::PerMinute);
+	TestTrue(TEXT("the other kind has a limit of its own"), Limit.Take(EMantleGroundLine::Ready, 126.0, false, true, HeldBack));
+	TestTrue(TEXT("a minute after the first, one more"), Limit.Take(EMantleGroundLine::Wait, 160.0, false, true, HeldBack));
+	TestEqual(TEXT("saying how many were held back"), HeldBack, 5);
+	int32 Everything = 0;
+	for (int32 Line = 0; Line < 100; ++Line)
+	{
+		Everything += Limit.Take(EMantleGroundLine::Wait, 161.0, true, true, HeldBack) ? 1 : 0;
+	}
+	TestEqual(TEXT("with everything wanted, every one"), Everything, 100);
+	TestFalse(TEXT("nothing on a process that does not draw"), Limit.Take(EMantleGroundLine::Ready, 500.0, false, false, HeldBack));
+	TestFalse(TEXT("not even with everything wanted"), Limit.Take(EMantleGroundLine::Ready, 500.0, true, false, HeldBack));
+	return true;
+}
+
 #endif

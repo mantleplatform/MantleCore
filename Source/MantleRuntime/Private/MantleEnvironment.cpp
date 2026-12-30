@@ -17,9 +17,11 @@
 #include "Engine/SkyLight.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
+#include "Engine/TextureCube.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/ConfigCacheIni.h"
 
 namespace
 {
@@ -102,6 +104,46 @@ namespace
 		}
 
 		return Sun;
+	}
+
+	/**
+	 * The sky for a renderer that can draw neither the full one nor the flat one (DrawsFlatSky): one sun, one flat sky light and a painted sky, in plain light
+	 * units. Nothing is bound to the environment subsystem, so the day cycle and the weather leave them alone.
+	 */
+	void ApplyPlainSky(UWorld* World, const FMantlePlace& Place, FMantleBuildResult& Result)
+	{
+		ADirectionalLight* Sun = FindPlaceSun(Place, Result);
+		if (!Sun)
+		{
+			Sun = SpawnDefaultSun(World);
+			if (Sun)
+			{
+				Result.EnvironmentActors.Add(Sun);
+			}
+		}
+		if (UDirectionalLightComponent* Light = Sun ? Cast<UDirectionalLightComponent>(Sun->GetLightComponent()) : nullptr)
+		{
+			Light->SetIntensity(3.5f);
+		}
+		if (ASkyLight* SkyLight = SpawnEnvironmentActor<ASkyLight>(World, TEXT("MantlePlainSkyLight")))
+		{
+			USkyLightComponent* Light = SkyLight->GetLightComponent();
+			Light->SourceType = SLS_SpecifiedCubemap;
+			Light->SetIntensity(0.6f);
+			Light->SetLightColor(FLinearColor(0.75f, 0.85f, 1.0f));
+			Light->SetCubemap(LoadObject<UTextureCube>(nullptr, TEXT("/Engine/EngineResources/GrayLightTextureCube.GrayLightTextureCube")));
+			Result.EnvironmentActors.Add(SkyLight);
+		}
+		if (AStaticMeshActor* Dome = SpawnEnvironmentActor<AStaticMeshActor>(World, TEXT("MantlePlainSky")))
+		{
+			UStaticMeshComponent* Mesh = Dome->GetStaticMeshComponent();
+			Mesh->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/EngineSky/SM_SkySphere.SM_SkySphere")));
+			Mesh->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineSky/M_Sky_Panning_Clouds2.M_Sky_Panning_Clouds2")));
+			Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Mesh->SetCastShadow(false);
+			Dome->SetActorScale3D(FVector(400.0));
+			Result.EnvironmentActors.Add(Dome);
+		}
 	}
 
 	/**
@@ -220,6 +262,50 @@ AStaticMeshActor* FMantleEnvironment::SpawnNightSkySphere(UWorld* World, const T
 	return Body;
 }
 
+bool FMantleEnvironment::DrawsFullSky()
+{
+	return GMaxRHIFeatureLevel >= ERHIFeatureLevel::SM5;
+}
+
+bool FMantleEnvironment::DrawsFlatSky()
+{
+	if (DrawsFullSky())
+	{
+		return false;
+	}
+	// Asked every frame, so the material is looked for once: a build either cooked it or did not.
+	static const bool bCooked = []()
+	{
+		const bool bFound = LoadObject<UMaterialInterface>(nullptr, FlatSkyMaterialPath, nullptr, LOAD_Quiet | LOAD_NoWarn) != nullptr;
+		UE_CLOG(!bFound, LogMantle, Warning, TEXT("MANTLE_ENV_FLAT_SKY missing %s: this build draws the plain sky."), FlatSkyMaterialPath);
+		return bFound;
+	}();
+	return bCooked;
+}
+
+bool FMantleEnvironment::HasFixedCamera()
+{
+	// Asked every frame, and the device's settings never change while it runs.
+	static const bool bAutoExposure = []()
+	{
+		bool bValue = false;
+		GConfig->GetBool(TEXT("Mantle.Device"), TEXT("bAutoExposure"), bValue, GEngineIni);
+		return bValue;
+	}();
+	return WantsFixedCamera(DrawsFlatSky(), bAutoExposure);
+}
+
+bool FMantleEnvironment::MetersFinishedPicture()
+{
+	static const bool bAsked = []()
+	{
+		bool bValue = false;
+		GConfig->GetBool(TEXT("Mantle.Device"), TEXT("bMeterFinishedPicture"), bValue, GEngineIni);
+		return bValue;
+	}();
+	return bAsked && HasFixedCamera();
+}
+
 void FMantleEnvironment::Apply(UWorld* World, const FMantlePlace& Place, FMantleBuildResult& Result)
 {
 	if (!World)
@@ -263,6 +349,13 @@ void FMantleEnvironment::Apply(UWorld* World, const FMantlePlace& Place, FMantle
 		return;
 	}
 
+	const bool bFullSky = DrawsFullSky();
+	if (!bFullSky && !DrawsFlatSky())
+	{
+		ApplyPlainSky(World, Place, Result);
+		return;
+	}
+
 	if (AActor* Atmosphere = SpawnEnvironmentActor<ASkyAtmosphere>(World, TEXT("MantleDefaultSkyAtmosphere")))
 	{
 		Result.EnvironmentActors.Add(Atmosphere);
@@ -279,7 +372,8 @@ void FMantleEnvironment::Apply(UWorld* World, const FMantlePlace& Place, FMantle
 		Binding.SkyLight = SkyLight;
 	}
 
-	if (AVolumetricCloud* Cloud = SpawnEnvironmentActor<AVolumetricCloud>(World, TEXT("MantleDefaultVolumetricCloud")))
+	// The flat sky's clouds are on the sky sphere (UMantleSkySubsystem).
+	if (AVolumetricCloud* Cloud = bFullSky ? SpawnEnvironmentActor<AVolumetricCloud>(World, TEXT("MantleDefaultVolumetricCloud")) : nullptr)
 	{
 		// Without this the component falls back to an engine material that is never cooked.
 		UVolumetricCloudComponent* CloudComponent = Cloud->FindComponentByClass<UVolumetricCloudComponent>();

@@ -46,6 +46,40 @@ public:
 	static void Apply(UWorld* World, const FMantlePlace& Place, FMantleBuildResult& Result);
 
 	/**
+	 * Whether this machine's renderer draws the full sky: the atmosphere, volumetric clouds, a captured sky light and real light
+	 * units with exposure. Unreal's reduced renderer (feature level ES3.1) does not: it gets the flat sky (DrawsFlatSky).
+	 */
+	static bool DrawsFullSky();
+
+	/**
+	 * Whether this machine draws the flat sky: the full sky and its real light units, but with the clouds painted on the sky
+	 * sphere (the reduced renderer has no volumetric clouds). Never true where
+	 * DrawsFullSky is. HasFixedCamera says how its camera is set. A build without FlatSkyMaterialPath says so once in the log, and
+	 * Apply gives it a plain sky.
+	 */
+	static bool DrawsFlatSky();
+
+	/**
+	 * Whether the camera's brightness is set by the hour (UMantleEnvironmentSubsystem::ApplyFlatExposureSettings) instead of
+	 * metered from the picture as the PC's is (ApplyExposureSettings). Only on the flat sky, and only where the settings
+	 * do not say bAutoExposure.
+	 */
+	static bool HasFixedCamera();
+
+	/** HasFixedCamera's rule, for a machine that draws the flat sky or not and whose settings ask for auto exposure or not. */
+	static constexpr bool WantsFixedCamera(bool bFlatSky, bool bAutoExposure) { return bFlatSky && !bAutoExposure; }
+
+	/**
+	 * Whether a machine with HasFixedCamera only starts from the hour's brightness, and then follows what its finished picture shows
+	 * (UMantleEnvironmentSubsystem::SetMeteredStops), with the PC's range, curve, speeds and bias. One whose settings
+	 * say bMeterFinishedPicture: the way it ends its picture leaves out Unreal's own auto exposure.
+	 */
+	static bool MetersFinishedPicture();
+
+	/** The sky sphere's material with flat clouds. Only the builds that draw them cook its folder. */
+	static constexpr const TCHAR* FlatSkyMaterialPath = TEXT("/Game/DeviceSky/UDS_KDO.UDS_KDO");
+
+	/**
 	 * Sets the fog's density, height falloff, inscattering color, start distance and directional inscattering color from
 	 * the keys the place sets (settings.environment.fog); a key left unset keeps the fog's own value. Apply does it to
 	 * the fog it spawns before the sky is bound, so the weather scales from these values. Does nothing for a null fog.

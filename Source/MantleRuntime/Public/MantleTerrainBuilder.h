@@ -144,11 +144,17 @@ enum class EMantleTerrainChunkDetail : uint8
 };
 
 /**
- * One chunk's mesh descriptions, made by FMantleTerrainBuilder::PrepareChunk (any thread, nothing of the engine's object world touched) and turned into a mesh by
+ * One chunk's mesh descriptions and drawing data, made by FMantleTerrainBuilder::PrepareChunk (any thread, nothing of the engine's object world touched) and turned into a mesh by
  * FMantleTerrainBuilder::FinishChunk (game thread). Descriptions holds the LODs the chunk has, finest first (one for the far ground).
  */
 struct FMantleTerrainPreparedChunk
 {
+	// Out of line (MantleTerrainBuilder.cpp): FStaticMeshRenderData is only forward-declared here.
+	FMantleTerrainPreparedChunk();
+	~FMantleTerrainPreparedChunk();
+	FMantleTerrainPreparedChunk(FMantleTerrainPreparedChunk&&);
+	FMantleTerrainPreparedChunk& operator=(FMantleTerrainPreparedChunk&&);
+
 	EMantleTerrainChunkDetail Detail = EMantleTerrainChunkDetail::Full;
 	int32 ChunkX = 0;
 	int32 ChunkY = 0;
@@ -156,6 +162,9 @@ struct FMantleTerrainPreparedChunk
 	FIntPoint LastSample = FIntPoint::ZeroValue;
 	FVector3f Origin = FVector3f::ZeroVector;
 	TArray<FMeshDescription> Descriptions;
+
+	/** The descriptions' drawing data (FMantleRuntimeStaticMeshBuilder::MakeRenderData), which FinishChunk hands to the mesh. */
+	TUniquePtr<class FStaticMeshRenderData> RenderData;
 
 	/** The vertices of the finest description (LOD 0 for a full chunk), for the logs. */
 	int64 Vertices = 0;

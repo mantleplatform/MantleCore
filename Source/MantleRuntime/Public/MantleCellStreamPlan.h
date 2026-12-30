@@ -79,6 +79,22 @@ struct MANTLERUNTIME_API FMantleCellStreamSettings
 	double JoinHoldRadiusCm = 60000.0;
 
 	/**
+	 * Set on a client joining a server: whether its character is here. Until it is, the view is a guess (RP City: 540 m out) and the join asks for no cell, since what it
+	 * asked for there would stay in the download line in front of what it needs. Unset: the view is the spot.
+	 */
+	TFunction<bool()> JoinSpotKnown;
+
+	/** How long the join waits for that, then goes on round the guess. The longest measured first visit took 39 s from the start of the join. */
+	double JoinSpotWaitSeconds = 60.0;
+
+	/**
+	 * The join waits this far for squares of JoinFarSquareSizeCm or more (the 1 km ones): they hold the skyline, so the far view is full when the screen comes down, and
+	 * add little (33 MB at a 200 m join in RP City).
+	 */
+	double JoinFarSquareRadiusCm = 60000.0;
+	double JoinFarSquareSizeCm = 100000.0;
+
+	/**
 	 * A hold lets go on its own once nothing has moved for this long: no cell file read, no piece or cell built, no byte of the place's assets arrived (a cell that
 	 * cannot be fetched must not hold a player for good). While files keep arriving it keeps holding, however long a first visit's download takes.
 	 */
@@ -233,6 +249,9 @@ public:
 	 */
 	struct FRank
 	{
+		/** The squares around a driving player come first: 0 ahead of the car, 1 around it or on the longer line (NearPartOf), 2 everything else. */
+		uint8 Near = 2;
+
 		/** cm from the point a moment ahead. */
 		double Key = 0.0;
 
@@ -245,6 +264,24 @@ public:
 
 	static FRank RankOf(const FMantleCellInfo& Cell, int32 Index, const FMantleCellView& View, const FMantleCellStreamSettings& Settings);
 	static bool BuildsBefore(const FRank& A, const FRank& B);
+
+	/** Which of the squares near a player a cell is: what the gate can ask about next (Front), what a turn can reach (Ball), or what the car reaches soon (Soon). */
+	enum class ENearPart : uint8 { None, Front, Ball, Soon };
+
+	/** What the box of a near cell is grown by beyond the gate's own radius: the move between two plans and the smoothed speed. */
+	static constexpr double NearExtraCm = 1000.0;
+	/** The ball a turn can reach: R + TurnSeconds of speed, held between the two. */
+	static constexpr double TurnSeconds = 2.0;
+	static constexpr double MinTurnCm = 5000.0;
+	static constexpr double MaxTurnCm = 8500.0;
+	/** The longer line, for squares that are wanted already. */
+	static constexpr double SoonSeconds = 8.0;
+
+	/** The radius R a near cell's box is grown by: the gate's for this body and speed, and NearExtraCm. */
+	static double NearRadiusCm(const FMantleCellView& View, double BodyRadiusCm);
+	static double NearTurnCm(const FMantleCellView& View, double BodyRadiusCm);
+	/** Soon counts only for a cell that is wanted anyway: the caller checks that. */
+	static ENearPart NearPartOf(const FMantleCellInfo& Cell, const FMantleCellView& View, double BodyRadiusCm, const FMantleCellStreamSettings& Settings);
 
 	/** The frame's loader budget in seconds: Base, rising linearly to Fast between the two speeds; Hold's while holding. */
 	static double BudgetSeconds(const FMantleCellStreamSettings& Settings, double SpeedCmPerSec, bool bHolding);
