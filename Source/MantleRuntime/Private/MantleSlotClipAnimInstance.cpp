@@ -49,6 +49,7 @@ namespace MantleSlotClipPrivate
 			OverlayWeight = 0.0f;
 			bBaseFromHeld = false;
 			OverlayHeldAlpha = 1.0f;
+			Hands.Reset();
 			if (!Instance)
 			{
 				return;
@@ -87,6 +88,11 @@ namespace MantleSlotClipPrivate
 				Overlay = Instance->GetOverlay();
 				OverlayTime = Overlay.TimeAt(Now);
 				OverlayBone = Instance->GetOverlayBone();
+			}
+			Hands = Instance->GetHands();
+			if (const USkeletalMeshComponent* Body = Instance->GetSkelMeshComponent(); Hands.IsValid() && Body)
+			{
+				Hands->Update(*Body, Base.IsValid() && Base.bRestHands && !Overlay.IsValid(), DeltaSeconds);
 			}
 		}
 
@@ -128,6 +134,10 @@ namespace MantleSlotClipPrivate
 			}
 			LastPoseSerial = Bones.GetSerialNumber();
 			ApplyTurns(Output.Pose);
+			if (Hands.IsValid())
+			{
+				Hands->Apply(Output.Pose);
+			}
 			return true;
 		}
 
@@ -222,6 +232,7 @@ namespace MantleSlotClipPrivate
 		FMantleSlotClipPlay Base;
 		FMantleSlotClipPlay Previous;
 		FMantleSlotClipPlay Overlay;
+		TSharedPtr<IMantleClipHands> Hands;
 		float BaseTime = 0.0f;
 		float PreviousTime = 0.0f;
 		float OverlayTime = 0.0f;
@@ -320,6 +331,7 @@ void UMantleSlotClipAnimInstance::PlayBase(const FMantleSlotClipPlay& Play, cons
 		// The same looping clip again only changes how fast it goes, from where it is now. A one-shot (or a clip another slot shares,
 		// like a fall that is also the land) starts again.
 		SetBaseRate(Play.Rate);
+		Base.bRestHands = Play.bRestHands;
 		return;
 	}
 	BaseBlendSeconds = FMantleSlotBlend::Clamp(BlendSeconds);

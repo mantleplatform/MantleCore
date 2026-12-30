@@ -237,7 +237,7 @@ namespace MantleEnvironmentDefaults
 	 * FMantleWeatherLook::SkyLightFillFor. Nothing shades the sky light there either, but nothing lifts the shade for them as the
 	 * PC's bounce light and local exposure do, so by day it is raised, not halved. The night is Unshaded's. The day's value, the ground
 	 * glow below and the camera's day value (FlatExposureStops) were worked out together from one picture of it and one of the full sky's, of the
-	 * same spot with the sun 48.6 degrees up; to be judged by picture.
+	 * same spot with the sun 48.6 degrees up.
 	 */
 	inline constexpr double SkyLightFillScaleFlat[] = { 1.5, 1.35, 1.25 };
 
@@ -381,7 +381,7 @@ namespace MantleEnvironmentDefaults
 	/**
 	 * The fixed camera (FMantleEnvironment::HasFixedCamera): how much it brightens the
 	 * picture, in stops (the picture is the scene's light x 2^stops), by the sun's elevation. It stands in for the auto
-	 * exposure above. Starting values, to be judged against the PC picture by picture:
+	 * exposure above:
 	 *   night   what the auto exposure gives held at NightExposureFloor, with its curve's -1.68 in the dark.
 	 *   6 up    2^1 / LightUnitScale: the fixed camera Mantle had before real-world light, on light LightUnitScale times stronger.
 	 *   day     0.7 stops less, which brings its sky and sunlit ground to the PC's (SkyLightFillScaleFlat).
@@ -395,6 +395,14 @@ namespace MantleEnvironmentDefaults
 	 * picture scaled by that tint, but by no less than this, whatever the tint (FViewInfo::UpdatePreExposure).
 	 */
 	constexpr float MinStoredTint = 1.0e-4f;
+
+	/**
+	 * The smallest tint, and picture scale, the fixed camera asks for: just over 2^-14 (6.104e-5), the smallest full value of a 16-bit
+	 * float. A device's shaders work in those, and some chips take anything smaller as 0, which draws the picture black (measured: fine at
+	 * 2^-13.95, all black at 2^-14.05). What a brighter scene needs beyond it is a gain in the color grading, which is worked out in
+	 * full floats.
+	 */
+	constexpr float MinDeviceTint = 6.4e-5f;
 
 	/** The volume is rewritten when the flat sky's camera has moved this far (stops): too little to see, as nothing eases it. */
 	constexpr float FlatExposureStep = 0.02f;
@@ -429,12 +437,12 @@ namespace MantleEnvironmentDefaults
 	}
 
 	/**
-	 * Where the flat sky's camera meters the picture: how many stops the sky light comes down in a closed room by day. The
-	 * camera adapts to what is left, so this only sets how far a room is below the sunlit outdoors, as walls and a roof do on the PC.
-	 * A starting value, worked out and not measured: a wall lit through one open door on the PC comes to about 60 nits, against
-	 * about 700 from the sky light that passes through a roof there.
+	 * Where the flat sky's camera meters the picture: how many stops the sky light comes down in a closed room by
+	 * day. The camera adapts to what is left, so this only sets how far a room is below the sunlit outdoors, as walls and a roof do on the
+	 * PC. There a wall lit through one open door comes to about 60 nits, which would be 3.5 stops; that left the ground outside a doorway
+	 * white. Fewer stops show it better, but a lamp stands out less.
 	 */
-	constexpr float MeteredRoofStops = 3.5f;
+	constexpr float MeteredRoofStops = 2.5f;
 
 	/**
 	 * How many stops the sky light comes down under a roof on the flat sky: with the fixed camera, as far as that camera opens; with a
@@ -482,17 +490,25 @@ namespace MantleEnvironmentDefaults
 	}
 
 	/**
-	 * Seen from a room by day on the flat sky, the sunlit outdoors is about 6 stops over middle grey, where a picture is all white. Under a
-	 * roof everything over RoofHighlightKnee (stops over middle grey) keeps only this much of its contrast, so 6 stops show as 3.5 and a
-	 * doorway has some detail; the room, below the knee, stays as it is. The PC's local exposure does this there. Worked out, not measured.
+	 * Seen from a room by day on the flat sky, the sunlit ground is about 5.3 stops over middle grey, near white. While daylight is in view
+	 * (UMantleEnvironmentSubsystem::SetDaylightInView), what is over middle grey keeps only this much of its contrast, so the ground shows
+	 * as about 212 of 255 with its detail; the room, most of it below middle grey, stays as it is. Worked out with Unreal's own color
+	 * grading and film curve, and the same on every device. More saturation there would turn strong red orange.
 	 */
-	constexpr float RoofHighlightContrast = 0.5f;
-	constexpr float RoofHighlightKnee = 1.0f;
+	constexpr float RoofHighlightContrast = 0.4f;
 
-	/** The contrast of what is over the knee now: 1 (untouched) in the open and by night, fading as MeteredRoofStops does. */
-	inline float RoofHighlightContrastFor(double SunElevationDegrees, float RoofShare)
+	/** From untouched to that contrast between these brightnesses (stops over middle grey; it turns about middle grey itself). */
+	constexpr float RoofHighlightFrom = -2.0f;
+	constexpr float RoofHighlightTo = 1.0f;
+
+	/**
+	 * The contrast of what is over middle grey now: 1 (untouched) in the open, in a room with no daylight in view (DaylightInView, 0 to
+	 * 1), and once the sun is down.
+	 */
+	inline float RoofHighlightContrastFor(double SunElevationDegrees, float RoofShare, float DaylightInView)
 	{
-		return FMath::Lerp(1.0f, RoofHighlightContrast, FlatSkyLightStopsFor(false, SunElevationDegrees, RoofShare) / MeteredRoofStops);
+		const float Day = static_cast<float>(FMath::SmoothStep(-4.0, 4.0, SunElevationDegrees));
+		return FMath::Lerp(1.0f, RoofHighlightContrast, Day * FMath::Clamp(DaylightInView, 0.0f, 1.0f) * FMath::Clamp(RoofShare, 0.0f, 1.0f));
 	}
 
 	/**
