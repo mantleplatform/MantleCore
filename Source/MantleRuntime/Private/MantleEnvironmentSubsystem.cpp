@@ -1274,7 +1274,6 @@ void UMantleEnvironmentSubsystem::UpdatePostProcess()
 	if (bFixedCamera)
 	{
 		AppliedFlatExposure = CurrentFlatExposure();
-		ApplyFlatExposureSettings(Settings, Look.ExposureBias, PlaceExposure, AppliedFlatExposure);
 	}
 	else
 	{
@@ -1287,12 +1286,16 @@ void UMantleEnvironmentSubsystem::UpdatePostProcess()
 	Settings.bOverride_ColorContrast = Look.Contrast != 1.0f;
 	Settings.ColorContrast = FVector4(Look.Contrast, Look.Contrast, Look.Contrast, 1.0f);
 	AppliedRoofHighlightContrast = CurrentRoofHighlightContrast();
-	ApplyRoofHighlightSettings(Settings, AppliedRoofHighlightContrast, Look.Contrast);
+	ApplyRoofHighlightSettings(Settings, AppliedRoofHighlightContrast);
 	Settings.bOverride_VignetteIntensity = Look.Vignette >= 0.0f;
 	Settings.VignetteIntensity = FMath::Max(Look.Vignette, 0.0f);
 	const FLinearColor Tint = FMantleEnvironmentOverride::LinearFromRgb(Look.ColorTint);
 	Settings.bOverride_ColorGain = Look.ColorTint != MantleEnvironmentOverrideValues::White;
 	Settings.ColorGain = FVector4(Tint.R, Tint.G, Tint.B, 1.0f);
+	if (bFixedCamera)
+	{
+		ApplyFlatExposureSettings(Settings, Look.ExposureBias, PlaceExposure, AppliedFlatExposure);
+	}
 	// Bloom, and a preset's LUT. A missing LUT grades nothing (it was logged once).
 	// The flat sky is drawn without bloom, and a script's look does not turn it on.
 	Settings.bOverride_BloomIntensity = !bFlatSky && Look.Bloom >= 0.0f;
@@ -1353,7 +1356,12 @@ void UMantleEnvironmentSubsystem::ApplyFlatExposureSettings(FPostProcessSettings
 	const float PlaceBias = Exposure.IsSet() ? static_cast<float>(Exposure->Bias) : 0.0f;
 	const float AllStops = Stops + (ScriptBias != 0.0f ? ScriptBias : PlaceBias);
 	// A shader parameter in full floats, so a day's 2^-14.7 keeps all its steps.
-	const float Tint = FMath::Exp2(AllStops);
+	const float Wanted = FMath::Exp2(AllStops);
+	const float Tint = FMath::Max(Wanted, MantleEnvironmentDefaults::MinDeviceTint);
+	// The gain comes after the look's contrast, so it takes the rest as that contrast would have shown it.
+	const float Rest = Wanted / Tint;
+	Settings.bOverride_ColorGain |= Rest < 1.0f;
+	Settings.ColorGain.W = FMath::Pow(Rest, static_cast<float>(Settings.ColorContrast.X));
 	Settings.bOverride_SceneColorTint = true;
 	Settings.SceneColorTint = FLinearColor(Tint, Tint, Tint);
 	Settings.bOverride_AutoExposureMethod = true;
@@ -1363,8 +1371,8 @@ void UMantleEnvironmentSubsystem::ApplyFlatExposureSettings(FPostProcessSettings
 	Settings.AutoExposureApplyPhysicalCameraExposure = false;
 	Settings.bOverride_AutoExposureBias = true;
 	// The exposure is only how the picture is stored on the way (MinStoredTint). It makes up what the tint may not, so that what is
-	// stored is always as bright as what is shown, and a material that undoes the exposure (M_WorldItemCard) undoes all of it.
-	Settings.AutoExposureBias = FMath::Min(AllStops - FMath::Log2(MantleEnvironmentDefaults::MinStoredTint), 0.0f);
+	// stored is as bright as the tint shows it, and a material that undoes the exposure (M_WorldItemCard) undoes all but Rest.
+	Settings.AutoExposureBias = FMath::Min(FMath::Log2(Tint / MantleEnvironmentDefaults::MinStoredTint), 0.0f);
 }
 
 void UMantleEnvironmentSubsystem::SetPlaceExposure(const TOptional<FMantleExposureSettings>& Exposure)
@@ -1450,7 +1458,7 @@ float UMantleEnvironmentSubsystem::CurrentRoofStops() const
 float UMantleEnvironmentSubsystem::CurrentRoofHighlightContrast() const
 {
 	return !bInterior && FMantleEnvironment::DrawsFlatSky()
-		? MantleEnvironmentDefaults::RoofHighlightContrastFor(FMantleSkyClock::SunElevationDegrees(GetTimeOfDay()), RoofShare) : 1.0f;
+		? MantleEnvironmentDefaults::RoofHighlightContrastFor(FMantleSkyClock::SunElevationDegrees(GetTimeOfDay()), RoofShare, DaylightInView) : 1.0f;
 }
 
 void UMantleEnvironmentSubsystem::StopClockJumpRelight()
@@ -1492,25 +1500,20 @@ void UMantleEnvironmentSubsystem::ApplyLocalExposureSettings(FPostProcessSetting
 	}
 }
 
-void UMantleEnvironmentSubsystem::ApplyRoofHighlightSettings(FPostProcessSettings& Settings, const float HighlightContrast, const float LookContrast)
+void UMantleEnvironmentSubsystem::ApplyRoofHighlightSettings(FPostProcessSettings& Settings, const float HighlightContrast)
 {
 	const bool bOn = HighlightContrast < 1.0f;
 	Settings.bOverride_ColorContrastHighlights = bOn;
-	Settings.bOverride_ColorGainHighlights = bOn;
 	Settings.bOverride_ColorCorrectionHighlightsMin = bOn;
 	Settings.bOverride_ColorCorrectionHighlightsMax = bOn;
 	if (!bOn)
 	{
 		return;
 	}
-	// Unreal's contrast turns about middle grey (0.18); the gain lifts the highlights to meet the rest of the picture at the knee.
-	constexpr float Knee = MantleEnvironmentDefaults::RoofHighlightKnee;
-	const float Gain = FMath::Exp2(Knee * LookContrast * (1.0f - HighlightContrast));
+	// Unreal's contrast turns about middle grey (0.18), so the highlights meet the rest of the picture there.
 	Settings.ColorContrastHighlights = FVector4(HighlightContrast, HighlightContrast, HighlightContrast, 1.0f);
-	Settings.ColorGainHighlights = FVector4(Gain, Gain, Gain, 1.0f);
-	// From one to the other within half a stop either side of the knee.
-	Settings.ColorCorrectionHighlightsMin = 0.18f * FMath::Exp2(Knee - 0.5f);
-	Settings.ColorCorrectionHighlightsMax = 0.18f * FMath::Exp2(Knee + 0.5f);
+	Settings.ColorCorrectionHighlightsMin = 0.18f * FMath::Exp2(MantleEnvironmentDefaults::RoofHighlightFrom);
+	Settings.ColorCorrectionHighlightsMax = 0.18f * FMath::Exp2(MantleEnvironmentDefaults::RoofHighlightTo);
 }
 
 EMantleSkyLightState UMantleEnvironmentSubsystem::GetSkyLightState()

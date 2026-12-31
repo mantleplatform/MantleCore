@@ -387,10 +387,9 @@ public:
 
 	/**
 	 * Writes the highlight part of a post-process volume's color grading (UpdatePostProcess's, split out so it can be tested): what is over
-	 * MantleEnvironmentDefaults::RoofHighlightKnee gets HighlightContrast (RoofHighlightContrastFor); 1 overrides nothing. LookContrast is
-	 * the script's contrast, which multiplies with it.
+	 * middle grey gets HighlightContrast (RoofHighlightContrastFor); 1 overrides nothing. A script's contrast multiplies with it.
 	 */
-	static void ApplyRoofHighlightSettings(FPostProcessSettings& Settings, float HighlightContrast, float LookContrast);
+	static void ApplyRoofHighlightSettings(FPostProcessSettings& Settings, float HighlightContrast);
 
 	/**
 	 * What this machine's renderer does with the sky light, from its console variables (a settings change moves them mid-game).
@@ -428,7 +427,8 @@ public:
 	 * The same for a camera that does not meter the picture (FMantleEnvironment::HasFixedCamera): Stops
 	 * (MantleEnvironmentDefaults::FlatExposureStopsFor the sun) plus the same bias, as a tint on the whole picture. A renderer
 	 * may end the picture in one step (MobileCustomResolve_MainPS), which takes the tint and no exposure. A
-	 * script's own ColorTint is the color gain, so it works on top.
+	 * script's own ColorTint is the color gain's three colors, so it works on top. What the tint may not hold (MinDeviceTint) goes in the
+	 * gain's fourth value, so call this after the look's contrast and gain are set.
 	 */
 	static void ApplyFlatExposureSettings(FPostProcessSettings& Settings, float ScriptBias, const TOptional<FMantleExposureSettings>& Exposure,
 		float Stops);
@@ -456,6 +456,12 @@ public:
 	 * (MantleEnvironmentDefaults::FlatSkyLightStopsFor). The game client sets it every tick there; on the PC nothing does or reads it.
 	 */
 	void SetRoofShare(float Share) { RoofShare = FMath::Clamp(Share, 0.0f, 1.0f); }
+
+	/**
+	 * The flat sky: whether the daylight outside is in the player's view from a room, 0 to 1
+	 * (MantleEnvironmentDefaults::RoofHighlightContrastFor). The game client sets it every tick there, as SetRoofShare.
+	 */
+	void SetDaylightInView(float Share) { DaylightInView = FMath::Clamp(Share, 0.0f, 1.0f); }
 
 	/**
 	 * Where the finished picture is metered (FMantleEnvironment::MetersFinishedPicture): the brightness its finished picture asks for, in stops, the bias
@@ -638,6 +644,9 @@ private:
 	/** SetRoofShare's share; the stops it lowers the sky light by now (0 but on the flat sky); and what it was last lowered by. */
 	float RoofShare = 0.0f;
 	float CurrentRoofStops() const;
+
+	/** SetDaylightInView's share. */
+	float DaylightInView = 0.0f;
 
 	/** RoofHighlightContrastFor now (1 but on the flat sky outdoors), and what the volume last got. */
 	float CurrentRoofHighlightContrast() const;

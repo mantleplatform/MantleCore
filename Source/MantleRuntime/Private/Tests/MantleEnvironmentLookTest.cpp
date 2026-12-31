@@ -204,9 +204,11 @@ bool FMantleEnvironmentDeviceCameraTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("nothing in the open"), RoofSkyTintFor(Bounce, 48.6, 0.0f), FLinearColor::White);
 	TestEqual(TEXT("nothing by night"), RoofSkyTintFor(Bounce, -60.0, 1.0f), FLinearColor::White);
 	TestEqual(TEXT("nothing before there is a sky"), RoofSkyTintFor(FLinearColor::Black, 48.6, 1.0f), FLinearColor::White);
-	TestEqual(TEXT("softer highlights in a closed room"), RoofHighlightContrastFor(48.6, 1.0f), RoofHighlightContrast);
-	TestEqual(TEXT("the open's own"), RoofHighlightContrastFor(48.6, 0.0f), 1.0f);
-	TestEqual(TEXT("the night's own"), RoofHighlightContrastFor(-60.0, 1.0f), 1.0f);
+	TestEqual(TEXT("softer highlights in a room with daylight in view"), RoofHighlightContrastFor(48.6, 1.0f, 1.0f), RoofHighlightContrast);
+	TestEqual(TEXT("a room with only lamps keeps its look"), RoofHighlightContrastFor(48.6, 1.0f, 0.0f), 1.0f);
+	TestEqual(TEXT("the open's own"), RoofHighlightContrastFor(48.6, 0.0f, 1.0f), 1.0f);
+	TestTrue(TEXT("only partly at sunset"), FMath::IsNearlyEqual(RoofHighlightContrastFor(0.0, 1.0f, 1.0f), 0.7f, 1.0e-4f));
+	TestEqual(TEXT("the night's own"), RoofHighlightContrastFor(-60.0, 1.0f, 1.0f), 1.0f);
 	TestTrue(TEXT("nothing to take out of a grey sky"), RoofSkyTintFor(FLinearColor(5.0f, 5.0f, 5.0f), 48.6, 1.0f).Equals(FLinearColor::White, 1.0e-4f));
 	// Where a camera that meters starts under a roof: open by just what the sky light comes down.
 	TestEqual(TEXT("a camera that meters the finished picture starts from the sky light's step"), FlatCameraStopsFor(false, 60.0, 1.0f, true),
@@ -279,19 +281,27 @@ bool FMantleEnvironmentExposureSettingsTest::RunTest(const FString& Parameters)
 		Place.Bias = -1.0;
 		// Unreal stores the picture at the tint, held up to MinStoredTint, times the manual exposure.
 		auto Stored = [](const FPostProcessSettings& Of) { return FMath::Max(Of.SceneColorTint.R, MinStoredTint) * FMath::Exp2(Of.AutoExposureBias); };
+		// Neither may be under 2^-14, which a device's 16-bit floats lose: the rest is the gain, through the contrast before it.
 		auto Shows = [&Stored](const FPostProcessSettings& Of, float Stops)
 		{
+			const float Rest = FMath::Log2(static_cast<float>(Of.ColorGain.W)) / static_cast<float>(Of.ColorContrast.X);
 			return Of.bOverride_SceneColorTint && Of.bOverride_AutoExposureBias && Of.SceneColorTint.R == Of.SceneColorTint.G
-				&& Of.SceneColorTint.R == Of.SceneColorTint.B && FMath::IsNearlyEqual(FMath::Log2(Of.SceneColorTint.R), Stops, 1.0e-4f)
-				&& FMath::IsNearlyEqual(FMath::Log2(Stored(Of)), Stops, 1.0e-3f);
+				&& Of.SceneColorTint.R == Of.SceneColorTint.B && FMath::IsNearlyEqual(FMath::Log2(Of.SceneColorTint.R) + Rest, Stops, 1.0e-3f)
+				&& FMath::IsNearlyEqual(Stored(Of), Of.SceneColorTint.R, 1.0e-7f) && Stored(Of) > FMath::Exp2(-14.0f)
+				&& Of.bOverride_ColorGain == (Rest < 0.0f);
 		};
 		FPostProcessSettings Settings;
 		UMantleEnvironmentSubsystem::ApplyFlatExposureSettings(Settings, 0.0f, TOptional<FMantleExposureSettings>(), -14.0f);
 		TestTrue(TEXT("flat: manual"), Settings.bOverride_AutoExposureMethod && Settings.AutoExposureMethod == EAutoExposureMethod::AEM_Manual);
 		TestTrue(TEXT("flat: no physical camera"), Settings.bOverride_AutoExposureApplyPhysicalCameraExposure && !Settings.AutoExposureApplyPhysicalCameraExposure);
 		TestTrue(TEXT("flat: its stops, below what Unreal stores by the tint alone"), Shows(Settings, -14.0f));
+		Settings.ColorContrast = FVector4(1.5, 1.5, 1.5, 1.0);
+		UMantleEnvironmentSubsystem::ApplyFlatExposureSettings(Settings, 0.0f, TOptional<FMantleExposureSettings>(), -16.0f);
+		TestTrue(TEXT("flat: and with a contrast"), Shows(Settings, -16.0f));
+		Settings.ColorContrast = FVector4(1.0, 1.0, 1.0, 1.0);
 		UMantleEnvironmentSubsystem::ApplyFlatExposureSettings(Settings, 0.0f, Place, -14.0f);
 		TestTrue(TEXT("flat: the place's bias"), Shows(Settings, -15.0f));
+		Settings = FPostProcessSettings();
 		UMantleEnvironmentSubsystem::ApplyFlatExposureSettings(Settings, 3.0f, Place, -14.0f);
 		TestTrue(TEXT("flat: a script's replaces it"), Shows(Settings, -11.0f));
 		UMantleEnvironmentSubsystem::ApplyFlatExposureSettings(Settings, 0.0f, TOptional<FMantleExposureSettings>(), 0.56f);
