@@ -298,6 +298,22 @@ void FMantlePlaceWorldPartition::LoadWorldPartitionCells(UWorld* World, FLoadRes
 #endif
 }
 
+bool FMantlePlaceWorldPartition::IsLevelInstance(const AActor* Actor)
+{
+	if (!Actor || !Cast<ILevelInstanceInterface>(Actor))
+	{
+		return false;
+	}
+	for (const UClass* Class = Actor->GetClass(); Class; Class = Class->GetSuperClass())
+	{
+		if (Class->GetFName() == FName(TEXT("PackedLevelActor")))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
 void FMantlePlaceWorldPartition::LoadLevelInstances(UWorld* World, FLoadResult& Result)
 {
 #if WITH_EDITOR
@@ -321,12 +337,7 @@ void FMantlePlaceWorldPartition::LoadLevelInstances(UWorld* World, FLoadResult& 
 				continue;
 			}
 			// A Packed Level Actor publishes as instanced meshes; its level is not loaded for it.
-			bool bPacked = false;
-			for (const UClass* Class = Actor->GetClass(); Class && !bPacked; Class = Class->GetSuperClass())
-			{
-				bPacked = Class->GetFName() == FName(TEXT("PackedLevelActor"));
-			}
-			if (!bPacked)
+			if (IsLevelInstance(Actor))
 			{
 				Unloaded.Add(Actor);
 			}

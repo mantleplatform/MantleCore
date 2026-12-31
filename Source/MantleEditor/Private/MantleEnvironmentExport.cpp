@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleEnvironmentExport.h"
+#include "MantlePlaceExporter.h"
 
 #include "MantleClientFeatures.h"
 #include "MantleCoverage.h"
@@ -716,10 +717,24 @@ namespace MantleEnvironmentExportPrivate
 				"set Direct Sun to Always in Mantle Place Settings to keep it."), Points.Num()));
 	}
 
-	/** True for a live, non-transient actor that is not Mantle's own default sky: one the environment export may count. */
+	/**
+	 * True for a live, non-transient actor that is not Mantle's own default sky: one the environment export may count. The flag itself is
+	 * asked, not FMantlePlaceExporter::IsTemporary, so nothing inside a Level Instance counts: a building's own sky, fog or post process
+	 * would otherwise set the look of the whole place. The coverage survey says each of those is left out (IsInsideLevelInstance).
+	 */
 	bool IsEnvironmentCandidate(const AActor* Actor)
 	{
 		return Actor && IsValid(Actor) && !Actor->HasAnyFlags(RF_Transient) && !Actor->ActorHasTag(FName(FMantleEnvironment::EnvironmentActorTag));
+	}
+
+	/** The actors that set a level's look, which this export maps onto the place's own settings. */
+	bool IsEnvironmentKind(const AActor* Actor)
+	{
+		return Actor->IsA(ASkyAtmosphere::StaticClass())
+			|| Actor->IsA(ASkyLight::StaticClass())
+			|| Actor->IsA(AVolumetricCloud::StaticClass())
+			|| Actor->IsA(AExponentialHeightFog::StaticClass())
+			|| Actor->IsA(APostProcessVolume::StaticClass());
 	}
 
 	/**
@@ -1047,11 +1062,13 @@ bool FMantleEnvironmentExport::IsReported(const AActor* Actor)
 	{
 		return false;
 	}
-	return Actor->IsA(ASkyAtmosphere::StaticClass())
-		|| Actor->IsA(ASkyLight::StaticClass())
-		|| Actor->IsA(AVolumetricCloud::StaticClass())
-		|| Actor->IsA(AExponentialHeightFog::StaticClass())
-		|| Actor->IsA(APostProcessVolume::StaticClass());
+	return MantleEnvironmentExportPrivate::IsEnvironmentKind(Actor);
+}
+
+bool FMantleEnvironmentExport::IsInsideLevelInstance(const AActor* Actor)
+{
+	return IsValid(Actor) && MantleEnvironmentExportPrivate::IsEnvironmentKind(Actor)
+		&& Actor->HasAnyFlags(RF_Transient) && !FMantlePlaceExporter::IsTemporary(Actor);
 }
 
 bool FMantleEnvironmentExport::SolveSunClock(const FVector& TowardSun, const double AuthoredYaw, FMantleSunClock& Out)

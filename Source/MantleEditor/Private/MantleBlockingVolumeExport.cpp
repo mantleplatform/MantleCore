@@ -101,7 +101,7 @@ bool FMantleBlockingVolumeExport::ReadCollision(const AActor* Actor, EMantleColl
 {
 	const ABrush* Brush = IsBlockingVolume(Actor) ? Cast<ABrush>(Actor) : nullptr;
 	const UBrushComponent* Component = Brush ? Brush->GetBrushComponent() : nullptr;
-	if (!Component || Actor->HasAnyFlags(RF_Transient))
+	if (!Component || FMantlePlaceExporter::IsTemporary(Actor))
 	{
 		return false;
 	}

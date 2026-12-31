@@ -10,6 +10,7 @@
 #include "MantleCrowdSpawner.h"
 #include "MantleEffect.h"
 #include "MantleEnvironmentExport.h"
+#include "MantleMeshBounds.h"
 #include "MantlePhysicsProp.h"
 #include "MantlePlaceAssets.h"
 #include "MantlePlaceExporter.h"
@@ -196,7 +197,7 @@ namespace
 	 */
 	bool IsContentComponent(const UActorComponent* Component)
 	{
-		if (!IsContentKind(Component) || Component->HasAnyFlags(RF_Transient) || Component->IsA(UInstancedStaticMeshComponent::StaticClass()))
+		if (!IsContentKind(Component) || FMantlePlaceExporter::IsTemporary(Component) || Component->IsA(UInstancedStaticMeshComponent::StaticClass()))
 		{
 			return false;
 		}
@@ -383,7 +384,7 @@ namespace
 				|| IsContentKind(Component)
 				|| IsBakedOnItsOwn(Component)
 				|| Component->GetClass() == USceneComponent::StaticClass()
-				|| Component->HasAnyFlags(RF_Transient)
+				|| FMantlePlaceExporter::IsTemporary(Component)
 				|| (Instanced && FMantlePlaceExporter::IsExportedInstanceSource(Instanced))
 				|| Parts.ContainsByPredicate([Component](const FMantlePrefabPart& Part) { return Part.Component == Component; }))
 			{
@@ -2425,6 +2426,14 @@ FMantleValidationResult FMantlePlaceValidator::Validate(UWorld* World)
 					Part.Remedy });
 			}
 		}
+
+		// The ones Export leaves out whole, in one warning with the count.
+		FMantleValidationIssue LeftOut;
+		if (FMantlePlaceExporter::DescribeInstanceLosses(FMantlePlaceExporter::CollectInstanceLosses(World), LeftOut.Problem, LeftOut.Remedy))
+		{
+			LeftOut.Severity = EMantleIssueSeverity::Warning;
+			Result.Issues.Add(MoveTemp(LeftOut));
+		}
 	}
 
 	// Spline meshes (#628), which Export bakes into static meshes: whatever can't be baked is an error with
@@ -2488,6 +2497,9 @@ FMantleValidationResult FMantlePlaceValidator::Validate(UWorld* World)
 	// Meshes and materials from the creator's project (a Fab pack): limits as errors, and every
 	// loss flattening a material brings as a warning, each asset once however many actors use it.
 	FMantlePlaceAssets::CheckLevel(World, Result.Issues);
+
+	// Meshes with a wrong size saved in them, which publish with their points' size instead.
+	FMantleMeshBounds::CheckLevel(World, Result.Issues);
 
 	// Support list row W4: a process without a renderer (a headless editor) can't bake a material's textures, so every material this
 	// level uploads would publish without them. Said once, first in the list, rather than once per material while publishing.

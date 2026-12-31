@@ -2,6 +2,7 @@
 #include "MantleDrawDistance.h"
 
 #include "MantleClientFeatures.h"
+#include "MantleMeshBounds.h"
 #include "MantlePlaceLimits.h"
 #include "MantleTargetFeatures.h"
 
@@ -141,7 +142,7 @@ FMantleDrawDistanceSource FMantleDrawDistance::ReadComponent(const UStaticMeshCo
 	}
 	if (Mesh)
 	{
-		const FBoxSphereBounds Bounds = Mesh->GetBounds();
+		const FBoxSphereBounds Bounds = FMantleMeshBounds::Of(Mesh);
 		Source.SphereRadius = Bounds.SphereRadius * Scale;
 		Source.FootprintRadius = FMath::Sqrt(FMath::Square(Bounds.BoxExtent.X) + FMath::Square(Bounds.BoxExtent.Y)) * Scale;
 	}

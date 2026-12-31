@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleBrushBake.h"
+#include "MantlePlaceExporter.h"
 
 #include "MantlePlaceAssets.h"
 #include "MantleRuntime.h"
@@ -495,7 +496,12 @@ namespace MantleBrushBakePrivate
 
 bool FMantleBrushBake::IsBakeSource(const ABrush* Brush)
 {
-	if (!IsValid(Brush) || Brush->HasAnyFlags(RF_Transient) || FActorEditorUtils::IsABuilderBrush(Brush))
+	if (!IsValid(Brush) || FMantlePlaceExporter::IsTemporary(Brush) || FActorEditorUtils::IsABuilderBrush(Brush))
+	{
+		return false;
+	}
+	// A builder brush neither adds nor cuts: every level has one, a Level Instance's too, and a copied one is no longer where the check above looks.
+	if (Brush->BrushType == Brush_Default)
 	{
 		return false;
 	}
@@ -656,7 +662,7 @@ FMantleSplineBakeResult FMantleBrushBake::BakeBrushes(TConstArrayView<ABrush*> B
 
 bool FMantleBrushBake::IsVolumeSource(const ABrush* Brush)
 {
-	if (!IsValid(Brush) || Brush->HasAnyFlags(RF_Transient) || !Brush->GetLevel() || !FMantleBlockingVolumeExport::IsBlockingVolume(Brush)
+	if (!IsValid(Brush) || FMantlePlaceExporter::IsTemporary(Brush) || !Brush->GetLevel() || !FMantleBlockingVolumeExport::IsBlockingVolume(Brush)
 		|| !Brush->Brush || !Brush->Brush->Polys)
 	{
 		return false;

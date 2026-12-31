@@ -303,12 +303,12 @@ bool FMantleCableBake::IsCableComponent(const UActorComponent* Component)
 
 bool FMantleCableBake::IsBakeSource(const UCableComponent* Component)
 {
-	if (!IsValid(Component) || Component->HasAnyFlags(RF_Transient) || Component->IsEditorOnly())
+	if (!IsValid(Component) || FMantlePlaceExporter::IsTemporary(Component) || Component->IsEditorOnly())
 	{
 		return false;
 	}
 	const AActor* Owner = Component->GetOwner();
-	if (!IsValid(Owner) || Owner->HasAnyFlags(RF_Transient) || FMantlePlaceExporter::IsProvidedByMantle(Owner))
+	if (!IsValid(Owner) || FMantlePlaceExporter::IsTemporary(Owner) || FMantlePlaceExporter::IsProvidedByMantle(Owner))
 	{
 		return false;
 	}

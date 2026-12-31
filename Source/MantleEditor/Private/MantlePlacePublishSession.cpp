@@ -46,6 +46,7 @@
 #include "Misc/Paths.h"
 #include "Policies/CondensedJsonPrintPolicy.h"
 #include "ScopedTransaction.h"
+#include "StaticMeshCompiler.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
@@ -448,7 +449,26 @@ void FMantleLevelPublishSource::Convert(int32 Step, FMantlePlaceAssetSet& Set)
 	// that cannot be made is a warning: the place publishes with a minimap that shows no map. Made once per publish, like the thumbnail.
 	if (UIImage == UIImages.Num() + (bThumbnailStep ? 1 : 0) && Set.MinimapTiles.Num() == 0)
 	{
-		FMantleMinimap::Convert(World.Get(), *Converter, Set);
+		if (MapPicture.IsValid())
+		{
+			FMantleMinimap::ConvertPicture(*MapPicture, MapPictureError, *Converter, Set);
+		}
+		else
+		{
+			FMantleMinimap::Convert(World.Get(), *Converter, Set);
+		}
+	}
+}
+
+void FMantleLevelPublishSource::DrawMapPicture()
+{
+	// A mesh still building in the background has no size yet, and the map would leave it out.
+	FStaticMeshCompilingManager::Get().FinishAllCompilation();
+	MapPictureError.Reset();
+	MapPicture = MakeShared<FMantleMinimapPicture>();
+	if (!FMantleMinimap::Make(World.Get(), *MapPicture, MapPictureError))
+	{
+		*MapPicture = FMantleMinimapPicture();
 	}
 }
 
@@ -814,6 +834,11 @@ EMantlePlaceExportOutcome FMantleLevelPublishSource::Export(const FMantlePlaceAs
 		ExportNotes.Add(FString::Printf(TEXT("Script asset %s = %s"), *Asset.Path, *Asset.Id));
 		Ids.Add(FString::Printf(TEXT("%s = %s"), *Asset.Path, *Asset.Id));
 	}
+	if (Exported.InstancesLeftOut > 0)
+	{
+		ExportNotes.Add(FString::Printf(TEXT("Warning: %lld instanced mesh copies of the level are not in the place. The coverage lines below say which and why."),
+			Exported.InstancesLeftOut));
+	}
 	// #628: the coverage report in the publish log: what the place kept, approximated and dropped, by category.
 	if (!Coverage.IsEmpty())
 	{
@@ -1117,6 +1142,7 @@ void FMantleLevelPublishSource::ConversionFinished()
 void FMantleLevelPublishSource::EndPublish()
 {
 	Pins.Release();
+	MapPicture.Reset();
 	// GhzGarage/mantle#818: the cells this publish loaded go again; the ones the creator loaded stay.
 	if (LoadedCells.IsValid() || LoadedLevelInstances.Num() > 0)
 	{

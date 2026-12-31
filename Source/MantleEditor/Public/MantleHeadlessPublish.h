@@ -5,6 +5,7 @@
 #include "MantlePublisher.h"
 
 class AActor;
+class FMantleLevelPublishSource;
 class UWorld;
 
 /**
@@ -60,9 +61,15 @@ struct MANTLEEDITOR_API FMantleHeadlessPublish
 	static TArray<TWeakObjectPtr<AActor>> ActorsToUnregister(UWorld* World);
 
 	/**
+	 * What Mantle.PublishAsync does between the check and conversion: makes Source's map picture while World's components are still
+	 * registered (FMantleLevelPublishSource::DrawMapPicture), then returns ActorsToUnregister(World).
+	 */
+	static TArray<TWeakObjectPtr<AActor>> BeforeConversion(FMantleLevelPublishSource& Source, UWorld* World);
+
+	/**
 	 * An actor whose components stay registered through Mantle.PublishAsync: a landscape (its heightfield is read through its
 	 * ULandscapeInfo, which forgets an unregistered component), a landscape edit-layer brush and a Water Body (both drawn into the
-	 * landscape when its carved layers are brought up to date).
+	 * landscape when its carved layers are brought up to date). A Level Instance keeps its own too, or Unreal unloads the level it holds.
 	 */
 	static bool KeepsComponentsRegistered(const AActor* Actor);
 };

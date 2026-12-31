@@ -3,6 +3,7 @@
 #include "MantleApiClient.h"
 #include "MantleCosmeticUpload.h"
 #include "MantlePlacePublishSession.h"
+#include "MantlePlaceWorldPartition.h"
 #include "MantleWaterBodyExport.h"
 #include "MantleRuntime.h"
 
@@ -166,7 +167,9 @@ FMantlePublishResult FMantleHeadlessPublish::Run(UWorld* World, const TArray<FSt
 bool FMantleHeadlessPublish::KeepsComponentsRegistered(const AActor* Actor)
 {
 	// ALandscapeProxy covers the landscape and its streaming proxies; a Water Brush Manager is a landscape brush.
-	return Actor && (Actor->IsA<ALandscapeProxy>() || Actor->IsA<ALandscapeBlueprintBrushBase>() || FMantleWaterBodyExport::IsWaterBodyActor(Actor));
+	// Unreal unloads a Level Instance's level on the frame after the Level Instance's own components are unregistered.
+	return Actor && (Actor->IsA<ALandscapeProxy>() || Actor->IsA<ALandscapeBlueprintBrushBase>() || FMantleWaterBodyExport::IsWaterBodyActor(Actor)
+		|| FMantlePlaceWorldPartition::IsLevelInstance(Actor));
 }
 
 TArray<TWeakObjectPtr<AActor>> FMantleHeadlessPublish::ActorsToUnregister(UWorld* World)
@@ -184,6 +187,12 @@ TArray<TWeakObjectPtr<AActor>> FMantleHeadlessPublish::ActorsToUnregister(UWorld
 		}
 	}
 	return Actors;
+}
+
+TArray<TWeakObjectPtr<AActor>> FMantleHeadlessPublish::BeforeConversion(FMantleLevelPublishSource& Source, UWorld* World)
+{
+	Source.DrawMapPicture();
+	return ActorsToUnregister(World);
 }
 
 namespace MantleHeadlessPublishPrivate
@@ -270,7 +279,13 @@ namespace MantleHeadlessPublishPrivate
 		// which on City Sample's Big City (89,586 actors, 8.8M instances) flooded the engine's queues in one step. The editor closes
 		// after this command, so the level's components are unregistered first. Landscapes, their brushes and Water Bodies keep
 		// theirs (KeepsComponentsRegistered): the terrain is read through them (OrbitalBase: "has no landscape components loaded").
-		GAsyncToUnregister = FMantleHeadlessPublish::ActorsToUnregister(World);
+		// So does a Level Instance, whose level would unload before the export; the actors in that level are unregistered like the rest.
+		// The map picture is drawn first: it shows only registered components. A publish the check refused has nothing to convert.
+		GAsyncToUnregister.Reset();
+		if (!GAsyncSession->IsFinished())
+		{
+			GAsyncToUnregister = FMantleHeadlessPublish::BeforeConversion(*Source, World);
+		}
 		GAsyncUnregistered = 0;
 		UE_LOG(LogMantle, Display, TEXT("MANTLE_PUBLISH_ASYNC unregistering %d actors' components before conversion"), GAsyncToUnregister.Num());
 

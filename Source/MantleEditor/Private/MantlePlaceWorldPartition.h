@@ -124,6 +124,9 @@ public:
 	 */
 	static FLoadResult LoadAll(UWorld* World);
 
+	/** Whether Actor brings the actors of a level of its own into the open one. A Packed Level Actor does not: it publishes as instanced meshes. */
+	static bool IsLevelInstance(const AActor* Actor);
+
 	/** How many levels deep LoadLevelInstances follows Level Instances inside Level Instances. */
 	static constexpr int32 MaxLevelInstanceDepth = 8;
 

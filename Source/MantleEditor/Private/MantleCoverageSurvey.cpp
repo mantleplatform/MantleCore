@@ -86,7 +86,7 @@ namespace MantleCoverageSurveyPrivate
 		int32 Count = 0;
 		for (const UActorComponent* Component : Components)
 		{
-			Count += Component && !Component->IsEditorOnly() && !Component->HasAnyFlags(RF_Transient) && Predicate(Component) ? 1 : 0;
+			Count += Component && !Component->IsEditorOnly() && !FMantlePlaceExporter::IsTemporary(Component) && Predicate(Component) ? 1 : 0;
 		}
 		return Count;
 	}
@@ -199,7 +199,7 @@ namespace MantleCoverageSurveyPrivate
 		int32 Seen = 0;
 		for (const UActorComponent* Component : Components)
 		{
-			if (!Component || Component->HasAnyFlags(RF_Transient) || FMantleActorDecompose::IsVisualization(Component))
+			if (!Component || FMantlePlaceExporter::IsTemporary(Component) || FMantleActorDecompose::IsVisualization(Component))
 			{
 				continue;
 			}
@@ -240,11 +240,19 @@ namespace MantleCoverageSurveyPrivate
 		for (TActorIterator<AActor> It(World); It; ++It)
 		{
 			const AActor* Actor = *It;
-			if (!IsValid(Actor) || Actor->HasAnyFlags(RF_Transient) || Actor->IsA(ADefaultPhysicsVolume::StaticClass()))
+			if (!IsValid(Actor) || FMantlePlaceExporter::IsTemporary(Actor) || Actor->IsA(ADefaultPhysicsVolume::StaticClass()))
 			{
 				continue;
 			}
 			const FString Label = CoverageLabelOf(Actor);
+
+			if (FMantleEnvironmentExport::IsInsideLevelInstance(Actor))
+			{
+				Coverage.Add(Actor->IsA(AExponentialHeightFog::StaticClass()) ? Cat::Fog : Actor->IsA(APostProcessVolume::StaticClass()) ? Cat::PostProcess : Cat::Sky,
+					EOutcome::Dropped, Label,
+					TEXT("left out: it is inside a Level Instance, and only the open level's own sky, fog and post process set the look of the place."));
+				continue;
+			}
 
 			// The sky, fog, cloud and post-process actors: Export reports each as it maps it onto the place (#628).
 			if (FMantleEnvironmentExport::IsReported(Actor))
@@ -482,6 +490,12 @@ namespace MantleCoverageSurveyPrivate
 			{
 				Coverage.Add(Category, EOutcome::Kept, Name, FString(), Count);
 			}
+		}
+		// And the ones it leaves out whole, though they can be seen or touched.
+		for (const FMantleInstanceLoss& Loss : FMantlePlaceExporter::CollectInstanceLosses(World).Components)
+		{
+			const UStaticMesh* Mesh = Loss.Component->GetStaticMesh();
+			Coverage.Add(Cat::InstancedMeshes, EOutcome::Dropped, Mesh ? Mesh->GetName() : FString(TEXT("(no mesh)")), Loss.Why, Loss.Instances);
 		}
 	}
 

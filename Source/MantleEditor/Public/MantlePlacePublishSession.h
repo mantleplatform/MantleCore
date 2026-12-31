@@ -19,6 +19,7 @@
 #include "UObject/WeakObjectPtrTemplates.h"
 
 class UWorld;
+struct FMantleMinimapPicture;
 
 /**
  * #804: keeps every object a publish gathered alive for as long as it runs. The gathered dependencies hold their meshes,
@@ -333,6 +334,12 @@ public:
 	virtual void ConversionFinished() override;
 	virtual void EndPublish() override;
 
+	/**
+	 * Makes the place's map picture now, for the Map picture step to convert later. For Mantle.PublishAsync, which unregisters the
+	 * level's components before conversion: the map draws only registered ones, so drawn in its own step it would show no meshes.
+	 */
+	void DrawMapPicture();
+
 private:
 	/** CheckPlaceSize (Converted null) and CheckConvertedPlaceSize: the level exported and measured, with Converted's files if given. */
 	bool MeasurePlaceSize(const FMantlePlaceAssetSet* Converted, FMantlePlaceSizeCheck& OutCheck);
@@ -352,6 +359,9 @@ private:
 	TArray<TPair<FString, FString>> UIImages;
 	/** #786: whether the place's thumbnail is captured, as the last conversion step (false without a renderer). */
 	bool bThumbnailStep = false;
+	/** DrawMapPicture's picture (not valid when it could not be made, for MapPictureError's reason); null when it was not called. */
+	TSharedPtr<FMantleMinimapPicture> MapPicture;
+	FString MapPictureError;
 	/** GetExportNotes: the last successful Export's Script Asset ids. */
 	TArray<FString> ExportNotes;
 	/** #549: SetUIDocumentSourceIds, for the next Export. */

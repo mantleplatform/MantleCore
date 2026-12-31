@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantlePlaceThumbnail.h"
+#include "MantleMeshBounds.h"
 #include "MantlePlaceSettingsActor.h"
 #include "MantleRuntime.h"
 
@@ -9,6 +10,7 @@
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/SceneCaptureComponent2D.h"
+#include "Components/StaticMeshComponent.h"
 #include "ContentStreaming.h"
 #include "Engine/Texture.h"
 #include "Engine/TextureRenderTarget2D.h"
@@ -149,7 +151,8 @@ FBox FMantlePlaceThumbnail::DrawnBounds(UWorld* World)
 			{
 				return;
 			}
-			const FBox Box = Primitive->Bounds.GetBox();
+			const UStaticMeshComponent* MeshComponent = Cast<UStaticMeshComponent>(Primitive);
+			const FBox Box = MeshComponent ? FMantleMeshBounds::WorldBox(MeshComponent, Primitive->Bounds.GetBox()) : Primitive->Bounds.GetBox();
 			if (Box.IsValid && Box.GetExtent().GetMax() <= MaxFramedHalfExtentCm)
 			{
 				(IsGround(Box) ? Ground : Bounds) += Box;

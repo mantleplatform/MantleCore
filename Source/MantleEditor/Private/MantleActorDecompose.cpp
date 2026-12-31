@@ -344,7 +344,7 @@ void FMantleActorDecompose::ReportActor(const AActor* Actor, EMantleEntityType T
 	{
 		// Parts publish; content a player could see is named by CollectPrefabParts' unsupported list; audio, particles
 		// and instanced meshes are reported on their own; a plain scene component is only a transform.
-		if (!Component || Component->HasAnyFlags(RF_Transient) || IsVisualization(Component)
+		if (!Component || FMantlePlaceExporter::IsTemporary(Component) || IsVisualization(Component)
 			|| Component->GetClass() == USceneComponent::StaticClass()
 			|| Component->IsA(UPrimitiveComponent::StaticClass()) || Component->IsA(ULightComponentBase::StaticClass())
 			|| Component->IsA(UAudioComponent::StaticClass())

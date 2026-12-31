@@ -1,5 +1,6 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleMinimap.h"
+#include "MantleMeshBounds.h"
 #include "MantlePlaceAssetConverter.h"
 #include "MantlePlaceAssets.h"
 #include "MantlePlaceExporter.h"
@@ -54,7 +55,7 @@ namespace MantleMinimapPrivate
 		{
 			return false;
 		}
-		const FBox Box = Component->Bounds.GetBox();
+		const FBox Box = FMantleMeshBounds::WorldBox(Component, Component->Bounds.GetBox());
 		return Box.IsValid != 0 && Box.GetExtent().GetMax() <= MaxPieceHalfExtentCm;
 	}
 
@@ -450,7 +451,7 @@ FBox FMantleMinimap::Area(UWorld* World)
 		{
 			if (IsDrawnMesh(Component))
 			{
-				const FBox Box = Component->Bounds.GetBox();
+				const FBox Box = FMantleMeshBounds::WorldBox(Component, Component->Bounds.GetBox());
 				Everything += Box;
 				if (Collides(Component))
 				{
@@ -716,11 +717,20 @@ bool FMantleMinimap::Make(UWorld* World, FMantleMinimapPicture& Out, FString& Ou
 
 bool FMantleMinimap::Convert(UWorld* World, FMantlePlaceAssetConverter& Converter, FMantlePlaceAssetSet& Set)
 {
-	using namespace MantleMinimapPrivate;
-	const FString Remedy = TEXT("Publish again; if it keeps happening, choose your own picture on Mantle Place Settings > Minimap.");
 	FMantleMinimapPicture Picture;
 	FString Error;
 	if (!Make(World, Picture, Error))
+	{
+		Picture = FMantleMinimapPicture();
+	}
+	return ConvertPicture(Picture, Error, Converter, Set);
+}
+
+bool FMantleMinimap::ConvertPicture(const FMantleMinimapPicture& Picture, const FString& Error, FMantlePlaceAssetConverter& Converter, FMantlePlaceAssetSet& Set)
+{
+	using namespace MantleMinimapPrivate;
+	const FString Remedy = TEXT("Publish again; if it keeps happening, choose your own picture on Mantle Place Settings > Minimap.");
+	if (!Picture.IsValid())
 	{
 		Warn(Set.Issues, FString::Printf(TEXT("The place's map picture could not be made (%s), so the minimap shows no map."), *Error), Remedy);
 		return false;

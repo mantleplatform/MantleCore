@@ -1,6 +1,7 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleSkyMesh.h"
 
+#include "MantleMeshBounds.h"
 #include "MantlePlaceExporter.h"
 
 #include "Components/StaticMeshComponent.h"
@@ -116,7 +117,7 @@ namespace MantleSkyMeshPrivate
 				{
 					continue;
 				}
-				const FBox Theirs = Mesh->CalcBounds(Mesh->GetComponentTransform()).GetBox();
+				const FBox Theirs = FMantleMeshBounds::WorldBox(Mesh, Mesh->CalcBounds(Mesh->GetComponentTransform()).GetBox());
 				if (Theirs.GetExtent().GetMax() >= CandidateSize)
 				{
 					continue;
@@ -158,7 +159,7 @@ bool FMantleSkyMesh::IsSkyMesh(const UStaticMeshComponent* Component, FString* O
 		return Say(TEXT("its material is flagged Is Sky"));
 	}
 
-	const FBox Box = Component->CalcBounds(Component->GetComponentTransform()).GetBox();
+	const FBox Box = FMantleMeshBounds::WorldBox(Component, Component->CalcBounds(Component->GetComponentTransform()).GetBox());
 	if (Box.GetExtent().GetMax() < MinHalfExtent)
 	{
 		return false;

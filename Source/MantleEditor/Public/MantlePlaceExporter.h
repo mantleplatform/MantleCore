@@ -40,6 +40,34 @@ struct FMantleUnpublishedPart
 	FString Category;
 };
 
+/** What Export does with one instanced mesh component (FMantlePlaceExporter::ClassifyInstanceSource). */
+enum class EMantleInstanceSourceResult : uint8
+{
+	/** Its instances publish. */
+	Exported,
+	/** Nothing of the level is lost: empty, hidden with no collision, debug output, or published another way. */
+	NothingToPublish,
+	/** Left out, though it can be seen or touched: the component is marked Is Editor Only. */
+	EditorOnly,
+	/** Left out, though it can be seen or touched: it is not saved with the level (FMantlePlaceExporter::IsTemporary). */
+	Temporary
+};
+
+/** One instanced mesh component Export leaves out whole, though it can be seen or touched in the level. */
+struct FMantleInstanceLoss
+{
+	const UInstancedStaticMeshComponent* Component = nullptr;
+	FString Why;
+	int64 Instances = 0;
+};
+
+/** Every one of them in a level, and how many copies they hold. */
+struct FMantleInstanceLosses
+{
+	TArray<FMantleInstanceLoss> Components;
+	int64 Instances = 0;
+};
+
 /**
  * Every exported instance of one mesh with one material set, collision and shadow (#467), in
  * world space, before FMantlePlaceExporter::ChunkInstancedMeshes cuts it into entities.
@@ -128,6 +156,9 @@ struct FMantleExportResult
 	 * errors or not; the survey of the level and the exported place runs last (FMantleCoverageSurvey).
 	 */
 	FMantleCoverage Coverage;
+
+	/** Copies of instanced meshes a player could see or touch in the level that are not in the place. Coverage says which and why. */
+	int64 InstancesLeftOut = 0;
 
 	/** The upload key (for a material, "material:" and its path name) behind each provisional asset id Place.Assets lists, so a log can name an asset Gather never saw. */
 	TMap<FString, FString> ProvisionalKeys;
@@ -688,6 +719,22 @@ public:
 	 * neither visible in game nor colliding (visualization nobody could see or touch).
 	 */
 	static bool IsExportedInstanceSource(const UInstancedStaticMeshComponent* Component);
+
+	/** IsExportedInstanceSource's answer, with why not. */
+	static EMantleInstanceSourceResult ClassifyInstanceSource(const UInstancedStaticMeshComponent* Component);
+
+	/**
+	 * Whether Object (an actor or a component) is not part of the saved level: a preview, runtime generation, what the engine spawns
+	 * itself. Ask this, never RF_Transient alone: Unreal sets that flag on everything inside a loaded Level Instance, saved or not. There,
+	 * what the level's file held, what a class always has and what a construction script made count as saved, and nothing else.
+	 */
+	static bool IsTemporary(const UObject* Object);
+
+	/** The instanced mesh components of World that Export leaves out though a player would see or touch them. */
+	static FMantleInstanceLosses CollectInstanceLosses(UWorld* World);
+
+	/** Check's one warning for Losses, with the count and a few examples; false when there are none. */
+	static bool DescribeInstanceLosses(const FMantleInstanceLosses& Losses, FString& OutWhat, FString& OutRemedy);
 
 	/**
 	 * Whether Component is content in game: a visible primitive or light, or one that collides. Not editor-only
