@@ -770,7 +770,7 @@ public:
 	 *   normalizeNormals), so a BC5 normal map is used exactly as downloaded. A normal map
 	 *   uploaded with no role stays the uploaded PNG/JPEG, never passed through that flip, and decodes
 	 *   to BGRA8: only then is green inverted here, so every normal map reaching M_MantlePlace is in
-	 *   Unreal's convention. Other formats are refused.
+	 *   Unreal's convention, with the copy of Y in alpha a phone reads (bNormalYInAlpha) inverted too. Other formats are refused.
 	 * - ORM: a BC4 texture (the worker's choice for a gray data image) samples as (R, 0, 0), which
 	 *   would zero roughness and metallic, so it is expanded to gray BGRA8 (R = G = B).
 	 * - A layer blend's slot is treated as the base slot it mirrors.

@@ -1855,7 +1855,7 @@ bool FMantlePlaceMaterials::PrepareForSlot(const EMantlePlaceTextureSlot Slot, F
 	const EMantlePlaceTextureSlot BaseSlot = BaseSlotOf(Slot);
 	if (BaseSlot == EMantlePlaceTextureSlot::Normal)
 	{
-		if (Texture.Format == PF_BC5)
+		if (Texture.Format == PF_BC5 || Texture.Format == PF_ASTC_4x4)
 		{
 			// Already Unreal's convention: the cook flipped green before encoding.
 			return true;
@@ -1869,11 +1869,15 @@ bool FMantlePlaceMaterials::PrepareForSlot(const EMantlePlaceTextureSlot Slot, F
 				for (int64 Offset = 1; Offset < Mip.Bytes.Num(); Offset += 4)
 				{
 					Mip.Bytes[Offset] = static_cast<uint8>(255 - Mip.Bytes[Offset]);
+					if (Texture.bNormalYInAlpha)
+					{
+						Mip.Bytes[Offset + 2] = Mip.Bytes[Offset];
+					}
 				}
 			}
 			return true;
 		}
-		return FailSlot(OutError, FString::Printf(TEXT("a normal map must be BC5 or 8-bit color, not %s"), GetPixelFormatString(Texture.Format)));
+		return FailSlot(OutError, FString::Printf(TEXT("a normal map must be BC5, ASTC 4x4 or 8-bit color, not %s"), GetPixelFormatString(Texture.Format)));
 	}
 
 	if (BaseSlot == EMantlePlaceTextureSlot::Orm && Texture.Format == PF_BC4)

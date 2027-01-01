@@ -1,10 +1,14 @@
 // Copyright Joshua Eger. All Rights Reserved.
+#include "MantleConnection.h"
 #include "MantleCookedPacking.h"
 #include "MantleMeshLumenData.h"
+#include "MantlePlaceMaterial.h"
 #include "MantleRuntimeTextureBuilder.h"
 #include "MantleStaticMeshReader.h"
+#include "MantleStreamedTexture.h"
 #include "MantleTestMesh.h"
 
+#include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -97,6 +101,36 @@ namespace MantleCookedPackingTest
 			{
 				Put32(Bytes, Entry + 16, static_cast<uint32>(Stored.Num()));
 			}
+			Bytes.Append(Stored);
+		}
+		return Bytes;
+	}
+
+	/** An ASTC texture (Code 13 color or data in blocks of 6 x 6 texels, 19 normal in 4 x 4), each mip's bytes its number from 1. */
+	TArray<uint8> AstcTexture(const uint32 Code, const bool bSRGB, const int32 TopWidth = 16, const int32 TopHeight = 12)
+	{
+		const int32 Mips = FMantleRuntimeTextureBuilder::ComputeFullMipCount(TopWidth, TopHeight);
+		TArray<uint8> Bytes;
+		Bytes.Append(reinterpret_cast<const uint8*>("MTX3"), 4);
+		for (const uint32 Field : { 1u, Code, bSRGB ? 1u : 0u, uint32(TopWidth), uint32(TopHeight), uint32(TopWidth), uint32(TopHeight), uint32(Mips) })
+		{
+			Append32(Bytes, Field);
+		}
+		const int32 TableAt = Bytes.AddZeroed(Mips * 20);
+		const int32 Side = Code != 13 ? 4 : 6;
+		for (int32 Mip = 0; Mip < Mips; ++Mip)
+		{
+			const int32 Width = FMath::Max(1, TopWidth >> Mip);
+			const int32 Height = FMath::Max(1, TopHeight >> Mip);
+			TArray<uint8> Blocks;
+			Blocks.Init(static_cast<uint8>(Mip + 1), FMath::DivideAndRoundUp(Width, Side) * FMath::DivideAndRoundUp(Height, Side) * 16);
+			const TArray<uint8> Stored = Kraken(Blocks);
+			const int32 Entry = TableAt + Mip * 20;
+			Put32(Bytes, Entry, static_cast<uint32>(Width));
+			Put32(Bytes, Entry + 4, static_cast<uint32>(Height));
+			Put32(Bytes, Entry + 8, static_cast<uint32>(Bytes.Num()));
+			Put32(Bytes, Entry + 12, static_cast<uint32>(Blocks.Num()));
+			Put32(Bytes, Entry + 16, static_cast<uint32>(Stored.Num()));
 			Bytes.Append(Stored);
 		}
 		return Bytes;
@@ -216,6 +250,82 @@ bool FMantleCookedPackingTextureTest::RunTest(const FString&)
 		TestFalse(*FString::Printf(TEXT("%s is refused"), Case.Key), FMantleRuntimeTextureBuilder::Decode(Case.Value, Params, Out, &Error));
 		TestTrue(*FString::Printf(TEXT("%s leaves nothing and says why (%s)"), Case.Key, *Error), Out.Mips.IsEmpty() && Error.Contains(TEXT("MTX3")));
 	}
+
+	// ASTC, for a graphics chip without the BC formats.
+	const auto Astc = [&Params](const uint32 Code, const bool bSRGB, FMantleDecodedTexture& Out, FString& Why)
+	{
+		Out = FMantleDecodedTexture();
+		Why.Reset();
+		return FMantleRuntimeTextureBuilder::Decode(AstcTexture(Code, bSRGB), Params, Out, &Why);
+	};
+	FMantleDecodedTexture Block6;
+	TestTrue(*FString::Printf(TEXT("ASTC color decodes (%s)"), *Error), Astc(13, true, Block6, Error));
+	TestTrue(TEXT("as sRGB color, 3 x 2 blocks on top"), Block6.Format == PF_ASTC_6x6 && Block6.bSRGB && Block6.Role == EMantleTextureRole::Color
+		&& Block6.Mips.Num() == 5 && Block6.Mips[0].Bytes.Num() == 3 * 2 * 16);
+	TestTrue(TEXT("ASTC data decodes as data"), Astc(13, false, Block6, Error) && !Block6.bSRGB && Block6.Role == EMantleTextureRole::Data);
+	TestTrue(TEXT("an ASTC normal map decodes as one, in smaller blocks"), Astc(19, false, Block6, Error) && Block6.Format == PF_ASTC_4x4 && Block6.Role == EMantleTextureRole::Normal
+		&& Block6.Mips[0].Bytes.Num() == 4 * 3 * 16);
+	TestTrue(*FString::Printf(TEXT("and fits a material's normal slot (%s)"), *Error), FMantlePlaceMaterials::PrepareForSlot(EMantlePlaceTextureSlot::Normal, Block6, &Error));
+	TestFalse(TEXT("an sRGB ASTC normal map is refused"), Astc(19, true, Block6, Error));
+	for (const uint32 Unknown : { 15u, 17u })
+	{
+		TestFalse(*FString::Printf(TEXT("ASTC code %u is refused"), Unknown), Astc(Unknown, false, Block6, Error));
+		TestTrue(*FString::Printf(TEXT("as an unknown format (%s)"), *Error), Error.Contains(TEXT("unknown block format")));
+	}
+
+	// Near things' textures stream from their file: the small mips are read with it, the rest when they are wanted.
+	const FString StreamPath = FPaths::CreateTempFilename(*FPaths::ProjectIntermediateDir(), TEXT("MantleAstc"), TEXT(".mtx"));
+	FMantleStreamedTexturePrep Prep;
+	Error.Reset();
+	const bool bPrepared = FFileHelper::SaveArrayToFile(AstcTexture(13, true, 512, 512), *StreamPath) && FMantleRuntimeTextureBuilder::PrepareStreamed(StreamPath, Params, Prep, &Error);
+	IFileManager::Get().Delete(*StreamPath);
+	if (TestTrue(*FString::Printf(TEXT("a big ASTC texture streams (%s)"), *Error), bPrepared && Prep.Mips.Num() == 10 && Prep.FirstTailMip > 0 && Prep.Tail.Num() == 10 - Prep.FirstTailMip))
+	{
+		TestTrue(TEXT("as sRGB color in 6 x 6 blocks"), Prep.Format == PF_ASTC_6x6 && Prep.bSRGB && Prep.Role == EMantleTextureRole::Color && Prep.Mips[0].Size == 86 * 86 * 16);
+		TestTrue(TEXT("with its small mips read"), Prep.Tail[0][0] == Prep.FirstTailMip + 1 && Prep.Tail.Last().Num() == 16 && Prep.Tail.Last()[15] == 10);
+	}
+
+	// The converter's own phone normal map (backend/internal/cook/astc_fixture_test.go writes it): 20 x 12 of one flat slope, X 200 and Y 175. ASTC keeps a block
+	// of one color as eight fixed bytes and the color itself, 16 bits a channel, so where X and Y are can be read without a decoder.
+	TArray<uint8> Slope = { 0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+	for (const int32 Channel : { 200, 200, 200, 175 })
+	{
+		Slope.Add(static_cast<uint8>(Channel));
+		Slope.Add(static_cast<uint8>(Channel));
+	}
+	TArray<uint8> SlopeFile;
+	const FString SlopePath = FixturePath(TEXT("texture-astc-normal-v1.mtx"));
+	TestTrue(*FString::Printf(TEXT("the ASTC normal map fixture exists (%s)"), *SlopePath), FFileHelper::LoadFileToArray(SlopeFile, *SlopePath));
+	FMantleDecodedTexture Flat;
+	Error.Reset();
+	const bool bFlat = FMantleRuntimeTextureBuilder::Decode(SlopeFile, Params, Flat, &Error)
+		&& FMantlePlaceMaterials::PrepareForSlot(EMantlePlaceTextureSlot::Normal, Flat, &Error);
+	if (TestTrue(*FString::Printf(TEXT("and is a normal map (%s)"), *Error), bFlat && Flat.Mips.Num() == 5))
+	{
+		TestTrue(TEXT("20 x 12 in 4 x 4 blocks, not sRGB"), Flat.Format == PF_ASTC_4x4 && !Flat.bSRGB && Flat.GetWidth() == 20 && Flat.GetHeight() == 12);
+		bool bSame = true;
+		for (const FMantleTextureMip& Mip : Flat.Mips)
+		{
+			for (int64 At = 0; At < Mip.Bytes.Num(); At += 16)
+			{
+				bSame &= FMemory::Memcmp(Mip.Bytes.GetData() + At, Slope.GetData(), 16) == 0;
+			}
+		}
+		TestTrue(TEXT("with X left in red, green and blue and Y in alpha"), bSame);
+	}
+
+	// Who asks the server for ASTC.
+	const auto Asks = [](const bool bPhone, const std::initializer_list<EPixelFormat> Chip)
+	{
+		const TArray<EPixelFormat> Formats(Chip);
+		return FMantleConnection::AsksForAstc(bPhone, [&Formats](const EPixelFormat Format) { return Formats.Contains(Format); });
+	};
+	TestTrue(TEXT("a phone or headset asks for ASTC"), Asks(true, { PF_ASTC_6x6, PF_ASTC_4x4 }));
+	TestTrue(TEXT("a phone whose chip also reads the PC formats still asks"), Asks(true, { PF_DXT1, PF_DXT5, PF_BC4, PF_BC5, PF_ASTC_6x6, PF_ASTC_4x4 }));
+	TestFalse(TEXT("a phone that cannot read both block sizes does not"), Asks(true, { PF_ASTC_6x6 }));
+	TestFalse(TEXT("a PC never asks"), Asks(false, { PF_DXT1, PF_DXT5, PF_BC4, PF_BC5 }));
+	TestFalse(TEXT("a PC whose chip also reads ASTC never asks"), Asks(false, { PF_DXT1, PF_DXT5, PF_BC4, PF_BC5, PF_ASTC_6x6, PF_ASTC_4x4 }));
+	TestFalse(TEXT("nor one that reads only ASTC"), Asks(false, { PF_ASTC_6x6, PF_ASTC_4x4 }));
 
 	// The cook's own MTX3 (backend/internal/cook/texturecook_test.go writes it).
 	TArray<uint8> Fixture;

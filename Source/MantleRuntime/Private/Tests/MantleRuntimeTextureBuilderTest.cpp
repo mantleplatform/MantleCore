@@ -1,6 +1,8 @@
 // Copyright Joshua Eger. All Rights Reserved.
 #include "MantleRuntimeTextureBuilder.h"
 
+#include "MantlePlaceMaterial.h"
+
 #include "Engine/Texture2D.h"
 #include "IImageWrapper.h"
 #include "IImageWrapperModule.h"
@@ -126,6 +128,10 @@ bool FMantleTextureBuilderAverageTest::RunTest(const FString& Parameters)
 	FLinearColor Color;
 	const FLinearColor Rust(FColor(200, 80, 30));
 	TestTrue(TEXT("BGRA8's texel"), FMantleRuntimeTextureBuilder::AverageOfLastMip(PF_B8G8R8A8, TArray64<uint8>({ 30, 80, 200, 0 }), Color) && Color.Equals(Rust, 1.0e-4f));
+	TestTrue(TEXT("ASTC's one-color block"), FMantleRuntimeTextureBuilder::AverageOfLastMip(PF_ASTC_6x6,
+		TArray64<uint8>({ 0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 200, 200, 80, 80, 30, 30, 255, 255 }), Color) && Color.Equals(Rust, 1.0e-4f));
+	TestFalse(TEXT("any other ASTC block says nothing"), FMantleRuntimeTextureBuilder::AverageOfLastMip(PF_ASTC_6x6,
+		TArray64<uint8>({ 1, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 200, 200, 80, 80, 30, 30, 255, 255 }), Color));
 	TestTrue(TEXT("BC1's endpoints"), FMantleRuntimeTextureBuilder::AverageOfLastMip(PF_DXT1, TArray64<uint8>({ 0x00, 0xF8, 0x00, 0xF8, 0, 0, 0, 0 }), Color)
 		&& Color.Equals(FLinearColor(1.0f, 0.0f, 0.0f), 1.0e-4f));
 	TestTrue(TEXT("BC3's, past its alpha"), FMantleRuntimeTextureBuilder::AverageOfLastMip(PF_DXT5,
@@ -173,6 +179,71 @@ bool FMantleTextureBuilderAverageTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("the right layer 1"), Paint->WeightsAt(0.9, 0.0).Equals(FLinearColor(0.0f, 1.0f, 0.0f, 0.0f), 0.01f));
 		TestTrue(TEXT("half and half between"), Paint->WeightsAt(0.5, 1.0).Equals(FLinearColor(0.5f, 0.5f, 0.0f, 0.0f), 0.01f));
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMantleTextureBuilderNormalLayoutTest,
+	"Mantle.Runtime.TextureBuilder.NormalMapLayout",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+/**
+ * One known slope through each route by which a PNG or JPEG becomes a normal map, and where its X and Y end up: a PC's materials read them from red and
+ * green, a phone's from red and alpha.
+ */
+bool FMantleTextureBuilderNormalLayoutTest::RunTest(const FString& Parameters)
+{
+	using namespace MantleRuntimeTextureBuilderTestPrivate;
+	const FColor Slope(200, 80, 220, 255);
+	// JPEG and the averaged mips may each move a value a little.
+	const int32 Off = 4;
+	for (const bool bPhone : { false, true })
+	{
+		for (const EImageFormat Format : { EImageFormat::PNG, EImageFormat::JPEG })
+		{
+			// An outfit's texture is built as it decodes; everything in a place (materials, terrain layers, decals, vehicles, weapons) also passes PrepareForSlot.
+			for (const bool bPlace : { false, true })
+			{
+				const FString Name = FString::Printf(TEXT("%s, %s, %s"), bPhone ? TEXT("phone") : TEXT("PC"), Format == EImageFormat::PNG ? TEXT("PNG") : TEXT("JPEG"),
+					bPlace ? TEXT("place") : TEXT("outfit"));
+				FMantleTextureBuildParams Params;
+				Params.Role = EMantleTextureRole::Normal;
+				Params.bNormalYInAlpha = bPhone;
+				FMantleDecodedTexture Texture;
+				FString Error;
+				const TArray64<uint8> File = Image(Format, Slope);
+				bool bOk = FMantleRuntimeTextureBuilder::Decode(TConstArrayView<uint8>(File.GetData(), static_cast<int32>(File.Num())), Params, Texture, &Error);
+				bOk = bOk && (!bPlace || FMantlePlaceMaterials::PrepareForSlot(EMantlePlaceTextureSlot::Normal, Texture, &Error));
+				if (!TestTrue(*FString::Printf(TEXT("%s is a normal map (%s)"), *Name, *Error), bOk && Texture.Mips.Num() == 4))
+				{
+					continue;
+				}
+				// A place's upload is green up; Unreal reads green down.
+				const int32 WantY = bPlace ? 255 - Slope.G : Slope.G;
+				for (int32 Mip = 0; Mip < Texture.Mips.Num(); ++Mip)
+				{
+					const TArray64<uint8>& Bytes = Texture.Mips[Mip].Bytes;
+					bool bX = true;
+					bool bY = true;
+					for (int64 Texel = 0; Texel < Bytes.Num(); Texel += 4)
+					{
+						bX &= FMath::Abs(Bytes[Texel + 2] - Slope.R) <= Off;
+						bY &= FMath::Abs(Bytes[Texel + (bPhone ? 3 : 1)] - WantY) <= Off;
+					}
+					TestTrue(*FString::Printf(TEXT("%s: mip %d has X in red"), *Name, Mip), bX);
+					TestTrue(*FString::Printf(TEXT("%s: mip %d has Y in %s"), *Name, Mip, bPhone ? TEXT("alpha") : TEXT("green")), bY);
+				}
+			}
+		}
+	}
+
+	// Only a normal map is changed: a color's alpha is how much of it shows.
+	FMantleTextureBuildParams Color;
+	Color.bNormalYInAlpha = true;
+	FMantleDecodedTexture Seen;
+	const TArray64<uint8> File = Image(EImageFormat::PNG, FColor(200, 80, 220, 130));
+	TestTrue(TEXT("a phone's color keeps its alpha"), FMantleRuntimeTextureBuilder::Decode(TConstArrayView<uint8>(File.GetData(), static_cast<int32>(File.Num())), Color, Seen)
+		&& Seen.Mips[0].Bytes[3] == 130);
 	return true;
 }
 
