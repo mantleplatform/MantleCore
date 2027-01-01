@@ -4,6 +4,7 @@
 #include "CoreMinimal.h"
 #include "Engine/TextureDefines.h"
 #include "MantleStreamedTexture.h"
+#include "MantleTextureAverage.h"
 #include "PixelFormat.h"
 
 class UObject;
@@ -75,6 +76,9 @@ struct FMantleTextureBuildParams
 	 * recreates resources.
 	 */
 	bool bKeepCpuCopy = GIsEditor;
+
+	/** Keep a world's color picture's average, and a small copy of a terrain's paint weights (UMantleTextureAverage). On phones and headsets only. */
+	bool bKeepAverage = MantleKeepsTextureAverages();
 
 	/**
 	 * #189: above 0, an MTX3 is decoded from its first mip no larger than this on a side, down to 1 x 1: the low copy far content draws when the server has
@@ -178,6 +182,12 @@ struct MANTLERUNTIME_API FMantleDecodedTexture
 class MANTLERUNTIME_API FMantleRuntimeTextureBuilder
 {
 public:
+	/**
+	 * An sRGB color picture's average, linear, from its last mip (1 x 1): the texel of BGRA8, the two endpoints of BC1/BC3's color
+	 * block. False when the bytes do not say.
+	 */
+	static bool AverageOfLastMip(EPixelFormat Format, TConstArrayView64<uint8> Bytes, FLinearColor& Out);
+
 	/** Pixel formats Build uploads: BGRA8 today, the BC formats the MTX3 container carries. */
 	static bool IsSupportedFormat(EPixelFormat Format);
 

@@ -37,6 +37,21 @@ namespace MantleRuntimeTextureBuilderPrivate
 		return false;
 	}
 
+	/** A world's color picture whose last mip is a single texel: its average goes on the texture (FMantleTextureBuildParams::bKeepAverage). */
+	void KeepAverage(UTexture2D& Texture, const FMantleTextureBuildParams& Params, const EMantleTextureRole Role, const EPixelFormat Format,
+		const int32 LastWidth, const int32 LastHeight, const TConstArrayView64<uint8> LastMip)
+	{
+		FLinearColor Color;
+		if (Params.bKeepAverage && Params.LODGroup == TEXTUREGROUP_World && Role == EMantleTextureRole::Color && LastWidth == 1 && LastHeight == 1
+			&& FMantleRuntimeTextureBuilder::AverageOfLastMip(Format, LastMip, Color))
+		{
+			UMantleTextureAverage* Average = NewObject<UMantleTextureAverage>(&Texture, NAME_None, RF_Transient);
+			Average->bHasColor = true;
+			Average->Color = Color;
+			Texture.AddAssetUserData(Average);
+		}
+	}
+
 	uint32 ReadBigEndian32(const uint8* Bytes)
 	{
 		return (static_cast<uint32>(Bytes[0]) << 24) | (static_cast<uint32>(Bytes[1]) << 16) | (static_cast<uint32>(Bytes[2]) << 8) | static_cast<uint32>(Bytes[3]);
@@ -661,6 +676,28 @@ int32 FMantleRuntimeTextureBuilder::ComputeMipsToDrop(const int32 TextureQuality
 	return Drop;
 }
 
+bool FMantleRuntimeTextureBuilder::AverageOfLastMip(const EPixelFormat Format, const TConstArrayView64<uint8> Bytes, FLinearColor& Out)
+{
+	if (Format == PF_B8G8R8A8 && Bytes.Num() >= 4)
+	{
+		Out = FLinearColor(FColor(Bytes[2], Bytes[1], Bytes[0], 255));
+		return true;
+	}
+	const int32 Offset = Format == PF_DXT5 ? 8 : 0;
+	if ((Format == PF_DXT1 || Format == PF_DXT5) && Bytes.Num() >= Offset + 4)
+	{
+		auto Expand = [](const uint16 C)
+		{
+			return FColor(uint8(((C >> 11) & 31) * 255 / 31), uint8(((C >> 5) & 63) * 255 / 63), uint8((C & 31) * 255 / 31), 255);
+		};
+		const FLinearColor A(Expand(uint16(Bytes[Offset] | (Bytes[Offset + 1] << 8))));
+		const FLinearColor B(Expand(uint16(Bytes[Offset + 2] | (Bytes[Offset + 3] << 8))));
+		Out = (A + B) * 0.5f;
+		return true;
+	}
+	return false;
+}
+
 UTexture2D* FMantleRuntimeTextureBuilder::Build(FMantleDecodedTexture&& Decoded, const FMantleTextureBuildParams& Params, FString* OutError)
 {
 	using namespace MantleRuntimeTextureBuilderPrivate;
@@ -741,6 +778,24 @@ UTexture2D* FMantleRuntimeTextureBuilder::Build(FMantleDecodedTexture&& Decoded,
 	PlatformData->SizeY = KeptHeight;
 	PlatformData->SetNumSlices(1);
 	PlatformData->PixelFormat = Decoded.Format;
+	KeepAverage(*Texture, Params, Decoded.Role, Decoded.Format, Decoded.Mips.Last().Width, Decoded.Mips.Last().Height, Decoded.Mips.Last().Bytes);
+	if (Params.bKeepAverage && Decoded.Role == EMantleTextureRole::Data && Decoded.Format == PF_B8G8R8A8)
+	{
+		// A terrain's paint weights come as a PNG, which is decoded to this; what the server cooked does not.
+		const FMantleTextureMip* Small = Decoded.Mips.FindByPredicate([](const FMantleTextureMip& Mip)
+		{
+			return FMath::Max(Mip.Width, Mip.Height) <= UMantleTextureAverage::MaxWeightsSize;
+		});
+		if (Small)
+		{
+			UMantleTextureAverage* Average = NewObject<UMantleTextureAverage>(Texture, NAME_None, RF_Transient);
+			Average->WeightsWidth = Small->Width;
+			Average->WeightsHeight = Small->Height;
+			Average->Weights.SetNumUninitialized(Small->Width * Small->Height);
+			FMemory::Memcpy(Average->Weights.GetData(), Small->Bytes.GetData(), Small->Bytes.Num());
+			Texture->AddAssetUserData(Average);
+		}
+	}
 	for (FMantleTextureMip& Source : Decoded.Mips)
 	{
 		if (&Source - Decoded.Mips.GetData() < Drop)
@@ -998,6 +1053,7 @@ UTexture2D* FMantleRuntimeTextureBuilder::BuildStreamed(FMantleStreamedTexturePr
 		}
 		ResidentBytes += Entry.Size;
 	}
+	KeepAverage(*Texture, Params, Prep.Role, Prep.Format, Prep.Mips.Last().Width, Prep.Mips.Last().Height, Prep.Tail.Last());
 	Prep.Tail.Empty();
 	Texture->SetPlatformData(PlatformData);
 

@@ -338,14 +338,48 @@ bool FMantleEnvironmentExposureSettingsTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("shadows: the near one of two covers about 36 m"), FMath::IsNearlyEqual(NearLayerMeters, 36.4f, 0.5f));
 	}
 	// The sunlit ground's glow: the flat sky's by day in the open; none on the PC, under a roof, or once the sun has set.
-	TestTrue(TEXT("glow: a fifth of the sun on level ground, spread evenly"),
-		FMath::IsNearlyEqual(FlatGroundGlowFor(true, 100000.0f, 90.0, 0.0f), 6366.2f, 0.1f));
-	TestTrue(TEXT("glow: half with the sun 30 degrees up"), FMath::IsNearlyEqual(FlatGroundGlowFor(true, 100000.0f, 30.0, 0.0f), 3183.1f, 0.1f));
-	TestTrue(TEXT("glow: half way under a roof is half"), FMath::IsNearlyEqual(FlatGroundGlowFor(true, 100000.0f, 90.0, 0.5f), 3183.1f, 0.1f));
-	TestEqual(TEXT("glow: none in a closed room"), FlatGroundGlowFor(true, 100000.0f, 60.0, 1.0f), 0.0f);
-	TestEqual(TEXT("glow: none at sunset"), FlatGroundGlowFor(true, 100000.0f, 0.0, 0.0f), 0.0f);
-	TestEqual(TEXT("glow: none at midnight"), FlatGroundGlowFor(true, 100000.0f, -60.0, 0.0f), 0.0f);
-	TestEqual(TEXT("glow: none on the PC"), FlatGroundGlowFor(false, 100000.0f, 60.0, 0.0f), 0.0f);
+	{
+		const FLinearColor Average = FlatGroundReflectanceFor(nullptr, FLinearColor(1.0f, 0.5f, 0.2f));
+		TestTrue(TEXT("ground: not read, a fifth in every color, whatever the sun's"), Average.Equals(FLinearColor(0.2f, 0.2f, 0.2f), 1.0e-6f));
+		const auto Glow = [&Average](const bool bFlatSky, const double SunElevation, const float RoofShare)
+		{
+			return FlatGroundGlowFor(bFlatSky, Average, 100000.0f, SunElevation, RoofShare);
+		};
+		const auto Even = [](const float Value) { return FLinearColor(Value, Value, Value); };
+		TestTrue(TEXT("glow: a fifth of the sun on level ground, spread evenly"), Glow(true, 90.0, 0.0f).Equals(Even(6366.2f), 0.1f));
+		TestTrue(TEXT("glow: half with the sun 30 degrees up"), Glow(true, 30.0, 0.0f).Equals(Even(3183.1f), 0.1f));
+		TestTrue(TEXT("glow: half way under a roof is half"), Glow(true, 90.0, 0.5f).Equals(Even(3183.1f), 0.1f));
+		TestEqual(TEXT("glow: none in a closed room"), Glow(true, 60.0, 1.0f), FLinearColor::Black);
+		TestEqual(TEXT("glow: none at sunset"), Glow(true, 0.0, 0.0f), FLinearColor::Black);
+		TestEqual(TEXT("glow: none at midnight"), Glow(true, -60.0, 0.0f), FLinearColor::Black);
+		TestEqual(TEXT("glow: none on the PC"), Glow(false, 60.0, 0.0f), FLinearColor::Black);
+		TestTrue(TEXT("glow: each color by what the ground gives back of it"),
+			FlatGroundGlowFor(true, FLinearColor(0.5f, 0.4f, 0.2f), 100000.0f, 90.0, 0.0f).Equals(FLinearColor(15915.5f, 12732.4f, 6366.2f), 0.2f));
+
+		// The ground that was read: its brightness between the limits, its color in the sun's.
+		const auto Ground = [](const FLinearColor& Color, const FLinearColor& Sun = FLinearColor::White) { return FlatGroundReflectanceFor(&Color, Sun); };
+		TestTrue(TEXT("ground: a pale one as it is"), Ground(Even(0.4f)).Equals(Even(0.4f), 1.0e-4f));
+		TestTrue(TEXT("ground: snow no more than half"), Ground(Even(0.9f)).Equals(Even(0.5f), 1.0e-4f));
+		TestTrue(TEXT("ground: asphalt no less than a fifth"), Ground(Even(0.04f)).Equals(Even(0.2f), 1.0e-4f));
+		TestTrue(TEXT("ground: black is even"), Ground(FLinearColor::Black).Equals(Even(0.2f), 1.0e-4f));
+		const FLinearColor Sand = Ground(FLinearColor(0.5f, 0.3f, 0.15f));
+		TestTrue(TEXT("ground: sand keeps its color"), FMath::IsNearlyEqual(Sand.R / Sand.B, 0.5f / 0.15f, 1.0e-3f) && Sand.R > Sand.G && Sand.G > Sand.B);
+		TestTrue(TEXT("ground: a warm sun warms it"), Ground(Even(0.4f), FLinearColor(1.0f, 0.8f, 0.6f)).R > Ground(Even(0.4f), FLinearColor(1.0f, 0.8f, 0.6f)).B);
+		bool bLit = true;
+		bool bTinted = true;
+		for (const FLinearColor& Color : { FLinearColor(0.6f, 0.0f, 0.0f), FLinearColor(0.0f, 0.0f, 0.8f), FLinearColor(0.02f, 0.3f, 0.01f), FLinearColor(0.9f, 0.9f, 0.1f), Even(1.0f) })
+		{
+			for (const FLinearColor& Sun : { FLinearColor::White, FLinearColor(1.0f, 0.4f, 0.1f), FLinearColor(0.0f, 0.0f, 1.0f) })
+			{
+				const FLinearColor Back = Ground(Color, Sun);
+				const float Brightness = Back.GetLuminance();
+				bLit &= Brightness > 0.2f - 1.0e-4f && Brightness < 0.5f + 1.0e-4f;
+				bTinted &= FMath::Max3(Back.R, Back.G, Back.B) <= FlatGroundMostTint * Brightness + 1.0e-3f && FMath::Min3(Back.R, Back.G, Back.B) >= -1.0e-6f;
+			}
+		}
+		TestTrue(TEXT("ground: no ground and no sun leave the limits"), bLit);
+		TestTrue(TEXT("ground: and no color fills the shade"), bTinted);
+	}
 	TestTrue(TEXT("flat: linear between points"), FMath::IsNearlyEqual(FlatExposureStopsFor(1.5), -11.8f, 1.0e-4f));
 
 	// The physical curve is the pack's 41 points: -1.73 in the dark, +1 in daylight.

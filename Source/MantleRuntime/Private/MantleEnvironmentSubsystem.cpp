@@ -598,9 +598,11 @@ void UMantleEnvironmentSubsystem::UpdateWeatherSky(bool bForce)
 		// By night it is at least NightBounceFloor (moonlit-ground blue), whatever the weather: a wall turned from the moon faces
 		// half this lower half, and the night's own sky is too dark to light it.
 		const FLinearColor NightFloor = MantleEnvironmentDefaults::NightBounceFloor * NightShare;
-		const float Glow = bFlatOutdoors ? MantleEnvironmentDefaults::FlatGroundGlowFor(true, GetSunIntensity(), SunElevation, RoofShare) : 0.0f;
-		const FLinearColor Bounce = FLinearColor(FMath::Max(GroundBounce.R, NightFloor.R) + Glow, FMath::Max(GroundBounce.G, NightFloor.G) + Glow,
-			FMath::Max(GroundBounce.B, NightFloor.B) + Glow, 1.0f) * BaseSkyLightScale;
+		const FLinearColor Glow = bFlatOutdoors ? MantleEnvironmentDefaults::FlatGroundGlowFor(true,
+			MantleEnvironmentDefaults::FlatGroundReflectanceFor(FlatGroundColor.GetPtrOrNull(), FLinearColor(DayColor)), GetSunIntensity(), SunElevation, RoofShare)
+			: FLinearColor::Black;
+		const FLinearColor Bounce = FLinearColor(FMath::Max(GroundBounce.R, NightFloor.R) + Glow.R, FMath::Max(GroundBounce.G, NightFloor.G) + Glow.G,
+			FMath::Max(GroundBounce.B, NightFloor.B) + Glow.B, 1.0f) * BaseSkyLightScale;
 		if (bFirst || !Bounce.Equals(AppliedGroundBounce, 1.0e-6f))
 		{
 			SkyLight->SetLowerHemisphereColor(Bounce);
