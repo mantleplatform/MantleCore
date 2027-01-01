@@ -1753,7 +1753,7 @@ UMaterialInterface* FMantleDecalMaterials::Load(const bool bNormal)
 	{
 		return nullptr;
 	}
-	const FSoftObjectPath Path(bNormal ? NormalPath : ColorPath);
+	const FSoftObjectPath Path(PathFor(bNormal, /*bDevice*/ !FMantleEnvironment::DrawsFullSky()));
 	UMaterialInterface* Loaded = Cast<UMaterialInterface>(Path.ResolveObject());
 	if (!Loaded && (GDecalMasterChecked[Index] || FPackageName::DoesPackageExist(Path.GetLongPackageName())))
 	{
@@ -1770,6 +1770,47 @@ UMaterialInterface* FMantleDecalMaterials::Load(const bool bNormal)
 			*Path.ToString());
 	}
 	return Loaded;
+}
+
+UMaterialInterface* FMantleDecalMaterials::ForThisDevice(UMaterialInterface* Material)
+{
+	return ForDevice(Material, !FMantleEnvironment::DrawsFullSky());
+}
+
+UMaterialInterface* FMantleDecalMaterials::ForDevice(UMaterialInterface* Material, const bool bDevice)
+{
+	if (!bDevice || !Material)
+	{
+		return Material;
+	}
+	const FString From = Material->GetPathName();
+	const FString Path = PathForDevice(From, bDevice);
+	UMaterialInterface* Device = Path == From ? nullptr : LoadObject<UMaterialInterface>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet);
+	return Device ? Device : Material;
+}
+
+FString FMantleDecalMaterials::PathForDevice(const FString& From, const bool bDevice)
+{
+	if (!bDevice)
+	{
+		return From;
+	}
+	FString Package;
+	// The sky package has its own splashes for a renderer without decals.
+	if (From.StartsWith(TEXT("/Game/UltraDynamicSky/Materials/Weather/Splash_")))
+	{
+		Package = FPackageName::ObjectPathToPackageName(From) + TEXT("_Translucent");
+	}
+	// Only the game's own: a creator's material of the same name is left alone.
+	else if (From.StartsWith(TEXT("/Game/Effects/")) || From.StartsWith(TEXT("/Game/UltraDynamicSky/")))
+	{
+		Package = DeviceMarksFolder + FPackageName::ObjectPathToObjectName(From);
+	}
+	if (Package.IsEmpty() || !FPackageName::DoesPackageExist(Package))
+	{
+		return From;
+	}
+	return Package + TEXT(".") + FPackageName::GetShortName(Package);
 }
 
 /**

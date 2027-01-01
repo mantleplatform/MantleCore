@@ -5,6 +5,7 @@
 #include "MantlePlaceTypes.h"
 #include "MantlePreviewLaunch.h"
 #include "MantleRuntime.h"
+#include "MantleRuntimeTextureBuilder.h"
 
 #include "Async/Async.h"
 #include "Dom/JsonObject.h"
@@ -14,6 +15,7 @@
 #include "Interfaces/IHttpResponse.h"
 #include "GenericPlatform/GenericPlatformHttp.h"
 #include "Misc/ConfigCacheIni.h"
+#include "PixelFormat.h"
 #include "Policies/CondensedJsonPrintPolicy.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
@@ -138,6 +140,10 @@ namespace
 		if (FMantleConnection::AsksBeforeNewAccount(Token))
 		{
 			Request->SetHeader(FMantleConnection::CanAskHeader, TEXT("1"));
+		}
+		if (FMantleConnection::AsksForAstc(FMantleTextureBuildParams().bNormalYInAlpha, [](const EPixelFormat Format) { return GPixelFormats[Format].Supported != 0; }))
+		{
+			Request->SetHeader(FMantleConnection::TextureFormatHeader, TEXT("astc"));
 		}
 
 		if (!Body.IsEmpty())

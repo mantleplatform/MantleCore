@@ -68,6 +68,9 @@ public:
 	/** Where the block's first sample is in the terrain's space, cm, with the height field's own bias in Z: the component's relative location. */
 	FVector GetRelativeOrigin() const;
 
+	/** The whole terrain's heights, null before Init. */
+	const FMantleHeightfield* GetField() const { return Field.Get(); }
+
 	const FIntPoint& GetFirstSample() const { return First; }
 	const FIntPoint& GetLastSample() const { return Last; }
 	bool HasShape() const;

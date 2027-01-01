@@ -56,6 +56,7 @@ const TCHAR* FMantleConnection::DefaultBaseUrl = MANTLE_HOSTED_API_URL;
 
 const TCHAR* FMantleConnection::DisplayNameHeader = TEXT("X-Mantle-Display-Name");
 const TCHAR* FMantleConnection::CanAskHeader = TEXT("X-Mantle-Can-Ask");
+const TCHAR* FMantleConnection::TextureFormatHeader = TEXT("X-Mantle-Texture-Format");
 
 namespace
 {
@@ -188,6 +189,11 @@ void FMantleConnection::SetAsksBeforeNewAccount(const bool bAsks)
 {
 	FScopeLock Lock(&AuthTokenMutex);
 	bRuntimeAsks = bAsks;
+}
+
+bool FMantleConnection::AsksForAstc(const bool bPhone, const TFunctionRef<bool(EPixelFormat)> Reads)
+{
+	return bPhone && Reads(PF_ASTC_6x6) && Reads(PF_ASTC_4x4);
 }
 
 bool FMantleConnection::AsksBeforeNewAccount(const FString& Token)

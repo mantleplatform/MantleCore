@@ -241,22 +241,58 @@ namespace MantleEnvironmentDefaults
 	 */
 	inline constexpr double SkyLightFillScaleFlat[] = { 1.5, 1.35, 1.25 };
 
-	/** The share of the sun's light an average sunlit ground gives back, which lights the flat sky's shade from below. */
+	/**
+	 * The share of the sun's light an average sunlit ground gives back, which lights the flat sky's shade from below. Where the ground itself was read
+	 * (FMantleGroundSense) it is the least, and the other the most, so that shade is never darker than with an average ground and a white world does not glow.
+	 */
 	constexpr double FlatGroundReflectance = 0.2;
+	constexpr double FlatGroundReflectanceMost = 0.5;
+
+	/** A single color of that light is at most this many times its brightness: red sand and green grass tint the shade, and never fill it. */
+	constexpr float FlatGroundMostTint = 2.0f;
+
+	/**
+	 * What the ground gives back in each color. Ground (its average color, linear) is null where it was not read: an average ground, the same in every
+	 * color. Else as bright as the ground within the two limits, in the color of the ground lit by the sun's own (SunColor, linear).
+	 */
+	inline FLinearColor FlatGroundReflectanceFor(const FLinearColor* Ground, const FLinearColor& SunColor)
+	{
+		constexpr float Least = static_cast<float>(FlatGroundReflectance);
+		const FLinearColor Even(Least, Least, Least);
+		if (!Ground)
+		{
+			return Even;
+		}
+		const float Brightness = FMath::Clamp(Ground->GetLuminance(), Least, static_cast<float>(FlatGroundReflectanceMost));
+		FLinearColor Color(Ground->R * SunColor.R, Ground->G * SunColor.G, Ground->B * SunColor.B);
+		const float Luminance = Color.GetLuminance();
+		const FLinearColor Grey(Brightness, Brightness, Brightness);
+		if (!(Luminance > 1.0e-4f))
+		{
+			return Grey;
+		}
+		Color *= Brightness / Luminance;
+		// Toward grey of the same brightness, until its strongest color is within the limit.
+		const float Strongest = FMath::Max3(Color.R, Color.G, Color.B);
+		const float Most = FlatGroundMostTint * Brightness;
+		const FLinearColor Held = Strongest > Most ? FMath::Lerp(Grey, Color, (Most - Brightness) / (Strongest - Brightness)) : Color;
+		return FLinearColor(Held.R, Held.G, Held.B);
+	}
 
 	/**
 	 * The flat sky: what the sunlit ground adds to the sky light's lower half (nits, each color), for the light the PC bounces off
-	 * the ground: the sun's (SunLux) on level ground, given back evenly. None once the sun has set, and none under a roof
+	 * the ground: the sun's (SunLux) on level ground, of which it gives back Reflectance (FlatGroundReflectanceFor), evenly. None once the sun has set, and none under a roof
 	 * (RoofShare 1), whose ground is not sunlit. Always none on the PC.
 	 */
-	inline float FlatGroundGlowFor(bool bFlatSky, float SunLux, double SunElevationDegrees, float RoofShare)
+	inline FLinearColor FlatGroundGlowFor(bool bFlatSky, const FLinearColor& Reflectance, float SunLux, double SunElevationDegrees, float RoofShare)
 	{
 		if (!bFlatSky || SunElevationDegrees <= 0.0)
 		{
-			return 0.0f;
+			return FLinearColor::Black;
 		}
-		return static_cast<float>(FlatGroundReflectance * FMath::Max(SunLux, 0.0f) * FMath::Sin(FMath::DegreesToRadians(SunElevationDegrees)) / UE_DOUBLE_PI)
+		const float Light = static_cast<float>(FMath::Max(SunLux, 0.0f) * FMath::Sin(FMath::DegreesToRadians(SunElevationDegrees)) / UE_DOUBLE_PI)
 			* (1.0f - FMath::Clamp(RoofShare, 0.0f, 1.0f));
+		return FLinearColor(Reflectance.R * Light, Reflectance.G * Light, Reflectance.B * Light);
 	}
 
 	/**

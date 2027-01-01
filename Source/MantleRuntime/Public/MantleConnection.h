@@ -3,6 +3,8 @@
 
 #include "CoreMinimal.h"
 #include "Misc/DateTime.h"
+#include "PixelFormat.h"
+#include "Templates/Function.h"
 
 /**
  * Fired on the game thread when the Mantle API rejects a bearer token (HTTP 401). Carries
@@ -109,6 +111,16 @@ struct MANTLERUNTIME_API FMantleConnection
 	static bool AsksBeforeNewAccount(const FString& Token);
 
 	static const TCHAR* CanAskHeader;
+
+	/** "astc" from a phone or headset (AsksForAstc): the API then gives textures' ASTC files. Not sent otherwise. */
+	static const TCHAR* TextureFormatHeader;
+
+	/**
+	 * Whether a request asks for textures' ASTC files. Only a phone or headset does (bPhone), and only when its chip Reads both block sizes the API
+	 * writes. A chip that reads the BC formats too still asks: a phone's materials take a normal map's Y from alpha, which BC5 does not have. Every
+	 * other build's take it from green, so none of them may ask, whatever its chip reads.
+	 */
+	static bool AsksForAstc(bool bPhone, TFunctionRef<bool(EPixelFormat)> Reads);
 
 	/** The encoded X-Mantle-Display-Name value for the current display name, or empty. */
 	static FString ResolveDisplayNameHeader();

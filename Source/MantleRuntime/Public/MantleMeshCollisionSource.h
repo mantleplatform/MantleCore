@@ -29,6 +29,9 @@ public:
 	/** The triangles the body will be cooked from: FMantlePreparedCollision's. Before the cook is started. */
 	void SetTriangles(TArray<FVector3f>&& InVertices, TArray<FTriIndices>&& InIndices, TArray<uint16>&& InMaterials);
 
+	/** The material slot of a triangle the body was cooked from (a hit's FaceIndex), or INDEX_NONE. Known after the triangles have been handed over too. */
+	int32 GetMaterialOfFace(int32 Face) const;
+
 	/** Hands the triangles over, once: the engine asks once per cook, and they are not held twice. */
 	virtual bool GetPhysicsTriMeshData(FTriMeshCollisionData* CollisionData, bool InUseAllTriData) override;
 
@@ -41,4 +44,8 @@ private:
 	TArray<FVector3f> Vertices;
 	TArray<FTriIndices> Indices;
 	TArray<uint16> Materials;
+
+	/** Materials as runs: each run's first triangle and its slot. */
+	TArray<TPair<int32, uint16>> MaterialRuns;
+	int32 FaceCount = 0;
 };

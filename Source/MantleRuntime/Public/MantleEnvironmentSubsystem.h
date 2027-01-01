@@ -458,6 +458,13 @@ public:
 	void SetRoofShare(float Share) { RoofShare = FMath::Clamp(Share, 0.0f, 1.0f); }
 
 	/**
+	 * The flat sky: the average color of the ground round the place's start (FMantleGroundSense), whose light fills the shade from below; unset for an
+	 * average ground. The game client sets it every tick there, as SetRoofShare; on the PC nothing does or reads it.
+	 */
+	void SetFlatGroundColor(const TOptional<FLinearColor>& Color) { FlatGroundColor = Color; }
+	const TOptional<FLinearColor>& GetFlatGroundColor() const { return FlatGroundColor; }
+
+	/**
 	 * The flat sky: whether the daylight outside is in the player's view from a room, 0 to 1
 	 * (MantleEnvironmentDefaults::RoofHighlightContrastFor). The game client sets it every tick there, as SetRoofShare.
 	 */
@@ -644,6 +651,9 @@ private:
 	/** SetRoofShare's share; the stops it lowers the sky light by now (0 but on the flat sky); and what it was last lowered by. */
 	float RoofShare = 0.0f;
 	float CurrentRoofStops() const;
+
+	/** SetFlatGroundColor's color. */
+	TOptional<FLinearColor> FlatGroundColor;
 
 	/** SetDaylightInView's share. */
 	float DaylightInView = 0.0f;

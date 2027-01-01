@@ -4,6 +4,7 @@
 #include "CoreMinimal.h"
 #include "Engine/TextureDefines.h"
 #include "MantleStreamedTexture.h"
+#include "MantleTextureAverage.h"
 #include "PixelFormat.h"
 
 class UObject;
@@ -62,6 +63,13 @@ struct FMantleTextureBuildParams
 	/** Texture group (LOD bias and sampler settings come from it); characters use TEXTUREGROUP_Character. */
 	TEnumAsByte<TextureGroup> LODGroup = TEXTUREGROUP_World;
 
+	/**
+	 * A PNG or JPEG normal map keeps a copy of Y in alpha. Our phone and headset builds are packaged for ASTC textures (Build-Device.ps1), and the engine
+	 * compiles that flavor's materials to read a normal map's X from red and Y from alpha (LA_NORMALMAPS, UnpackNormalMap in Common.ush). A server's
+	 * texture file is already laid out for the device that asked for it (FMantleConnection::AsksForAstc goes by this same switch).
+	 */
+	bool bNormalYInAlpha = PLATFORM_ANDROID != 0;
+
 	/** Outer of the new texture; the transient package when null. */
 	UObject* Outer = nullptr;
 
@@ -75,6 +83,9 @@ struct FMantleTextureBuildParams
 	 * recreates resources.
 	 */
 	bool bKeepCpuCopy = GIsEditor;
+
+	/** Keep a world's color picture's average, and a small copy of a terrain's paint weights (UMantleTextureAverage). On phones and headsets only. */
+	bool bKeepAverage = MantleKeepsTextureAverages();
 
 	/**
 	 * #189: above 0, an MTX3 is decoded from its first mip no larger than this on a side, down to 1 x 1: the low copy far content draws when the server has
@@ -134,6 +145,9 @@ struct MANTLERUNTIME_API FMantleDecodedTexture
 
 	EMantleTextureRole Role = EMantleTextureRole::Color;
 
+	/** Alpha holds a copy of Y (FMantleTextureBuildParams::bNormalYInAlpha): whoever changes green changes alpha with it. */
+	bool bNormalYInAlpha = false;
+
 	/** Mip 0 first; each level half the previous one (rounded down, at least 1). */
 	TArray<FMantleTextureMip> Mips;
 
@@ -178,6 +192,15 @@ struct MANTLERUNTIME_API FMantleDecodedTexture
 class MANTLERUNTIME_API FMantleRuntimeTextureBuilder
 {
 public:
+	/** An ASTC block of one color ("void extent"): these eight bytes, then red, green, blue and alpha, 16 bits each, low byte first. */
+	static constexpr uint8 AstcOneColor[8] = { 0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+
+	/**
+	 * An sRGB color picture's average, linear, from its last mip (1 x 1): the texel of BGRA8, the two endpoints of BC1/BC3's color block, the color of
+	 * ASTC's one-color block (a 1 x 1 mip is always one). False when the bytes do not say.
+	 */
+	static bool AverageOfLastMip(EPixelFormat Format, TConstArrayView64<uint8> Bytes, FLinearColor& Out);
+
 	/** Pixel formats Build uploads: BGRA8 today, the BC formats the MTX3 container carries. */
 	static bool IsSupportedFormat(EPixelFormat Format);
 

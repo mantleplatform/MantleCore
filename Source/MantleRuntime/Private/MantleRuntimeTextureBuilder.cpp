@@ -37,6 +37,21 @@ namespace MantleRuntimeTextureBuilderPrivate
 		return false;
 	}
 
+	/** A world's color picture whose last mip is a single texel: its average goes on the texture (FMantleTextureBuildParams::bKeepAverage). */
+	void KeepAverage(UTexture2D& Texture, const FMantleTextureBuildParams& Params, const EMantleTextureRole Role, const EPixelFormat Format,
+		const int32 LastWidth, const int32 LastHeight, const TConstArrayView64<uint8> LastMip)
+	{
+		FLinearColor Color;
+		if (Params.bKeepAverage && Params.LODGroup == TEXTUREGROUP_World && Role == EMantleTextureRole::Color && LastWidth == 1 && LastHeight == 1
+			&& FMantleRuntimeTextureBuilder::AverageOfLastMip(Format, LastMip, Color))
+		{
+			UMantleTextureAverage* Average = NewObject<UMantleTextureAverage>(&Texture, NAME_None, RF_Transient);
+			Average->bHasColor = true;
+			Average->Color = Color;
+			Texture.AddAssetUserData(Average);
+		}
+	}
+
 	uint32 ReadBigEndian32(const uint8* Bytes)
 	{
 		return (static_cast<uint32>(Bytes[0]) << 24) | (static_cast<uint32>(Bytes[1]) << 16) | (static_cast<uint32>(Bytes[2]) << 8) | static_cast<uint32>(Bytes[3]);
@@ -202,7 +217,14 @@ namespace MantleRuntimeTextureBuilderPrivate
 	/** The worker's MaxTextureDimension: no MTX mip 0 is larger on a side. */
 	constexpr uint32 Mtx3MaxDimension = 2048;
 
-	/** The pixel format of an MTX format code (1 BC1, 3 BC3, 4 BC4, 5 BC5, all UNORM); PF_Unknown for any other. */
+	/** What phones and headsets read: color and data in 6 x 6 texel blocks, normal maps in 4 x 4. */
+	bool IsAstc(const EPixelFormat Format)
+	{
+		return Format == PF_ASTC_6x6 || Format == PF_ASTC_4x4;
+	}
+
+	/** The pixel format of an MTX format code (1 BC1, 3 BC3, 4 BC4, 5 BC5, 13 ASTC 6x6, 19 ASTC 4x4, all UNORM); PF_Unknown for any other. 19 is a
+	 * normal map as a phone's materials read it, X in red, green and blue and Y in alpha. 17, Y in green, is retired. */
 	EPixelFormat Mtx3PixelFormat(const uint32 Code)
 	{
 		switch (Code)
@@ -211,6 +233,8 @@ namespace MantleRuntimeTextureBuilderPrivate
 		case 3: return PF_DXT5;
 		case 4: return PF_BC4;
 		case 5: return PF_BC5;
+		case 13: return PF_ASTC_6x6;
+		case 19: return PF_ASTC_4x4;
 		default: return PF_Unknown;
 		}
 	}
@@ -218,9 +242,9 @@ namespace MantleRuntimeTextureBuilderPrivate
 	/**
 	 * Reads an MTX3 container into Out without decoding a texel. Every field is checked against the format's
 	 * rules and every mip's size and offset against the buffer before anything is allocated: the version, a
-	 * known format, no unknown flags, sRGB only on BC1 and BC3, mip 0 a multiple of 4 and at most 2048 (and
+	 * known format, no unknown flags, sRGB only on BC1, BC3 and ASTC 6x6, mip 0 a multiple of 4 and at most 2048 (and
 	 * Params.MaxDimension), the source size padding to it by less than a block, the full chain to 1 x 1, each
-	 * mip halving with exactly ceil(w/4) x ceil(h/4) blocks and a stream that is not empty at the next offset,
+	 * mip halving with exactly its format's blocks (4 x 4 texels, 6 x 6 in ASTC 6x6) and a stream that is not empty at the next offset,
 	 * and nothing after the last mip. Then the kept mips are unpacked, each stream refused unless it unpacks
 	 * to exactly its blocks (MantleCookedPacking::UnpackStream). The same rules as the worker's own reader
 	 * (cook.DecodeTexture).
@@ -230,6 +254,7 @@ namespace MantleRuntimeTextureBuilderPrivate
 	{
 		EPixelFormat Format = PF_Unknown;
 		bool bSRGB = false;
+		bool bNormal = false;
 		uint32 SourceWidth = 0;
 		uint32 SourceHeight = 0;
 		TArray<FMantleTextureFileMip> Mips;
@@ -270,9 +295,9 @@ namespace MantleRuntimeTextureBuilderPrivate
 			return RefuseTexture(OutError, FString::Printf(TEXT("That %s texture has unknown flags (0x%x)."), Name, Flags));
 		}
 		const bool bSRGB = (Flags & Mtx3FlagSRGB) != 0;
-		if (bSRGB && Format != PF_DXT1 && Format != PF_DXT5)
+		if (bSRGB && Format != PF_DXT1 && Format != PF_DXT5 && Format != PF_ASTC_6x6)
 		{
-			return RefuseTexture(OutError, FString::Printf(TEXT("That %s texture is marked sRGB, which only BC1 and BC3 can be."), Name));
+			return RefuseTexture(OutError, FString::Printf(TEXT("That %s texture is marked sRGB, which only BC1, BC3 and ASTC 6x6 can be."), Name));
 		}
 
 		const uint32 Width = Field(16);
@@ -378,6 +403,7 @@ namespace MantleRuntimeTextureBuilderPrivate
 		}
 
 		OutTable.Format = Format;
+		OutTable.bNormal = Format == PF_BC5 || Format == PF_ASTC_4x4;
 		OutTable.bSRGB = bSRGB;
 		OutTable.SourceWidth = SourceWidth;
 		OutTable.SourceHeight = SourceHeight;
@@ -398,7 +424,7 @@ namespace MantleRuntimeTextureBuilderPrivate
 
 	EMantleTextureRole Mtx3Role(const FMtx3Table& Table)
 	{
-		return Table.Format == PF_BC5 ? EMantleTextureRole::Normal : (Table.bSRGB ? EMantleTextureRole::Color : EMantleTextureRole::Data);
+		return Table.bNormal ? EMantleTextureRole::Normal : (Table.bSRGB ? EMantleTextureRole::Color : EMantleTextureRole::Data);
 	}
 
 	/** See ReadMtx3Table for the rules; then the kept mips are unpacked, each stream refused unless it unpacks to exactly its blocks. */
@@ -470,6 +496,8 @@ bool FMantleRuntimeTextureBuilder::IsSupportedFormat(const EPixelFormat Format)
 	case PF_DXT5:
 	case PF_BC4:
 	case PF_BC5:
+	case PF_ASTC_6x6:
+	case PF_ASTC_4x4:
 		return true;
 	default:
 		return false;
@@ -633,6 +661,17 @@ bool FMantleRuntimeTextureBuilder::Decode(const TConstArrayView<uint8> Bytes, co
 		DownsampleBGRA8(Out.Mips.Last(), Params.Role, Next);
 		Out.Mips.Add(MoveTemp(Next));
 	}
+	if (Params.Role == EMantleTextureRole::Normal && Params.bNormalYInAlpha)
+	{
+		Out.bNormalYInAlpha = true;
+		for (FMantleTextureMip& Mip : Out.Mips)
+		{
+			for (int64 Offset = 0; Offset < Mip.Bytes.Num(); Offset += 4)
+			{
+				Mip.Bytes[Offset + 3] = Mip.Bytes[Offset + 1];
+			}
+		}
+	}
 	return true;
 }
 
@@ -653,12 +692,40 @@ int32 FMantleRuntimeTextureBuilder::ComputeMipsToDrop(const int32 TextureQuality
 		++Drop;
 	}
 	// The mip kept on top must be whole blocks: a graphics card refuses a block compressed texture otherwise (1920 x 1080 halved twice is 270 high).
+	// ASTC has no such rule.
 	const FPixelFormatInfo& FormatInfo = GPixelFormats[Format];
-	while (Drop > 0 && (FMath::Max(1, Width >> Drop) % FormatInfo.BlockSizeX != 0 || FMath::Max(1, Height >> Drop) % FormatInfo.BlockSizeY != 0))
+	while (Drop > 0 && !MantleRuntimeTextureBuilderPrivate::IsAstc(Format) && (FMath::Max(1, Width >> Drop) % FormatInfo.BlockSizeX != 0 || FMath::Max(1, Height >> Drop) % FormatInfo.BlockSizeY != 0))
 	{
 		--Drop;
 	}
 	return Drop;
+}
+
+bool FMantleRuntimeTextureBuilder::AverageOfLastMip(const EPixelFormat Format, const TConstArrayView64<uint8> Bytes, FLinearColor& Out)
+{
+	if (Format == PF_B8G8R8A8 && Bytes.Num() >= 4)
+	{
+		Out = FLinearColor(FColor(Bytes[2], Bytes[1], Bytes[0], 255));
+		return true;
+	}
+	if (Format == PF_ASTC_6x6 && Bytes.Num() >= 16 && FMemory::Memcmp(Bytes.GetData(), AstcOneColor, sizeof(AstcOneColor)) == 0)
+	{
+		Out = FLinearColor(FColor(Bytes[9], Bytes[11], Bytes[13], 255));
+		return true;
+	}
+	const int32 Offset = Format == PF_DXT5 ? 8 : 0;
+	if ((Format == PF_DXT1 || Format == PF_DXT5) && Bytes.Num() >= Offset + 4)
+	{
+		auto Expand = [](const uint16 C)
+		{
+			return FColor(uint8(((C >> 11) & 31) * 255 / 31), uint8(((C >> 5) & 63) * 255 / 63), uint8((C & 31) * 255 / 31), 255);
+		};
+		const FLinearColor A(Expand(uint16(Bytes[Offset] | (Bytes[Offset + 1] << 8))));
+		const FLinearColor B(Expand(uint16(Bytes[Offset + 2] | (Bytes[Offset + 3] << 8))));
+		Out = (A + B) * 0.5f;
+		return true;
+	}
+	return false;
 }
 
 UTexture2D* FMantleRuntimeTextureBuilder::Build(FMantleDecodedTexture&& Decoded, const FMantleTextureBuildParams& Params, FString* OutError)
@@ -697,8 +764,8 @@ UTexture2D* FMantleRuntimeTextureBuilder::Build(FMantleDecodedTexture&& Decoded,
 	const int32 Width = Decoded.GetWidth();
 	const int32 Height = Decoded.GetHeight();
 	const FPixelFormatInfo& FormatInfo = GPixelFormats[Decoded.Format];
-	if (Width < 1 || Height < 1 || Width > HardMaxDimension || Height > HardMaxDimension
-		|| Width % FormatInfo.BlockSizeX != 0 || Height % FormatInfo.BlockSizeY != 0)
+	const bool bWholeBlocks = IsAstc(Decoded.Format) || (Width % FormatInfo.BlockSizeX == 0 && Height % FormatInfo.BlockSizeY == 0);
+	if (Width < 1 || Height < 1 || Width > HardMaxDimension || Height > HardMaxDimension || !bWholeBlocks)
 	{
 		return Fail(FString::Printf(TEXT("the texture is %d x %d, not a usable size for its format"), Width, Height));
 	}
@@ -741,6 +808,24 @@ UTexture2D* FMantleRuntimeTextureBuilder::Build(FMantleDecodedTexture&& Decoded,
 	PlatformData->SizeY = KeptHeight;
 	PlatformData->SetNumSlices(1);
 	PlatformData->PixelFormat = Decoded.Format;
+	KeepAverage(*Texture, Params, Decoded.Role, Decoded.Format, Decoded.Mips.Last().Width, Decoded.Mips.Last().Height, Decoded.Mips.Last().Bytes);
+	if (Params.bKeepAverage && Decoded.Role == EMantleTextureRole::Data && Decoded.Format == PF_B8G8R8A8)
+	{
+		// A terrain's paint weights come as a PNG, which is decoded to this; what the server cooked does not.
+		const FMantleTextureMip* Small = Decoded.Mips.FindByPredicate([](const FMantleTextureMip& Mip)
+		{
+			return FMath::Max(Mip.Width, Mip.Height) <= UMantleTextureAverage::MaxWeightsSize;
+		});
+		if (Small)
+		{
+			UMantleTextureAverage* Average = NewObject<UMantleTextureAverage>(Texture, NAME_None, RF_Transient);
+			Average->WeightsWidth = Small->Width;
+			Average->WeightsHeight = Small->Height;
+			Average->Weights.SetNumUninitialized(Small->Width * Small->Height);
+			FMemory::Memcpy(Average->Weights.GetData(), Small->Bytes.GetData(), Small->Bytes.Num());
+			Texture->AddAssetUserData(Average);
+		}
+	}
 	for (FMantleTextureMip& Source : Decoded.Mips)
 	{
 		if (&Source - Decoded.Mips.GetData() < Drop)
@@ -998,6 +1083,7 @@ UTexture2D* FMantleRuntimeTextureBuilder::BuildStreamed(FMantleStreamedTexturePr
 		}
 		ResidentBytes += Entry.Size;
 	}
+	KeepAverage(*Texture, Params, Prep.Role, Prep.Format, Prep.Mips.Last().Width, Prep.Mips.Last().Height, Prep.Tail.Last());
 	Prep.Tail.Empty();
 	Texture->SetPlatformData(PlatformData);
 

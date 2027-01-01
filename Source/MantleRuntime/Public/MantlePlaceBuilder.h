@@ -22,7 +22,20 @@ struct MANTLERUNTIME_API FMantleDecalMaterials
 	static constexpr const TCHAR* ColorPath = TEXT("/Game/Mantle/Materials/M_MantleDecal.M_MantleDecal");
 	static constexpr const TCHAR* NormalPath = TEXT("/Game/Mantle/Materials/M_MantleDecal_Normal.M_MantleDecal_Normal");
 
-	/** The masters' parameters. */
+	/**
+	 * What a phone or a headset draws instead (tools/materials/create_device_decal_material.py). The engine's phone renderer lights
+	 * a decal but leaves the exposure out, so under Mantle's sun the two above come out as a solid box with white in it.
+	 */
+	static constexpr const TCHAR* DeviceColorPath = TEXT("/Game/Mantle/Materials/M_MantleDeviceDecal.M_MantleDeviceDecal");
+	static constexpr const TCHAR* DeviceNormalPath = TEXT("/Game/Mantle/Materials/M_MantleDeviceDecal_Normal.M_MantleDeviceDecal_Normal");
+
+	/** The master's path for the full renderer (every PC) or, with bDevice, for the reduced one. */
+	static constexpr const TCHAR* PathFor(bool bNormal, bool bDevice)
+	{
+		return bDevice ? (bNormal ? DeviceNormalPath : DeviceColorPath) : (bNormal ? NormalPath : ColorPath);
+	}
+
+	/** The masters' parameters, the same in all four. */
 	static constexpr const TCHAR* BaseColorParameter = TEXT("BaseColor");
 	static constexpr const TCHAR* NormalParameter = TEXT("Normal");
 	static constexpr const TCHAR* OpacityParameter = TEXT("Opacity");
@@ -32,6 +45,22 @@ struct MANTLERUNTIME_API FMantleDecalMaterials
 	 * logged once per process: the decal is then built without a material and draws nothing.
 	 */
 	static UMaterialInterface* Load(bool bNormal);
+
+	/** Where the device versions of the game's own marks are, each under its material's name (the same script makes them). */
+	static constexpr const TCHAR* DeviceMarksFolder = TEXT("/Game/Mantle/Materials/DeviceDecals/");
+
+	/**
+	 * What to draw one of the game's own marks with (a bullet hole, a footprint, an explosion's scorch, a rain splash, snow on the
+	 * ground): Material itself on every PC, and its device version on a phone or a headset, whose renderer leaves the light or the
+	 * exposure out of a decal. A material with no device version is given back as it is.
+	 */
+	static UMaterialInterface* ForThisDevice(UMaterialInterface* Material);
+
+	/** ForThisDevice, told which: with bDevice false it is always Material. Loads the device version if it is not in memory. */
+	static UMaterialInterface* ForDevice(UMaterialInterface* Material, bool bDevice);
+
+	/** ForDevice by object path, loading nothing: for a caller that loads the material itself. */
+	static FString PathForDevice(const FString& From, bool bDevice);
 };
 
 struct FMantleBuildResult
